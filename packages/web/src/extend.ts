@@ -10,14 +10,17 @@
 
 import type { SessionState } from "@zolbooo/ouroboros-protocol";
 import { send } from "./connection.ts";
-import { $, el, ensureShell, icon, type IconName, ui } from "./dom.ts";
+import { $, el, ensureShell, icon, type IconName, type IconPath, ui } from "./dom.ts";
 import s from "./extend.module.css";
 
 /** Any server or client message: an object with a `type`. Interfaces need no index signature. */
 export type CustomMessage = { type: string };
 
-/** Per type: the handler (replacing for types main.ts does not know, observing for the rest). */
-const handlers = new Map<string, (m: CustomMessage) => void>();
+/**
+ * Per type, the registered handlers in registration order. For a type main.ts knows they all observe it;
+ * for one it does not, only the latest handles it (a later registration replaces an earlier one).
+ */
+const handlers = new Map<string, ((m: CustomMessage) => void)[]>();
 const stateHandlers = new Set<(state: SessionState) => void>();
 const connectionHandlers = new Set<(online: boolean) => void>();
 
@@ -34,14 +37,19 @@ function each<T>(fns: Iterable<(v: T) => void>, v: T) {
 
 /**
  * Handles server messages of `type`. For a type the page does not know, the handler replaces the transcript's
- * handling (one per type; a later registration replaces an earlier one). For a type the page knows (such as
- * `rejected`, `state` or `sessions`), the handler observes it: the page's own handling still runs. Returns an unregister function.
+ * handling (one per type; a later registration replaces an earlier one until it is unregistered). For a type the
+ * page knows (such as `rejected`, `state` or `sessions`), the handler observes it: the page's own handling still
+ * runs, and every handler registered for the type runs, none replacing another. Returns an unregister function.
  */
 export function onServerMessage<M extends { type: string } = CustomMessage>(type: M["type"], handler: (m: M) => void): () => void {
 	const h = handler as unknown as (m: CustomMessage) => void;
-	handlers.set(type, h);
+	const list = handlers.get(type) ?? [];
+	// The same function registered twice still gets one call per message (and one unregister removes it).
+	handlers.set(type, [...list.filter((x) => x !== h), h]);
 	return () => {
-		if (handlers.get(type) === h) handlers.delete(type);
+		const rest = (handlers.get(type) ?? []).filter((x) => x !== h);
+		if (rest.length) handlers.set(type, rest);
+		else handlers.delete(type);
 	};
 }
 
@@ -57,10 +65,10 @@ export function onConnection(handler: (online: boolean) => void): () => void {
 	return () => void connectionHandlers.delete(handler);
 }
 
-/** For main.ts: a live server message the page handled itself; its onServerMessage handler observes it. */
+/** For main.ts: a live server message the page handled itself; every onServerMessage handler for its type observes it. */
 export function observeMessage(m: CustomMessage) {
-	const h = handlers.get(m.type);
-	if (h) each([h], m);
+	const list = handlers.get(m.type);
+	if (list) each(list, m);
 }
 
 /** For main.ts: a state was rendered. */
@@ -70,7 +78,7 @@ export const notifyConnection = (online: boolean) => each(connectionHandlers, on
 
 /** Runs the handler registered for an unknown message type; false when there is none. */
 export function dispatchCustom(m: CustomMessage): boolean {
-	const h = handlers.get(m.type);
+	const h = handlers.get(m.type)?.at(-1);
 	if (!h) return false;
 	h(m);
 	return true;
@@ -85,9 +93,15 @@ export interface PanelOptions {
 	label: string;
 	/** Button tooltip; default the label. */
 	title?: string;
-	/** An icon shown before the button text: one of the built-in names, or your own SVG element. */
-	icon?: IconName | SVGElement;
-	/** overlay (default): floats over the page. docked: sits beside the panes, which narrow to make room. */
+	/**
+	 * An icon shown before the button text: one of the built-in names, a custom path (`{ d: "M2 2h12" }`, drawn on
+	 * a 16x16 grid like the built-ins), or your own SVG element. With an icon, narrow screens show the button icon-only.
+	 */
+	icon?: IconName | IconPath | SVGElement;
+	/**
+	 * overlay (default): floats over the page. docked: sits beside the panes, which narrow to make room; when that
+	 * would leave the panes narrower than 360px (small windows, or the sessions sidebar taking the room) it floats instead.
+	 */
 	mode?: "overlay" | "docked";
 	/** Called each time the panel opens, after focus moved into it. */
 	onOpen?: () => void;
@@ -105,25 +119,60 @@ export interface Panel {
 	footer: HTMLDivElement;
 	open(): void;
 	close(): void;
-	/** Shows `text` (e.g. a count) on the header button, also in its accessible name; undefined or "" removes it. */
-	setBadge(text?: string): void;
+	/**
+	 * Shows `text` (e.g. a count) on the header button, also in its accessible name; undefined or "" removes it.
+	 * `description` says what is counted in the accessible name, e.g. setBadge("3", "3 unread") reads "Inbox, 3 unread".
+	 */
+	setBadge(text?: string, description?: string): void;
 	readonly isOpen: boolean;
 }
 
 const panels: Panel[] = [];
 
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const NOT_SKIPPED = ':not([tabindex="-1"])';
+/** Controls reachable with Tab: disabled ones and those taken out of the tab order with tabindex="-1" are skipped. */
+const FOCUSABLE = [
+	"button:not([disabled])",
+	"[href]",
+	"input:not([disabled]):not([type=hidden])",
+	"select:not([disabled])",
+	"textarea:not([disabled])",
+	"[tabindex]",
+]
+	.map((sel) => sel + NOT_SKIPPED)
+	.join(", ");
+
+/** The docked panel's width (matches extend.module.css) and the narrowest the panes may get beside it. */
+const DOCK_WIDTH = 420;
+export const MIN_PANES_WIDTH = 360;
+
+/** Whether a docked panel fits beside the panes: the viewport less the sidebar and the panel leaves at least MIN_PANES_WIDTH. */
+export const dockFits = (viewport: number, sidebar: number) => viewport - sidebar - DOCK_WIDTH >= MIN_PANES_WIDTH;
+
+/** While a docked panel is open: tracks the header's height (it can wrap) and whether the panes keep enough room. */
+function layoutDock() {
+	const sidebar = $("sessions");
+	document.body.style.setProperty("--panel-top", `${$("top").getBoundingClientRect().bottom}px`);
+	const fits = dockFits(document.documentElement.clientWidth, sidebar?.getBoundingClientRect().width ?? 0);
+	document.body.toggleAttribute("data-panel-docked", fits);
+}
 
 /** Adds a header button that toggles a side panel; one panel shows at a time. */
 export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", onOpen, onClose }: PanelOptions): Panel {
 	ensureShell();
 	const button = el("button", `${ui.ghost} ${s.open}`);
 	button.type = "button";
-	if (iconOpt) button.append(typeof iconOpt === "string" ? icon(iconOpt) : iconOpt);
-	button.append(el("span", null, label));
+	if (iconOpt) {
+		button.append(iconOpt instanceof Element ? iconOpt : icon(iconOpt));
+		button.classList.add(s.iconic!);
+	}
+	button.append(el("span", s.label, label));
 	const badge = button.appendChild(el("span", s.badge));
 	badge.hidden = true;
+	badge.setAttribute("aria-hidden", "true");
 	button.title = title ?? label;
+	// The label may be hidden on narrow screens; the accessible name stays.
+	button.setAttribute("aria-label", label);
 	button.setAttribute("aria-expanded", "false");
 	button.setAttribute("aria-controls", `panel-${id}`);
 	const aside = el("aside", `${s.panel}${mode === "docked" ? ` ${s.docked}` : ""}`);
@@ -142,10 +191,24 @@ export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", on
 	const body = aside.appendChild(el("div", s.body));
 	const footer = aside.appendChild(el("div", s.footer));
 
+	let resize: ResizeObserver | undefined;
 	const setDocked = (on: boolean) => {
 		if (mode !== "docked") return;
-		document.body.toggleAttribute("data-panel-docked", on);
-		if (on) document.body.style.setProperty("--panel-top", `${$("top").getBoundingClientRect().bottom}px`);
+		resize?.disconnect();
+		resize = undefined;
+		window.removeEventListener("resize", layoutDock);
+		if (!on) {
+			document.body.removeAttribute("data-panel-docked");
+			return;
+		}
+		layoutDock();
+		window.addEventListener("resize", layoutDock);
+		if (typeof ResizeObserver !== "undefined") {
+			resize = new ResizeObserver(layoutDock);
+			resize.observe($("top"));
+			const sidebar = $("sessions");
+			if (sidebar) resize.observe(sidebar);
+		}
 	};
 	const panel: Panel = {
 		button,
@@ -158,9 +221,7 @@ export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", on
 			aside.hidden = false;
 			button.setAttribute("aria-expanded", "true");
 			setDocked(true);
-			// Focus the first control in the panel's own content, else the panel itself.
-			const first = [header, body, footer].map((part) => part.querySelector<HTMLElement>(FOCUSABLE)).find(Boolean);
-			(first ?? aside).focus();
+			([header, body, footer].map((part) => part.querySelector<HTMLElement>(FOCUSABLE)).find(Boolean) ?? aside).focus();
 			onOpen?.();
 		},
 		close() {
@@ -172,11 +233,10 @@ export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", on
 			if (had) button.focus();
 			onClose?.();
 		},
-		setBadge(text?: string) {
+		setBadge(text?: string, description?: string) {
 			badge.hidden = !text;
 			badge.textContent = text ?? "";
-			if (text) button.setAttribute("aria-label", `${label} (${text})`);
-			else button.removeAttribute("aria-label");
+			button.setAttribute("aria-label", text ? `${label}, ${description || text}` : label);
 		},
 		get isOpen() {
 			return !aside.hidden;

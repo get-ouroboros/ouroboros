@@ -72,15 +72,22 @@ const ICONS = {
 	clip: "M12.5 7.5l-4.9 4.9a2.8 2.8 0 0 1-4-4l5.3-5.3a1.9 1.9 0 0 1 2.7 2.7L6.4 11a.95.95 0 0 1-1.35-1.35L9.5 5.2",
 };
 export type IconName = keyof typeof ICONS;
+/** A custom icon: SVG path data on the built-ins' 16x16 grid, stroked like them unless `solid` (filled, like "stop"). */
+export interface IconPath {
+	d: string;
+	solid?: boolean;
+}
 
-export function icon(name: IconName): SVGSVGElement {
+/** An inline icon: a built-in name, or a custom path (`icon({ d: "M2 8h12" })`). */
+export function icon(name: IconName | IconPath): SVGSVGElement {
+	const custom = typeof name === "object" ? name : undefined;
 	const svg = document.createElementNS(SVG, "svg");
 	svg.setAttribute("viewBox", "0 0 16 16");
 	svg.setAttribute("aria-hidden", "true");
 	svg.classList.add(ui.icon);
-	if (name === "stop") svg.classList.add(ui.solid);
+	if (custom ? custom.solid : name === "stop") svg.classList.add(ui.solid);
 	const path = svg.appendChild(document.createElementNS(SVG, "path"));
-	path.setAttribute("d", ICONS[name]);
+	path.setAttribute("d", custom ? custom.d : ICONS[name as IconName]);
 	return svg;
 }
 
