@@ -4,7 +4,7 @@ import type { SessionEvent } from "../../src/session.ts";
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type Role } from "../../src/types.ts";
 import { send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { type AgentCard, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
+import { type AgentCard, baseLabel, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -808,9 +808,12 @@ export function renderEvent(e: SessionEvent): void {
 		case "steer-delivered":
 			steerDelivered(e.role, e.ids, e.turn);
 			break;
-		case "turn-start":
-			turnBox(e.role, e.turn);
+		case "turn-start": {
+			const t = turnBox(e.role, e.turn);
+			// A plan-mode turn in the builder pane: say it is the planner's.
+			if (e.agent === "planner" && !t.box.firstChild) t.box.append(el("div", css.agentLabel, `Planner${e.model ? ` \u00b7 ${baseLabel(e.model)}` : ""}`));
 			break;
+		}
 		case "agent": {
 			const a = e.event;
 			progress(e.role, a);

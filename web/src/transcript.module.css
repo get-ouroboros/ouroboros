@@ -246,3 +246,6 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .reply { margin-top: 12px !important; }
 .noSuggestions { display: flex; align-items: center; gap: 8px; color: var(--text-soft); font-size: 14.5px; }
 .noSuggestions svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+
+/* the planner's label on a plan-mode turn in the builder pane */
+.agentLabel { display: inline-block; font-size: 11.5px; font-weight: 500; letter-spacing: 0.02em; color: var(--clay); border: 1px solid color-mix(in srgb, var(--clay) 40%, transparent); border-radius: 999px; padding: 1px 8px; }

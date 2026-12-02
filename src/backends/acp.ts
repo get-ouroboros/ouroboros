@@ -20,7 +20,7 @@ import {
 	type ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
-import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "../types.ts";
+import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, AgentRole, TurnResult } from "../types.ts";
 import { inputPath, parseAgyEffort } from "../types.ts";
 import { parseAgyUsage, type Usage } from "../usage.ts";
 
@@ -54,7 +54,7 @@ let agyTurns: Promise<void> = Promise.resolve();
 
 export class AcpBackend implements Backend {
 	readonly kind = "agy" as const;
-	readonly role: Role;
+	readonly role: AgentRole;
 	private model: string;
 	private proc?: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
 	private conn?: Promise<ClientConnection>;

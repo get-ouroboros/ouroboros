@@ -1,11 +1,11 @@
 // Localhost-only HTTP + WebSocket server for the web UI.
 
 import { compiled } from "./compiled.ts";
-import { ROLES, type Session } from "./session.ts";
+import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
 import type { SettingsStore } from "./settings.ts";
 import type { WakeLock } from "./wakelock.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, type Role } from "./types.ts";
+import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, type Role, AGENT_ROLES, ROLES } from "./types.ts";
 
 /** Largest WebSocket message: a full set of base64 images plus text. */
 export const MAX_MESSAGE_BYTES = Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 3) + 1024 * 1024;
@@ -166,7 +166,9 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 	if (entry.id !== id) throw new Error("This session was closed; reload the page.");
 	const session = entry.session;
 	const role = "role" in m ? m.role : undefined;
-	if (role !== undefined && !isRole(role)) throw new Error(`Unknown role "${role}".`);
+	// Only model and effort can be set for the planner; everything else addresses a pane.
+	const planner = m.type === "setModel" || m.type === "setEffort";
+	if (role !== undefined && !(planner ? AGENT_ROLES.includes(role) : isRole(role))) throw new Error(`Unknown role "${role}".`);
 	switch (m.type) {
 		case "chat":
 			return session.chat(m.role, String(m.text ?? ""), m.images);
@@ -176,6 +178,10 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.sendNow(m.role);
 		case "loop":
 			return session.startLoop(m.task, m.images);
+		case "plan":
+			return session.planChat(String(m.text ?? ""), m.images);
+		case "buildPlan":
+			return session.buildPlan(m.loop === true);
 		case "stop":
 			return session.stop();
 		case "handOver":

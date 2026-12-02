@@ -7,6 +7,9 @@ export type Role = "builder" | "simplifier";
 export type BackendKind = "claude" | "agy";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export const ROLES: readonly Role[] = ["builder", "simplifier"];
+/** Every agent a session runs: the two pane roles plus the planner (plan mode), whose turns show in the builder pane. */
+export type AgentRole = Role | "planner";
+export const AGENT_ROLES: readonly AgentRole[] = ["builder", "simplifier", "planner"];
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /** Splits an agy model id like "gemini-4-neon-high" into its base and effort suffix. */
@@ -116,12 +119,12 @@ export interface QuestionAnswer {
 }
 
 export interface BackendOptions {
-	role: Role;
+	role: AgentRole;
 	cwd: string;
 	model: string;
 	/** Claude backend only; agy encodes effort as a model id suffix. */
 	effort?: Effort;
-	/** Simplifier: must not modify files (Claude: read-only tools; agy: plan mode). */
+	/** Simplifier and planner: must not modify files (Claude: read-only tools; agy: plan mode). */
 	readOnly: boolean;
 	/** Skip permission prompts entirely. */
 	yolo?: boolean;
@@ -141,7 +144,7 @@ export interface BackendOptions {
 
 export interface Backend {
 	readonly kind: BackendKind;
-	readonly role: Role;
+	readonly role: AgentRole;
 	/** Models selectable on this backend. */
 	listModels(): Promise<ModelInfo[]>;
 	getModel(): string;
@@ -170,6 +173,7 @@ export interface Backend {
 export const DEFAULTS = {
 	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "low" as Effort },
 	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
+	planner: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "high" as Effort },
 	rounds: 2,
 	finish: "commit" as Finish,
 };
@@ -188,13 +192,17 @@ export type ClientMessage =
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
 	| { type: "sendNow"; role: Role }
 	| { type: "loop"; task?: string; images?: ImageAttachment[] }
+	/** Plan mode: send a message to the planner (its turns show in the builder pane). */
+	| { type: "plan"; text: string; images?: ImageAttachment[] }
+	/** Hand the latest plan to the builder: as a loop task when loop is true, else as a chat message. */
+	| { type: "buildPlan"; loop?: boolean }
 	| { type: "stop" }
 	/** Stop the loop's simplifier now and pass its review so far on to the builder. */
 	| { type: "handOver" }
 	/** Continue the last stopped loop from the step it was interrupted at. */
 	| { type: "continueLoop" }
-	| { type: "setModel"; role: Role; spec: string }
-	| { type: "setEffort"; role: Role; effort: Effort }
+	| { type: "setModel"; role: AgentRole; spec: string }
+	| { type: "setEffort"; role: AgentRole; effort: Effort }
 	| { type: "setRounds"; rounds: number }
 	| { type: "setFinish"; finish: Finish }
 	| { type: "reset"; role?: Role }

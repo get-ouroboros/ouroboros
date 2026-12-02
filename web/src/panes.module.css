@@ -54,6 +54,9 @@
 	font: 400 19px/1.4 var(--serif);
 }
 
+/* "Build this plan", under the latest finished plan */
+.buildPlan { display: block; margin-top: 10px; border-radius: 999px; padding: 5px 14px; font-size: 13px; }
+
 @media (max-width: 640px) {
 	.head, .log, .progress, .notifyAsk { padding-inline: 12px; }
 	.dock { right: 8px; width: min(22rem, calc(100% - 16px)); }

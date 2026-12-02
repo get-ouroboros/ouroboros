@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SessionEvent } from "./session.ts";
-import type { Effort, Finish, Role } from "./types.ts";
+import { AGENT_ROLES, type AgentRole, type Effort, type Finish, type Role } from "./types.ts";
 
 export interface SavedRole {
 	/** `kind:model`. */
@@ -22,8 +22,11 @@ export interface SavedSession {
 	finish?: Finish;
 	yolo?: boolean;
 	updatedAt: string;
-	roles: Record<Role, SavedRole>;
+	/** planner: absent in sessions saved before plan mode existed. */
+	roles: SavedRoles;
 }
+
+export type SavedRoles = Record<Role, SavedRole> & { planner?: SavedRole };
 
 /** What the web UI shows of a session: replayed to clients on connect after a resume. */
 export interface SavedHistory {
@@ -78,32 +81,34 @@ export class SessionStore {
 		init: Omit<SavedSession, "updatedAt">,
 		private dir = sessionsDir(),
 	) {
-		this.data = { ...init, updatedAt: new Date().toISOString(), roles: { builder: { ...init.roles.builder }, simplifier: { ...init.roles.simplifier } } };
+		this.data = { ...init, updatedAt: new Date().toISOString(), roles: { builder: { ...init.roles.builder }, simplifier: { ...init.roles.simplifier }, ...(init.roles.planner && { planner: { ...init.roles.planner } }) } };
 	}
 
 	get id(): string {
 		return this.data.id;
 	}
 
-	/** True once either role has a backend session, i.e. there is something to resume. */
+	/** True once any agent has a backend session, i.e. there is something to resume. */
 	get started(): boolean {
-		return !!(this.data.roles.builder.sessionId || this.data.roles.simplifier.sessionId);
+		return AGENT_ROLES.some((r) => !!this.data.roles[r]?.sessionId);
 	}
 
-	setSessionId(role: Role, sessionId: string | undefined) {
-		if (this.data.roles[role].sessionId === sessionId) return;
-		this.data.roles[role].sessionId = sessionId;
+	setSessionId(role: AgentRole, sessionId: string | undefined) {
+		const cur = this.data.roles[role];
+		if (!cur || cur.sessionId === sessionId) return;
+		cur.sessionId = sessionId;
 		this.save();
 	}
 
 	/** Model/effort/rounds/finish changes. A different backend kind drops the role's session id. */
-	update(roles: Record<Role, { spec: string; effort?: Effort }>, rounds: number, finish?: Finish) {
+	update(roles: Record<Role, { spec: string; effort?: Effort }> & { planner?: { spec: string; effort?: Effort } }, rounds: number, finish?: Finish) {
 		let changed = rounds !== this.data.rounds || finish !== this.data.finish;
 		this.data.rounds = rounds;
 		this.data.finish = finish;
-		for (const role of ["builder", "simplifier"] as Role[]) {
-			const cur = this.data.roles[role];
+		for (const role of AGENT_ROLES) {
 			const next = roles[role];
+			if (!next) continue;
+			const cur = (this.data.roles[role] ??= { spec: next.spec, effort: next.effort });
 			if (cur.spec === next.spec && cur.effort === next.effort) continue;
 			if (cur.spec.split(":")[0] !== next.spec.split(":")[0]) cur.sessionId = undefined;
 			cur.spec = next.spec;

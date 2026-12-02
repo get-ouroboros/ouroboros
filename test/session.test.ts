@@ -26,8 +26,8 @@ function setup(historyLimit?: number, generateTitle?: (text: string, cwd: string
 	});
 	const events: SessionEvent[] = [];
 	session.subscribe((e) => events.push(e));
-	const [builder, simplifier] = created as [FakeBackend, FakeBackend];
-	return { session, created, builder, simplifier, events };
+	const [builder, simplifier, planner] = created as [FakeBackend, FakeBackend, FakeBackend];
+	return { session, created, builder, simplifier, planner, events };
 }
 
 test("chat goes to the chosen role and emits a tagged turn", async () => {
@@ -60,14 +60,14 @@ test("one turn per backend; the other role can chat meanwhile", async () => {
 test("same-kind model change keeps the backend; cross-kind replaces it", async () => {
 	const { session, created, builder, events } = setup();
 	await session.setModel("builder", "claude:sonnet");
-	expect(created.length).toBe(2);
+	expect(created.length).toBe(3);
 	expect(builder.getModel()).toBe("sonnet");
 	expect(builder.closed).toBe(false);
 
 	await session.setModel("builder", "agy:gemini-pro");
-	expect(created.length).toBe(3);
+	expect(created.length).toBe(4);
 	expect(builder.closed).toBe(true);
-	const fresh = created[2]!;
+	const fresh = created[3]!;
 	expect(fresh.kind).toBe("agy");
 	expect(fresh.opts?.effort).toBeUndefined();
 	expect(session.snapshot().roles.builder).toMatchObject({ kind: "agy", spec: "agy:gemini-pro", effortSupported: false });
@@ -79,7 +79,7 @@ test("same-kind model change keeps the backend; cross-kind replaces it", async (
 	expect(session.snapshot().roles.builder).toMatchObject({ spec: "agy:gemini-pro-high", effort: "high" });
 
 	await session.setModel("builder", "claude:opus");
-	expect(created[3]!.opts?.effort).toBe("low");
+	expect(created[4]!.opts?.effort).toBe("low");
 });
 
 test("effort errors from the backend surface; rounds are validated", async () => {
@@ -436,7 +436,7 @@ test("btw answers on its own read-only backend without touching the main session
 	const btwEvents: unknown[] = [];
 	session.subscribeBtw((e) => btwEvents.push(e));
 	await session.btw("builder", "what is X?");
-	const side = created[2]!;
+	const side = created[3]!;
 	expect(side.kind).toBe("claude");
 	expect(side.getModel()).toBe("opus");
 	expect(side.getEffort()).toBe("low");
@@ -451,7 +451,7 @@ test("btw answers on its own read-only backend without touching the main session
 	// A follow-up reuses the side backend.
 	await session.btw("builder", "and Y?");
 	expect(side.prompts).toEqual(["what is X?", "and Y?"]);
-	expect(created).toHaveLength(3);
+	expect(created).toHaveLength(4);
 	// The main agent kept working, unaware: no prompts, no new history, still busy on its turn.
 	expect(builder.prompts).toEqual(["build"]);
 	expect(session.history()).toHaveLength(before);
@@ -466,7 +466,7 @@ test("btwClose disposes the side backend and drops its late output; reset and cl
 	const btwEvents: BtwEvent[] = [];
 	session.subscribeBtw((e) => btwEvents.push(e));
 	await session.btw("simplifier", "q");
-	const side = created[2]!;
+	const side = created[3]!;
 	side.replies = ["hang"];
 	const pending = session.btw("simplifier", "slow");
 	await session.btwClose("simplifier");
@@ -475,13 +475,13 @@ test("btwClose disposes the side backend and drops its late output; reset and cl
 	expect(btwEvents.at(-1)).toEqual({ type: "btw", kind: "closed", role: "simplifier" });
 	// A new question opens a fresh side chat.
 	await session.btw("simplifier", "again");
-	const side2 = created[3]!;
+	const side2 = created[4]!;
 	expect(side2.prompts).toEqual(["again"]);
 	await session.reset("simplifier");
 	expect(side2.closed).toBe(true);
 	await session.btw("builder", "b");
 	await session.close();
-	expect(created[4]!.closed).toBe(true);
+	expect(created[5]!.closed).toBe(true);
 });
 
 test("formatAnswers writes one line per question, header first, with the Other text in place", () => {
@@ -490,4 +490,90 @@ test("formatAnswers writes one line per question, header first, with the Other t
 		{ question: "Which extras?", header: "", multiSelect: true, options: [] },
 	];
 	expect(formatAnswers(qs, [{ selected: ["Postgres"] }, { selected: ["Auth", "Other"], other: "billing" }])).toBe("**DB**: Postgres\n**Which extras?**: Auth, billing");
+});
+
+test("plan mode: messages go to the planner, shown as planner turns in the builder pane", async () => {
+	const { session, builder, planner, events } = setup();
+	planner.replies = ["Plan: do X"];
+	await session.planChat("add X");
+	expect(builder.prompts).toEqual([]);
+	expect(planner.prompts).toHaveLength(1);
+	expect(planner.prompts[0]).toContain("add X");
+	expect(planner.prompts[0]).toContain("AskUserQuestion");
+	expect(planner.opts?.role).toBe("planner");
+	expect(planner.opts?.askQuestion).toBeDefined();
+	expect(events).toContainEqual({ type: "user", role: "builder", text: "add X", source: "chat" });
+	expect(events).toContainEqual({ type: "turn-start", role: "builder", turn: 1, agent: "planner", model: "claude:claude-opus-5-5" });
+	expect(session.snapshot().planner.planTurn).toBe(1);
+	// A follow-up continues the planner conversation with a revise prompt.
+	planner.replies = ["Plan: do X and Y"];
+	await session.planChat("also Y");
+	expect(planner.prompts[1]).toContain("also Y");
+	expect(planner.prompts[1]).not.toContain("Request:");
+	expect(session.snapshot().planner.planTurn).toBe(2);
+	// Plain builder chat is a normal builder turn.
+	await session.chat("builder", "hi");
+	expect(builder.prompts).toEqual(["hi"]);
+});
+
+test("plan mode: stop interrupts the planner and leaves no plan", async () => {
+	const { session, planner } = setup();
+	planner.replies = ["hang"];
+	const running = session.planChat("add X");
+	expect(session.snapshot().planner.busy).toBe(true);
+	await session.stop();
+	await running;
+	expect(session.snapshot().busy).toBe(false);
+	expect(session.snapshot().planner.planTurn).toBeUndefined();
+	await expect(session.buildPlan(false)).rejects.toThrow(/no finished plan/);
+});
+
+test("buildPlan hands the plan to the builder as a chat message", async () => {
+	const { session, builder, planner, events } = setup();
+	planner.replies = ["Plan: do X"];
+	await session.planChat("add X");
+	await session.buildPlan(false);
+	expect(builder.prompts).toHaveLength(1);
+	expect(builder.prompts[0]).toStartWith("Implement this plan:\n\nPlan: do X");
+	expect(builder.prompts[0]).toContain("add X");
+	expect(events).toContainEqual({ type: "info", role: "builder", text: "Plan handed to the builder." });
+	// The handed-over prompt is not shown as a user message.
+	expect(events.filter((e) => e.type === "user")).toHaveLength(1);
+	expect(session.snapshot().planner.planTurn).toBeUndefined();
+	await expect(session.buildPlan(false)).rejects.toThrow(/no finished plan/);
+});
+
+test("buildPlan with loop runs a loop on the plan; custom finish gets the original request", async () => {
+	const { session, builder, simplifier, planner } = setup();
+	session.setFinish("custom");
+	planner.replies = ["Plan: do X"];
+	await session.planChat("add X, then open a PR");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.buildPlan(true);
+	expect(builder.prompts[0]).toContain("Implement this plan:\n\nPlan: do X");
+	expect(simplifier.prompts).toHaveLength(1);
+	expect(builder.prompts.at(-1)).toBe(`${FINISH_PROMPTS.custom}\n\nOriginal task:\nadd X, then open a PR`);
+	expect(session.lastTask).toBe("add X, then open a PR");
+});
+
+test("reset resets the planner and drops its plan", async () => {
+	const { session, planner } = setup();
+	planner.replies = ["Plan: do X"];
+	await session.planChat("add X");
+	await session.planChat("/new");
+	expect(planner.resets).toBe(1);
+	expect(session.snapshot().planner.planTurn).toBeUndefined();
+	// The next message starts a fresh plan.
+	await session.planChat("add Z");
+	expect(planner.prompts.at(-1)).toContain("Request:\nadd Z");
+	await session.reset("builder");
+	expect(planner.resets).toBe(2);
+});
+
+test("the planner's model and effort are set separately", async () => {
+	const { session, builder } = setup();
+	await session.setEffort("planner", "max");
+	await session.setModel("planner", "claude:sonnet");
+	expect(session.snapshot().planner).toMatchObject({ spec: "claude:sonnet", effort: "max" });
+	expect(builder.getModel()).toBe("opus");
 });

@@ -38,6 +38,8 @@ test("parseCli: defaults and --help", () => {
 	const c = parseCli([], noLoad);
 	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
 	expect(c.builder.effort).toBe("low");
+	expect(c.planner).toEqual({ spec: "claude:claude-opus-5-5", effort: "high" });
+	expect(parseCli(["--planner-model", "claude:sonnet", "--planner-effort", "max"], noLoad).planner).toEqual({ spec: "claude:sonnet", effort: "max" });
 	expect(c.finish).toBe("commit");
 	expect(parseCli(["--finish", "pr"], noLoad).finish).toBe("pr");
 	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of commit, multi, pr, custom/);
@@ -101,6 +103,18 @@ test("SessionStore: writes only once started, round-trips through loadSaved", ()
 	expect(t.roles.builder.sessionId).toBeUndefined();
 	expect(t.roles.simplifier.sessionId).toBe("a-9");
 	expect(resumeHint("s1")).toBe("To resume this session: ouroboros --resume s1");
+});
+
+test("SessionStore: the planner's model, effort and session id are saved and resumed", () => {
+	const dir = tmp();
+	const store = new SessionStore({ id: "p1", cwd: "/tmp", rounds: 2, roles: { builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" }, planner: { spec: "claude:p", effort: "high" } } }, dir);
+	store.setSessionId("planner", "pl-1");
+	expect(store.started).toBe(true);
+	store.update({ builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" }, planner: { spec: "claude:p", effort: "max" } }, 2);
+	const file = loadSaved("p1", dir);
+	expect(file.roles.planner).toEqual({ spec: "claude:p", effort: "max", sessionId: "pl-1" });
+	const c = parseCli(["--resume", "p1"], (id) => loadSaved(id, dir));
+	expect(c.planner).toEqual({ spec: "claude:p", effort: "max" });
 });
 
 test("session ids from the backends are persisted; state changes update the store", async () => {

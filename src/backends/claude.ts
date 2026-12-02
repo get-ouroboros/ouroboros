@@ -12,7 +12,7 @@ import { claudeExecutable } from "../compiled.ts";
 import { toolDescription, toolInput, toolOutput, toolText } from "./tool-detail.ts";
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "../context.ts";
 import { parseClaudeUsage, type Usage } from "../usage.ts";
-import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type TurnResult } from "../types.ts";
+import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "../types.ts";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
@@ -41,9 +41,14 @@ const SIMPLIFIER_APPEND =
 	"your output is suggestions for another agent to apply. " +
 	"Always print your full review in the chat reply; never save it to a file.";
 
+const PLANNER_APPEND =
+	"You are a planner. Investigate the code and write an implementation plan for another agent, but never edit " +
+	"files. Ask the user clarifying questions with AskUserQuestion when the request is ambiguous. " +
+	"Always print your full plan in the chat reply; never save it to a file.";
+
 export class ClaudeBackend implements Backend {
 	readonly kind = "claude" as const;
-	readonly role: Role;
+	readonly role: AgentRole;
 	private model: string;
 	private effort: Effort | undefined;
 	private sessionId: string | undefined;
@@ -348,9 +353,9 @@ export class ClaudeBackend implements Backend {
 			// turn end before its work is done.
 			env: { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
 			settingSources: ["user", "project", "local"],
-			systemPrompt: { type: "preset", preset: "claude_code", append: readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND },
+			systemPrompt: { type: "preset", preset: "claude_code", append: this.role === "planner" ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND },
 		};
-		if (readOnly) options.tools = ["Read", "Grep", "Glob"];
+		if (readOnly) options.tools = ["Read", "Grep", "Glob", ...(askQuestion && this.role === "planner" ? ["AskUserQuestion"] : [])];
 		else options.agents = { implementer: IMPLEMENTER };
 
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults

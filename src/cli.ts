@@ -20,6 +20,8 @@ Options:
                                on agy, replaces the model id's effort suffix
   --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
   --simplifier-effort <level>  same, for the simplifier
+  --planner-model <spec>       plan-mode planner model (default ${DEFAULTS.planner.kind}:${DEFAULTS.planner.model})
+  --planner-effort <level>     same, for the planner (default ${DEFAULTS.planner.effort})
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
   --finish <commit|multi|pr|custom>  deliver a finished loop as a commit, atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  working directory for both agents (default: current directory)
@@ -39,6 +41,7 @@ export interface CliConfig {
 	help: boolean;
 	builder: { spec: string; effort?: Effort };
 	simplifier: { spec: string; effort?: Effort };
+	planner: { spec: string; effort?: Effort };
 	rounds: number;
 	finish: Finish;
 	port: number;
@@ -64,6 +67,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				"builder-effort": { type: "string" },
 				"simplifier-model": { type: "string" },
 				"simplifier-effort": { type: "string" },
+				"planner-model": { type: "string" },
+				"planner-effort": { type: "string" },
 				rounds: { type: "string" },
 				finish: { type: "string" },
 				cwd: { type: "string" },
@@ -78,7 +83,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, cwd: "", yolo: false, open: true, task: "" };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, cwd: "", yolo: false, open: true, task: "" };
 	if (v.help) return { ...base, help: true };
 
 	let saved: SavedSession | undefined;
@@ -92,6 +97,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	}
 
 	const builderSpec = v["builder-model"] ?? saved?.roles.builder.spec ?? `${DEFAULTS.builder.kind}:${DEFAULTS.builder.model}`;
+	const plannerSpec = v["planner-model"] ?? saved?.roles.planner?.spec ?? `${DEFAULTS.planner.kind}:${DEFAULTS.planner.model}`;
 	const simplifierSpec = v["simplifier-model"] ?? saved?.roles.simplifier.spec ?? `${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model}`;
 
 	/** Claude takes a separate effort; agy folds it into the model id's suffix, so the spec changes instead. */
@@ -106,6 +112,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	};
 	const builder = effortFlag("builder-effort", builderSpec, v["builder-effort"], saved?.roles.builder.effort ?? DEFAULTS.builder.effort);
 	const simplifier = effortFlag("simplifier-effort", simplifierSpec, v["simplifier-effort"], saved?.roles.simplifier.effort);
+	const planner: CliConfig["planner"] = effortFlag("planner-effort", plannerSpec, v["planner-effort"], saved?.roles.planner ? saved.roles.planner.effort : DEFAULTS.planner.effort);
 
 	const rounds = Number(v.rounds ?? saved?.rounds ?? DEFAULTS.rounds);
 	if (!Number.isInteger(rounds) || rounds < 0 || rounds > 20) throw new CliError("--rounds must be a whole number from 0 to 20");
@@ -120,6 +127,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		help: false,
 		builder,
 		simplifier,
+		planner,
 		rounds,
 		finish,
 		port,

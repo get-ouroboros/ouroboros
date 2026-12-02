@@ -9,9 +9,9 @@ import { startServer } from "./server.ts";
 import { SessionManager } from "./sessions.ts";
 import { SettingsStore } from "./settings.ts";
 import { WakeLock } from "./wakelock.ts";
-import { ROLES, Session } from "./session.ts";
+import { Session } from "./session.ts";
 import { generateTitle } from "./title.ts";
-import type { Role } from "./types.ts";
+import { AGENT_ROLES, type AgentRole } from "./types.ts";
 
 function fail(msg: string): never {
 	console.error(`ouroboros: ${msg}`);
@@ -33,11 +33,11 @@ if (cfg.help) {
 const { cwd, task } = cfg;
 
 // Backend sessions to continue, per role. A resumed role whose backend kind or cwd changed starts fresh.
-const resumeIds: Partial<Record<Role, string>> = {};
+const resumeIds: Partial<Record<AgentRole, string>> = {};
 if (cfg.resume) {
-	for (const role of ROLES) {
+	for (const role of AGENT_ROLES) {
 		const saved = cfg.resume.roles[role];
-		if (!saved.sessionId) continue;
+		if (!saved?.sessionId) continue;
 		if (cfg.resume.cwd !== cwd) console.warn(`ouroboros: --cwd differs from the saved session's; the ${role} starts a new conversation.`);
 		else if (parseModelSpec(saved.spec).kind !== parseModelSpec(cfg[role].spec).kind)
 			console.warn(`ouroboros: the ${role} now uses a different backend; it starts a new conversation.`);
@@ -58,14 +58,14 @@ const onNotice = (text: string) => console.warn(`ouroboros: ${text}`);
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `resumeIds` are the
  * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume.
  */
-function buildSession(id: string, peers: () => string | undefined, resume: Partial<Record<Role, string>> = {}, restore?: SavedHistory) {
+function buildSession(id: string, peers: () => string | undefined, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory) {
 	const store = new SessionStore({
 		id,
 		cwd,
 		rounds: cfg.rounds,
 		finish: cfg.finish,
 		yolo: cfg.yolo,
-		roles: { builder: { ...cfg.builder, sessionId: resume.builder }, simplifier: { ...cfg.simplifier, sessionId: resume.simplifier } },
+		roles: { builder: { ...cfg.builder, sessionId: resume.builder }, simplifier: { ...cfg.simplifier, sessionId: resume.simplifier }, planner: { spec: cfg.planner.spec, effort: cfg.planner.effort, sessionId: resume.planner } },
 	});
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
@@ -77,7 +77,7 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 				...o,
 				cwd,
 				yolo: cfg.yolo,
-				readOnly: o.role === "simplifier",
+				readOnly: o.role !== "builder",
 				resumeSessionId,
 				onSessionId: (sid) => safeSave(() => store.setSessionId(o.role, sid)),
 				onNotice,
@@ -87,6 +87,7 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 		cwd,
 		builder: cfg.builder,
 		simplifier: cfg.simplifier,
+		planner: cfg.planner,
 		rounds: cfg.rounds,
 		finish: cfg.finish,
 		yolo: cfg.yolo,
@@ -96,14 +97,14 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 	});
 	const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
 	session.subscribe((e) => {
-		if (e.type === "state") safeSave(() => store.update(e.state.roles, e.state.rounds, e.state.finish));
+		if (e.type === "state") safeSave(() => store.update({ ...e.state.roles, planner: e.state.planner }, e.state.rounds, e.state.finish));
 		store.scheduleHistory(savedHistory);
 	});
 	stores.set(id, store);
 	return session;
 }
 
-const resumed = ROLES.filter((r) => resumeIds[r]);
+const resumed = AGENT_ROLES.filter((r) => resumeIds[r]);
 const settings = new SettingsStore();
 const wakeLock = new WakeLock(settings.get());
 settings.subscribe((s) => wakeLock.setSettings(s));

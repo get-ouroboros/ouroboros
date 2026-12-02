@@ -1,7 +1,7 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
 import { type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, formatTokens } from "../../src/context.ts";
-import { type Effort, type Finish, parseAgyEffort, type Role } from "../../src/types.ts";
+import { type AgentRole, type Effort, type Finish, parseAgyEffort, type Role } from "../../src/types.ts";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
@@ -20,6 +20,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 ];
 const loopPref = pref("loopMode", "on", ["on", "off"]);
+const planPref = pref("planMode", "off", ["on", "off"]);
 
 export interface Turn {
 	box: HTMLElement;
@@ -103,6 +104,11 @@ export interface Pane {
 
 export const panes = {} as Record<Role, Pane>;
 let loopMode = loopPref.get() === "on";
+let planMode = planPref.get() === "on";
+
+/** The builder composer's Plan toggle, its popover (switch plus the planner's model picker), and the
+ *  "Build this plan" button placed under the latest finished plan. */
+const plan = {} as { toggle: HTMLButtonElement; switch: HTMLInputElement; picker: HTMLElement; build: HTMLButtonElement };
 
 /** State classes on a pane root that other components' styles key off. */
 
@@ -137,6 +143,15 @@ const paneHtml = () => `
 			<span class="${ui.spacer}" data-q="spacer"></span>
 			<select class="${c.finish} builder-only" data-q="finish" aria-label="When finished" title="How a finished loop delivers its changes"><option value="commit">Commit</option><option value="multi" title="A series of independent, atomic commits, each with a clearly separated concern">Multi-commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select>
 			<span class="${c.loopWrap} builder-only">
+				<button type="button" class="${c.loopToggle}" data-q="planToggle" aria-pressed="false" aria-haspopup="dialog" aria-expanded="false" title="When on, your message goes to the planner, which investigates and writes an implementation plan you can hand to the builder."></button>
+				<div class="${c.loopPop}" data-q="planPop" role="dialog" aria-label="Plan settings" hidden>
+					<label class="${c.loopRow}"><span>Plan</span><input type="checkbox" class="${c.loopSwitch}" data-q="planSwitch" role="switch"></label>
+					<div class="${c.pickLabel}">Planner model</div>
+					<div data-q="planPicker"></div>
+					<input class="${c.custom} ${ui.mono}" data-q="planCustom" hidden placeholder="claude:… or agy:… then Enter" aria-label="Custom planner model spec">
+				</div>
+			</span>
+			<span class="${c.loopWrap} builder-only">
 				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" aria-haspopup="dialog" aria-expanded="false" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
 				<div class="${c.loopPop}" data-q="loopPop" role="dialog" aria-label="Loop settings" hidden>
 					<label class="${c.loopRow}"><span>Loop</span><input type="checkbox" class="${c.loopSwitch}" data-q="loopSwitch" role="switch"></label>
@@ -152,6 +167,12 @@ const paneHtml = () => `
 function setLoop(on: boolean) {
 	loopMode = on;
 	loopPref.set(on ? "on" : "off");
+	renderPanes();
+}
+
+function setPlan(on: boolean) {
+	planMode = on;
+	planPref.set(on ? "on" : "off");
 	renderPanes();
 }
 
@@ -244,6 +265,7 @@ export function createPanes(renderState: () => void) {
 			}
 			const extra = images.length ? { images } : {};
 			if (store.state?.roles[role].turn != null) send({ type: "steer", role, text, ...extra });
+			else if (role === "builder" && planMode) send({ type: "plan", text, ...extra });
 			else send(role === "builder" && loopMode ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
 		});
 		const menu = initCommandMenu(p, q("menu"));
@@ -257,7 +279,15 @@ export function createPanes(renderState: () => void) {
 				p.input.dispatchEvent(new Event("input", { bubbles: true }));
 			} else p.form.requestSubmit();
 		});
-		initPicker(p);
+		const showPaneModels = initPicker({ role, pop: p.pickerPop, custom: p.custom, close: () => closePicker(p), current: () => store.state?.roles[role] });
+		p.picker.addEventListener("click", () => {
+			if (!p.pickerPop.hidden) return closePicker(p);
+			p.pickerPop.hidden = false;
+			p.picker.setAttribute("aria-expanded", "true");
+			p.custom.hidden = true;
+			showPaneModels();
+		});
+		bindPopoverDismiss(p.picker, p.pickerPop);
 		p.custom.addEventListener("keydown", (ev) => {
 			if (ev.key === "Enter" && p.custom.value.trim()) {
 				send({ type: "setModel", role, spec: p.custom.value.trim() });
@@ -289,11 +319,63 @@ export function createPanes(renderState: () => void) {
 		b.rounds.focus();
 	});
 	b.loopSwitch.addEventListener("change", () => setLoop(b.loopSwitch.checked));
+	initPlan(b);
 	b.review.addEventListener("click", () => send({ type: "loop" }));
 	const continueLoop = b.continueLoop;
 	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
 	b.rounds.addEventListener("change", () => send({ type: "setRounds", rounds: Number(b.rounds.value) }));
 	b.finish.addEventListener("change", () => send({ type: "setFinish", finish: b.finish.value as Finish }));
+}
+
+/** The Plan toggle (same behaviour as Loop's), the planner's model picker in its popover, and Build this plan. */
+function initPlan(b: Pane) {
+	const q = <T extends Element>(name: string) => b.root.querySelector(`[data-q="${name}"]`) as T;
+	Object.assign(plan, { toggle: q("planToggle"), switch: q("planSwitch"), picker: q("planPicker") });
+	const pop = q<HTMLElement>("planPop");
+	const custom = q<HTMLInputElement>("planCustom");
+	plan.toggle.append(icon("plan"), el("span", null, "Plan"));
+	bindPopoverDismiss(plan.toggle, pop);
+	const close = () => closePopover(plan.toggle, pop);
+	// The picker stays open in the popover: a finished choice just shows the model list again.
+	const showModels: () => void = initPicker({ role: "planner", pop: plan.picker, custom, close: () => showModels(), current: () => store.state?.planner, focus: false });
+	plan.toggle.addEventListener("click", () => {
+		if (!planMode) setPlan(true);
+		else if (!pop.hidden) {
+			setPlan(false);
+			return close();
+		}
+		pop.hidden = false;
+		plan.toggle.setAttribute("aria-expanded", "true");
+		custom.hidden = true;
+		showModels();
+		renderPanes();
+		plan.switch.focus();
+	});
+	plan.switch.addEventListener("change", () => setPlan(plan.switch.checked));
+	custom.addEventListener("keydown", (ev) => {
+		if (ev.key === "Enter" && custom.value.trim()) {
+			send({ type: "setModel", role: "planner", spec: custom.value.trim() });
+			custom.value = "";
+			custom.hidden = true;
+		}
+	});
+	plan.build = el("button", `${ui.primary} ${s.buildPlan}`, "Build this plan");
+	plan.build.type = "button";
+	plan.build.title = "Hand this plan to the builder: as a loop task with Loop on, else as a message";
+	plan.build.addEventListener("click", () => {
+		send({ type: "buildPlan", loop: loopMode });
+		setPlan(false);
+	});
+}
+
+/** Show Build this plan under the latest finished plan's turn, if there is one. */
+function renderBuildPlan() {
+	const state = store.state;
+	const turn = state?.planner.planTurn;
+	const box = turn != null ? panes.builder.turns.get(turn)?.box : undefined;
+	if (!box || !state) return plan.build.remove();
+	plan.build.disabled = !isOnline() || state.busy;
+	if (box.lastElementChild !== plan.build) box.append(plan.build);
 }
 
 /**
@@ -418,8 +500,9 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 }
 
 function placeholder(role: Role, steering: boolean): string {
-	if (steering) return `Message the ${role} while it works…`;
+	if (steering) return `Message the ${role === "builder" && store.state?.planner.busy ? "planner" : role} while it works…`;
 	if (role === "simplifier") return "Ask the simplifier (/new to start fresh)";
+	if (planMode) return "What should the planner plan? (/new to start fresh)";
 	return loopMode ? "What should the builder make? (/new to start fresh)" : "Message the builder (/new to start fresh)";
 }
 
@@ -431,6 +514,9 @@ export function renderPanes() {
 	b.loopToggle.setAttribute("aria-pressed", String(loopMode));
 	b.loopSwitch.checked = loopMode;
 	b.rounds.disabled = b.finish.disabled = !loopMode;
+	plan.toggle.setAttribute("aria-pressed", String(planMode));
+	plan.switch.checked = planMode;
+	renderBuildPlan();
 	if (!state) {
 		for (const role of ROLES) panes[role].input.placeholder = placeholder(role, false);
 		return;
@@ -469,6 +555,8 @@ export function renderPanes() {
 		p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}`;
 		renderUsage(p.usage, r.usage);
 	}
+	// The planner shares the builder's turn slot: its picker locks with the builder's.
+	for (const x of plan.picker.querySelectorAll("button")) x.disabled = b.picker.disabled;
 }
 
 /** "claude-opus-5-5" -> "Opus 5.5": how the SDK names a model it lists under an alias. */
@@ -508,7 +596,7 @@ function effortsFor(spec: string): readonly Effort[] {
 }
 
 /** A spec's name without its effort: "Gemini 4 Neon (High)" -> "Gemini 4 Neon". */
-function baseLabel(spec: string): string {
+export function baseLabel(spec: string): string {
 	const base = agyBase(spec);
 	if (!base) return modelLabel(spec);
 	const name = modelLabel(spec).replace(new RegExp(`[\\s(\\-]*\\b(${EFFORTS.join("|")})\\b\\)?\\s*$`, "i"), "");
@@ -544,11 +632,26 @@ function option(label: string, on: boolean, pick: () => void, cls = c.pickOption
 	return b;
 }
 
-/** Step 1 lists models; picking one that takes an effort moves on to step 2, the efforts in a row. */
-function initPicker(p: Pane) {
-	const pop = p.pickerPop;
+/** Where a model/effort picker renders and what it controls. */
+interface PickerTarget {
+	role: AgentRole;
+	/** Holds the picker's steps. */
+	pop: HTMLElement;
+	custom: HTMLInputElement;
+	/** Called once a choice is complete. */
+	close: () => void;
+	current: () => { spec: string; effort?: Effort; effortSupported: boolean } | undefined;
+	/** Focus the current choice when a step shows (default true). */
+	focus?: boolean;
+}
+
+/** Step 1 lists models; picking one that takes an effort moves on to step 2, the efforts in a row. Returns a
+ *  function that shows step 1. */
+function initPicker(p: PickerTarget): () => void {
+	const pop = p.pop;
+	const focus = (node: HTMLElement | null | undefined) => p.focus !== false && node?.focus();
 	const showEfforts = (spec: string) => {
-		const r = store.state?.roles[p.role];
+		const r = p.current();
 		const base = agyBase(spec);
 		const same = base ? agyBase(r?.spec ?? "") === base : r?.spec === spec;
 		const current = same && r?.effortSupported ? r.effort : undefined;
@@ -562,7 +665,7 @@ function initPicker(p: Pane) {
 		for (const e of effortsFor(spec)) {
 			row.append(
 				option(e, e === current, () => {
-					closePicker(p);
+					p.close();
 					// agy: the effort picks the sibling model id; nothing was sent at step 1.
 					if (!base) send({ type: "setEffort", role: p.role, effort: e });
 					else if (`${base}-${e}` !== r?.spec) send({ type: "setModel", role: p.role, spec: `${base}-${e}` });
@@ -572,17 +675,17 @@ function initPicker(p: Pane) {
 		const step = el("div", `${c.pickStep} ${c.pickStep2}`);
 		step.append(head, el("div", c.pickLabel, "Effort"), row);
 		pop.replaceChildren(step);
-		(row.querySelector<HTMLElement>('[aria-pressed="true"]') ?? row.firstElementChild as HTMLElement | null)?.focus();
+		focus(row.querySelector<HTMLElement>('[aria-pressed="true"]') ?? (row.firstElementChild as HTMLElement | null));
 	};
 	const showModels = () => {
-		const current = store.state?.roles[p.role].spec ?? "";
+		const current = p.current()?.spec ?? "";
 		const step = el("div", c.pickStep);
 		let found = false;
 		const currentBase = agyBase(current);
 		const pick = (spec: string) => () => {
 			if (spec !== current && !agyBase(spec)) send({ type: "setModel", role: p.role, spec });
 			if (hasEffort(spec)) showEfforts(spec);
-			else closePicker(p);
+			else p.close();
 		};
 		for (const [kind, list] of Object.entries(store.models)) {
 			step.append(el("div", c.pickLabel, KIND_LABEL[kind] ?? kind));
@@ -601,22 +704,15 @@ function initPicker(p: Pane) {
 		if (!found && current) step.append(option(baseLabel(current), true, pick(current)));
 		step.append(
 			option("Custom spec\u2026", false, () => {
-				closePicker(p);
+				p.close();
 				p.custom.hidden = false;
 				p.custom.focus();
 			}, `${c.pickOption} ${c.pickCustom}`),
 		);
 		pop.replaceChildren(step);
-		(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"))?.focus();
+		focus(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"));
 	};
-	p.picker.addEventListener("click", () => {
-		if (!pop.hidden) return closePicker(p);
-		pop.hidden = false;
-		p.picker.setAttribute("aria-expanded", "true");
-		p.custom.hidden = true;
-		showModels();
-	});
-	bindPopoverDismiss(p.picker, pop);
+	return showModels;
 }
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
