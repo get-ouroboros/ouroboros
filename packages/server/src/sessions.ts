@@ -64,7 +64,7 @@ export class SessionManager {
 	}
 
 	list(): SessionSummary[] {
-		return this.all().map(({ id, session: s }) => ({ id, title: s.title, lastTask: s.lastTask, busy: s.busy }));
+		return this.all().map(({ id, session: s }) => ({ id, title: s.title, lastTask: s.lastTask, busy: s.busy, busyPrimary: s.busyPrimary }));
 	}
 
 	/** Closes a session's backends and drops it; the last one can't be closed. */
@@ -105,7 +105,7 @@ export class SessionManager {
 	}
 
 	private keyOf(s: Session) {
-		return JSON.stringify([s.title, s.lastTask, s.busy]);
+		return JSON.stringify([s.title, s.lastTask, s.busy, s.busyPrimary]);
 	}
 
 	private emit(e: ManagerEvent) {

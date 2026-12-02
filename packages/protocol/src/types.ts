@@ -269,6 +269,8 @@ export interface SessionSummary {
 	title?: string;
 	lastTask?: string;
 	busy: boolean;
+	/** Whether the agent working now is the primary one (false: another pane's agent, e.g. the simplifier). */
+	busyPrimary?: boolean;
 }
 
 /** Global settings that apply across sessions (~/.ouroboros/settings.json; see settings.ts). */

@@ -404,6 +404,11 @@ export class Session {
 		this.emit({ type: "state", state: this.snapshot() });
 	}
 
+	/** Whether the primary agent is the one running (or none is), for the sidebar's indicator colour. */
+	get busyPrimary(): boolean {
+		return this.running[this.primary] !== undefined || !this.panes.some((r) => this.running[r] !== undefined);
+	}
+
 	get busy(): boolean {
 		return !!this.loopCtl || this.panes.some((r) => this.running[r] !== undefined);
 	}

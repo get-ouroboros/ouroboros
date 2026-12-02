@@ -200,6 +200,7 @@ export function renderSessions(next: SessionSummary[]) {
 			if (x.id === current) pick.setAttribute("aria-current", "true");
 			const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}`);
 			dot.setAttribute("aria-hidden", "true");
+			if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
 			pick.append(dot, el("span", s.name, name));
 			if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
 			pick.addEventListener("click", () => switchSession(x.id));
