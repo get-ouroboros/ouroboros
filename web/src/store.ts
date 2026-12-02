@@ -2,6 +2,7 @@
 
 import type { SessionEvent, SessionState } from "../../src/session.ts";
 import type { BackendKind, ModelInfo } from "../../src/types.ts";
+import type { SettingsMessage } from "./settings.ts";
 
 export { EFFORTS, ROLES } from "../../src/types.ts";
 export const KIND_LABEL: Record<string, string> = { claude: "Claude", agy: "Antigravity" };
@@ -11,7 +12,8 @@ export type ServerMessage =
 	| SessionEvent
 	| { type: "replay"; events: SessionEvent[] }
 	| { type: "models"; models: Partial<Record<BackendKind, ModelInfo[]>> }
-	| { type: "rejected"; message: string };
+	| { type: "rejected"; message: string }
+	| SettingsMessage;
 
 export const store = {
 	state: null as SessionState | null,

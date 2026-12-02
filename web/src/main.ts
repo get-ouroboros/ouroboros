@@ -7,6 +7,7 @@ import { connect, flash, isOnline, send, token } from "./connection.ts";
 import { $ } from "./dom.ts";
 import { initLayout, renderLayout } from "./layout.ts";
 import { createPanes, panes, renderPanes } from "./panes.ts";
+import { initSettings, renderSettings } from "./settings.ts";
 import { ROLES, type ServerMessage, store } from "./store.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
@@ -80,6 +81,9 @@ function handle(m: ServerMessage) {
 			store.models = m.models;
 			renderState();
 			break;
+		case "settings":
+			renderSettings(m);
+			break;
 		case "rejected":
 			flash(m.message);
 			renderState();
@@ -93,6 +97,7 @@ function handle(m: ServerMessage) {
 createPanes(renderState);
 guardPageDrops();
 initLayout();
+initSettings();
 renderState();
 
 if (token) {

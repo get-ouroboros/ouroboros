@@ -188,6 +188,26 @@ export type ClientMessage =
 	| { type: "setFinish"; finish: Finish }
 	| { type: "reset"; role?: Role }
 	| { type: "listModels" }
+	/** Change global settings (see GlobalSettings in settings.ts); unknown keys are ignored. */
+	| { type: "setSettings"; settings: Record<string, boolean> }
 	| { type: "permission"; id: string; allow: boolean }
 	/** Answers to a question request, one per question; omitted to dismiss it. */
 	| { type: "question"; id: string; answers?: QuestionAnswer[] };
+
+/** Global settings that apply across sessions (~/.ouroboros/settings.json; see settings.ts). */
+export interface GlobalSettings {
+	/** Keep the Mac awake while any agent turn or loop is running. */
+	preventSleep: boolean;
+	/** Let the Mac sleep when its display (lid) is closed, even while awake for a task. Off needs root (pmset). */
+	allowClosedDisplaySleep: boolean;
+}
+
+/** What the wake lock (wakelock.ts) is doing. */
+export interface WakeLockStatus {
+	/** A caffeinate assertion is held. */
+	awake: boolean;
+	/** Closed-display sleep is disabled through pmset. */
+	lidSleepBlocked: boolean;
+	/** Why a requested behavior isn't in effect, if it isn't. */
+	notice?: string;
+}

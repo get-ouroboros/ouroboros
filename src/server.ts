@@ -2,6 +2,8 @@
 
 import { compiled } from "./compiled.ts";
 import { ROLES, type Session } from "./session.ts";
+import type { SettingsStore } from "./settings.ts";
+import type { WakeLock } from "./wakelock.ts";
 import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, type Role } from "./types.ts";
 
 /** Largest WebSocket message: a full set of base64 images plus text. */
@@ -19,10 +21,14 @@ export interface ServerOptions {
 	token?: string;
 	/** Called once, when the first WebSocket client connects. */
 	onFirstConnect?: () => void;
+	/** Global settings and the wake lock they drive; the page can view and change them. */
+	settings?: SettingsStore;
+	wakeLock?: WakeLock;
 }
 
-export function startServer({ session, port, token = crypto.randomUUID(), onFirstConnect }: ServerOptions) {
+export function startServer({ session, port, token = crypto.randomUUID(), onFirstConnect, settings, wakeLock }: ServerOptions) {
 	let connected = false;
+	const settingsMsg = () => settings && JSON.stringify({ type: "settings", settings: settings.get(), ...(wakeLock && { status: wakeLock.status() }) });
 
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
@@ -70,6 +76,8 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 			open(ws) {
 				ws.send(JSON.stringify({ type: "replay", events: session.history() }));
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
+				const sm = settingsMsg();
+				if (sm) ws.send(sm);
 				ws.subscribe("events");
 				if (!connected) {
 					connected = true;
@@ -77,21 +85,29 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 				}
 			},
 			message(ws, raw) {
-				handle(session, String(raw), (msg) => ws.send(JSON.stringify(msg))).catch((e) =>
+				handle(session, settings, String(raw), (msg) => ws.send(JSON.stringify(msg))).catch((e) =>
 					ws.send(JSON.stringify({ type: "rejected", message: e instanceof Error ? e.message : String(e) })),
 				);
 			},
 		},
 	});
 
-	const unsubscribe = session.subscribe((e) => server.publish("events", JSON.stringify(e)));
+	const publishSettings = () => {
+		const sm = settingsMsg();
+		if (sm) server.publish("events", sm);
+	};
+	const unsubs = [
+		session.subscribe((e) => server.publish("events", JSON.stringify(e))),
+		settings?.subscribe(publishSettings),
+		wakeLock?.subscribe(publishSettings),
+	];
 	session.startUsagePolling();
 	return {
 		port: server.port!,
 		token,
 		url: `http://127.0.0.1:${server.port}/?token=${token}`,
 		stop() {
-			unsubscribe();
+			for (const u of unsubs) u?.();
 			session.stopUsagePolling();
 			server.stop(true);
 		},
@@ -100,7 +116,7 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 
 const isRole = (r: unknown): r is Role => ROLES.includes(r as Role);
 
-async function handle(session: Session, raw: string, reply: (msg: unknown) => void): Promise<void> {
+async function handle(session: Session, settings: SettingsStore | undefined, raw: string, reply: (msg: unknown) => void): Promise<void> {
 	const m = JSON.parse(raw) as ClientMessage;
 	const role = "role" in m ? m.role : undefined;
 	if (role !== undefined && !isRole(role)) throw new Error(`Unknown role "${role}".`);
@@ -131,6 +147,10 @@ async function handle(session: Session, raw: string, reply: (msg: unknown) => vo
 			return reply({ type: "models", models: await session.listModels() });
 		case "permission":
 			return session.answerPermission(String(m.id), m.allow === true);
+		case "setSettings":
+			if (!settings) throw new Error("Settings are not available.");
+			settings.update(m.settings);
+			return;
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		default:

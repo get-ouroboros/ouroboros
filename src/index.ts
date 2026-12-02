@@ -6,6 +6,8 @@ import { printBanner } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
 import { loadHistory, loadSaved, newSessionId, resumeHint, SessionStore } from "./persist.ts";
 import { startServer } from "./server.ts";
+import { SettingsStore } from "./settings.ts";
+import { WakeLock } from "./wakelock.ts";
 import { ROLES, Session } from "./session.ts";
 import { generateTitle } from "./title.ts";
 import type { Role } from "./types.ts";
@@ -89,7 +91,12 @@ const session = new Session({
 });
 const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
 const flushHistory = () => safeSave(() => store.flushHistory());
+const settings = new SettingsStore();
+const wakeLock = new WakeLock(settings.get());
+settings.subscribe((s) => wakeLock.setSettings(s));
+process.on("exit", () => wakeLock.dispose());
 session.subscribe((e) => {
+	if (e.type === "state") wakeLock.setBusy(e.state.busy);
 	if (e.type === "state") safeSave(() => store.update(e.state.roles, e.state.rounds, e.state.finish));
 	store.scheduleHistory(savedHistory);
 });
@@ -115,6 +122,8 @@ const serve = (p: number) =>
 	startServer({
 		session,
 		port: p,
+		settings,
+		wakeLock,
 		onFirstConnect: () => {
 			if (task) session.startLoop(task).catch((e) => console.error(`ouroboros: ${(e as Error).message}`));
 		},
