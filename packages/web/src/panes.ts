@@ -67,6 +67,8 @@ export interface Subagent {
 	/** Its own context use and model, once a response of its reports them. */
 	ctx?: ContextUsage;
 	model?: string;
+	/** The pane log's scroll state while this subagent was last shown in place of the main transcript. */
+	viewScroll?: { top: number; stick: boolean };
 }
 
 export interface Pane {
@@ -231,13 +233,22 @@ export function createPanes(renderState: () => void) {
 		stopTurn.append(icon("stop"));
 		stopTurn.addEventListener("click", () => send({ type: "stop" }));
 		p.handOver.addEventListener("click", () => send({ type: "handOver" }));
+		// The last position seen while the log was visible: hiding the pane (another view mode) resets its
+		// scroll, so it's restored when the pane shows again.
+		let top = 0;
+		let hidden = false;
 		p.log.addEventListener("scroll", () => {
+			if (!p.log.clientHeight) return;
+			top = p.log.scrollTop;
 			p.stick = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight < 40;
 		});
 		// Follow any growth while pinned to the bottom (images loading, details opening, the log shrinking
 		// as the composer grows), not just appends and stream frames.
 		const resized = new ResizeObserver(() => {
+			if (!p.log.clientHeight) return void (hidden = true);
 			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
+			else if (hidden) p.log.scrollTop = top;
+			hidden = false;
 		});
 		resized.observe(p.log);
 		// Each child resizes when anything inside it grows, so watching direct children covers nested changes.

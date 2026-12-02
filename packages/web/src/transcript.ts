@@ -324,8 +324,10 @@ function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) 
 	const p = panes[role];
 	const prev = card.selected;
 	if (prev === sub) return;
-	if (!prev) card.mainScroll = { top: p.log.scrollTop, stick: p.stick };
+	const here = { top: p.log.scrollTop, stick: p.stick };
+	if (!prev) card.mainScroll = here;
 	else {
+		prev.viewScroll = here;
 		// The window goes back into its inline block.
 		prev.root.append(prev.box);
 	}
@@ -337,15 +339,13 @@ function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) 
 		syncSubagentTitle(sub);
 		p.log.append(card.view);
 		p.log.dataset.view = "subagent";
-		p.log.scrollTop = 0;
-		p.stick = true;
 	} else {
 		card.view.remove();
 		delete p.log.dataset.view;
-		const m = card.mainScroll;
-		p.stick = m?.stick ?? true;
-		p.log.scrollTop = p.stick ? p.log.scrollHeight : (m?.top ?? 0);
 	}
+	const m = sub ? sub.viewScroll : card.mainScroll;
+	p.stick = m?.stick ?? true;
+	p.log.scrollTop = p.stick ? p.log.scrollHeight : (m?.top ?? 0);
 	touched();
 }
 
