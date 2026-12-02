@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Effort, Role } from "./types.ts";
+import type { Effort, Finish, Role } from "./types.ts";
 
 export interface SavedRole {
 	/** `kind:model`. */
@@ -17,6 +17,7 @@ export interface SavedSession {
 	id: string;
 	cwd: string;
 	rounds: number;
+	finish?: Finish;
 	yolo?: boolean;
 	updatedAt: string;
 	roles: Record<Role, SavedRole>;
@@ -68,10 +69,11 @@ export class SessionStore {
 		this.save();
 	}
 
-	/** Model/effort/rounds changes. A different backend kind drops the role's session id. */
-	update(roles: Record<Role, { spec: string; effort?: Effort }>, rounds: number) {
-		let changed = rounds !== this.data.rounds;
+	/** Model/effort/rounds/finish changes. A different backend kind drops the role's session id. */
+	update(roles: Record<Role, { spec: string; effort?: Effort }>, rounds: number, finish?: Finish) {
+		let changed = rounds !== this.data.rounds || finish !== this.data.finish;
 		this.data.rounds = rounds;
+		this.data.finish = finish;
 		for (const role of ["builder", "simplifier"] as Role[]) {
 			const cur = this.data.roles[role];
 			const next = roles[role];

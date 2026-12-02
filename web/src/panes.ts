@@ -1,6 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import type { Effort, Role } from "../../src/types.ts";
+import type { Effort, Finish, Role } from "../../src/types.ts";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
@@ -71,6 +71,7 @@ export interface Pane {
 	/** Pinned to the log's top-right corner: the latest turn's subagent card. */
 	dock: HTMLElement;
 	rounds: HTMLInputElement;
+	finish: HTMLSelectElement;
 	loopToggle: HTMLButtonElement;
 	attachments: Attachments;
 	stick: boolean;
@@ -111,6 +112,7 @@ const paneHtml = () => `
 			<span class="${c.loopControls} builder-only">
 				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
 				<label class="${c.rounds}" data-q="roundsLabel" title="Review rounds after the build"><input type="number" min="0" max="20" aria-label="Review rounds" data-q="rounds"> rounds</label>
+				<select class="${c.finish}" data-q="finish" aria-label="When the loop finishes" title="How a finished loop delivers its changes"><option value="commit">Commit</option><option value="pr">Pull request</option></select>
 			</span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
 			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop"></button>
@@ -144,6 +146,7 @@ export function createPanes(renderState: () => void) {
 			busy: q("busy"),
 			dock: q("dock"),
 			rounds: q("rounds"),
+			finish: q("finish"),
 			loopToggle: q("loopToggle"),
 			attachments: initAttachments(form, input, q("bar"), q("spacer")),
 			stick: true,
@@ -222,6 +225,7 @@ export function createPanes(renderState: () => void) {
 	const continueLoop = b.continueLoop;
 	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
 	b.rounds.addEventListener("change", () => send({ type: "setRounds", rounds: Number(b.rounds.value) }));
+	b.finish.addEventListener("change", () => send({ type: "setFinish", finish: b.finish.value as Finish }));
 }
 
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
@@ -287,11 +291,13 @@ export function renderPanes() {
 	const b = panes.builder;
 	b.loopToggle.setAttribute("aria-pressed", String(loopMode));
 	b.rounds.closest<HTMLElement>("label")!.hidden = !loopMode;
+	b.finish.hidden = !loopMode;
 	if (!state) {
 		for (const role of ROLES) panes[role].input.placeholder = placeholder(role, false);
 		return;
 	}
 	if (document.activeElement !== b.rounds) b.rounds.value = String(state.rounds);
+	b.finish.value = state.finish;
 	b.review.disabled = !online || state.busy;
 	const continueLoop = b.continueLoop;
 	continueLoop.hidden = !state.canContinueLoop;

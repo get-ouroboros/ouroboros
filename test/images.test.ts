@@ -86,7 +86,7 @@ test("a loop's task images go with the build prompt only", async () => {
 	expect(simplifier.sentImages).toEqual([undefined]);
 	// An images-only task still starts the loop.
 	await session.startLoop("", [JPG]);
-	expect(builder.prompts.at(-2)).toBe("See the attached image.");
+	expect(builder.prompts.at(-3)).toBe("See the attached image.");
 });
 
 test("images over the WebSocket reach the backend; invalid ones come back as rejected", async () => {

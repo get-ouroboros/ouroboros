@@ -124,6 +124,8 @@ async function handle(session: Session, raw: string, reply: (msg: unknown) => vo
 			return session.setEffort(m.role, m.effort);
 		case "setRounds":
 			return session.setRounds(Number(m.rounds));
+		case "setFinish":
+			return session.setFinish(m.finish);
 		case "reset":
 			return session.reset(m.role);
 		case "listModels":

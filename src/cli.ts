@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { parseModelSpec } from "./backends/index.ts";
 import { isValidId, type SavedSession } from "./persist.ts";
 import { EFFORTS } from "./session.ts";
-import { DEFAULTS, type Effort } from "./types.ts";
+import { DEFAULTS, type Effort, FINISHES, type Finish } from "./types.ts";
 
 export const DEFAULT_PORT = 4317;
 
@@ -21,6 +21,7 @@ Options:
   --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
   --simplifier-effort <level>  claude backend only
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
+  --finish <commit|pr>         deliver a finished loop as a commit or a pull request (default ${DEFAULTS.finish})
   --cwd <dir>                  working directory for both agents (default: current directory)
   --port <n>                   port on 127.0.0.1 (default ${DEFAULT_PORT}, or a free port if taken)
   -r, --resume <id>            resume a saved session (both agents' conversations, models and
@@ -39,6 +40,7 @@ export interface CliConfig {
 	builder: { spec: string; effort?: Effort };
 	simplifier: { spec: string; effort?: Effort };
 	rounds: number;
+	finish: Finish;
 	port: number;
 	/** --port was given: don't fall back to a free port. */
 	portExplicit: boolean;
@@ -63,6 +65,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				"simplifier-model": { type: "string" },
 				"simplifier-effort": { type: "string" },
 				rounds: { type: "string" },
+				finish: { type: "string" },
 				cwd: { type: "string" },
 				port: { type: "string" },
 				resume: { type: "string", short: "r" },
@@ -75,7 +78,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, port: 0, portExplicit: false, cwd: "", yolo: false, open: true, task: "" };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, cwd: "", yolo: false, open: true, task: "" };
 	if (v.help) return { ...base, help: true };
 
 	let saved: SavedSession | undefined;
@@ -103,6 +106,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 
 	const rounds = Number(v.rounds ?? saved?.rounds ?? DEFAULTS.rounds);
 	if (!Number.isInteger(rounds) || rounds < 0 || rounds > 20) throw new CliError("--rounds must be a whole number from 0 to 20");
+	const finish = (v.finish ?? saved?.finish ?? DEFAULTS.finish) as Finish;
+	if (!FINISHES.includes(finish)) throw new CliError(`--finish must be one of ${FINISHES.join(", ")}`);
 	const port = Number(v.port ?? DEFAULT_PORT);
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new CliError("--port must be a port number");
 	const cwd = resolve(v.cwd ?? saved?.cwd ?? process.cwd());
@@ -113,6 +118,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		builder: { spec: builderSpec, effort: builderEffort },
 		simplifier: { spec: simplifierSpec, effort: simplifierEffort },
 		rounds,
+		finish,
 		port,
 		portExplicit: v.port !== undefined,
 		cwd,

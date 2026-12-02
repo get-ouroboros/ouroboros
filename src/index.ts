@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { commitAll } from "./git.ts";
 // Entry point: parse flags, create the session, serve the web UI on 127.0.0.1.
 
 import { createBackend, parseModelSpec } from "./backends/index.ts";
@@ -44,6 +43,7 @@ const store = new SessionStore({
 	id: cfg.resume?.id ?? newSessionId(),
 	cwd,
 	rounds: cfg.rounds,
+	finish: cfg.finish,
 	yolo: cfg.yolo,
 	roles: { builder: { ...cfg.builder, sessionId: resumeIds.builder }, simplifier: { ...cfg.simplifier, sessionId: resumeIds.simplifier } },
 });
@@ -60,7 +60,6 @@ const printResumeHint = () => {
 
 const resumed = ROLES.filter((r) => resumeIds[r]);
 const session = new Session({
-	commit: commitAll,
 	create: (kind, o) => {
 		// Only the first backend made for a role continues the saved session.
 		const resumeSessionId = resumeIds[o.role];
@@ -80,10 +79,11 @@ const session = new Session({
 	builder: cfg.builder,
 	simplifier: cfg.simplifier,
 	rounds: cfg.rounds,
+	finish: cfg.finish,
 	yolo: cfg.yolo,
 });
 session.subscribe((e) => {
-	if (e.type === "state") safeSave(() => store.update(e.state.roles, e.state.rounds));
+	if (e.type === "state") safeSave(() => store.update(e.state.roles, e.state.rounds, e.state.finish));
 });
 if (cfg.resume) {
 	console.log(`Resuming session ${store.id}${resumed.length ? ` (${resumed.join(" and ")})` : ""}.`);

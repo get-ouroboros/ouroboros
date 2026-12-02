@@ -53,6 +53,7 @@
 .loopToggle[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--clay) 15%, transparent); }
 .rounds { color: var(--muted); display: flex; gap: 5px; align-items: center; font-size: 13px; margin-right: 4px; }
 .rounds input { width: 3.2em; border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 2px 2px 2px 7px; font-variant-numeric: tabular-nums; }
+.finish { font-size: 13px; color: var(--muted); margin-right: 4px; }
 
 :global(body.offline) .bar button { pointer-events: none; opacity: 0.45; }
 

@@ -23,6 +23,7 @@ const saved = (cwd: string): SavedSession => ({
 	id: "abc123",
 	cwd,
 	rounds: 4,
+	finish: "pr",
 	updatedAt: "",
 	roles: {
 		builder: { spec: "claude:claude-x", effort: "high", sessionId: "c-1" },
@@ -37,6 +38,9 @@ test("parseCli: defaults and --help", () => {
 	const c = parseCli([], noLoad);
 	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
 	expect(c.builder.effort).toBe("low");
+	expect(c.finish).toBe("commit");
+	expect(parseCli(["--finish", "pr"], noLoad).finish).toBe("pr");
+	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of commit, pr/);
 	expect(c.resume).toBeUndefined();
 	expect(parseCli(["-h"], noLoad).help).toBe(true);
 });
@@ -50,12 +54,14 @@ test("parseCli: --resume / -r loads the saved session, explicit flags win", () =
 	expect(c.resume?.id).toBe("abc123");
 	expect(c.cwd).toBe(cwd);
 	expect(c.rounds).toBe(4);
+	expect(c.finish).toBe("pr");
 	expect(c.builder).toEqual({ spec: "claude:claude-x", effort: "high" });
 	expect(c.simplifier).toEqual({ spec: "agy:gemini-y", effort: undefined });
 
-	const d = parseCli(["-r", "abc123", "--builder-effort", "max", "--rounds", "1", "task", "here"], load);
+	const d = parseCli(["-r", "abc123", "--builder-effort", "max", "--rounds", "1", "--finish", "commit", "task", "here"], load);
 	expect(d.builder.effort).toBe("max");
 	expect(d.rounds).toBe(1);
+	expect(d.finish).toBe("commit");
 	expect(d.task).toBe("task here");
 });
 
@@ -71,7 +77,7 @@ test("SessionStore: writes only once started, round-trips through loadSaved", ()
 		{ id: "s1", cwd: "/w", rounds: 2, roles: { builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" } } },
 		dir,
 	);
-	store.update({ builder: { spec: "claude:m2" }, simplifier: { spec: "agy:g" } }, 3);
+	store.update({ builder: { spec: "claude:m2" }, simplifier: { spec: "agy:g" } }, 3, "pr");
 	expect(store.started).toBe(false);
 	expect(() => loadSaved("s1", dir)).toThrow(/no saved session/);
 
@@ -80,6 +86,7 @@ test("SessionStore: writes only once started, round-trips through loadSaved", ()
 	const s = loadSaved("s1", dir);
 	expect(s.roles.builder).toEqual({ spec: "claude:m2", sessionId: "c-9" });
 	expect(s.rounds).toBe(3);
+	expect(s.finish).toBe("pr");
 
 	// A new backend kind drops that role's session id.
 	store.setSessionId("simplifier", "a-9");

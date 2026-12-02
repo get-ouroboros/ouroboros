@@ -149,7 +149,12 @@ export const DEFAULTS = {
 	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "low" as Effort },
 	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
 	rounds: 2,
+	finish: "commit" as Finish,
 };
+
+/** How a finished loop delivers its changes: a commit on the current branch, or a pull request. */
+export type Finish = "commit" | "pr";
+export const FINISHES: Finish[] = ["commit", "pr"];
 
 /** Client -> server messages. Server -> client: { type: "replay", events: SessionEvent[] } and { type: "state" } on
  *  connect, then every SessionEvent live; { type: "models" } and { type: "rejected", message } go only to the sender. */
@@ -165,6 +170,7 @@ export type ClientMessage =
 	| { type: "setModel"; role: Role; spec: string }
 	| { type: "setEffort"; role: Role; effort: Effort }
 	| { type: "setRounds"; rounds: number }
+	| { type: "setFinish"; finish: Finish }
 	| { type: "reset"; role?: Role }
 	| { type: "listModels" }
 	| { type: "permission"; id: string; allow: boolean }

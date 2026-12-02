@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Session, type SessionEvent } from "../src/session.ts";
+import { FINISH_PROMPTS, Session, type SessionEvent } from "../src/session.ts";
 import type { BackendKind } from "../src/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -84,6 +84,10 @@ test("effort errors from the backend surface; rounds are validated", async () =>
 	session.setRounds(4);
 	expect(session.snapshot().rounds).toBe(4);
 	expect(() => session.setRounds(-1)).toThrow();
+	expect(session.snapshot().finish).toBe("commit");
+	session.setFinish("pr");
+	expect(session.snapshot().finish).toBe("pr");
+	expect(() => session.setFinish("merge" as never)).toThrow(/Finish must be one of/);
 });
 
 test("a running loop rejects chat; stop ends it", async () => {
@@ -105,8 +109,33 @@ test("loop without a task reviews the builder's earlier work", async () => {
 	await session.chat("builder", "add a parser");
 	simplifier.replies = ["NO_SUGGESTIONS"];
 	await session.startLoop();
-	expect(builder.prompts).toEqual(["add a parser"]);
+	expect(builder.prompts).toEqual(["add a parser", FINISH_PROMPTS.commit]);
 	expect(simplifier.prompts[0]).toContain("I added parser.ts");
+});
+
+test("a finished loop ends with a builder turn that commits or opens a PR, per the finish setting", async () => {
+	const { session, builder, simplifier, events } = setup();
+	simplifier.replies = ["NO_SUGGESTIONS", "NO_SUGGESTIONS"];
+	await session.startLoop("add a parser");
+	expect(builder.prompts).toEqual(["add a parser", FINISH_PROMPTS.commit]);
+	expect(events).toContainEqual({ type: "phase", text: "Committing" });
+	session.setFinish("pr");
+	builder.replies = ["built", "https://example.com/pr/1"];
+	await session.startLoop("add more");
+	expect(builder.prompts.slice(2)).toEqual(["add more", FINISH_PROMPTS.pr]);
+	expect(events).toContainEqual({ type: "phase", text: "Opening the pull request" });
+	expect(events.filter((e) => e.type === "turn-start" && e.role === "builder")).toHaveLength(4);
+});
+
+test("a stopped loop skips the finish turn", async () => {
+	const { session, builder, simplifier } = setup();
+	builder.replies = ["hang"];
+	const p = session.startLoop("t");
+	await Bun.sleep(5);
+	await session.stop();
+	await p;
+	expect(builder.prompts).toEqual(["t"]);
+	expect(simplifier.prompts).toEqual([]);
 });
 
 test("permission requests are broadcast, answerable, and denied on stop", async () => {

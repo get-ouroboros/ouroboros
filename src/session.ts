@@ -3,7 +3,7 @@
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "./usage.ts";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, type Effort, EFFORTS, type ImageAttachment, type ModelInfo, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, imageMimeType, inputPath, isReadTool } from "./types.ts";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, imageMimeType, inputPath, isReadTool } from "./types.ts";
 
 export { EFFORTS, ROLES };
 
@@ -33,6 +33,7 @@ export interface SessionState {
 	cwd: string;
 	yolo: boolean;
 	rounds: number;
+	finish: Finish;
 	busy: boolean;
 	loop: boolean;
 	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */
@@ -65,22 +66,29 @@ export type SessionEvent =
 	| { type: "info"; role?: Role; text: string }
 	| { type: "error"; role?: Role; message: string };
 
-const COMMIT_PROMPT =
-	"The work is done and all changes are staged for commit. Write a concise git commit message for them " +
-	"(run `git diff --cached` if you need to see them): an imperative summary line of at most 72 characters, " +
-	"optionally followed by a blank line and a short body. Do not run git commit or change any files. " +
-	"Reply with only the commit message, no code fences or commentary.";
+/** The builder's last turn of a finished loop, by finish mode. */
+export const FINISH_PROMPTS: Record<Finish, string> = {
+	commit:
+		"The loop is finished. If this is a git repository with uncommitted changes, stage all changes and commit them " +
+		"with a concise message: an imperative summary line of at most 72 characters, optionally followed by a blank line " +
+		"and a short body. Follow any commit conventions of the repository or user. If the tree is clean or this isn't " +
+		"a git repository, do nothing. Reply with one line saying what you did.",
+	pr:
+		"The loop is finished. Open a pull request with the changes: if you are on the default branch, create a feature " +
+		"branch first. Stage and commit all changes with a concise message (imperative summary of at most 72 characters, " +
+		"optional body; follow any commit conventions of the repository or user), push the branch with -u, and open the " +
+		"pull request with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, " +
+		"stop and say which step failed and why.",
+};
 
 export interface SessionOptions {
-	/** Commits the loop's changes when it finishes; returns a note to show, if any. */
-	/** write asks the builder (implementer) for a commit message; called only when there are changes to commit. */
-	commit?: (cwd: string, task: string | undefined, write: () => Promise<string | undefined>) => Promise<string | undefined>;
 	create: BackendFactory;
 	parseSpec: (spec: string) => { kind: BackendKind; model: string };
 	cwd: string;
 	builder: { spec: string; effort?: Effort };
 	simplifier: { spec: string; effort?: Effort };
 	rounds: number;
+	finish?: Finish;
 	yolo?: boolean;
 	historyLimit?: number;
 }
@@ -118,11 +126,13 @@ export class Session {
 	private usageTimer?: ReturnType<typeof setInterval>;
 	private usageSeq: Record<Role, number> = { builder: 0, simplifier: 0 };
 	rounds: number;
+	finish: Finish;
 	lastTask?: string;
 	lastBuilderText?: string;
 
 	constructor(private o: SessionOptions) {
 		this.rounds = o.rounds;
+		this.finish = o.finish ?? DEFAULTS.finish;
 		this.historyLimit = o.historyLimit ?? 5000;
 		for (const role of ROLES) {
 			const { kind, model } = o.parseSpec(o[role].spec);
@@ -197,6 +207,7 @@ export class Session {
 			cwd: this.o.cwd,
 			yolo: !!this.o.yolo,
 			rounds: this.rounds,
+			finish: this.finish,
 			busy: this.busy,
 			loop: !!this.loopCtl,
 			canContinueLoop: !this.loopCtl && !!this.interrupted,
@@ -386,19 +397,16 @@ export class Session {
 		};
 	}
 
-	/** One more builder turn asking for a commit message for the staged changes; undefined if it fails or is stopped. */
-	private async writeCommitMessage(signal: AbortSignal): Promise<string | undefined> {
-		if (signal.aborted) return undefined;
-		this.emit({ type: "phase", text: "Writing the commit message" });
+	/** One more builder turn that commits or opens a pull request, per the finish setting. */
+	private async finishTurn(signal: AbortSignal): Promise<void> {
+		if (signal.aborted) return;
+		this.emit({ type: "phase", text: this.finish === "pr" ? "Opening the pull request" : "Committing" });
 		this.beginTurn("builder");
 		try {
-			const result = await this.backends.builder.send(COMMIT_PROMPT, (e) => this.onAgentEvent("builder", e));
-			this.endTurn("builder", result);
-			return result.stopReason === "cancelled" || signal.aborted ? undefined : result.text;
+			this.endTurn("builder", await this.backends.builder.send(FINISH_PROMPTS[this.finish], (e) => this.onAgentEvent("builder", e)));
 		} catch (e) {
 			this.endTurn("builder", { text: "", stopReason: "error" });
 			this.emit({ type: "error", role: "builder", message: errorText(e) });
-			return undefined;
 		}
 	}
 
@@ -449,8 +457,7 @@ export class Session {
 			const { resume, ...rest } = summary;
 			if (resume) this.interrupted = { task: o.task, resume };
 			if (rest.stopped === "no-suggestions" || rest.stopped === "max-rounds") {
-				const note = await this.o.commit?.(this.o.cwd, o.task, () => this.writeCommitMessage(ctl.signal));
-				if (note) this.emit({ type: "info", role: "builder", text: note });
+				await this.finishTurn(ctl.signal);
 			}
 			this.emit({ type: "loop-end", ...rest });
 		} catch (e) {
@@ -539,6 +546,12 @@ export class Session {
 		this.assertIdle(role);
 		await this.backends[role].setEffort(effort);
 		this.emit({ type: "info", role, text: `Effort set to ${effort}.` });
+		this.emitState();
+	}
+
+	setFinish(finish: Finish) {
+		if (!FINISHES.includes(finish)) throw new Error(`Finish must be one of ${FINISHES.join(", ")}.`);
+		this.finish = finish;
 		this.emitState();
 	}
 
