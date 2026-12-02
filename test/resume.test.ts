@@ -2,12 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseModelSpec } from "../src/backends/index.ts";
+import { type BackendOptions, loadHistory, loadSaved, parseModelSpec, resumeHint, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
+import { FakeBackend } from "../packages/server/test/fake-backend.ts";
 import { CliError, parseCli } from "../src/cli.ts";
-import { loadHistory, loadSaved, resumeHint, SessionStore, type SavedSession } from "../src/persist.ts";
-import { Session, type SessionEvent } from "../src/session.ts";
-import type { BackendOptions } from "../src/types.ts";
-import { FakeBackend } from "./fake-backend.ts";
 
 const dirs: string[] = [];
 const tmp = () => {

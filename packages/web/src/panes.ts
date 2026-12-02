@@ -1,0 +1,933 @@
+// One pane per role: header, transcript log, and the composer with its model/effort pickers.
+
+import { type AgentRole, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type Attachments, initAttachments } from "./attachments.ts";
+import c from "./composer.module.css";
+import { flash, isOnline, send } from "./connection.ts";
+import { $, cap, el, icon, ui } from "./dom.ts";
+import s from "./panes.module.css";
+import type { ToolData } from "./transcript.ts";
+import { EFFORTS, KIND_LABEL, pref, ROLES, store } from "./store.ts";
+import { answerNotify, shouldOfferNotify } from "./notify.ts";
+import { renderUsage } from "./usage.ts";
+import { askBtw } from "./btw.ts";
+
+/** REPL commands offered by the composer's autocomplete. */
+const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
+	{ name: "/new", hint: "Reset both agents" },
+	{ name: "/clear", hint: "Reset both agents (same as /new)" },
+	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
+];
+const loopPref = pref("loopMode", "on", ["on", "off"]);
+const planPref = pref("planMode", "off", ["on", "off"]);
+
+export interface Turn {
+	box: HTMLElement;
+	block: HTMLElement | null;
+	kind: string | null;
+	/** The latest top-level tool run, for grouping consecutive same-name calls. */
+	group?: { name: string; first: HTMLDetailsElement; list?: HTMLElement };
+	/** The sidebar list of this turn's subagents, created on the first subagent call. */
+	agents?: AgentCard;
+}
+
+/** Lists a turn's subagents; selecting one shows its transcript in the pane log in place of the main one. */
+export interface AgentCard {
+	list: HTMLElement;
+	count: HTMLElement;
+	/** The "Main agent" entry. */
+	main: HTMLButtonElement;
+	/** The pane log's subagent view: a back bar, then the selected subagent's window. */
+	view: HTMLElement;
+	title: HTMLElement;
+	selected?: Subagent;
+	/** The main transcript's scroll state, restored when going back to it. */
+	mainScroll?: { top: number; stick: boolean };
+}
+
+/** One subagent call: an inline, collapsible block in the transcript holding the subagent's own transcript. */
+export interface Subagent {
+	/** The block in the transcript, collapsed by default. */
+	root: HTMLDetailsElement;
+	name: string;
+	summary: string;
+	status: string;
+	/** The id other agents address it by, once its call has reported it. */
+	agentId?: string;
+	/** The scrollable window inside the block that its transcript streams into. */
+	box: HTMLElement;
+	/** The text or thinking block being streamed into, reset by anything else placed in the window. */
+	block: HTMLElement | null;
+	kind: string | null;
+	/** Whether the window follows new output (false once the user scrolls up in it). */
+	stick: boolean;
+	/** Its entry in the turn's sidebar subagent list (top-level subagents only). */
+	card?: AgentCard;
+	item?: HTMLButtonElement;
+}
+
+export interface Pane {
+	role: Role;
+	root: HTMLElement;
+	log: HTMLElement;
+	form: HTMLFormElement;
+	input: HTMLTextAreaElement;
+	send: HTMLButtonElement;
+	/** The model and effort control: a button summarising both that opens a two-step popover. */
+	picker: HTMLButtonElement;
+	pickerPop: HTMLElement;
+	custom: HTMLInputElement;
+	reset: HTMLButtonElement;
+	review: HTMLButtonElement;
+	continueLoop: HTMLButtonElement;
+	/** Simplifier only: stop the review now and pass what it wrote so far to the builder. */
+	handOver: HTMLButtonElement;
+	/** Plan usage and its trajectory, in the pane header. */
+	usage: HTMLElement;
+	/** Progress indicator above the composer, shown while the agent works. */
+	busy: HTMLElement;
+	/** Context budget meter in the composer bar; hidden while unknown. */
+	context: HTMLElement;
+	rounds: HTMLInputElement;
+	finish: HTMLSelectElement;
+	loopToggle: HTMLButtonElement;
+	loopSwitch: HTMLInputElement;
+	attachments: Attachments;
+	stick: boolean;
+	turns: Map<number, Turn>;
+	tools: Map<string, ToolData>;
+	subagents: Map<string, Subagent>;
+}
+
+export const panes = {} as Record<Role, Pane>;
+let loopMode = loopPref.get() === "on";
+let planMode = planPref.get() === "on";
+
+/** The builder composer's Plan toggle, its popover (switch plus the planner's model picker), and the
+ *  "Build this plan" button placed under the latest finished plan. */
+const plan = {} as { toggle: HTMLButtonElement; switch: HTMLInputElement; picker: HTMLElement; build: HTMLButtonElement };
+
+/** State classes on a pane root that other components' styles key off. */
+
+/** A pane's markup. Static (no model output); classes come from the CSS modules. */
+const paneHtml = () => `
+	<div class="${s.head}">
+		<span class="${s.roleDot}" aria-hidden="true"></span>
+		<h2 data-q="name"></h2>
+		<span data-q="usage" hidden></span>
+		<span class="${ui.spacer}"></span>
+		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
+		<button class="${ui.ghost} builder-only" data-q="review" title="Run review rounds on what the builder has already done">Review existing work</button>
+		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
+		<button class="${ui.ghost}" data-q="reset" title="Start a fresh conversation">New chat</button>
+	</div>
+	<div class="${s.logWrap}">
+		<div class="${s.log}" role="log" data-q="log"></div>
+	</div>
+	<div class="${s.notifyAsk}" data-q="notifyAsk" role="group" aria-label="Notifications" hidden><span>Notify you when work finishes or needs you?</span><button type="button" class="${ui.primary}" data-q="notifyYes">Notify me</button><button type="button" class="${ui.ghost}" data-q="notifyNo">Not now</button></div>
+	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
+	<form class="${c.composer}" data-q="form">
+		<div class="${c.escHint}" data-q="escHint" role="status" hidden>Press Esc again to stop</div>
+		<ul class="${c.cmdMenu}" role="listbox" aria-label="Commands" data-q="menu" hidden></ul>
+		<textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea>
+		<div class="${c.bar}" data-q="bar">
+			<span class="${c.pickerWrap}">
+				<button type="button" class="${c.picker}" data-q="picker" aria-haspopup="dialog" aria-expanded="false"></button>
+				<div class="${c.pickerPop}" data-q="pickerPop" role="dialog" aria-label="Model and effort" hidden></div>
+			</span>
+			<input class="${c.custom} ${ui.mono}" data-q="custom" hidden placeholder="claude:… or agy:… then Enter" aria-label="Custom model spec">
+			<span class="${ui.spacer}" data-q="spacer"></span>
+			<select class="${c.finish} builder-only" data-q="finish" aria-label="When finished" title="How a finished loop delivers its changes"><option value="commit">Commit</option><option value="multi" title="A series of independent, atomic commits, each with a clearly separated concern">Multi-commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select>
+			<span class="${c.loopWrap} builder-only">
+				<button type="button" class="${c.loopToggle}" data-q="planToggle" aria-pressed="false" aria-haspopup="dialog" aria-expanded="false" title="When on, your message goes to the planner, which investigates and writes an implementation plan you can hand to the builder."></button>
+				<div class="${c.loopPop}" data-q="planPop" role="dialog" aria-label="Plan settings" hidden>
+					<label class="${c.loopRow}"><span>Plan</span><input type="checkbox" class="${c.loopSwitch}" data-q="planSwitch" role="switch"></label>
+					<div class="${c.pickLabel}">Planner model</div>
+					<div data-q="planPicker"></div>
+					<input class="${c.custom} ${ui.mono}" data-q="planCustom" hidden placeholder="claude:… or agy:… then Enter" aria-label="Custom planner model spec">
+				</div>
+			</span>
+			<span class="${c.loopWrap} builder-only">
+				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" aria-haspopup="dialog" aria-expanded="false" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
+				<div class="${c.loopPop}" data-q="loopPop" role="dialog" aria-label="Loop settings" hidden>
+					<label class="${c.loopRow}"><span>Loop</span><input type="checkbox" class="${c.loopSwitch}" data-q="loopSwitch" role="switch"></label>
+					<label class="${c.loopRow}" title="Review rounds after the build"><span>Review rounds</span><input type="number" class="${c.rounds}" min="0" max="20" data-q="rounds"></label>
+				</div>
+			</span>
+			<span class="${c.context}" data-q="context" role="meter" tabindex="0" aria-valuemin="0" aria-valuemax="100" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="${c.contextTrack}" cx="8" cy="8" r="6.5" pathLength="100"/><circle class="${c.contextFill}" cx="8" cy="8" r="6.5" pathLength="100"/></svg><span data-q="contextPct"></span><span class="${c.contextPop}" data-q="contextPop" role="tooltip"></span></span>
+			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
+			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop"></button>
+		</div>
+	</form>`;
+
+function setLoop(on: boolean) {
+	loopMode = on;
+	loopPref.set(on ? "on" : "off");
+	renderPanes();
+}
+
+function setPlan(on: boolean) {
+	planMode = on;
+	planPref.set(on ? "on" : "off");
+	renderPanes();
+}
+
+export function createPanes(renderState: () => void) {
+	$("panes").className = s.panes;
+	for (const role of ROLES) {
+		const root = el("section", s.pane);
+		root.innerHTML = paneHtml();
+		root.dataset.role = role;
+		$("panes").append(root);
+		const q = <T extends Element>(name: string) => root.querySelector(`[data-q="${name}"]`) as T;
+		const form = q<HTMLFormElement>("form");
+		const input = q<HTMLTextAreaElement>("input");
+		const p: Pane = {
+			role,
+			root,
+			log: q("log"),
+			form,
+			input,
+			send: q("send"),
+			picker: q("picker"),
+			pickerPop: q("pickerPop"),
+			custom: q("custom"),
+			reset: q("reset"),
+			review: q("review"),
+			continueLoop: q("continueLoop"),
+			handOver: q("handOver"),
+			usage: q("usage"),
+			busy: q("busy"),
+			context: q("context"),
+			rounds: q("rounds"),
+			finish: q("finish"),
+			loopToggle: q("loopToggle"),
+			loopSwitch: q("loopSwitch"),
+			attachments: initAttachments(form, input, q("bar"), q("spacer")),
+			stick: true,
+			turns: new Map(),
+			tools: new Map(),
+			subagents: new Map(),
+		};
+		panes[role] = p;
+		q("name").textContent = cap(role);
+		for (const yes of [true, false])
+			q(yes ? "notifyYes" : "notifyNo").addEventListener("click", () => {
+				answerNotify(yes);
+				for (const x of document.querySelectorAll<HTMLElement>('[data-q="notifyAsk"]')) x.hidden = true;
+			});
+		p.input.title = "Enter to send, Shift+Enter or Option+Enter for a new line";
+		p.log.dataset.empty = role === "builder" ? "What should we build?" : "Reviews the builder's work and suggests what to cut. It never edits files.";
+		p.send.append(icon("send"));
+		const stopTurn = q<HTMLButtonElement>("stopTurn");
+		stopTurn.append(icon("stop"));
+		stopTurn.addEventListener("click", () => send({ type: "stop" }));
+		p.handOver.addEventListener("click", () => send({ type: "handOver" }));
+		p.log.addEventListener("scroll", () => {
+			p.stick = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight < 40;
+		});
+		// Follow any growth while pinned to the bottom (images loading, details opening, the log shrinking
+		// as the composer grows), not just appends and stream frames.
+		const resized = new ResizeObserver(() => {
+			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
+		});
+		resized.observe(p.log);
+		// Each child resizes when anything inside it grows, so watching direct children covers nested changes.
+		new MutationObserver((records) => {
+			for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) resized.observe(n);
+		}).observe(p.log, { childList: true });
+		initSubagentReturn(p);
+
+		p.form.addEventListener("submit", async (ev) => {
+			ev.preventDefault();
+			if (shouldOfferNotify()) for (const x of document.querySelectorAll<HTMLElement>('[data-q="notifyAsk"]')) x.hidden = false;
+			const text = p.input.value.trim();
+			// Sending anything jumps to the latest message and pins the chat there again.
+			const pin = () => {
+				p.stick = true;
+				p.log.scrollTop = p.log.scrollHeight;
+			};
+			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
+			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
+			if (btw) {
+				if (!isOnline()) return;
+				p.input.value = "";
+				pin();
+				return askBtw(role, btw[1]?.trim() ?? "");
+			}
+			if ((!text && !p.attachments.count()) || p.send.disabled) return;
+			p.input.value = "";
+			let images;
+			try {
+				images = await p.attachments.take();
+			} catch (e) {
+				p.input.value ||= text;
+				return flash(e instanceof Error ? e.message : String(e));
+			}
+			const extra = images.length ? { images } : {};
+			pin();
+			if (store.state?.roles[role].turn != null) send({ type: "steer", role, text, ...extra });
+			else if (role === "builder" && planMode) send({ type: "plan", text, ...extra });
+			else send(role === "builder" && loopMode ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+		});
+		const menu = initCommandMenu(p, q("menu"));
+		p.input.addEventListener("keydown", (ev) => {
+			if (menu(ev)) return;
+			if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
+			ev.preventDefault();
+			if (ev.altKey) {
+				// Option/Alt+Enter: a new line (browsers don't insert one for it themselves).
+				p.input.setRangeText("\n", p.input.selectionStart, p.input.selectionEnd, "end");
+				p.input.dispatchEvent(new Event("input", { bubbles: true }));
+			} else p.form.requestSubmit();
+		});
+		const showPaneModels = initPicker({ role, pop: p.pickerPop, custom: p.custom, close: () => closePicker(p), current: () => store.state?.roles[role] });
+		p.picker.addEventListener("click", () => {
+			if (!p.pickerPop.hidden) return closePicker(p);
+			p.pickerPop.hidden = false;
+			p.picker.setAttribute("aria-expanded", "true");
+			p.custom.hidden = true;
+			showPaneModels();
+		});
+		bindPopoverDismiss(p.picker, p.pickerPop);
+		p.custom.addEventListener("keydown", (ev) => {
+			if (ev.key === "Enter" && p.custom.value.trim()) {
+				send({ type: "setModel", role, spec: p.custom.value.trim() });
+				p.custom.value = "";
+				p.custom.hidden = true;
+			} else if (ev.key === "Escape") {
+				ev.preventDefault();
+				p.custom.hidden = true;
+				renderState();
+			}
+		});
+		p.reset.addEventListener("click", () => send({ type: "reset", role }));
+	}
+
+	initEscapeStop();
+	const b = panes.builder;
+	b.loopToggle.append(icon("loop"), el("span", null, "Loop"));
+	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
+	bindPopoverDismiss(b.loopToggle, loopPop);
+	// Off: a click turns the loop on and shows its settings. On: a click opens the settings; a second click turns it off.
+	b.loopToggle.addEventListener("click", () => {
+		if (!loopMode) setLoop(true);
+		else if (!loopPop.hidden) {
+			setLoop(false);
+			return closePopover(b.loopToggle, loopPop);
+		}
+		loopPop.hidden = false;
+		b.loopToggle.setAttribute("aria-expanded", "true");
+		b.rounds.focus();
+	});
+	b.loopSwitch.addEventListener("change", () => setLoop(b.loopSwitch.checked));
+	initPlan(b);
+	b.review.addEventListener("click", () => send({ type: "loop" }));
+	const continueLoop = b.continueLoop;
+	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
+	b.rounds.addEventListener("change", () => send({ type: "setRounds", rounds: Number(b.rounds.value) }));
+	b.finish.addEventListener("change", () => send({ type: "setFinish", finish: b.finish.value as Finish }));
+}
+
+/** The Plan toggle (same behaviour as Loop's), the planner's model picker in its popover, and Build this plan. */
+function initPlan(b: Pane) {
+	const q = <T extends Element>(name: string) => b.root.querySelector(`[data-q="${name}"]`) as T;
+	Object.assign(plan, { toggle: q("planToggle"), switch: q("planSwitch"), picker: q("planPicker") });
+	const pop = q<HTMLElement>("planPop");
+	const custom = q<HTMLInputElement>("planCustom");
+	plan.toggle.append(icon("plan"), el("span", null, "Plan"));
+	bindPopoverDismiss(plan.toggle, pop);
+	const close = () => closePopover(plan.toggle, pop);
+	// The picker stays open in the popover: a finished choice just shows the model list again.
+	const showModels: () => void = initPicker({ role: "planner", pop: plan.picker, custom, close: () => showModels(), current: () => store.state?.planner, focus: false });
+	plan.toggle.addEventListener("click", () => {
+		if (!planMode) setPlan(true);
+		else if (!pop.hidden) {
+			setPlan(false);
+			return close();
+		}
+		pop.hidden = false;
+		plan.toggle.setAttribute("aria-expanded", "true");
+		custom.hidden = true;
+		showModels();
+		renderPanes();
+		plan.switch.focus();
+	});
+	plan.switch.addEventListener("change", () => setPlan(plan.switch.checked));
+	custom.addEventListener("keydown", (ev) => {
+		if (ev.key === "Enter" && custom.value.trim()) {
+			send({ type: "setModel", role: "planner", spec: custom.value.trim() });
+			custom.value = "";
+			custom.hidden = true;
+		}
+	});
+	plan.build = el("button", `${ui.primary} ${s.buildPlan}`, "Build this plan");
+	plan.build.type = "button";
+	plan.build.title = "Hand this plan to the builder: as a loop task with Loop on, else as a message";
+	plan.build.addEventListener("click", () => {
+		send({ type: "buildPlan", loop: loopMode });
+		setPlan(false);
+	});
+}
+
+/** Show Build this plan under the latest finished plan's turn, if there is one. */
+function renderBuildPlan() {
+	const state = store.state;
+	const turn = state?.planner.planTurn;
+	const box = turn != null ? panes.builder.turns.get(turn)?.box : undefined;
+	if (!box || !state) return plan.build.remove();
+	plan.build.disabled = !isOnline() || state.busy;
+	if (box.lastElementChild !== plan.build) box.append(plan.build);
+}
+
+/**
+ * Once a finished subagent's window has been read to the end, return to the main transcript: when the user
+ * scrolls (wheel, touch, keys or scrollbar) to the bottom of a completed or failed subagent's window, collapse
+ * it and keep its header in view. Programmatic scrolls (following output, opening the block) never trigger it,
+ * and neither does a window that fits without scrolling.
+ */
+function initSubagentReturn(p: Pane) {
+	let intentAt = 0;
+	const intent = () => {
+		intentAt = performance.now();
+	};
+	for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) p.log.addEventListener(type, intent, { capture: true, passive: true });
+	const wasAtBottom = new WeakMap<Element, boolean>();
+	// Scroll events don't bubble, so catch the subagent windows' scrolls on the way down.
+	p.log.addEventListener(
+		"scroll",
+		(ev) => {
+			const box = ev.target as HTMLElement;
+			if (box === p.log) return;
+			const sub = [...p.subagents.values()].find((x) => x.box === box);
+			if (!sub) return;
+			const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 4;
+			const before = wasAtBottom.get(box) ?? true;
+			wasAtBottom.set(box, atBottom);
+			if (!atBottom || before || sub.status === "running" || !sub.root.open) return;
+			if (performance.now() - intentAt > 1000) return;
+			sub.root.open = false;
+			sub.root.scrollIntoView({ block: "nearest" });
+		},
+		{ capture: true },
+	);
+}
+
+const ESC_WINDOW_MS = 2000;
+
+/**
+ * Escape twice to stop: with an agent working, a first Escape (focus in its pane, or nowhere in particular)
+ * shows a hint by the composer and a second one within two seconds stops it. Escapes already handled by a
+ * dialog, popover or menu are left alone.
+ */
+function initEscapeStop() {
+	let armed: { pane: Pane; hint: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined;
+	const disarm = () => {
+		if (!armed) return;
+		clearTimeout(armed.timer);
+		armed.hint.hidden = true;
+		armed = undefined;
+	};
+	document.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+		const focused = document.activeElement;
+		let pane = ROLES.map((r) => panes[r]).find((x) => x.root.contains(focused));
+		if (!pane && (!focused || focused === document.body)) {
+			const stoppable = ROLES.map((r) => panes[r]).filter((x) => x.root.classList.contains("can-stop") && x.root.offsetParent);
+			pane = stoppable.length === 1 ? stoppable[0] : undefined;
+		}
+		if (!pane?.root.classList.contains("can-stop")) return disarm();
+		if (armed?.pane === pane) {
+			disarm();
+			send({ type: "stop" });
+			return;
+		}
+		disarm();
+		const hint = pane.root.querySelector<HTMLElement>('[data-q="escHint"]')!;
+		hint.hidden = false;
+		armed = { pane, hint, timer: setTimeout(disarm, ESC_WINDOW_MS) };
+	});
+}
+
+/** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
+function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) => boolean {
+	let matches: typeof COMMANDS = [];
+	let active = 0;
+	const close = () => {
+		list.hidden = true;
+		matches = [];
+	};
+	const pick = (i: number) => {
+		const cmd = matches[i]!;
+		// Commands that take an argument leave a space after the name, ready for it.
+		p.input.value = cmd.arg ? `${cmd.name} ` : cmd.name;
+		close();
+		p.input.focus();
+	};
+	const render = () => {
+		list.replaceChildren(
+			...matches.map((cmd, i) => {
+				const li = el("li", c.cmd);
+				li.setAttribute("role", "option");
+				li.setAttribute("aria-selected", String(i === active));
+				li.append(el("span", `${c.cmdName} ${ui.mono}`, cmd.name), el("span", c.cmdHint, cmd.hint));
+				li.addEventListener("mousedown", (e) => {
+					e.preventDefault();
+					pick(i);
+				});
+				return li;
+			}),
+		);
+	};
+	const update = () => {
+		const v = p.input.value;
+		matches = /^\/\S*$/.test(v) ? COMMANDS.filter((cmd) => cmd.name.startsWith(v) && cmd.name !== v) : [];
+		active = 0;
+		list.hidden = !matches.length;
+		render();
+	};
+	p.input.addEventListener("input", update);
+	p.input.addEventListener("blur", close);
+	return (ev) => {
+		if (list.hidden || ev.isComposing) return false;
+		if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+			active = (active + (ev.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
+			render();
+		} else if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey && !ev.altKey)) pick(active);
+		else if (ev.key === "Escape") close();
+		else return false;
+		ev.preventDefault();
+		return true;
+	};
+}
+
+function placeholder(role: Role, steering: boolean): string {
+	if (steering) return `Message the ${role === "builder" && store.state?.planner.busy ? "planner" : role} while it works…`;
+	if (role === "simplifier") return "Ask the simplifier (/new to start fresh)";
+	if (planMode) return "What should the planner plan? (/new to start fresh)";
+	return loopMode ? "What should the builder make? (/new to start fresh)" : "Message the builder (/new to start fresh)";
+}
+
+/** Sync controls with the session state. */
+export function renderPanes() {
+	const state = store.state;
+	const online = isOnline() && !!state;
+	const b = panes.builder;
+	b.loopToggle.setAttribute("aria-pressed", String(loopMode));
+	b.loopSwitch.checked = loopMode;
+	b.rounds.disabled = b.finish.disabled = !loopMode;
+	plan.toggle.setAttribute("aria-pressed", String(planMode));
+	plan.switch.checked = planMode;
+	renderBuildPlan();
+	if (!state) {
+		for (const role of ROLES) panes[role].input.placeholder = placeholder(role, false);
+		return;
+	}
+	if (document.activeElement !== b.rounds) b.rounds.value = String(state.rounds);
+	b.finish.value = state.finish;
+	b.review.disabled = !online || state.busy;
+	const continueLoop = b.continueLoop;
+	continueLoop.hidden = !state.canContinueLoop;
+	continueLoop.disabled = !online || state.busy;
+	panes.simplifier.handOver.hidden = !state.canHandOver;
+	panes.simplifier.handOver.disabled = !online;
+	// Note where a finishing agent's snake was, so the next agent's can slither over from it.
+	for (const role of ROLES) if (!panes[role].busy.hidden && state.roles[role].turn == null) noteSnake(role);
+	for (const role of ROLES) {
+		const p = panes[role];
+		const r = state.roles[role];
+		const busy = r.turn != null;
+		const starting = p.busy.hidden && busy;
+		if (starting) setBusyLabel(p.busy, "Working", true);
+		p.busy.hidden = !busy;
+		if (busy) crawl(p.busy);
+		if (starting) handoff(role);
+		p.root.classList.toggle(s.isBusy, busy);
+		// During a loop either pane can stop it, even between turns.
+		p.root.classList.toggle("can-stop", busy || state.loop);
+		// Queued steers wait for the next loop prompt; "Send now" is for chat turns only.
+		p.root.classList.toggle("in-loop", state.loop);
+		p.input.placeholder = placeholder(role, busy);
+		p.send.disabled = !online || (!busy && state.loop);
+		const locked = !online || busy || state.loop;
+		p.picker.disabled = p.reset.disabled = locked;
+		if (locked) closePicker(p);
+		const label = baseLabel(r.spec);
+		p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
+		p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}`;
+		renderUsage(p.usage, r.usage, KIND_LABEL[r.kind] ?? r.kind);
+	}
+	// The planner shares the builder's turn slot: its picker locks with the builder's.
+	for (const x of plan.picker.querySelectorAll("button")) x.disabled = b.picker.disabled;
+}
+
+/** "claude-opus-5-5" -> "Opus 5.5": how the SDK names a model it lists under an alias. */
+function prettyModel(id: string): string {
+	const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/.exec(id);
+	if (!m) return id;
+	return `${cap(m[1]!)} ${m[2]}${m[3] ? `.${m[3]}` : ""}${m[4] ? " (1M)" : ""}`;
+}
+
+/** A model spec's display name: the listed name, else a prettified id. */
+function modelLabel(spec: string): string {
+	const i = spec.indexOf(":");
+	const kind = spec.slice(0, i);
+	const id = spec.slice(i + 1);
+	const m = store.models[kind as keyof typeof store.models]?.find((x) => x.id === id);
+	if (m) return m.name || m.id;
+	// The SDK lists aliases ("opus") while the session may hold a full id: label it by name, not the raw spec.
+	return kind === "claude" ? prettyModel(id) : spec;
+}
+
+/** Claude takes a separate effort; agy encodes it as a model id suffix (gemini-4-neon-high). */
+const hasEffort = (spec: string) => spec.startsWith("claude:") || !!agyBase(spec);
+
+/** The effort-less base of an agy spec ("agy:gemini-4-neon"), or undefined. */
+function agyBase(spec: string): string | undefined {
+	if (!spec.startsWith("agy:")) return undefined;
+	const parsed = parseAgyEffort(spec.slice(4));
+	return parsed && `agy:${parsed.base}`;
+}
+
+/** The efforts a spec offers: all for Claude; for agy, those of the listed sibling ids. */
+function effortsFor(spec: string): readonly Effort[] {
+	const parsed = spec.startsWith("agy:") ? parseAgyEffort(spec.slice(4)) : undefined;
+	if (!parsed) return EFFORTS;
+	const list = store.models.agy ?? [];
+	return EFFORTS.filter((e) => e === parsed.effort || list.some((m) => m.id === `${parsed.base}-${e}`));
+}
+
+/** A spec's name without its effort: "Gemini 4 Neon (High)" -> "Gemini 4 Neon". */
+export function baseLabel(spec: string): string {
+	const base = agyBase(spec);
+	if (!base) return modelLabel(spec);
+	const name = modelLabel(spec).replace(new RegExp(`[\\s(\\-]*\\b(${EFFORTS.join("|")})\\b\\)?\\s*$`, "i"), "");
+	return name && name !== spec ? name : base.slice(4);
+}
+
+function closePopover(trigger: HTMLElement, pop: HTMLElement) {
+	pop.hidden = true;
+	trigger.setAttribute("aria-expanded", "false");
+}
+
+/** Closes the popover on a pointerdown outside the trigger's wrapper, or on Escape (refocusing the trigger). */
+function bindPopoverDismiss(trigger: HTMLElement, pop: HTMLElement) {
+	document.addEventListener("pointerdown", (ev) => {
+		if (!pop.hidden && !trigger.parentElement!.contains(ev.target as Node)) closePopover(trigger, pop);
+	});
+	pop.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape") return;
+		ev.stopPropagation();
+		closePopover(trigger, pop);
+		trigger.focus();
+	});
+}
+
+const closePicker = (p: Pane) => closePopover(p.picker, p.pickerPop);
+
+/** A popover choice; aria-pressed marks the current one. */
+function option(label: string, on: boolean, pick: () => void, cls = c.pickOption): HTMLButtonElement {
+	const b = el("button", cls, label);
+	b.type = "button";
+	b.setAttribute("aria-pressed", String(on));
+	b.addEventListener("click", pick);
+	return b;
+}
+
+/** Where a model/effort picker renders and what it controls. */
+interface PickerTarget {
+	role: AgentRole;
+	/** Holds the picker's steps. */
+	pop: HTMLElement;
+	custom: HTMLInputElement;
+	/** Called once a choice is complete. */
+	close: () => void;
+	current: () => { spec: string; effort?: Effort; effortSupported: boolean } | undefined;
+	/** Focus the current choice when a step shows (default true). */
+	focus?: boolean;
+}
+
+/** Step 1 lists models; picking one that takes an effort moves on to step 2, the efforts in a row. Returns a
+ *  function that shows step 1. */
+function initPicker(p: PickerTarget): () => void {
+	const pop = p.pop;
+	const focus = (node: HTMLElement | null | undefined) => p.focus !== false && node?.focus();
+	const showEfforts = (spec: string) => {
+		const r = p.current();
+		const base = agyBase(spec);
+		const same = base ? agyBase(r?.spec ?? "") === base : r?.spec === spec;
+		const current = same && r?.effortSupported ? r.effort : undefined;
+		const head = el("div", c.pickHead);
+		const back = option("\u2039 Model", false, showModels, `${ui.ghost} ${c.pickBack}`);
+		back.removeAttribute("aria-pressed");
+		head.append(back, el("span", c.pickTitle, baseLabel(spec)));
+		const row = el("div", c.pickEfforts);
+		row.setAttribute("role", "group");
+		row.setAttribute("aria-label", "Effort");
+		for (const e of effortsFor(spec)) {
+			row.append(
+				option(e, e === current, () => {
+					p.close();
+					// agy: the effort picks the sibling model id; nothing was sent at step 1.
+					if (!base) send({ type: "setEffort", role: p.role, effort: e });
+					else if (`${base}-${e}` !== r?.spec) send({ type: "setModel", role: p.role, spec: `${base}-${e}` });
+				}, c.pickEffort),
+			);
+		}
+		const step = el("div", `${c.pickStep} ${c.pickStep2}`);
+		step.append(head, el("div", c.pickLabel, "Effort"), row);
+		pop.replaceChildren(step);
+		focus(row.querySelector<HTMLElement>('[aria-pressed="true"]') ?? (row.firstElementChild as HTMLElement | null));
+	};
+	const showModels = () => {
+		const current = p.current()?.spec ?? "";
+		const step = el("div", c.pickStep);
+		let found = false;
+		const currentBase = agyBase(current);
+		const pick = (spec: string) => () => {
+			if (spec !== current && !agyBase(spec)) send({ type: "setModel", role: p.role, spec });
+			if (hasEffort(spec)) showEfforts(spec);
+			else p.close();
+		};
+		for (const [kind, list] of Object.entries(store.models)) {
+			step.append(el("div", c.pickLabel, KIND_LABEL[kind] ?? kind));
+			const bases = new Set<string>();
+			for (const m of list ?? []) {
+				const spec = `${kind}:${m.id}`;
+				// agy siblings that differ only in effort share one entry; step 2 picks the suffix.
+				const base = agyBase(spec);
+				if (base && bases.has(base)) continue;
+				if (base) bases.add(base);
+				const on = base ? base === currentBase : spec === current;
+				found ||= on;
+				step.append(option(base ? baseLabel(spec) : m.name || m.id, on, pick(base && base === currentBase ? current : spec)));
+			}
+		}
+		if (!found && current) step.append(option(baseLabel(current), true, pick(current)));
+		step.append(
+			option("Custom spec\u2026", false, () => {
+				p.close();
+				p.custom.hidden = false;
+				p.custom.focus();
+			}, `${c.pickOption} ${c.pickCustom}`),
+		);
+		pop.replaceChildren(step);
+		focus(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"));
+	};
+	return showModels;
+}
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+/** Swap the progress label: the old one slides up and fades out while the new one comes in from below. */
+export function setBusyLabel(busy: HTMLElement, text: string, instant = false) {
+	const box = busy.querySelector<HTMLElement>(`.${s.progressLabels}`)!;
+	const cur = box.querySelector<HTMLElement>(`.${s.progressLabel}:not(.${s.leaving})`)!;
+	if (cur.textContent === text) return;
+	if (instant || busy.hidden || reducedMotion.matches) {
+		for (const x of box.querySelectorAll(`.${s.leaving}`)) x.remove();
+		cur.textContent = text;
+		return;
+	}
+	const next = el("span", s.progressLabel, text);
+	cur.classList.add(s.leaving);
+	cur.addEventListener("animationend", () => cur.remove(), { once: true });
+	box.append(next);
+}
+
+const SNAKE_SEGS = 28;
+const SNAKE_LEN = 0.43; // fraction of the loop the snake covers
+const LOOP_MS = 2400;
+
+/** Point on a Gerono lemniscate (2:1 figure-eight) in the 28x14 viewBox, t in loop fractions. */
+function lemniscate(u: number): [number, number] {
+	const t = u * Math.PI * 2;
+	return [14 + 11.5 * Math.cos(t), 7 + 5.75 * Math.sin(2 * t)];
+}
+
+function ouroborosSvg(): string {
+	const pts: string[] = [];
+	for (let i = 0; i <= 96; i++) pts.push(lemniscate(i / 96).map((v) => v.toFixed(2)).join(","));
+	return `<svg class="${s.ouroboros}" viewBox="0 0 28 14" width="28" height="14" aria-hidden="true" focusable="false"><polyline class="${s.ouroTrack}" points="${pts.join(" ")}"></polyline><g class="${s.ouroSnake}">${snakeMarkup(SNAKE_SEGS, 0.6, 1.7, 1.3)}</g></svg>`;
+}
+
+/** Snake body: `segs` lines that thicken and brighten toward the head, then the head itself. */
+function snakeMarkup(segs: number, baseW: number, addW: number, headR: number): string {
+	let out = "";
+	for (let i = 1; i <= segs; i++) {
+		const k = i / segs;
+		out += `<line stroke-width="${(baseW + addW * k * k).toFixed(2)}" stroke-opacity="${(0.25 + 0.75 * k).toFixed(2)}"></line>`;
+	}
+	return `${out}<circle r="${headR}"></circle>`;
+}
+
+/** Lay the snake's lines along `at` from `tail` over `len`, with the head circle at the front. */
+function placeSnake(lines: Iterable<SVGLineElement>, head: SVGCircleElement, at: (u: number) => [number, number], tail: number, len: number) {
+	const segs = [...lines];
+	let prev = at(tail);
+	segs.forEach((ln, i) => {
+		const pt = at(tail + (len * (i + 1)) / segs.length);
+		ln.setAttribute("x1", prev[0].toFixed(2));
+		ln.setAttribute("y1", prev[1].toFixed(2));
+		ln.setAttribute("x2", pt[0].toFixed(2));
+		ln.setAttribute("y2", pt[1].toFixed(2));
+		prev = pt;
+	});
+	head.setAttribute("cx", prev[0].toFixed(2));
+	head.setAttribute("cy", prev[1].toFixed(2));
+}
+
+const crawling = new WeakSet<HTMLElement>();
+
+/** Run the ouroboros along its lemniscate while the indicator is shown; static under reduced motion. */
+function crawl(busy: HTMLElement) {
+	if (crawling.has(busy)) return;
+	const svg = busy.querySelector<SVGSVGElement>(`.${s.ouroboros}`);
+	if (!svg) return;
+	const lines = svg.querySelectorAll("line");
+	const dot = svg.querySelector("circle")!;
+	/** Place the snake with its head at loop position `head`. */
+	const draw = (head: number) => placeSnake(lines, dot, lemniscate, head - SNAKE_LEN, SNAKE_LEN);
+	if (reducedMotion.matches) return draw(0.6);
+	crawling.add(busy);
+	const start = performance.now();
+	const frame = (now: number) => {
+		if (busy.hidden || !busy.isConnected) {
+			crawling.delete(busy);
+			return;
+		}
+		draw(((now - start) / LOOP_MS) % 1);
+		requestAnimationFrame(frame);
+	};
+	requestAnimationFrame(frame);
+}
+
+// Handoff: when one agent's turn ends and the other's starts, the snake slithers across between their indicators,
+// shifting from the old role's colour to the new one's.
+const HANDOFF_MS = 950;
+const HANDOFF_WINDOW_MS = 10_000; // a later start counts as a handoff only if it follows the other's end this closely
+const lastSnake: Partial<Record<Role, { x: number; y: number; at: number }>> = {};
+
+const snakeSvg = (role: Role) => panes[role].busy.querySelector<SVGSVGElement>(`.${s.ouroboros}`);
+const accentOf = (role: Role) => getComputedStyle(panes[role].root).getPropertyValue("--accent").trim();
+
+function centre(node: Element): { x: number; y: number } | null {
+	const r = node.getBoundingClientRect();
+	return r.width && r.height ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+}
+
+function noteSnake(role: Role) {
+	const svg = snakeSvg(role);
+	const pos = svg && centre(svg);
+	if (pos) lastSnake[role] = { ...pos, at: performance.now() };
+}
+
+function handoff(to: Role) {
+	const from = ROLES.find((r) => r !== to)!;
+	const src = lastSnake[from];
+	delete lastSnake[from];
+	const svg = snakeSvg(to);
+	const dest = svg && centre(svg);
+	if (!src || !dest || reducedMotion.matches || performance.now() - src.at > HANDOFF_WINDOW_MS) return;
+	slither(src, svg, dest, accentOf(from), accentOf(to));
+}
+
+let flight: (() => void) | null = null;
+const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+/** Fly a snake from `src` to the `target` indicator, tracking it as the panes reflow, then reveal the target's own. */
+function slither(src: { x: number; y: number }, target: SVGSVGElement, dest: { x: number; y: number }, fromColour: string, toColour: string) {
+	flight?.();
+	const LEN = 0.32; // body length as a fraction of the journey
+	const overlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	overlay.setAttribute("aria-hidden", "true");
+	overlay.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:50;overflow:visible";
+	overlay.innerHTML = `<g stroke-linecap="round">${snakeMarkup(40, 1, 3.2, 2.6)}</g>`;
+	const body = overlay.querySelector("g")!;
+	const lines = overlay.querySelectorAll("line");
+	const head = overlay.querySelector("circle")!;
+	document.body.append(overlay);
+	const own = target.querySelector<SVGGElement>(`.${s.ouroSnake}`)!;
+	own.style.opacity = "0";
+	own.style.transition = "opacity 0.25s";
+
+	const dist = Math.hypot(dest.x - src.x, dest.y - src.y);
+	const amp = Math.min(18, dist * 0.06); // sideways sway of the slither
+	const WAVES = 3;
+	/** Point on the path at journey fraction u: the straight line, swaying side to side, calm at both ends. */
+	const at = (u: number): [number, number] => {
+		u = Math.max(0, Math.min(1, u));
+		const dx = dest.x - src.x, dy = dest.y - src.y;
+		const len = Math.hypot(dx, dy) || 1;
+		const sway = amp * Math.sin(u * Math.PI * 2 * WAVES) * Math.sin(u * Math.PI);
+		return [src.x + dx * u - (dy / len) * sway, src.y + dy * u + (dx / len) * sway];
+	};
+	const start = performance.now();
+	let raf = 0;
+	const finish = () => {
+		cancelAnimationFrame(raf);
+		overlay.remove();
+		own.style.opacity = "";
+		flight = null;
+	};
+	flight = finish;
+	const frame = (now: number) => {
+		const t = Math.min(1, (now - start) / HANDOFF_MS);
+		dest = centre(target) ?? dest;
+		// The head runs past the end by the body length so the tail arrives too.
+		const h = ease(t) * (1 + LEN);
+		const tail = h - LEN;
+		const pct = (ease(t) * 100).toFixed(1);
+		body.style.stroke = body.style.fill = `color-mix(in oklch, ${toColour} ${pct}%, ${fromColour})`;
+		placeSnake(lines, head, at, tail, LEN);
+		// Shrink into the small indicator as it arrives.
+		head.setAttribute("r", (2.6 - 1.3 * Math.max(0, (h - 0.85) / (0.15 + LEN))).toFixed(2));
+		if (h >= 1) own.style.opacity = "";
+		if (t < 1 && target.isConnected && !target.closest("[hidden]")) raf = requestAnimationFrame(frame);
+		else finish();
+	};
+	raf = requestAnimationFrame(frame);
+}
+
+/** Show how much of the role's context window the conversation uses, or hide the meter (undefined: unknown). */
+export function setContext(role: Role, ctx: ContextUsage | undefined) {
+	const m = panes[role].context;
+	if (!ctx || !(ctx.size > 0)) {
+		m.hidden = true;
+		return;
+	}
+	const pct = contextPercent(ctx);
+	m.hidden = false;
+	m.dataset.level = contextLevel(ctx);
+	m.style.setProperty("--pct", String(pct));
+	m.setAttribute("aria-valuenow", String(pct));
+	m.setAttribute("aria-label", `Context: ${contextTitle(ctx)}`);
+	(m.querySelector('[data-q="contextPct"]') as HTMLElement).textContent = `${pct}%`;
+	renderContextPop(m.querySelector('[data-q="contextPop"]') as HTMLElement, ctx);
+}
+
+/** The breakdown shown on hovering or focusing the context meter. */
+function renderContextPop(pop: HTMLElement, ctx: ContextUsage) {
+	const rows = contextBreakdown(ctx);
+	const head = el("div", c.contextPopHead);
+	head.append(el("span", null, "Context"), el("span", null, `${formatTokens(ctx.used)} / ${formatTokens(ctx.size)}`));
+	const list = el("dl", c.contextRows);
+	for (const r of rows) {
+		const share = ctx.size > 0 ? (r.tokens / ctx.size) * 100 : 0;
+		list.append(el("dt", null, r.name), el("dd", null, `${formatTokens(r.tokens)}${share >= 0.5 ? ` \u00b7 ${Math.round(share)}%` : ""}`));
+	}
+	const free = Math.max(0, ctx.size - ctx.used);
+	list.append(el("dt", c.contextFree, "Free"), el("dd", c.contextFree, formatTokens(free)));
+	const note = ctx.categories?.length ? "As of the end of the last turn" : rows.length ? "From the last response's token counts" : "";
+	pop.replaceChildren(head, list, ...(note ? [el("div", c.contextNote, note)] : []));
+}
+
+/** Put text into a role's composer for editing and resending: replaces the draft, focuses it, caret at the end. */
+export function editInComposer(role: Role, text: string) {
+	const input = panes[role]?.input;
+	if (!input) return;
+	input.value = text;
+	input.dispatchEvent(new Event("input", { bubbles: true }));
+	input.focus();
+	input.setSelectionRange(text.length, text.length);
+}

@@ -1,0 +1,39 @@
+// Public API of the server: sessions, the builder/simplifier loop, the agent backends, persistence and the HTTP/WebSocket
+// server. Also re-exports the protocol (types, events and helpers shared with the page).
+
+export * from "@zolbooo/ouroboros-protocol";
+
+export { Session, FINISH_PROMPTS, formatAnswers, type BackendFactory, type SessionOptions } from "./session.ts";
+export { SessionManager, type ManagedSession, type ManagerEvent, type SessionBuilder } from "./sessions.ts";
+export { startServer, MAX_MESSAGE_BYTES, type ServerOptions } from "./server.ts";
+export { createBackend, parseModelSpec } from "./backends/index.ts";
+export { ClaudeBackend } from "./backends/claude.ts";
+export { AcpBackend } from "./backends/acp.ts";
+export {
+	runLoop,
+	isNoSuggestions,
+	HANDOVER_NOTE,
+	CONTINUE_NOTE,
+	type LoopOptions,
+	type LoopResume,
+	type LoopStep,
+	type LoopSummary,
+	type StopReason,
+} from "./loop.ts";
+export {
+	SessionStore,
+	loadSaved,
+	loadHistory,
+	newSessionId,
+	resumeHint,
+	isValidId,
+	sessionsDir,
+	type SavedHistory,
+	type SavedRole,
+	type SavedRoles,
+	type SavedSession,
+} from "./persist.ts";
+export { SettingsStore, DEFAULT_SETTINGS } from "./settings.ts";
+export { WakeLock, type WakeLockDeps } from "./wakelock.ts";
+export { generateTitle } from "./title.ts";
+export { compiled, claudeExecutable, type CompiledAssets } from "./compiled.ts";

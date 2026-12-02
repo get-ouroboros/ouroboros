@@ -1,0 +1,84 @@
+// Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
+
+import type { AgentEvent, BackendKind, Effort, Finish, ImageAttachment, Question, QuestionAnswer, Role } from "./types.ts";
+import type { Usage } from "./usage.ts";
+
+/** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
+ *  user: a question was asked and its answer started; end: the answer finished (error: why it failed). */
+export type BtwEvent =
+	| { type: "btw"; kind: "user"; role: Role; text: string }
+	| { type: "btw"; kind: "agent"; role: Role; event: AgentEvent }
+	| { type: "btw"; kind: "end"; role: Role; stopReason: string; error?: string }
+	| { type: "btw"; kind: "closed"; role: Role };
+
+export interface RoleState {
+	kind: BackendKind;
+	model: string;
+	/** `kind:model`, the form setModel accepts. */
+	spec: string;
+	effort?: Effort;
+	/** Claude always; agy when its model id has an effort suffix (e.g. gemini-4-neon-high). */
+	effortSupported: boolean;
+	/** Id of the running turn, if any. */
+	turn?: number;
+	/** Plan usage limits of the role's backend, when known (see startUsagePolling). */
+	usage?: Usage;
+}
+
+/** The planner (plan mode): its turns run in the builder pane, so they count as the builder's turns. */
+export interface PlannerState extends Omit<RoleState, "turn"> {
+	/** A planner turn is running (it is roles.builder.turn). */
+	busy: boolean;
+	/** Turn id of the latest finished plan that can be handed to the builder (buildPlan). */
+	planTurn?: number;
+}
+
+export interface SessionState {
+	cwd: string;
+	yolo: boolean;
+	rounds: number;
+	finish: Finish;
+	busy: boolean;
+	loop: boolean;
+	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */
+	canContinueLoop: boolean;
+	/** The loop's simplifier is reviewing and can be stopped with its review handed over (handOver). */
+	canHandOver: boolean;
+	lastTask?: string;
+	/** Short task title generated from the first builder message. */
+	title?: string;
+	roles: Record<Role, RoleState>;
+	planner: PlannerState;
+}
+
+/** Everything the page renders. JSON-serialisable. */
+export type SessionEvent =
+	| { type: "state"; state: SessionState }
+	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[] }
+	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
+	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
+	 *  places it among that turn's output at this point rather than after the whole turn. */
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[] }
+	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
+	| { type: "user"; role: Role; text: string; source: "question"; id: string }
+	/** Queued steers handed to the backend; turn is the turn that carries them (they move there in the transcript). */
+	| { type: "steer-delivered"; role: Role; ids: string[]; turn?: number }
+	/** A queued steer the user withdrew before it was delivered. */
+	| { type: "steer-cancelled"; role: Role; id: string }
+	/** agent/model: set when the planner runs this builder-pane turn (plan mode). */
+	| { type: "turn-start"; role: Role; turn: number; agent?: "planner"; model?: string }
+	| { type: "agent"; role: Role; turn: number; event: AgentEvent }
+	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number }
+	| { type: "phase"; text: string }
+	| { type: "loop-end"; rounds: number; stopped: string; costUsd?: number }
+	| { type: "permission"; id: string; role: Role; tool: string; summary: string }
+	| { type: "permission-resolved"; id: string; allow: boolean }
+	| { type: "question"; id: string; role: Role; questions: Question[] }
+	/** answers is undefined when the user dismissed the questions (or they were cancelled). */
+	| { type: "question-resolved"; id: string; answers?: QuestionAnswer[] }
+	| { type: "cleared"; role: Role }
+	| { type: "info"; role?: Role; text: string }
+	| { type: "error"; role?: Role; message: string };
+
+/** What the simplifier replies when it has nothing left to suggest; ends the loop (the page hides the bare marker). */
+export const NO_SUGGESTIONS = "NO_SUGGESTIONS";

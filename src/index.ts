@@ -1,17 +1,27 @@
 #!/usr/bin/env bun
 // Entry point: parse flags, create the session, serve the web UI on 127.0.0.1.
 
-import { createBackend, parseModelSpec } from "./backends/index.ts";
+import {
+	AGENT_ROLES,
+	type AgentRole,
+	createBackend,
+	generateTitle,
+	loadHistory,
+	loadSaved,
+	newSessionId,
+	parseModelSpec,
+	resumeHint,
+	type SavedHistory,
+	Session,
+	SessionManager,
+	SessionStore,
+	SettingsStore,
+	startServer,
+	WakeLock,
+} from "@zolbooo/ouroboros-server";
+import { webDir } from "@zolbooo/ouroboros-web";
 import { printBanner } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
-import { loadHistory, loadSaved, newSessionId, resumeHint, type SavedHistory, SessionStore } from "./persist.ts";
-import { startServer } from "./server.ts";
-import { SessionManager } from "./sessions.ts";
-import { SettingsStore } from "./settings.ts";
-import { WakeLock } from "./wakelock.ts";
-import { Session } from "./session.ts";
-import { generateTitle } from "./title.ts";
-import { AGENT_ROLES, type AgentRole } from "./types.ts";
 
 function fail(msg: string): never {
 	console.error(`ouroboros: ${msg}`);
@@ -148,6 +158,7 @@ const serve = (p: number) =>
 		port: p,
 		settings,
 		wakeLock,
+		webDir,
 		onFirstConnect: () => {
 			if (task) first.session.startLoop(task).catch((e) => console.error(`ouroboros: ${(e as Error).message}`));
 		},

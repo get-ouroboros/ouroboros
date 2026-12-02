@@ -1,0 +1,159 @@
+import { afterAll, expect, test } from "bun:test";
+import { startServer } from "../src/server.ts";
+import { Session } from "../src/session.ts";
+import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import { FakeBackend } from "./fake-backend.ts";
+
+let builder: FakeBackend | undefined;
+const session = new Session({
+	create: (kind, o) => {
+		const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+		if (o.role === "builder") builder = b;
+		return b;
+	},
+	parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
+	cwd: "/tmp",
+	builder: { spec: "claude:opus" },
+	simplifier: { spec: "agy:gemini" },
+	rounds: 1,
+});
+const webDir = `${import.meta.dir}/../../web/dist`;
+const server = startServer({ session, port: 0, token: "secret", webDir });
+const base = `http://127.0.0.1:${server.port}`;
+afterAll(() => server.stop());
+
+const upgradeHeaders = (extra: Record<string, string>) => ({
+	Upgrade: "websocket",
+	Connection: "Upgrade",
+	"Sec-WebSocket-Version": "13",
+	"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+	...extra,
+});
+
+/** An open, authorised client socket and a poller over the messages it has received. */
+async function connect() {
+	const sock = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=secret`, { headers: { Origin: base } } as unknown as string[]);
+	const msgs: any[] = [];
+	const waitFor = async (pred: (m: any) => boolean) => {
+		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);
+		return msgs.find(pred);
+	};
+	sock.onmessage = (m) => msgs.push(JSON.parse(String(m.data)));
+	await new Promise((r) => (sock.onopen = r));
+	return { sock, waitFor };
+}
+
+const built = await Bun.file(`${webDir}/index.html`).exists();
+
+test.if(built)("serves the built page and its assets for 127.0.0.1 and localhost Hosts only", async () => {
+	const ok = await fetch(`${base}/`);
+	expect(ok.status).toBe(200);
+	expect(ok.headers.get("content-security-policy")).toContain("default-src 'self'");
+	const html = await ok.text();
+	expect(html).toContain("<title>Ouroboros</title>");
+	const asset = /src="(\/assets\/[^"]+\.js)"/.exec(html)![1]!;
+	expect((await fetch(`${base}${asset}`, { headers: { Host: `localhost:${server.port}` } })).status).toBe(200);
+	const icon = /<link rel="icon"[^>]*href="(\/assets\/[^"]+\.svg)"/.exec(html)![1]!;
+	const iconRes = await fetch(`${base}${icon}`);
+	expect(iconRes.status).toBe(200);
+	expect(iconRes.headers.get("content-type")).toContain("image/svg+xml");
+	expect((await fetch(`${base}/assets/missing.js`)).status).toBe(404);
+	expect((await fetch(`${base}/assets/%2e%2e%2f%2e%2e%2fpackage.json`)).status).toBe(404);
+	expect((await fetch(`${base}/index.html`)).status).toBe(404);
+	expect((await fetch(`${base}/`, { method: "POST" })).status).toBe(404);
+	expect((await fetch(`${base}/`, { headers: { Host: `evil.example:${server.port}` } })).status).toBe(403);
+	expect((await fetch(`${base}/`, { headers: { Host: "127.0.0.1:1" } })).status).toBe(403);
+	expect((await fetch(`${base}/../package.json`)).status).toBe(404);
+});
+
+test.if(!built)("asks for a build when packages/web/dist is missing", async () => {
+	const res = await fetch(`${base}/`);
+	expect(res.status).toBe(500);
+	expect(await res.text()).toContain("not built");
+});
+
+function ws(path: string, h: Record<string, string>) {
+	return fetch(`${base}${path}`, { headers: upgradeHeaders(h) });
+}
+
+test("WebSocket upgrade needs a same-origin Origin, the right Host, and the token", async () => {
+	const origin = `http://127.0.0.1:${server.port}`;
+	expect((await ws("/ws?token=secret", { Origin: "http://evil.example" })).status).toBe(403);
+	expect((await ws("/ws?token=secret", {})).status).toBe(403);
+	expect((await ws("/ws?token=secret", { Origin: origin, Host: `evil.example:${server.port}` })).status).toBe(403);
+	expect((await ws("/ws", { Origin: origin })).status).toBe(401);
+	expect((await ws("/ws?token=wrong", { Origin: origin })).status).toBe(401);
+	expect((await ws("/ws?token=secret", { Origin: origin })).status).toBe(101);
+});
+
+test("a connected client gets replay + state, live events, and rejections", async () => {
+	await session.chat("builder", "before connect");
+	const { sock, waitFor } = await connect();
+
+	const replay = await waitFor((m) => m.type === "replay");
+	expect(replay.events.some((e: any) => e.type === "user" && e.text === "before connect")).toBe(true);
+	expect(await waitFor((m) => m.type === "state")).toBeTruthy();
+
+	sock.send(JSON.stringify({ type: "chat", role: "simplifier", text: "live" }));
+	expect(await waitFor((m) => m.type === "turn-end" && m.role === "simplifier")).toBeTruthy();
+	sock.send(JSON.stringify({ type: "setEffort", role: "simplifier", effort: "high" }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/agy model id/);
+	sock.send(JSON.stringify({ type: "listModels" }));
+	expect((await waitFor((m) => m.type === "models")).models.claude).toBeArray();
+	sock.close();
+});
+
+test("question answers from a client reach the asking backend; malformed ones are rejected", async () => {
+	let answers: unknown;
+	builder!.replies = [
+		async () => {
+			answers = await builder!.opts!.askQuestion!([{ question: "Q?", header: "Q", multiSelect: true, options: [{ label: "A", description: "a" }] }]);
+			return { text: "", stopReason: "end_turn" };
+		},
+	];
+	const { sock, waitFor } = await connect();
+	const turn = session.chat("builder", "ask me");
+	const q = await waitFor((m) => m.type === "question");
+	expect(q.questions[0].question).toBe("Q?");
+	sock.send(JSON.stringify({ type: "question", id: q.id, answers: [{ selected: "A" }] }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/selected/);
+	sock.send(JSON.stringify({ type: "question", id: q.id, answers: [{ selected: ["A", "Other"], other: "mine" }] }));
+	await turn;
+	expect(answers).toEqual([{ selected: ["A", "Other"], other: "mine" }]);
+	expect(await waitFor((m) => m.type === "question-resolved")).toBeTruthy();
+	sock.close();
+});
+
+test("btw streams side-chat events live without adding them to the replay", async () => {
+	const { sock, waitFor } = await connect();
+	sock.send(JSON.stringify({ type: "btw", role: "builder", text: "side?" }));
+	expect(await waitFor((m) => m.type === "btw" && m.kind === "end")).toMatchObject({ role: "builder", stopReason: "end_turn" });
+	expect(await waitFor((m) => m.type === "btw" && m.kind === "agent")).toMatchObject({ event: { type: "text", text: "ok" } });
+	expect(session.history().some((e: { type: string }) => e.type === "btw")).toBe(false);
+	sock.send(JSON.stringify({ type: "btwClose", role: "builder" }));
+	expect(await waitFor((m) => m.type === "btw" && m.kind === "closed")).toEqual({ type: "btw", kind: "closed", role: "builder" });
+	sock.close();
+});
+
+test("cancelSteer is validated and rejects a steer that is not queued", async () => {
+	const { sock, waitFor } = await connect();
+	sock.send(JSON.stringify({ type: "cancelSteer", role: "planner", id: "s1" }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/Unknown role "planner"/);
+	sock.send(JSON.stringify({ type: "cancelSteer", role: "builder", id: "s99" }));
+	expect((await waitFor((m) => m.type === "rejected" && /already sent/.test(m.message))).message).toMatch(/already sent/);
+	sock.close();
+});
+
+test("plan messages reach the planner; only setModel/setEffort may address it by role", async () => {
+	const { sock, waitFor } = await connect();
+	sock.send(JSON.stringify({ type: "chat", role: "planner", text: "x" }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/Unknown role "planner"/);
+	sock.send(JSON.stringify({ type: "setEffort", role: "planner", effort: "max" }));
+	expect((await waitFor((m) => m.type === "state" && m.state.planner.effort === "max"))).toBeTruthy();
+	sock.send(JSON.stringify({ type: "plan", text: "plan it" }));
+	expect(await waitFor((m) => m.type === "turn-start" && m.agent === "planner")).toBeTruthy();
+	expect(await waitFor((m) => m.type === "state" && m.state.planner.planTurn !== undefined && !m.state.busy)).toBeTruthy();
+	sock.send(JSON.stringify({ type: "buildPlan" }));
+	expect(await waitFor((m) => m.type === "info" && m.text === "Plan handed to the builder.")).toBeTruthy();
+	sock.close();
+});

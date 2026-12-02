@@ -1,0 +1,232 @@
+// Localhost-only HTTP + WebSocket server for the web UI.
+
+import { compiled } from "./compiled.ts";
+import type { Session } from "./session.ts";
+import { SessionManager } from "./sessions.ts";
+import type { SettingsStore } from "./settings.ts";
+import type { WakeLock } from "./wakelock.ts";
+import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, type Role, AGENT_ROLES, ROLES } from "@zolbooo/ouroboros-protocol/types";
+
+/** Largest WebSocket message: a full set of base64 images plus text. */
+export const MAX_MESSAGE_BYTES = Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 3) + 1024 * 1024;
+
+/** "/" or a hashed Vite asset; anything else (including path traversal) is not served. */
+const webFile = (path: string) => (path === "/" ? "index.html" : /^\/assets\/[\w.-]+$/.test(path) && !path.includes("..") ? path.slice(1) : undefined);
+
+export interface ServerOptions {
+	/** The sessions served; or a single `session` (then new sessions can't be created). */
+	sessions?: SessionManager;
+	session?: Session;
+	/** 0 picks a free port (tests). */
+	port: number;
+	token?: string;
+	/** Called once, when the first WebSocket client connects. */
+	onFirstConnect?: () => void;
+	/** Global settings and the wake lock they drive; the page can view and change them. */
+	settings?: SettingsStore;
+	wakeLock?: WakeLock;
+	/** Directory of the built web UI (index.html and assets/), e.g. `webDir` from @zolbooo/ouroboros-web. Unused when compiled. */
+	webDir?: string;
+}
+
+const topic = (id: string) => `session:${id}`;
+const GLOBAL_TOPIC = "global";
+
+export function startServer({ sessions: given, session: single, port, token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, webDir }: ServerOptions) {
+	const sessions = given ?? new SessionManager();
+	if (!given) {
+		if (!single) throw new Error("startServer needs sessions or a session.");
+		sessions.add("main", () => single);
+	}
+	let connected = false;
+	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list() });
+	const settingsMsg = () => settings && JSON.stringify({ type: "settings", settings: settings.get(), ...(wakeLock && { status: wakeLock.status() }) });
+
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port,
+		async fetch(req, srv) {
+			const host = req.headers.get("host") ?? "";
+			if (host !== `127.0.0.1:${srv.port}` && host !== `localhost:${srv.port}`) {
+				return new Response("Forbidden: unexpected Host header\n", { status: 403 });
+			}
+			const url = new URL(req.url);
+			if (url.pathname === "/ws") {
+				if (req.headers.get("origin") !== `http://${host}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
+				if (url.searchParams.get("token") !== token) return new Response("Unauthorized: bad token\n", { status: 401 });
+				const id = sessions.get(url.searchParams.get("session")).id;
+				return srv.upgrade(req, { data: { id } }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
+			}
+			if (url.pathname === "/read-image") {
+				// Preview of an image file an agent read; only paths recorded from read tool calls are served.
+				if (url.searchParams.get("token") !== token || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
+				const img = sessions.get(url.searchParams.get("session")).session.readImage(url.searchParams.get("path") ?? "");
+				const f = img && Bun.file(img.path);
+				if (!img || !f || !(await f.exists())) return new Response("Not found\n", { status: 404 });
+				return new Response(f, { headers: { "Content-Type": img.mimeType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
+			}
+			const file = webFile(url.pathname);
+			if (!file || req.method !== "GET") return new Response("Not found\n", { status: 404 });
+			// The compiled executable serves its embedded copy; nothing else in it is reachable by name.
+			const path = compiled ? compiled.web[file] : webDir && `${webDir}/${file}`;
+			const body = path ? Bun.file(path) : undefined;
+			const headers = {
+				"Content-Security-Policy": `default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws://${host}; frame-ancestors 'none'`,
+				"Cache-Control": "no-store",
+				"X-Content-Type-Options": "nosniff",
+			};
+			if (!body || !(await body.exists())) {
+				if (file !== "index.html") return new Response("Not found\n", { status: 404 });
+				return new Response("The web UI is not built (or no webDir was given). Build it, then reload.\n", {
+					status: 500,
+					headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+				});
+			}
+			return new Response(body, { headers });
+		},
+		websocket: {
+			data: {} as { id: string },
+			maxPayloadLength: MAX_MESSAGE_BYTES,
+			open(ws) {
+				// The session may have closed between upgrade and open: fall back to the first one.
+				const { id, session } = sessions.get(ws.data.id);
+				ws.data.id = id;
+				ws.send(JSON.stringify({ type: "replay", events: session.history() }));
+				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
+				ws.send(sessionsMsg());
+				const sm = settingsMsg();
+				if (sm) ws.send(sm);
+				ws.subscribe(topic(id));
+				ws.subscribe(GLOBAL_TOPIC);
+				if (!connected) {
+					connected = true;
+					onFirstConnect?.();
+				}
+			},
+			message(ws, raw) {
+				handle(sessions, ws.data.id, settings, String(raw), (msg) => ws.send(JSON.stringify(msg))).catch((e) =>
+					ws.send(JSON.stringify({ type: "rejected", message: e instanceof Error ? e.message : String(e) })),
+				);
+			},
+		},
+	});
+
+	const publishSettings = () => {
+		const sm = settingsMsg();
+		if (sm) server.publish(GLOBAL_TOPIC, sm);
+	};
+	/** Per-session event forwarding, set up for every session as it is added. */
+	const attached = new Map<string, () => void>();
+	const attach = (id: string) => {
+		const { session } = sessions.get(id);
+		const offs = [session.subscribe((e) => server.publish(topic(id), JSON.stringify(e))), session.subscribeBtw((e) => server.publish(topic(id), JSON.stringify(e)))];
+		session.startUsagePolling();
+		attached.set(id, () => {
+			for (const off of offs) off();
+			session.stopUsagePolling();
+		});
+	};
+	for (const { id } of sessions.all()) attach(id);
+	const unsubs = [
+		sessions.subscribe((e) => {
+			if (e.type === "added") attach(e.id);
+			if (e.type === "removed") {
+				attached.get(e.id)?.();
+				attached.delete(e.id);
+			}
+			server.publish(GLOBAL_TOPIC, sessionsMsg());
+		}),
+		settings?.subscribe(publishSettings),
+		wakeLock?.subscribe(publishSettings),
+	];
+	return {
+		port: server.port!,
+		token,
+		url: `http://127.0.0.1:${server.port}/?token=${token}`,
+		stop() {
+			for (const u of unsubs) u?.();
+			for (const off of attached.values()) off();
+			attached.clear();
+			server.stop(true);
+		},
+	};
+}
+
+const isRole = (r: unknown): r is Role => ROLES.includes(r as Role);
+
+async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, raw: string, reply: (msg: unknown) => void): Promise<void> {
+	const m = JSON.parse(raw) as ClientMessage;
+	if (m.type === "newSession") return reply({ type: "sessionCreated", id: sessions.create().id });
+	if (m.type === "closeSession") {
+		if (m.id === id) throw new Error("Switch to another session before closing this one.");
+		await sessions.close(String(m.id));
+		return;
+	}
+	const entry = sessions.get(id);
+	if (entry.id !== id) throw new Error("This session was closed; reload the page.");
+	const session = entry.session;
+	const role = "role" in m ? m.role : undefined;
+	// Only model and effort can be set for the planner; everything else addresses a pane.
+	const planner = m.type === "setModel" || m.type === "setEffort";
+	if (role !== undefined && !(planner ? AGENT_ROLES.includes(role) : isRole(role))) throw new Error(`Unknown role "${role}".`);
+	switch (m.type) {
+		case "chat":
+			return session.chat(m.role, String(m.text ?? ""), m.images);
+		case "steer":
+			return session.steer(m.role, String(m.text ?? ""), m.images);
+		case "sendNow":
+			return session.sendNow(m.role);
+		case "cancelSteer":
+			return session.cancelSteer(m.role, String(m.id ?? ""));
+		case "loop":
+			return session.startLoop(m.task, m.images);
+		case "plan":
+			return session.planChat(String(m.text ?? ""), m.images);
+		case "buildPlan":
+			return session.buildPlan(m.loop === true);
+		case "stop":
+			return session.stop();
+		case "handOver":
+			return session.handOver();
+		case "continueLoop":
+			return session.continueLoop();
+		case "setModel":
+			return session.setModel(m.role, String(m.spec ?? ""));
+		case "setEffort":
+			return session.setEffort(m.role, m.effort);
+		case "setRounds":
+			return session.setRounds(Number(m.rounds));
+		case "setFinish":
+			return session.setFinish(m.finish);
+		case "reset":
+			return session.reset(m.role);
+		case "listModels":
+			return reply({ type: "models", models: await session.listModels() });
+		case "permission":
+			return session.answerPermission(String(m.id), m.allow === true);
+		case "setSettings":
+			if (!settings) throw new Error("Settings are not available.");
+			settings.update(m.settings);
+			return;
+		case "btw":
+			return session.btw(m.role, String(m.text ?? ""));
+		case "btwClose":
+			return session.btwClose(m.role);
+		case "question":
+			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
+		default:
+			throw new Error(`Unknown message type "${(m as { type?: unknown }).type}".`);
+	}
+}
+
+/** Client-sent question answers, checked for shape; undefined (dismiss) when absent. */
+function parseAnswers(v: unknown): QuestionAnswer[] | undefined {
+	if (v === undefined || v === null) return undefined;
+	if (!Array.isArray(v)) throw new Error("Answers must be a list.");
+	return v.map((a) => {
+		const o = (a ?? {}) as Record<string, unknown>;
+		if (!Array.isArray(o.selected) || !o.selected.every((x) => typeof x === "string")) throw new Error("Each answer needs a list of selected options.");
+		if (o.other !== undefined && typeof o.other !== "string") throw new Error("An answer's description must be text.");
+		return { selected: o.selected as string[], ...(typeof o.other === "string" && { other: o.other }) };
+	});
+}

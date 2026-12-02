@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test";
+import { isNoSuggestions, NO_SUGGESTIONS, runLoop } from "../src/loop.ts";
+import type { AgentEvent, Role } from "@zolbooo/ouroboros-protocol/types";
+import { FakeBackend } from "./fake-backend.ts";
+
+function setup() {
+	const log: string[] = [];
+	const builder = new FakeBackend("claude", "builder", "m", "low", log);
+	const simplifier = new FakeBackend("agy", "simplifier", "m", undefined, log);
+	const phases: string[] = [];
+	const events: [Role, AgentEvent][] = [];
+	const base = {
+		builder,
+		simplifier,
+		onPhase: (p: string) => phases.push(p),
+		onEvent: (r: Role, e: AgentEvent) => events.push([r, e]),
+	};
+	return { log, builder, simplifier, phases, events, base };
+}
+
+describe("runLoop", () => {
+	test("builds, reviews, applies suggestions verbatim, and repeats", async () => {
+		const { log, builder, simplifier, phases, events, base } = setup();
+		const suggestions = "1. src/a.ts: inline helper `foo`, it has one caller.\n2. src/b.ts: drop unused option.";
+		builder.replies = [{ text: "Built it.", stopReason: "end_turn", costUsd: 0.5 }, "Applied 1 and 2.", "Applied 3."];
+		simplifier.replies = [suggestions, "3. src/c.ts: remove dead branch."];
+
+		const summary = await runLoop({ ...base, task: "Add a CLI flag", rounds: 2 });
+
+		expect(log).toEqual(["builder", "simplifier", "builder", "simplifier", "builder"]);
+		expect(builder.prompts[0]).toBe("Add a CLI flag");
+		expect(simplifier.prompts[0]).toContain("Add a CLI flag");
+		expect(simplifier.prompts[0]).toContain("Built it.");
+		expect(simplifier.prompts[0]).toContain(NO_SUGGESTIONS);
+		expect(simplifier.prompts[0]).toMatch(/create or edit any files/i);
+		expect(simplifier.prompts[0]).toMatch(/do not save it to a file/i);
+		expect(builder.prompts[1]).toContain(suggestions);
+		expect(builder.prompts[1]).toMatch(/cannot edit files/);
+		expect(simplifier.prompts[1]).toMatch(/applied \(or declined/);
+		expect(simplifier.prompts[1]).toContain("Applied 1 and 2.");
+		expect(builder.prompts[2]).toContain("3. src/c.ts: remove dead branch.");
+		expect(phases).toEqual(["build", "review 1/2", "apply 1/2", "review 2/2", "apply 2/2", "done: ran 2 rounds"]);
+		expect(summary).toEqual({ rounds: 2, stopped: "max-rounds", costUsd: 0.5 });
+		expect(events[0]).toEqual(["builder", { type: "text", text: "Built it." }]);
+	});
+
+	test("stops when the simplifier has no suggestions", async () => {
+		const { log, simplifier, phases, base } = setup();
+		simplifier.replies = ["I checked the diff; it is already minimal.\n\n**NO_SUGGESTIONS**"];
+		const summary = await runLoop({ ...base, task: "t", rounds: 3 });
+		expect(log).toEqual(["builder", "simplifier"]);
+		expect(summary.stopped).toBe("no-suggestions");
+		expect(summary.rounds).toBe(1);
+		expect(summary.costUsd).toBeUndefined();
+		expect(phases.at(-1)).toBe("done: simplifier had no suggestions");
+	});
+
+	test("respects the rounds limit", async () => {
+		const { log, simplifier, base } = setup();
+		simplifier.replies = ["1. x", "1. y", "1. z"];
+		const summary = await runLoop({ ...base, task: "t", rounds: 1 });
+		expect(log).toEqual(["builder", "simplifier", "builder"]);
+		expect(summary).toMatchObject({ rounds: 1, stopped: "max-rounds" });
+	});
+
+	test("a cancelled turn stops the loop", async () => {
+		const { log, builder, simplifier, base } = setup();
+		simplifier.replies = ["1. x"];
+		builder.replies = ["built", { text: "", stopReason: "cancelled" }];
+		const summary = await runLoop({ ...base, task: "t", rounds: 3 });
+		expect(log).toEqual(["builder", "simplifier", "builder"]);
+		expect(summary.stopped).toBe("cancelled");
+	});
+
+	test("aborting the signal interrupts the running backend", async () => {
+		const { log, simplifier, base } = setup();
+		simplifier.replies = ["hang"];
+		const ctl = new AbortController();
+		const p = runLoop({ ...base, task: "t", rounds: 3, signal: ctl.signal });
+		await Bun.sleep(5);
+		ctl.abort();
+		expect(await p).toMatchObject({ rounds: 1, stopped: "cancelled" });
+		expect(log).toEqual(["builder", "simplifier"]);
+	});
+
+	test("skipBuild reviews existing work first", async () => {
+		const { log, builder, simplifier, phases, base } = setup();
+		simplifier.replies = ["1. x", NO_SUGGESTIONS];
+		const summary = await runLoop({ ...base, skipBuild: true, builderMessage: "I wrote parser.ts", rounds: 2 });
+		expect(log).toEqual(["simplifier", "builder", "simplifier"]);
+		expect(phases[0]).toBe("review 1/2");
+		expect(simplifier.prompts[0]).toContain("I wrote parser.ts");
+		expect(simplifier.prompts[0]).toMatch(/isn't restated/);
+		expect(builder.prompts[0]).toContain("1. x");
+		expect(summary).toMatchObject({ rounds: 2, stopped: "no-suggestions" });
+	});
+
+	test("a task is required unless skipBuild is set", async () => {
+		const { base } = setup();
+		await expect(runLoop({ ...base, rounds: 1 })).rejects.toThrow(/task is required/);
+	});
+});
+
+test("isNoSuggestions is tolerant but not fooled by long replies", () => {
+	expect(isNoSuggestions("NO_SUGGESTIONS")).toBe(true);
+	expect(isNoSuggestions("  `NO_SUGGESTIONS`\n")).toBe(true);
+	expect(isNoSuggestions("Looks good. NO_SUGGESTIONS")).toBe(true);
+	expect(isNoSuggestions(`1. ${"a".repeat(400)}\nOtherwise NO_SUGGESTIONS`)).toBe(false);
+	expect(isNoSuggestions("1. Remove foo")).toBe(false);
+});

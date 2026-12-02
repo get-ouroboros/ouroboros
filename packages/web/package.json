@@ -1,0 +1,45 @@
+{
+  "name": "@zolbooo/ouroboros-web",
+  "version": "1.0.0",
+  "description": "The Ouroboros browser UI: Vite source and the built dist",
+  "license": "ISC",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zolbooo/ouroboros.git",
+    "directory": "packages/web"
+  },
+  "homepage": "https://github.com/zolbooo/ouroboros#readme",
+  "bugs": {
+    "url": "https://github.com/zolbooo/ouroboros/issues"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./index.html": "./index.html",
+    "./src/*": "./src/*",
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.ts",
+    "index.html",
+    "vite.config.ts",
+    "tsconfig.json",
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@zolbooo/ouroboros-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  }
+}

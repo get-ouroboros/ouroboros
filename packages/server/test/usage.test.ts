@@ -1,0 +1,132 @@
+import { describe, expect, test } from "bun:test";
+import { pace, parseAgyUsage, parseClaudeUsage, resetIn, trajectory, type Usage, usageText, WINDOW_MS } from "@zolbooo/ouroboros-protocol/usage";
+
+const NOW = Date.parse("2026-12-02T10:00:00Z");
+const H = 3600_000;
+
+const agy = {
+	status: "SUCCESS",
+	command: {
+		name: "usage",
+		data: {
+			groups: [
+				{
+					name: "Gemini Models",
+					description: "Models within this group: Gemini 4 Neon, Gemini 4 Flash",
+					buckets: [
+						{ id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.78, reset_time: "2026-12-08T08:12:04Z" },
+						{ id: "gemini-5h", window: "5h", remaining_fraction: 0.46, reset_time: "2026-12-02T12:05:19Z" },
+					],
+				},
+				{
+					name: "Claude and GPT models",
+					description: "Models within this group: Claude Opus 5.5, GPT-6",
+					buckets: [{ id: "x-5h", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" }],
+				},
+			],
+		},
+	},
+};
+
+describe("parseAgyUsage", () => {
+	test("picks the group naming the model and orders windows 5h first", () => {
+		const u = parseAgyUsage(agy, "gemini-4-neon-medium")!;
+		expect(u.label).toBe("Gemini Models");
+		expect(u.windows.map((w) => w.window)).toEqual(["5h", "weekly"]);
+		expect(u.windows[0]!.usedFraction).toBeCloseTo(0.54);
+		expect(u.windows[1]!.resetsAt).toBe(Date.parse("2026-12-08T08:12:04Z"));
+		expect(usageText(u)).toBe("5h 54% used · wk 22% used");
+	});
+
+	test("matches other groups and treats epoch-0 resets as no active window", () => {
+		const u = parseAgyUsage(agy, "claude-opus-5-5")!;
+		expect(u.label).toBe("Claude and GPT models");
+		expect(u.windows).toEqual([{ window: "5h", usedFraction: 0, resetsAt: undefined }]);
+	});
+
+	test("lists every group, the current one first", () => {
+		const g = parseAgyUsage(agy, "gemini-4-neon-medium")!.groups!;
+		expect(g.map((x) => [x.name, !!x.current])).toEqual([["Gemini Models", true], ["Claude and GPT models", false]]);
+		expect(g[0]!.windows.map((w) => w.window)).toEqual(["5h", "weekly"]);
+		const c = parseAgyUsage(agy, "claude-opus-5-5")!.groups!;
+		expect(c.map((x) => [x.name, !!x.current])).toEqual([["Claude and GPT models", true], ["Gemini Models", false]]);
+	});
+
+	test("falls back to the first group; rejects junk", () => {
+		expect(parseAgyUsage(agy, "mystery-model")!.label).toBe("Gemini Models");
+		expect(parseAgyUsage({ status: "ERROR" }, "x")).toBeUndefined();
+		expect(parseAgyUsage(null, "x")).toBeUndefined();
+	});
+});
+
+describe("parseClaudeUsage", () => {
+	test("reads 0-100 utilization windows", () => {
+		const u = parseClaudeUsage({ rate_limits: { seven_day: { utilization: 22, resets_at: "2026-12-08T00:00:00Z" }, five_hour: { utilization: 54, resets_at: "2026-12-02T12:00:00Z" }, seven_day_opus: null } })!;
+		expect(u.windows).toEqual([
+			{ window: "5h", usedFraction: 0.54, resetsAt: Date.parse("2026-12-02T12:00:00Z") },
+			{ window: "weekly", usedFraction: 0.22, resetsAt: Date.parse("2026-12-08T00:00:00Z") },
+		]);
+	});
+
+	test("groups: all models first, then per-model weekly limits", () => {
+		const r = { rate_limits: { five_hour: { utilization: 54, resets_at: "2026-12-02T12:00:00Z" }, seven_day: { utilization: 22, resets_at: "2026-12-08T00:00:00Z" }, seven_day_opus: { utilization: 40, resets_at: "2026-12-07T00:00:00Z" }, seven_day_sonnet: null } };
+		const u = parseClaudeUsage(r, "claude-sonnet-5")!;
+		expect(u.windows.map((w) => w.window)).toEqual(["5h", "weekly"]);
+		expect(u.groups!.map((g) => [g.name, !!g.current])).toEqual([["All models", true], ["Opus", false]]);
+		expect(u.groups![1]!.windows).toEqual([{ window: "weekly", usedFraction: 0.4, resetsAt: Date.parse("2026-12-07T00:00:00Z") }]);
+		expect(parseClaudeUsage(r, "claude-opus-5-5")!.groups![1]!.current).toBe(true);
+	});
+
+	test("no limits: undefined", () => {
+		expect(parseClaudeUsage({ rate_limits: null })).toBeUndefined();
+	});
+
+	test("cost-only text", () => {
+		expect(usageText({ windows: [], sessionCostUsd: 1.234 })).toBe("$1.23 this session");
+	});
+});
+
+const win5h = (used: number, elapsedH: number) => ({ window: "5h" as const, usedFraction: used, resetsAt: NOW + WINDOW_MS["5h"] - elapsedH * H });
+
+describe("pace and trajectory", () => {
+	test("on pace when the projection stays under the limit", () => {
+		expect(pace(win5h(0.3, 2.5), NOW)).toEqual({ level: "ok", projected: 0.6 });
+		const u: Usage = { windows: [win5h(0.3, 2.5)] };
+		expect(trajectory(u, NOW)).toEqual({ level: "ok", text: "on pace" });
+	});
+
+	test("ahead at exactly 100%, limit past it", () => {
+		const p = pace(win5h(0.5, 2.5), NOW)!; // projects to exactly 100%
+		expect(p.level).toBe("ahead");
+		// 93% after 4.5h: the remaining 7% goes in ~20m, before the reset in 30m
+		expect(pace(win5h(0.93, 4.5), NOW)!.level).toBe("limit");
+	});
+
+	test("limit with time to hit", () => {
+		const u: Usage = { windows: [win5h(0.8, 2), { window: "weekly", usedFraction: 0.1, resetsAt: NOW + 5 * 24 * H }] };
+		// rate 0.4/h -> remaining 0.2 in 30m, before the 3h reset
+		expect(trajectory(u, NOW)).toEqual({ level: "limit", text: "5h limit in ~30m" });
+	});
+
+	test("ahead text reports the projection", () => {
+		const u: Usage = { windows: [{ window: "weekly", usedFraction: 0.65, resetsAt: NOW + 2 * 24 * H }] };
+		// 5 of 7 days elapsed at 65%: ~91% by reset
+		expect(trajectory(u, NOW)).toEqual({ level: "ahead", text: "ahead: ~91% by reset" });
+	});
+
+	test("too early or no active window", () => {
+		expect(pace(win5h(0.1, 0.05), NOW)).toBeUndefined();
+		expect(pace({ window: "5h", usedFraction: 0 }, NOW)).toEqual({ level: "ok", projected: 0 });
+		expect(pace(win5h(1, 1), NOW)).toEqual({ level: "limit", projected: 1, hitInMs: 0 });
+		expect(trajectory({ windows: [win5h(1, 1)] }, NOW)!.text).toBe("limit reached");
+	});
+});
+
+describe("resetIn", () => {
+	test("formats", () => {
+		expect(resetIn(20 * 60_000)).toBe("20m");
+		expect(resetIn(2 * H + 14 * 60_000)).toBe("2h 14m");
+		expect(resetIn(76 * H)).toBe("3d 4h");
+		expect(resetIn(10_000)).toBe("1m");
+	});
+});

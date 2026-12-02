@@ -1,4 +1,4 @@
 node_modules
-web/dist
+packages/web/dist
 dist
 build

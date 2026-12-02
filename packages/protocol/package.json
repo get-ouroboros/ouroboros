@@ -1,0 +1,26 @@
+{
+  "name": "@zolbooo/ouroboros-protocol",
+  "version": "1.0.0",
+  "description": "Types, events and pure helpers shared by the Ouroboros server and web UI",
+  "license": "ISC",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zolbooo/ouroboros.git",
+    "directory": "packages/protocol"
+  },
+  "homepage": "https://github.com/zolbooo/ouroboros#readme",
+  "bugs": {
+    "url": "https://github.com/zolbooo/ouroboros/issues"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "files": [
+    "src"
+  ]
+}
