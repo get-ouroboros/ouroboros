@@ -5,7 +5,7 @@ import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
 import type { SettingsStore } from "./settings.ts";
 import type { WakeLock } from "./wakelock.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, type Role, AGENT_ROLES, ROLES } from "@zolbooo/ouroboros-protocol/types";
+import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@zolbooo/ouroboros-protocol/types";
 
 /** Largest WebSocket message: a full set of base64 images plus text. */
 export const MAX_MESSAGE_BYTES = Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 3) + 1024 * 1024;
@@ -27,12 +27,32 @@ export interface ServerOptions {
 	wakeLock?: WakeLock;
 	/** Directory of the built web UI (index.html and assets/), e.g. `webDir` from @zolbooo/ouroboros-web. Unused when compiled. */
 	webDir?: string;
+	/** Product name shown as the page title (default "Ouroboros"). */
+	appName?: string;
+	/**
+	 * Handles a client message type this server does not know. Return true when handled;
+	 * false (or no handler) rejects it as unknown. Throwing rejects it with the error's message.
+	 */
+	onMessage?: (msg: { type: string; [key: string]: unknown }, ctx: MessageContext) => boolean | Promise<boolean>;
+	/** Called for each client after its replay, state, sessions and settings messages; `send` writes to that client only. */
+	onConnect?: (send: (msg: unknown) => void, ctx: { sessionId: string; session: Session }) => void;
 }
+
+/** What an `onMessage` handler gets besides the message. */
+export interface MessageContext {
+	/** The session the client shows. */
+	sessionId: string;
+	session: Session;
+	/** Replies to this client only. */
+	reply: (msg: unknown) => void;
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 
-export function startServer({ sessions: given, session: single, port, token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, webDir }: ServerOptions) {
+export function startServer({ sessions: given, session: single, port, token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, webDir, appName, onMessage, onConnect }: ServerOptions) {
 	const sessions = given ?? new SessionManager();
 	if (!given) {
 		if (!single) throw new Error("startServer needs sessions or a session.");
@@ -82,6 +102,11 @@ export function startServer({ sessions: given, session: single, port, token = cr
 					headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
 				});
 			}
+			if (file === "index.html" && appName) {
+				// The page reads its base title from <title> and the heading; the name is injected once, here.
+				const html = (await body.text()).replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(appName)}</title>`).replace(/<h1>[^<]*<\/h1>/, `<h1>${escapeHtml(appName)}</h1>`);
+				return new Response(html, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+			}
 			return new Response(body, { headers });
 		},
 		websocket: {
@@ -96,6 +121,7 @@ export function startServer({ sessions: given, session: single, port, token = cr
 				ws.send(sessionsMsg());
 				const sm = settingsMsg();
 				if (sm) ws.send(sm);
+				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session });
 				ws.subscribe(topic(id));
 				ws.subscribe(GLOBAL_TOPIC);
 				if (!connected) {
@@ -104,7 +130,7 @@ export function startServer({ sessions: given, session: single, port, token = cr
 				}
 			},
 			message(ws, raw) {
-				handle(sessions, ws.data.id, settings, String(raw), (msg) => ws.send(JSON.stringify(msg))).catch((e) =>
+				handle(sessions, ws.data.id, settings, onMessage, String(raw), (msg) => ws.send(JSON.stringify(msg))).catch((e) =>
 					ws.send(JSON.stringify({ type: "rejected", message: e instanceof Error ? e.message : String(e) })),
 				);
 			},
@@ -143,6 +169,10 @@ export function startServer({ sessions: given, session: single, port, token = cr
 		port: server.port!,
 		token,
 		url: `http://127.0.0.1:${server.port}/?token=${token}`,
+		/** Sends a message to every connected client, whatever session it shows. */
+		publish(msg: unknown) {
+			server.publish(GLOBAL_TOPIC, JSON.stringify(msg));
+		},
 		stop() {
 			for (const u of unsubs) u?.();
 			for (const off of attached.values()) off();
@@ -152,9 +182,7 @@ export function startServer({ sessions: given, session: single, port, token = cr
 	};
 }
 
-const isRole = (r: unknown): r is Role => ROLES.includes(r as Role);
-
-async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, raw: string, reply: (msg: unknown) => void): Promise<void> {
+async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, onMessage: ServerOptions["onMessage"], raw: string, reply: (msg: unknown) => void): Promise<void> {
 	const m = JSON.parse(raw) as ClientMessage;
 	if (m.type === "newSession") return reply({ type: "sessionCreated", id: sessions.create().id });
 	if (m.type === "closeSession") {
@@ -165,10 +193,6 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 	const entry = sessions.get(id);
 	if (entry.id !== id) throw new Error("This session was closed; reload the page.");
 	const session = entry.session;
-	const role = "role" in m ? m.role : undefined;
-	// Only model and effort can be set for the planner; everything else addresses a pane.
-	const planner = m.type === "setModel" || m.type === "setEffort";
-	if (role !== undefined && !(planner ? AGENT_ROLES.includes(role) : isRole(role))) throw new Error(`Unknown role "${role}".`);
 	switch (m.type) {
 		case "chat":
 			return session.chat(m.role, String(m.text ?? ""), m.images);
@@ -214,8 +238,11 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.btwClose(m.role);
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
-		default:
-			throw new Error(`Unknown message type "${(m as { type?: unknown }).type}".`);
+		default: {
+			const type = (m as { type?: unknown }).type;
+			if (typeof type === "string" && onMessage && (await onMessage(m as unknown as { type: string }, { sessionId: id, session, reply }))) return;
+			throw new Error(`Unknown message type "${String(type)}".`);
+		}
 	}
 }
 

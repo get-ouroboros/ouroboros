@@ -166,4 +166,4 @@ export class SessionStore {
 }
 
 /** The command that resumes a saved session; `appName` is the executable's name. */
-export const resumeHint = (id: string) => `To resume this session: ouroboros --resume ${id}`;
+export const resumeHint = (id: string, appName = "ouroboros") => `To resume this session: ${appName} --resume ${id}`;

@@ -1,0 +1,11 @@
+/* Extension slots: a header button per panel and the side panel it opens on the right. */
+.open { flex: none; padding: 4px 10px; }
+.open[aria-expanded="true"] { color: var(--text); background: var(--raised); }
+.panel {
+	position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; width: min(420px, 100vw);
+	display: flex; flex-direction: column; background: var(--raised); border-left: 1px solid var(--line); box-shadow: var(--shadow-focus);
+}
+.panel[hidden] { display: none; }
+.head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.head h2 { flex: 1; margin: 0; font: 500 15px/1.3 var(--serif); }
+.body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }

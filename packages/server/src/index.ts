@@ -5,7 +5,7 @@ export * from "@zolbooo/ouroboros-protocol";
 
 export { Session, FINISH_PROMPTS, formatAnswers, type BackendFactory, type SessionOptions } from "./session.ts";
 export { SessionManager, type ManagedSession, type ManagerEvent, type SessionBuilder } from "./sessions.ts";
-export { startServer, MAX_MESSAGE_BYTES, type ServerOptions } from "./server.ts";
+export { startServer, MAX_MESSAGE_BYTES, type ServerOptions, type MessageContext } from "./server.ts";
 export { createBackend, parseModelSpec } from "./backends/index.ts";
 export { AcpBackend } from "./backends/acp.ts";
 export { ClaudeBackend, type ClaudeBackendOptions } from "./backends/claude.ts";

@@ -6,6 +6,7 @@ import { guardPageDrops } from "./attachments.ts";
 import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
 import { renderBtw } from "./btw.ts";
 import { $ } from "./dom.ts";
+import { type CustomMessage, dispatchCustom } from "./extend.ts";
 import { initLayout, renderLayout } from "./layout.ts";
 import { createPanes, panes, renderPanes } from "./panes.ts";
 import { initSettings, renderSettings } from "./settings.ts";
@@ -25,6 +26,7 @@ function renderState() {
 	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
 }
 
+/** The app name: the server writes it into <title> and the heading (`appName`). */
 const BASE_TITLE = document.title;
 const heading = document.querySelector("h1")!;
 let typing: ReturnType<typeof setTimeout> | undefined;
@@ -100,6 +102,7 @@ function handle(m: ServerMessage) {
 			switchSession(m.id);
 			break;
 		default:
+			if (dispatchCustom(m as CustomMessage)) break;
 			if (m.type === "cleared" && m.role === "builder") showTitle(undefined);
 			renderEvent(m);
 	}
