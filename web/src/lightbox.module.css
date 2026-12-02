@@ -1,8 +1,11 @@
 /* full-size image viewer; loaded on first use */
 .box {
-	max-width: none; max-height: none; width: 100vw; height: 100dvh; margin: 0; padding: 24px; border: 0;
+	max-width: none; max-height: none; width: 100vw; height: 100dvh; margin: 0; padding: 24px; border: 0; box-sizing: border-box; overflow: hidden;
 	background: transparent; display: grid; place-items: center; cursor: zoom-out;
 }
 .box::backdrop { background: rgba(20, 19, 18, 0.82); }
-.box img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.4); background: var(--raised); }
+.box img {
+	/* explicit viewport bounds: % against an auto grid track doesn't constrain height */
+	max-width: calc(100vw - 48px); max-height: calc(100dvh - 48px); min-width: 0; min-height: 0;
+	width: auto; height: auto; object-fit: contain; border-radius: 8px; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.4); background: var(--raised); }
 .box:not([open]) { display: none; }
