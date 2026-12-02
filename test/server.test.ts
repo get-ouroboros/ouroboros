@@ -122,3 +122,14 @@ test("question answers from a client reach the asking backend; malformed ones ar
 	expect(await waitFor((m) => m.type === "question-resolved")).toBeTruthy();
 	sock.close();
 });
+
+test("btw streams side-chat events live without adding them to the replay", async () => {
+	const { sock, waitFor } = await connect();
+	sock.send(JSON.stringify({ type: "btw", role: "builder", text: "side?" }));
+	expect(await waitFor((m) => m.type === "btw" && m.kind === "end")).toMatchObject({ role: "builder", stopReason: "end_turn" });
+	expect(await waitFor((m) => m.type === "btw" && m.kind === "agent")).toMatchObject({ event: { type: "text", text: "ok" } });
+	expect(session.history().some((e: { type: string }) => e.type === "btw")).toBe(false);
+	sock.send(JSON.stringify({ type: "btwClose", role: "builder" }));
+	expect(await waitFor((m) => m.type === "btw" && m.kind === "closed")).toEqual({ type: "btw", kind: "closed", role: "builder" });
+	sock.close();
+});

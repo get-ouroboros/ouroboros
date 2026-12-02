@@ -12,8 +12,19 @@ const resolvePath = (cwd: string, path: string) => decodeURIComponent(new URL(pa
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion">,
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "forkSession">> & {
+		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
+		side?: boolean;
+	},
 ) => Backend;
+
+/** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
+ *  user: a question was asked and its answer started; end: the answer finished (error: why it failed). */
+export type BtwEvent =
+	| { type: "btw"; kind: "user"; role: Role; text: string }
+	| { type: "btw"; kind: "agent"; role: Role; event: AgentEvent }
+	| { type: "btw"; kind: "end"; role: Role; stopReason: string; error?: string }
+	| { type: "btw"; kind: "closed"; role: Role };
 
 export interface RoleState {
 	kind: BackendKind;
@@ -157,6 +168,9 @@ export class Session {
 	/** Bumped on reset so a title generated for the old conversation is dropped. */
 	private titleSeq = 0;
 	private titleRequested = false;
+	/** Open side chats, one per role; each has its own throwaway backend. */
+	private btws: Partial<Record<Role, { backend: Backend; busy: boolean }>> = {};
+	private btwListeners = new Set<(e: BtwEvent) => void>();
 
 	constructor(private o: SessionOptions) {
 		this.rounds = o.rounds;
@@ -211,6 +225,15 @@ export class Session {
 	subscribe(fn: (e: SessionEvent) => void): () => void {
 		this.listeners.add(fn);
 		return () => this.listeners.delete(fn);
+	}
+
+	subscribeBtw(fn: (e: BtwEvent) => void): () => void {
+		this.btwListeners.add(fn);
+		return () => this.btwListeners.delete(fn);
+	}
+
+	private emitBtw(e: BtwEvent) {
+		for (const fn of this.btwListeners) fn(e);
 	}
 
 	/** Past events (state events excluded). Consecutive text deltas are merged. */
@@ -665,6 +688,7 @@ export class Session {
 		for (const r of roles) this.assertIdle(r);
 		this.interrupted = undefined;
 		for (const r of roles) {
+			await this.btwClose(r);
 			await this.backends[r].reset();
 			this.steerQueue[r] = [];
 			if (r === "builder") {
@@ -695,7 +719,60 @@ export class Session {
 		return { ...this.modelCache };
 	}
 
+	// --- side chat (/btw) ---
+
+	/**
+	 * Asks a side question in the role's side chat, opening it first if needed. It runs on its own read-only
+	 * backend with the role's current kind, model and effort (Claude: a fork of the main conversation), so it works
+	 * while the main agent is busy and never touches its conversation, transcript or turn state. Permission
+	 * prompts are denied outright so nothing can block on the user.
+	 */
+	async btw(role: Role, text: string): Promise<void> {
+		if (!text.trim()) throw new Error("Type a question after /btw.");
+		let chat = this.btws[role];
+		if (chat?.busy) throw new Error("The side chat is still answering.");
+		if (!chat) {
+			const main = this.backends[role];
+			const { kind } = main;
+			const resumeSessionId = kind === "claude" ? main.currentSessionId?.() : undefined;
+			const backend = this.o.create(kind, {
+				role,
+				model: main.getModel(),
+				effort: kind === "claude" ? main.getEffort() : undefined,
+				side: true,
+				resumeSessionId,
+				forkSession: !!resumeSessionId,
+				askPermission: async () => false,
+			});
+			chat = { backend, busy: false };
+			this.btws[role] = chat;
+		}
+		const current = chat;
+		const live = () => this.btws[role] === current;
+		current.busy = true;
+		this.emitBtw({ type: "btw", kind: "user", role, text });
+		try {
+			const r = await current.backend.send(text, (event) => live() && this.emitBtw({ type: "btw", kind: "agent", role, event }));
+			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: r.stopReason });
+		} catch (e) {
+			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: "error", error: errorText(e) });
+		} finally {
+			current.busy = false;
+		}
+	}
+
+	/** Closes the role's side chat, if open, and disposes of its backend. */
+	async btwClose(role: Role): Promise<void> {
+		const chat = this.btws[role];
+		if (!chat) return;
+		delete this.btws[role];
+		this.emitBtw({ type: "btw", kind: "closed", role });
+		await chat.backend.interrupt().catch(() => {});
+		await chat.backend.close().catch(() => {});
+	}
+
 	async close(): Promise<void> {
+		await Promise.all(ROLES.map((r) => this.btwClose(r)));
 		this.stopUsagePolling();
 		await this.stop().catch(() => {});
 		await Promise.all(ROLES.map((r) => this.backends[r].close().catch(() => {})));

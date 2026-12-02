@@ -65,7 +65,8 @@ const printResumeHint = () => {
 
 const resumed = ROLES.filter((r) => resumeIds[r]);
 const session = new Session({
-	create: (kind, o) => {
+	create: (kind, { side, ...o }) => {
+		if (side) return createBackend(kind, { ...o, cwd, readOnly: true, onNotice: (text) => console.warn(`ouroboros: ${text}`) });
 		// Only the first backend made for a role continues the saved session.
 		const resumeSessionId = resumeIds[o.role];
 		delete resumeIds[o.role];

@@ -59,6 +59,10 @@ export class ClaudeBackend implements Backend {
 		this.sessionId = opts.resumeSessionId;
 	}
 
+	currentSessionId(): string | undefined {
+		return this.sessionId;
+	}
+
 	async listModels(): Promise<ModelInfo[]> {
 		const q = this.idleQuery();
 		try {
@@ -332,6 +336,8 @@ export class ClaudeBackend implements Backend {
 			model: this.model,
 			effort: this.effort,
 			resume: this.sessionId,
+			// Fork only off the session we were given; later turns continue the fork itself.
+			forkSession: !!this.opts.forkSession && !!this.sessionId && this.sessionId === this.opts.resumeSessionId,
 			abortController: abort,
 			includePartialMessages: true,
 			thinking: { type: "adaptive", display: "summarized" },

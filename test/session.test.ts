@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FINISH_PROMPTS, Session, type SessionEvent } from "../src/session.ts";
+import { FINISH_PROMPTS, Session, type SessionEvent, type BtwEvent } from "../src/session.ts";
 import type { BackendKind } from "../src/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -421,4 +421,60 @@ test("titles the session once from the first builder message, and clears it on /
 	expect(session.snapshot().title).toBe("Generated title");
 	await session.chat("builder", "/new");
 	expect(session.snapshot().title).toBeUndefined();
+});
+
+test("btw answers on its own read-only backend without touching the main session", async () => {
+	const { session, created, builder, events } = setup();
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	const before = session.history().length;
+	const btwEvents: unknown[] = [];
+	session.subscribeBtw((e) => btwEvents.push(e));
+	await session.btw("builder", "what is X?");
+	const side = created[2]!;
+	expect(side.kind).toBe("claude");
+	expect(side.getModel()).toBe("opus");
+	expect(side.getEffort()).toBe("low");
+	expect(side.opts).toMatchObject({ role: "builder", side: true });
+	expect(await side.opts!.askPermission!({ tool: "Bash", summary: "rm" })).toBe(false);
+	expect(side.prompts).toEqual(["what is X?"]);
+	expect(btwEvents).toEqual([
+		{ type: "btw", kind: "user", role: "builder", text: "what is X?" },
+		{ type: "btw", kind: "agent", role: "builder", event: { type: "text", text: "ok" } },
+		{ type: "btw", kind: "end", role: "builder", stopReason: "end_turn" },
+	]);
+	// A follow-up reuses the side backend.
+	await session.btw("builder", "and Y?");
+	expect(side.prompts).toEqual(["what is X?", "and Y?"]);
+	expect(created).toHaveLength(3);
+	// The main agent kept working, unaware: no prompts, no new history, still busy on its turn.
+	expect(builder.prompts).toEqual(["build"]);
+	expect(session.history()).toHaveLength(before);
+	expect(events.some((e: { type: string }) => e.type === "btw")).toBe(false);
+	expect(session.snapshot().roles.builder.turn).toBe(1);
+	await session.stop();
+	await running;
+});
+
+test("btwClose disposes the side backend and drops its late output; reset and close do too", async () => {
+	const { session, created } = setup();
+	const btwEvents: BtwEvent[] = [];
+	session.subscribeBtw((e) => btwEvents.push(e));
+	await session.btw("simplifier", "q");
+	const side = created[2]!;
+	side.replies = ["hang"];
+	const pending = session.btw("simplifier", "slow");
+	await session.btwClose("simplifier");
+	await pending;
+	expect(side.closed).toBe(true);
+	expect(btwEvents.at(-1)).toEqual({ type: "btw", kind: "closed", role: "simplifier" });
+	// A new question opens a fresh side chat.
+	await session.btw("simplifier", "again");
+	const side2 = created[3]!;
+	expect(side2.prompts).toEqual(["again"]);
+	await session.reset("simplifier");
+	expect(side2.closed).toBe(true);
+	await session.btw("builder", "b");
+	await session.close();
+	expect(created[4]!.closed).toBe(true);
 });

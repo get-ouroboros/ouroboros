@@ -131,6 +131,8 @@ export interface BackendOptions {
 	askQuestion?: (questions: Question[]) => Promise<QuestionAnswer[] | undefined>;
 	/** Backend session to continue (Claude: SDK resume; agy: ACP session/resume or session/load). */
 	resumeSessionId?: string;
+	/** Claude only: continue resumeSessionId as a new forked session, leaving the original untouched. */
+	forkSession?: boolean;
 	/** Called when the backend's session id changes (undefined after reset), so it can be persisted. */
 	onSessionId?: (id: string | undefined) => void;
 	/** Warnings meant for the terminal, e.g. a session that could not be resumed. */
@@ -158,6 +160,8 @@ export interface Backend {
 	interrupt(): Promise<void>;
 	/** Plan usage limits for the current model; undefined when unavailable. Must not run a paid turn. */
 	usage?(): Promise<Usage | undefined>;
+	/** The backend's current session id, if it has one (Claude: the SDK session to resume or fork). */
+	currentSessionId?(): string | undefined;
 	/** Drop the conversation; the next send() starts a fresh one. */
 	reset(): Promise<void>;
 	close(): Promise<void>;
@@ -198,7 +202,11 @@ export type ClientMessage =
 	| { type: "setSettings"; settings: Record<string, boolean> }
 	| { type: "permission"; id: string; allow: boolean }
 	/** Answers to a question request, one per question; omitted to dismiss it. */
-	| { type: "question"; id: string; answers?: QuestionAnswer[] };
+	| { type: "question"; id: string; answers?: QuestionAnswer[] }
+	/** Ask a side question in the role's side chat (opened on first use) without touching its main conversation. */
+	| { type: "btw"; role: Role; text: string }
+	/** Close the role's side chat and discard its backend. */
+	| { type: "btwClose"; role: Role };
 
 /** Global settings that apply across sessions (~/.ouroboros/settings.json; see settings.ts). */
 export interface GlobalSettings {

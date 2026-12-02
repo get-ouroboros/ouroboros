@@ -98,6 +98,7 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 	};
 	const unsubs = [
 		session.subscribe((e) => server.publish("events", JSON.stringify(e))),
+		session.subscribeBtw((e) => server.publish("events", JSON.stringify(e))),
 		settings?.subscribe(publishSettings),
 		wakeLock?.subscribe(publishSettings),
 	];
@@ -153,6 +154,10 @@ async function handle(session: Session, settings: SettingsStore | undefined, raw
 			if (!settings) throw new Error("Settings are not available.");
 			settings.update(m.settings);
 			return;
+		case "btw":
+			return session.btw(m.role, String(m.text ?? ""));
+		case "btwClose":
+			return session.btwClose(m.role);
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		default:
