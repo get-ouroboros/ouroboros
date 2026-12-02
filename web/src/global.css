@@ -84,7 +84,7 @@ select {
 	border: 0;
 	background: transparent;
 	border-radius: 6px;
-	padding: 4px 2px 4px 6px;
+	padding: 4px 4px 4px 6px;
 	color: var(--text-soft);
 	cursor: pointer;
 	max-width: 100%;
@@ -117,6 +117,7 @@ summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 @supports (appearance: base-select) {
 	select, ::picker(select) { appearance: base-select; }
 	select { display: inline-flex; align-items: center; gap: 4px; }
+	select::picker-icon { margin-left: 4px; }
 	select::picker-icon { color: var(--muted); font-size: 0.8em; transition: rotate 0.15s var(--ease); }
 	select:open::picker-icon { rotate: 180deg; }
 	::picker(select) {
