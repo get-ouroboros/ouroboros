@@ -1,7 +1,10 @@
 // Smooth reveal of streamed assistant text: deltas are buffered and shown a few characters per frame,
 // with the newest characters fading in. The markdown is re-rendered from the revealed prefix each frame.
 
+import { NO_SUGGESTIONS } from "../../src/loop.ts";
+import { el, icon } from "./dom.ts";
 import { renderRich } from "./markdown.ts";
+import css from "./transcript.module.css";
 
 /** How long a freshly revealed run of characters takes to fade in. */
 const FADE_MS = 560;
@@ -72,7 +75,24 @@ function tick(now: number) {
 	frame = active.size ? requestAnimationFrame(tick) : 0;
 }
 
+/** The reply with markdown emphasis and code markers stripped, to spot a bare NO_SUGGESTIONS. */
+function bareReply(text: string): string {
+	return text.replace(/[\s*`.]+/g, " ").trim();
+}
+
 function render(b: HTMLElement, st: StreamState, now: number) {
+	const bare = bareReply(st.text);
+	if (bare === NO_SUGGESTIONS) {
+		// Show the marker as a check and a plain description, unanimated.
+		st.shown = st.text.length;
+		st.fresh.length = 0;
+		const note = el("div", css.noSuggestions);
+		note.append(icon("check"), el("span", null, "No suggestions — nothing worth changing."));
+		b.replaceChildren(note);
+		return;
+	}
+	// Hold back a reply that may still turn into the bare marker, so it never flashes raw.
+	if (bare && NO_SUGGESTIONS.startsWith(bare) && st.text.length < 40) return b.replaceChildren();
 	renderRich(b, st.text.slice(0, st.shown));
 	// Walk the rendered text backwards, giving each recent run an opacity by its age. Markdown markers
 	// make DOM offsets differ slightly from text offsets; near the tail that is harmless.

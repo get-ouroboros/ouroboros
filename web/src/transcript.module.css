@@ -244,3 +244,5 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .msgAction svg { width: 14px; height: 14px; }
 /* a subagent's final reply in its own window */
 .reply { margin-top: 12px !important; }
+.noSuggestions { display: flex; align-items: center; gap: 8px; color: var(--text-soft); font-size: 14.5px; }
+.noSuggestions svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
