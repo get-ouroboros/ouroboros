@@ -1,0 +1,91 @@
+import { describe, expect, test } from "bun:test";
+
+// A minimal DOM, enough for markdown.ts, serialised to compact HTML-like text for assertions.
+class Text {
+	constructor(public data: string) {}
+	get out(): string {
+		return this.data;
+	}
+}
+class Elem {
+	children: (Elem | Text)[] = [];
+	className = "";
+	style: Record<string, string> = {};
+	attrs: Record<string, string> = {};
+	constructor(public tagName: string) {}
+	set textContent(v: string) {
+		this.children = [new Text(v)];
+	}
+	append(...n: (Elem | Text)[]) {
+		this.children.push(...n);
+	}
+	appendChild<T extends Elem | Text>(n: T): T {
+		this.children.push(n);
+		return n;
+	}
+	prepend(n: Elem | Text) {
+		this.children.unshift(n);
+	}
+	replaceChildren() {
+		this.children = [];
+	}
+	setAttribute(k: string, v: string) {
+		this.attrs[k] = v;
+	}
+	get classList() {
+		return { add: (c: string) => (this.className = `${this.className} ${c}`.trim()) };
+	}
+	get out(): string {
+		const tag = this.tagName.toLowerCase();
+		return `<${tag}>${this.children.map((c) => c.out).join("")}</${tag}>`;
+	}
+}
+class OList extends Elem {}
+class UList extends Elem {}
+class Anchor extends Elem {}
+const g = globalThis as Record<string, unknown>;
+g.HTMLOListElement ??= OList;
+g.HTMLUListElement ??= UList;
+g.HTMLAnchorElement ??= Anchor;
+g.document = Object.assign((g.document as object | undefined) ?? { title: "Ouroboros" }, {
+	createElement: (tag: string) => (tag === "ol" ? new OList("OL") : tag === "ul" ? new UList("UL") : tag === "a" ? new Anchor("A") : new Elem(tag.toUpperCase())),
+	createTextNode: (s: string) => new Text(s),
+});
+const { renderRich } = await import("../src/markdown.ts");
+
+const render = (md: string) => {
+	const root = new Elem("DIV");
+	renderRich(root as unknown as HTMLElement, md);
+	return root.children.map((c) => c.out).join("");
+};
+
+describe("inline code spans", () => {
+	test("single backticks", () => {
+		expect(render("run `bun test` now")).toBe("<p>run <code>bun test</code> now</p>");
+	});
+
+	test("a double-backtick span may contain single backticks", () => {
+		expect(render("use ``a `b` c`` here")).toBe("<p>use <code>a `b` c</code> here</p>");
+		expect(render("`` `x` ``")).toBe("<p><code>`x`</code></p>");
+	});
+
+	// Regression: the simplifier (agy) in session c7a0a63e838f wrote a span with a template literal inside it,
+	// closed by a stray ``. Its second backtick used to pair with the next span's opener, so every later span
+	// on the line flipped: "), drop " became code and `APP_ID` became plain text.
+	test("an unmatched backtick run is literal and does not shift later spans", () => {
+		const md =
+			'Have `storageKey` strip a leading `"ouroboros."` for non-default apps (`APP_ID === "ouroboros" ? key : `${APP_ID}.${key.replace(/^ouroboros\\./, "")}``), drop the `APP_ID` and `DEFAULT_APP` exports from `store.ts`.';
+		expect(render(md)).toBe(
+			'<p>Have <code>storageKey</code> strip a leading <code>"ouroboros."</code> for non-default apps (<code>APP_ID === "ouroboros" ? key : </code>${APP_ID}.${key.replace(/^ouroboros\\./, "")}``), drop the <code>APP_ID</code> and <code>DEFAULT_APP</code> exports from <code>store.ts</code>.</p>',
+		);
+	});
+
+	test("an unclosed span (still streaming) stays literal", () => {
+		expect(render("a `partial")).toBe("<p>a `partial</p>");
+		expect(render("a ``b` c")).toBe("<p>a ``b` c</p>");
+	});
+
+	test("other inline markup still works around code", () => {
+		expect(render("**[x.ts](file:///x.ts)** — remove `y`")).toBe("<p><strong><span>x.ts</span></strong> — remove <code>y</code></p>");
+	});
+});

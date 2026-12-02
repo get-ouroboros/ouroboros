@@ -121,33 +121,43 @@ function cells(line: string): string[] {
 
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
-const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/[^\s<>()`]*[^\s<>()`.,;:!?'"*_]|(?<![\w*])\*(?![\s*])[^*\n]+?(?<![\s*])\*(?![\w*])|(?<![\w_])_(?![\s_])[^_\n]+?(?<![\s_])_(?![\w_]))/;
+/**
+ * Inline tokens. As in CommonMark, a code span opens with a run of backticks and closes at the next run of the
+ * same length (so ``a `b` c`` works), and a run with no partner is plain text, consumed whole: otherwise the
+ * second backtick of a stray `` pairs with the next span's opener and turns the rest of the line inside out.
+ */
+const INLINE = /(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)|`+|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/[^\s<>()`]*[^\s<>()`.,;:!?'"*_]|(?<![\w*])\*(?![\s*])[^*\n]+?(?<![\s*])\*(?![\w*])|(?<![\w_])_(?![\s_])[^_\n]+?(?<![\s_])_(?![\w_])/g;
 
 function inline(target: HTMLElement, text: string) {
-	// INLINE has a single capturing group, so split() puts plain text at even indices and matches at odd ones.
-	for (const [i, part] of text.split(INLINE).entries()) {
-		if (!part) continue;
-		if (i % 2 === 0) {
-			target.append(document.createTextNode(part));
-			continue;
-		}
-		const link = /^\[([^\]]+)\]\((.+)\)$/.exec(part);
-		if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) {
-			const code = part.slice(1, -1);
-			const c = target.appendChild(el("code", null, code));
-			if (HEX.test(code)) {
-				const sw = el("span", t.swatch);
-				sw.style.backgroundColor = code;
-				sw.setAttribute("aria-hidden", "true");
-				c.prepend(sw);
-			}
-		} else if (part.length > 4 && (/^\*\*.*\*\*$/.test(part) || /^__.*__$/.test(part))) inline(target.appendChild(el("strong")), part.slice(2, -2));
-		else if (part.length > 4 && /^~~.*~~$/.test(part)) inline(target.appendChild(el("del")), part.slice(2, -2));
-		else if (part.length > 2 && /^([*_]).*\1$/.test(part)) inline(target.appendChild(el("em")), part.slice(1, -1));
-		else if (link) webLink(target, link[2]!, link[1]!);
-		else if (/^https?:\/\/\S+$/.test(part)) webLink(target, part, part);
-		else target.append(document.createTextNode(part));
+	let last = 0;
+	for (const m of text.matchAll(INLINE)) {
+		if (m.index > last) target.append(document.createTextNode(text.slice(last, m.index)));
+		last = m.index + m[0].length;
+		token(target, m[0], m[1]?.length);
 	}
+	if (last < text.length) target.append(document.createTextNode(text.slice(last)));
+}
+
+/** One INLINE match; `fence` is the backtick run length when it is a code span. */
+function token(target: HTMLElement, part: string, fence: number | undefined) {
+	const link = /^\[([^\]]+)\]\((.+)\)$/.exec(part);
+	if (fence) {
+		let code = part.slice(fence, -fence);
+		// One space padding both ends is dropped, so `` `x` `` shows `x`.
+		if (/^ .*[^ ].* $/.test(code)) code = code.slice(1, -1);
+		const c = target.appendChild(el("code", null, code));
+		if (HEX.test(code)) {
+			const sw = el("span", t.swatch);
+			sw.style.backgroundColor = code;
+			sw.setAttribute("aria-hidden", "true");
+			c.prepend(sw);
+		}
+	} else if (part.length > 4 && (/^\*\*.*\*\*$/.test(part) || /^__.*__$/.test(part))) inline(target.appendChild(el("strong")), part.slice(2, -2));
+	else if (part.length > 4 && /^~~.*~~$/.test(part)) inline(target.appendChild(el("del")), part.slice(2, -2));
+	else if (part.length > 2 && /^([*_]).*\1$/.test(part)) inline(target.appendChild(el("em")), part.slice(1, -1));
+	else if (link) webLink(target, link[2]!, link[1]!);
+	else if (/^https?:\/\/\S+$/.test(part)) webLink(target, part, part);
+	else target.append(document.createTextNode(part));
 }
 
 /** Only web links are clickable; file links from the agents are shown as text. */
