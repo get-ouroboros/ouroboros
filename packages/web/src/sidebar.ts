@@ -14,6 +14,59 @@ let toggle: HTMLButtonElement;
 let badge: HTMLElement;
 const collapsedPref = pref("sidebar", "open", ["open", "collapsed"]);
 const narrow = matchMedia("(max-width: 640px)");
+/** The open session menu (at most one), with its trigger. */
+let openMenu: { trigger: HTMLButtonElement; menu: HTMLElement } | null = null;
+
+function closeMenu(refocus = false) {
+	if (!openMenu) return;
+	openMenu.menu.hidden = true;
+	openMenu.trigger.setAttribute("aria-expanded", "false");
+	if (refocus) openMenu.trigger.focus();
+	openMenu = null;
+}
+
+/** The row's "⋯" button and its dropdown: Copy session ID. */
+function sessionMenu(id: string, name: string): HTMLElement {
+	const wrap = el("div", s.menuWrap);
+	const trigger = wrap.appendChild(el("button", `${ui.ghost} ${s.rowAction}`));
+	trigger.type = "button";
+	trigger.title = "More";
+	trigger.setAttribute("aria-label", `More actions for ${name}`);
+	trigger.setAttribute("aria-haspopup", "menu");
+	trigger.setAttribute("aria-expanded", "false");
+	trigger.append(icon("more"));
+	const menu = wrap.appendChild(el("div", s.menu));
+	menu.setAttribute("role", "menu");
+	menu.hidden = true;
+	const copy = menu.appendChild(el("button", s.menuItem));
+	copy.type = "button";
+	copy.setAttribute("role", "menuitem");
+	copy.append(icon("copy"), el("span", null, "Copy session ID"));
+	copy.addEventListener("click", () => {
+		void navigator.clipboard.writeText(id).then(
+			() => {
+				copy.replaceChildren(icon("check"), el("span", null, "Copied"));
+				setTimeout(() => closeMenu(true), 600);
+			},
+			() => closeMenu(true),
+		);
+	});
+	trigger.addEventListener("click", () => {
+		const wasOpen = openMenu?.menu === menu;
+		closeMenu();
+		if (wasOpen) return;
+		menu.hidden = false;
+		trigger.setAttribute("aria-expanded", "true");
+		openMenu = { trigger, menu };
+		copy.focus();
+	});
+	menu.addEventListener("keydown", (e) => {
+		if (e.key !== "Escape") return;
+		e.stopPropagation();
+		closeMenu(true);
+	});
+	return wrap;
+}
 
 /** The current session's subagents, kept across re-renders of the session list. */
 const agents = el("div", s.agents);
@@ -48,6 +101,9 @@ export function initSidebar() {
 	newButton.addEventListener("click", () => send({ type: "newSession" }));
 	list = el("ul", s.list);
 	nav.append(newButton, list);
+	document.addEventListener("pointerdown", (e) => {
+		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
+	});
 	for (const r of ROLES) {
 		running[r] = 0;
 		const slot = el("section", s.roleAgents);
@@ -108,6 +164,7 @@ export function renderSessions(next: SessionSummary[]) {
 	if (sessionId && next.length && !next.some((x) => x.id === sessionId)) return switchSession(next[0]!.id);
 	// The session shown: the one in the URL (known to be listed by now), else the server's default (the first).
 	const current = sessionId ?? next[0]?.id;
+	closeMenu();
 	list.replaceChildren(
 		...next.map((x) => {
 			const li = el("li", s.item);
@@ -122,9 +179,9 @@ export function renderSessions(next: SessionSummary[]) {
 			pick.append(dot, el("span", s.name, name));
 			if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
 			pick.addEventListener("click", () => switchSession(x.id));
-			row.append(pick);
+			row.append(pick, sessionMenu(x.id, name));
 			if (x.id !== current && next.length > 1) {
-				const close = el("button", `${ui.ghost} ${s.close}`);
+				const close = el("button", `${ui.ghost} ${s.rowAction}`);
 				close.type = "button";
 				close.title = "Close this session";
 				close.setAttribute("aria-label", `Close ${name}`);

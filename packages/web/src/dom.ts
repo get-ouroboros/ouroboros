@@ -25,6 +25,7 @@ const ICONS = {
 	copy: "M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z",
 	edit: "M10.5 3l2.5 2.5L6 12.5H3.5V10z",
 	sidebar: "M2.5 3.5h11v9h-11zM6.5 3.5v9",
+	more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
 	clip: "M12.5 7.5l-4.9 4.9a2.8 2.8 0 0 1-4-4l5.3-5.3a1.9 1.9 0 0 1 2.7 2.7L6.4 11a.95.95 0 0 1-1.35-1.35L9.5 5.2",
 };
 export type IconName = keyof typeof ICONS;

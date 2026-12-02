@@ -19,8 +19,19 @@
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line-strong); }
 .dot.busy { background: var(--clay); animation: breathe 1.6s ease-in-out infinite; }
-.close { flex: none; padding: 4px; border-radius: 6px; color: var(--muted); display: grid; place-items: center; opacity: 0; }
-.row:hover .close, .close:focus-visible { opacity: 1; }
+.rowAction { flex: none; padding: 4px; border-radius: 6px; color: var(--muted); display: grid; place-items: center; opacity: 0; }
+.row:hover .rowAction, .rowAction:focus-visible, .rowAction[aria-expanded="true"] { opacity: 1; }
+.menuWrap { position: relative; flex: none; display: grid; }
+.menu {
+	position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; min-width: 168px; padding: 4px;
+	display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 9px;
+	background: var(--raised); box-shadow: 0 4px 16px rgba(31, 30, 29, 0.14);
+}
+.menuItem {
+	display: flex; align-items: center; gap: 8px; border: 0; border-radius: 6px; padding: 6px 8px;
+	color: var(--text); text-align: left;
+}
+.menuItem:hover, .menuItem:focus-visible { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* The current session's subagents, indented under it with a guide line. */
 .agents { margin: 4px 0 4px 11px; padding-left: 8px; border-left: 1px solid var(--line-strong); display: flex; flex-direction: column; gap: 8px; }
@@ -36,7 +47,7 @@
 @keyframes breathe { 50% { transform: scale(1.5); opacity: 0.55; } }
 
 @media (hover: none) {
-	.close { opacity: 1; }
+	.rowAction { opacity: 1; }
 }
 @media (max-width: 640px) {
 	.sidebar, .sidebar.collapsed {
