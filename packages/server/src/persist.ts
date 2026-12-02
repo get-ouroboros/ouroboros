@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SessionEvent } from "./session.ts";
-import { AGENT_ROLES, type AgentRole, type Effort, type Finish, type Role } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentRole, type Effort, type Finish } from "@zolbooo/ouroboros-protocol/types";
 
 export interface SavedRole {
 	/** `kind:model`. */
@@ -22,11 +22,14 @@ export interface SavedSession {
 	finish?: Finish;
 	yolo?: boolean;
 	updatedAt: string;
-	/** planner: absent in sessions saved before plan mode existed. */
+	/** The session's agents by role id. The default app saves builder, simplifier and planner (absent in sessions
+	 *  saved before plan mode existed); other apps save whichever roles they configure. */
 	roles: SavedRoles;
+	/** Opaque data of the embedding app, saved and loaded untouched (see SessionStore.setExtra). */
+	extra?: Record<string, unknown>;
 }
 
-export type SavedRoles = Record<Role, SavedRole> & { planner?: SavedRole };
+export type SavedRoles = Partial<Record<AgentRole, SavedRole>>;
 
 /** What the web UI shows of a session: replayed to clients on connect after a resume. */
 export interface SavedHistory {
@@ -42,7 +45,9 @@ export const isValidId = (id: string) => ID_RE.test(id);
 
 export const newSessionId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
-export function loadSaved(id: string, dir = sessionsDir()): SavedSession {
+/** required: the roles the caller configures, each of which must be saved (default: builder). Any role that is
+ *  saved must have a spec. */
+export function loadSaved(id: string, dir = sessionsDir(), required: readonly AgentRole[] = ["builder"]): SavedSession {
 	if (!isValidId(id)) throw new Error(`invalid session id "${id}"`);
 	let text: string;
 	try {
@@ -51,7 +56,9 @@ export function loadSaved(id: string, dir = sessionsDir()): SavedSession {
 		throw new Error(`no saved session "${id}" in ${dir}`);
 	}
 	const s = JSON.parse(text) as SavedSession;
-	if (!s.roles?.builder?.spec || !s.roles?.simplifier?.spec || !s.cwd) throw new Error(`saved session "${id}" is malformed`);
+	const roles = s?.roles && typeof s.roles === "object" ? Object.values(s.roles) : [];
+	const ok = !!s?.cwd && roles.length > 0 && roles.every((r) => typeof r?.spec === "string" && !!r.spec) && required.every((r) => !!s.roles[r]?.spec);
+	if (!ok || (s.extra !== undefined && (typeof s.extra !== "object" || s.extra === null || Array.isArray(s.extra)))) throw new Error(`saved session "${id}" is malformed`);
 	return s;
 }
 
@@ -81,7 +88,9 @@ export class SessionStore {
 		init: Omit<SavedSession, "updatedAt">,
 		private dir = sessionsDir(),
 	) {
-		this.data = { ...init, updatedAt: new Date().toISOString(), roles: { builder: { ...init.roles.builder }, simplifier: { ...init.roles.simplifier }, ...(init.roles.planner && { planner: { ...init.roles.planner } }) } };
+		const roles: SavedRoles = {};
+		for (const [role, r] of Object.entries(init.roles)) if (r) roles[role] = { ...r };
+		this.data = { ...init, updatedAt: new Date().toISOString(), roles };
 	}
 
 	get id(): string {
@@ -90,7 +99,7 @@ export class SessionStore {
 
 	/** True once any agent has a backend session, i.e. there is something to resume. */
 	get started(): boolean {
-		return AGENT_ROLES.some((r) => !!this.data.roles[r]?.sessionId);
+		return Object.values(this.data.roles).some((r) => !!r?.sessionId);
 	}
 
 	setSessionId(role: AgentRole, sessionId: string | undefined) {
@@ -101,12 +110,11 @@ export class SessionStore {
 	}
 
 	/** Model/effort/rounds/finish changes. A different backend kind drops the role's session id. */
-	update(roles: Record<Role, { spec: string; effort?: Effort }> & { planner?: { spec: string; effort?: Effort } }, rounds: number, finish?: Finish) {
+	update(roles: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>, rounds: number, finish?: Finish) {
 		let changed = rounds !== this.data.rounds || finish !== this.data.finish;
 		this.data.rounds = rounds;
 		this.data.finish = finish;
-		for (const role of AGENT_ROLES) {
-			const next = roles[role];
+		for (const [role, next] of Object.entries(roles)) {
 			if (!next) continue;
 			const cur = (this.data.roles[role] ??= { spec: next.spec, effort: next.effort });
 			if (cur.spec === next.spec && cur.effort === next.effort) continue;
@@ -116,6 +124,17 @@ export class SessionStore {
 			changed = true;
 		}
 		if (changed) this.save();
+	}
+
+	get extra(): Record<string, unknown> | undefined {
+		return this.data.extra;
+	}
+
+	/** Replaces the opaque extra data (undefined removes it) and saves. */
+	setExtra(extra: Record<string, unknown> | undefined) {
+		if (extra === undefined) delete this.data.extra;
+		else this.data.extra = extra;
+		this.save();
 	}
 
 	save() {
@@ -146,4 +165,5 @@ export class SessionStore {
 	}
 }
 
+/** The command that resumes a saved session; `appName` is the executable's name. */
 export const resumeHint = (id: string) => `To resume this session: ouroboros --resume ${id}`;

@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImageAttachment, Question, QuestionAnswer, Role, SteerTarget } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImageAttachment, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -47,8 +47,16 @@ export interface SessionState {
 	lastTask?: string;
 	/** Short task title generated from the first builder message. */
 	title?: string;
-	roles: Record<Role, RoleState>;
-	planner: PlannerState;
+	/** The pane roles the session has (by id); the default app has builder and simplifier. */
+	roles: Partial<Record<Role, RoleState>>;
+	/** Absent when the session has no planner. */
+	planner?: PlannerState;
+	/** The session's agents in order, with their labels; the first with a pane is the primary. */
+	agents: RoleInfo[];
+	/** Which optional parts the session supports; the page hides the controls of those that are off. */
+	features: SessionFeatures;
+	/** Opaque data from the embedding app (SessionOptions.extra / Session.setExtra), passed through untouched. */
+	extra?: Record<string, unknown>;
 }
 
 /** Everything the page renders. JSON-serialisable. */

@@ -97,8 +97,8 @@ test("SessionStore: writes only once started, round-trips through loadSaved", ()
 	store.setSessionId("simplifier", "a-9");
 	store.update({ builder: { spec: "agy:g2" }, simplifier: { spec: "agy:g" } }, 3);
 	const t = JSON.parse(readFileSync(join(dir, "s1.json"), "utf8")) as SavedSession;
-	expect(t.roles.builder.sessionId).toBeUndefined();
-	expect(t.roles.simplifier.sessionId).toBe("a-9");
+	expect(t.roles.builder!.sessionId).toBeUndefined();
+	expect(t.roles.simplifier!.sessionId).toBe("a-9");
 	expect(resumeHint("s1")).toBe("To resume this session: ouroboros --resume s1");
 });
 

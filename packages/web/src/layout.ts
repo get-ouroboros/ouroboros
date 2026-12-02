@@ -2,7 +2,7 @@
 
 import { $, ui } from "./dom.ts";
 import s from "./layout.module.css";
-import { pref, ROLES, store } from "./store.ts";
+import { pref, roleLabel, ROLES, store } from "./store.ts";
 
 const MODES = ["builder", "simplifier", "split"] as const;
 type Mode = (typeof MODES)[number];
@@ -39,7 +39,23 @@ export function initLayout() {
 /** Split mode gives a working agent the larger share; mode buttons get an activity dot. */
 export function renderLayout() {
 	const roles = store.state?.roles;
-	const working = ROLES.filter((r) => roles?.[r].turn != null);
+	const working = ROLES.filter((r) => roles?.[r]?.turn != null);
 	$("panes").dataset.focus = working.length === 1 ? working[0]! : "";
 	for (const r of ROLES) document.querySelector(`#modes [data-mode="${r}"]`)!.classList.toggle(s.busy, working.includes(r));
+	renderModes();
+}
+
+/** Mode buttons follow the session's roles: their labels, and with a single pane no view choice at all. */
+function renderModes() {
+	const roles = store.state?.roles;
+	if (!roles) return;
+	for (const r of ROLES) {
+		const b = document.querySelector<HTMLButtonElement>(`#modes [data-mode="${r}"]`)!;
+		const text = [...b.childNodes].find((n) => n.nodeType === Node.TEXT_NODE);
+		if (text) text.textContent = roleLabel(r);
+	}
+	const single = ROLES.filter((r) => roles[r]).length < 2;
+	$("modes").hidden = single;
+	if (single && document.body.dataset.mode !== "builder") document.body.dataset.mode = "builder";
+	else if (!single && document.body.dataset.mode !== modePref.get() && document.body.dataset.hiding == null) setMode(modePref.get());
 }

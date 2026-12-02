@@ -49,7 +49,7 @@ test("one turn per backend; the other role can chat meanwhile", async () => {
 	const { session, builder } = setup();
 	builder.replies = ["hang"];
 	const running = session.chat("builder", "build");
-	expect(session.snapshot().roles.builder.turn).toBe(1);
+	expect(session.snapshot().roles.builder!.turn).toBe(1);
 	await expect(session.chat("builder", "again")).rejects.toThrow(/builder is busy/);
 	await session.chat("simplifier", "meanwhile");
 	await session.stop();
@@ -86,7 +86,7 @@ test("effort errors from the backend surface; rounds are validated", async () =>
 	const { session } = setup();
 	await expect(session.setEffort("simplifier", "high")).rejects.toThrow(/agy model id/);
 	await session.setEffort("builder", "high");
-	expect(session.snapshot().roles.builder.effort).toBe("high");
+	expect(session.snapshot().roles.builder!.effort).toBe("high");
 	session.setRounds(4);
 	expect(session.snapshot().rounds).toBe(4);
 	expect(() => session.setRounds(-1)).toThrow();
@@ -500,7 +500,7 @@ test("btw answers on its own read-only backend without touching the main session
 	expect(builder.prompts).toEqual(["build"]);
 	expect(session.history()).toHaveLength(before);
 	expect(events.some((e: { type: string }) => e.type === "btw")).toBe(false);
-	expect(session.snapshot().roles.builder.turn).toBe(1);
+	expect(session.snapshot().roles.builder!.turn).toBe(1);
 	await session.stop();
 	await running;
 });
@@ -548,13 +548,13 @@ test("plan mode: messages go to the planner, shown as planner turns in the build
 	expect(planner.opts?.askQuestion).toBeDefined();
 	expect(events).toContainEqual({ type: "user", role: "builder", text: "add X", source: "chat" });
 	expect(events).toContainEqual({ type: "turn-start", role: "builder", turn: 1, agent: "planner", model: "claude:claude-mythos-5-2" });
-	expect(session.snapshot().planner.planTurn).toBe(1);
+	expect(session.snapshot().planner!.planTurn).toBe(1);
 	// A follow-up continues the planner conversation with a revise prompt.
 	planner.replies = ["Plan: do X and Y"];
 	await session.planChat("also Y");
 	expect(planner.prompts[1]).toContain("also Y");
 	expect(planner.prompts[1]).not.toContain("Request:");
-	expect(session.snapshot().planner.planTurn).toBe(2);
+	expect(session.snapshot().planner!.planTurn).toBe(2);
 	// Plain builder chat is a normal builder turn.
 	await session.chat("builder", "hi");
 	expect(builder.prompts).toEqual(["hi"]);
@@ -564,11 +564,11 @@ test("plan mode: stop interrupts the planner and leaves no plan", async () => {
 	const { session, planner } = setup();
 	planner.replies = ["hang"];
 	const running = session.planChat("add X");
-	expect(session.snapshot().planner.busy).toBe(true);
+	expect(session.snapshot().planner!.busy).toBe(true);
 	await session.stop();
 	await running;
 	expect(session.snapshot().busy).toBe(false);
-	expect(session.snapshot().planner.planTurn).toBeUndefined();
+	expect(session.snapshot().planner!.planTurn).toBeUndefined();
 	await expect(session.buildPlan(false)).rejects.toThrow(/no finished plan/);
 });
 
@@ -583,7 +583,7 @@ test("buildPlan hands the plan to the builder as a chat message", async () => {
 	expect(events).toContainEqual({ type: "info", role: "builder", text: "Plan handed to the builder." });
 	// The handed-over prompt is not shown as a user message.
 	expect(events.filter((e) => e.type === "user")).toHaveLength(1);
-	expect(session.snapshot().planner.planTurn).toBeUndefined();
+	expect(session.snapshot().planner!.planTurn).toBeUndefined();
 	await expect(session.buildPlan(false)).rejects.toThrow(/no finished plan/);
 });
 
@@ -606,7 +606,7 @@ test("reset resets the planner and drops its plan", async () => {
 	await session.planChat("add X");
 	await session.planChat("/new");
 	expect(planner.resets).toBe(1);
-	expect(session.snapshot().planner.planTurn).toBeUndefined();
+	expect(session.snapshot().planner!.planTurn).toBeUndefined();
 	// The next message starts a fresh plan.
 	await session.planChat("add Z");
 	expect(planner.prompts.at(-1)).toContain("Request:\nadd Z");
@@ -656,5 +656,5 @@ test("listModels offers agy even when no role runs it, so the builder can switch
 	expect(Object.keys(await session.listModels()).toSorted()).toEqual(["agy", "claude"]);
 	expect(created.map((b) => [b.kind, b.closed])).toEqual([["agy", true]]);
 	await session.setModel("builder", "agy:gemini-4-neon-high");
-	expect(session.snapshot().roles.builder.spec).toBe("agy:gemini-4-neon-high");
+	expect(session.snapshot().roles.builder!.spec).toBe("agy:gemini-4-neon-high");
 });

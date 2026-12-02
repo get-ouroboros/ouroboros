@@ -5,9 +5,29 @@ import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { AGENT_ROLES, type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, ROLES, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
 export type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState };
+
+/** One agent of a session (SessionOptions.roles). */
+export interface RoleOption {
+	id: AgentRole;
+	/** Shown on the page. Default: the id, capitalised. */
+	label?: string;
+	/** Default true (false for "planner"). Without a pane, the role's turns show in the primary pane. */
+	hasPane?: boolean;
+	/** `kind:model`. */
+	spec: string;
+	effort?: Effort;
+	/** The user chose this model, so it gets no fallback chain. */
+	explicit?: boolean;
+	/** Models to try when spec's model is unavailable, while the role runs it. Default: defaultFallbacks(). */
+	fallbacks?: string[];
+}
+
+const PLANNER = "planner";
+const SIMPLIFIER = "simplifier";
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** /new and its alias /clear reset both agents. */
 const isResetCommand = (text: string) => ["/new", "/clear"].includes(text.trim());
@@ -54,10 +74,20 @@ export interface SessionOptions {
 	create: BackendFactory;
 	parseSpec: (spec: string) => { kind: BackendKind; model: string };
 	cwd: string;
-	builder: { spec: string; effort?: Effort };
-	simplifier: { spec: string; effort?: Effort };
-	/** Default: DEFAULTS.planner. explicit: the user chose this model, so it gets no fallback chain. */
+	/** The session's agents, in order; the first with a pane is the primary one (plain chat, the loop's builder,
+	 *  titles, plans). The loop's reviewer is the role "simplifier" and plan mode's agent the role "planner".
+	 *  When given, builder/simplifier/planner below are ignored. */
+	roles?: RoleOption[];
+	/** Without roles: the builder (required), and optionally the simplifier. */
+	builder?: { spec: string; effort?: Effort };
+	simplifier?: { spec: string; effort?: Effort };
+	/** Without roles. Default: DEFAULTS.planner (left out when features.plan is false). explicit: the user chose
+	 *  this model, so it gets no fallback chain. */
 	planner?: { spec: string; effort?: Effort; explicit?: boolean };
+	/** Default: loop when there is a simplifier role, plan when there is a planner role. */
+	features?: Partial<SessionFeatures>;
+	/** Opaque data reported in SessionState.extra (see setExtra). */
+	extra?: Record<string, unknown>;
 	rounds: number;
 	finish?: Finish;
 	yolo?: boolean;
@@ -95,14 +125,22 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class Session {
 	private backends = {} as Record<AgentRole, Backend>;
+	/** Every agent, in order, with its config. */
+	private roleDefs: (RoleOption & { label: string; hasPane: boolean })[];
+	/** The roles with a pane. */
+	private panes: Role[];
+	/** The first pane role: plain chat, the loop's builder, titles, plans. */
+	readonly primary: Role;
+	readonly features: SessionFeatures;
+	private extraData?: Record<string, unknown>;
 	/** The builder pane's current (or, when idle, last) turn is the planner's. */
 	private planning = false;
 	/** What the user wrote to the planner since the last hand-over: the first is the original request. */
 	private planRequests: string[] = [];
 	/** The latest finished plan, until it is handed over or the conversation resets. */
 	private plan?: { text: string; turn: number };
-	private running: Record<Role, number | undefined> = { builder: undefined, simplifier: undefined };
-	private lastTurn: Record<Role, number> = { builder: 0, simplifier: 0 };
+	private running: Record<string, number | undefined> = {};
+	private lastTurn: Record<string, number> = {};
 	private turnSeq = 0;
 	private loopCtl?: AbortController;
 	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
@@ -116,10 +154,10 @@ export class Session {
 	private log: SessionEvent[] = [];
 	private detailed: SessionEvent[] = []; // logged tool events that still carry input/output
 	/** Steers the backend could not take mid-turn; prepended to the role's next prompt. */
-	private steerQueue: Record<Role, { id: string; text: string; images?: ImageAttachment[] }[]> = { builder: [], simplifier: [] };
+	private steerQueue: Record<string, { id: string; text: string; images?: ImageAttachment[] }[]> = {};
 	private steerSeq = 0;
 	/** Set by sendNow: the interrupted chat turn is followed by one carrying the queued steers. */
-	private sendNowPending: Record<Role, boolean> = { builder: false, simplifier: false };
+	private sendNowPending: Record<string, boolean> = {};
 	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes. */
 	private interrupted?: { task?: string; finishTask?: string; resume: LoopResume };
 	private historyLimit: number;
@@ -127,7 +165,7 @@ export class Session {
 	private readImages = new Set<string>();
 	private usage: Partial<Record<AgentRole, Usage>> = {};
 	private usageTimer?: ReturnType<typeof setInterval>;
-	private usageSeq: Record<AgentRole, number> = { builder: 0, simplifier: 0, planner: 0 };
+	private usageSeq: Record<string, number> = {};
 	rounds: number;
 	finish: Finish;
 	lastTask?: string;
@@ -146,17 +184,68 @@ export class Session {
 		this.rounds = o.rounds;
 		this.finish = o.finish ?? DEFAULTS.finish;
 		this.historyLimit = o.historyLimit ?? 5000;
-		for (const role of AGENT_ROLES) {
-			const cfg = this.config(role);
+		this.extraData = o.extra;
+		this.roleDefs = roleOptions(o).map((r) => ({ ...r, label: r.label ?? cap(r.id), hasPane: r.hasPane ?? r.id !== PLANNER }));
+		const ids = this.roleDefs.map((r) => r.id);
+		if (new Set(ids).size !== ids.length) throw new Error("Role ids must be unique.");
+		this.panes = this.roleDefs.filter((r) => r.hasPane).map((r) => r.id);
+		if (!this.panes.length) throw new Error("A session needs at least one role with a pane.");
+		this.primary = this.panes[0]!;
+		const has = (id: string) => ids.includes(id);
+		this.features = { loop: o.features?.loop ?? (has(SIMPLIFIER) && this.primary !== SIMPLIFIER), plan: o.features?.plan ?? (has(PLANNER) && this.primary !== PLANNER) };
+		if (this.features.loop && (!this.panes.includes(SIMPLIFIER) || this.primary === SIMPLIFIER)) throw new Error('The loop needs a "simplifier" pane role besides the primary one.');
+		if (this.features.plan && (!has(PLANNER) || this.primary === PLANNER)) throw new Error('Plan mode needs a "planner" role besides the primary one.');
+		for (const r of this.panes) {
+			this.lastTurn[r] = 0;
+			this.steerQueue[r] = [];
+			this.sendNowPending[r] = false;
+		}
+		for (const cfg of this.roleDefs) {
+			this.usageSeq[cfg.id] = 0;
 			const { kind, model } = o.parseSpec(cfg.spec);
-			this.backends[role] = this.make(role, kind, model, cfg.effort, !cfg.explicit);
+			this.backends[cfg.id] = this.make(cfg.id, kind, model, cfg.effort, !cfg.explicit);
 		}
 		if (o.restore) this.restore(o.restore);
 	}
 
-	private config(role: AgentRole): { spec: string; effort?: Effort; explicit?: boolean } {
-		if (role !== "planner") return this.o[role];
-		return this.o.planner ?? { spec: `${DEFAULTS.planner.kind}:${DEFAULTS.planner.model}`, effort: DEFAULTS.planner.effort };
+	private config(role: AgentRole) {
+		const cfg = this.roleDefs.find((r) => r.id === role);
+		if (!cfg) throw new Error(`Unknown role "${role}".`);
+		return cfg;
+	}
+
+	/** Every agent's id, in order. */
+	get agentIds(): AgentRole[] {
+		return this.roleDefs.map((r) => r.id);
+	}
+
+	/** Throws for anything but one of the session's pane roles. */
+	private assertPane(role: Role) {
+		if (!this.panes.includes(role)) throw new Error(`Unknown role "${role}".`);
+	}
+
+	private assertLoop() {
+		if (!this.features.loop) throw new Error("The loop is turned off for this session.");
+	}
+
+	private assertPlan() {
+		if (!this.features.plan) throw new Error("Plan mode is turned off for this session.");
+	}
+
+	/** The pane an agent's events show in: its own, or the primary one. */
+	private paneOf(role: AgentRole): Role {
+		return this.panes.includes(role) ? role : this.primary;
+	}
+
+	/** Opaque data of the embedding app, reported in SessionState.extra. */
+	get extra(): Record<string, unknown> | undefined {
+		return this.extraData;
+	}
+
+	/** Replaces the opaque extra data and broadcasts the new state. */
+	setExtra(extra: Record<string, unknown> | undefined) {
+		this.extraData = extra;
+		this.emitState();
 	}
 
 	/** Loads a saved transcript. Whatever was still open when it was saved (turns, permission prompts, questions)
@@ -174,7 +263,7 @@ export class Session {
 			if (e.type === "turn-start") {
 				open.set(e.turn, e.role);
 				this.turnSeq = Math.max(this.turnSeq, e.turn);
-				this.lastTurn[e.role] = e.turn;
+				if (e.role in this.lastTurn) this.lastTurn[e.role] = e.turn;
 			} else if (e.type === "turn-end") open.delete(e.turn);
 			else if (e.type === "permission") {
 				pending.set(e.id, "permission");
@@ -266,9 +355,9 @@ export class Session {
 				usage: this.usage[role],
 			};
 		};
-		const roles = {} as Record<Role, RoleState>;
-		for (const role of ROLES) roles[role] = { ...info(role), turn: this.running[role] };
-		const planner: PlannerState = { ...info("planner"), busy: this.planning && this.running.builder !== undefined, planTurn: this.plan?.turn };
+		const roles: Partial<Record<Role, RoleState>> = {};
+		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role] };
+		const planner: PlannerState | undefined = this.backends[PLANNER] && { ...info(PLANNER), busy: this.planning && this.running[this.primary] !== undefined, planTurn: this.plan?.turn };
 		return {
 			cwd: this.o.cwd,
 			yolo: !!this.o.yolo,
@@ -277,11 +366,14 @@ export class Session {
 			busy: this.busy,
 			loop: !!this.loopCtl,
 			canContinueLoop: !this.loopCtl && !!this.interrupted,
-			canHandOver: !!this.loopCtl && this.running.simplifier !== undefined,
+			canHandOver: !!this.loopCtl && this.running[SIMPLIFIER] !== undefined,
 			lastTask: this.lastTask,
 			title: this.title,
 			roles,
-			planner,
+			...(planner && { planner }),
+			agents: this.roleDefs.map(({ id, label, hasPane }): RoleInfo => ({ id, label, hasPane })),
+			features: { ...this.features },
+			...(this.extraData && { extra: this.extraData }),
 		};
 	}
 
@@ -290,34 +382,35 @@ export class Session {
 	}
 
 	get busy(): boolean {
-		return !!this.loopCtl || ROLES.some((r) => this.running[r] !== undefined);
+		return !!this.loopCtl || this.panes.some((r) => this.running[r] !== undefined);
 	}
 
 	// --- turns ---
 
 	/** fallbacks: false for an explicitly chosen model, which gets no fallback chain. */
 	private make(role: AgentRole, kind: BackendKind, model: string, effort?: Effort, fallbacks = true): Backend {
-		const fallbackModels = fallbacks ? defaultFallbacks(role, kind, model) : undefined;
+		const own = this.roleDefs.find((r) => r.id === role)?.fallbacks;
+		const fallbackModels = fallbacks ? (own ? [...own] : defaultFallbacks(role, kind, model)) : undefined;
 		return this.o.create(kind, {
 			role,
 			model,
 			...(fallbackModels && { fallbackModels }),
 			effort: kind === "claude" ? effort : undefined,
-			askPermission: (req) => this.askPermission(paneOf(role), req.tool, req.summary),
-			askQuestion: (questions) => this.askQuestion(paneOf(role), questions),
+			askPermission: (req) => this.askPermission(this.paneOf(role), req.tool, req.summary),
+			askQuestion: (questions) => this.askQuestion(this.paneOf(role), questions),
 		});
 	}
 
 	/** agent: planner runs the turn in the builder pane (plan mode). */
 	private beginTurn(agent: AgentRole): number {
-		const role = paneOf(agent);
-		const planner = agent === "planner";
-		if (role === "simplifier") this.handingOver = false;
-		if (role === "builder") this.planning = planner;
+		const role = this.paneOf(agent);
+		const planner = agent === PLANNER && role !== agent;
+		if (role === SIMPLIFIER) this.handingOver = false;
+		if (role === this.primary) this.planning = planner;
 		const turn = ++this.turnSeq;
 		this.running[role] = turn;
 		this.lastTurn[role] = turn;
-		this.emit({ type: "turn-start", role, turn, ...(planner && { agent: "planner" as const, model: `${this.backends.planner.kind}:${this.backends.planner.getModel()}` }) });
+		this.emit({ type: "turn-start", role, turn, ...(planner && { agent: "planner" as const, model: `${this.backends[PLANNER]!.kind}:${this.backends[PLANNER]!.getModel()}` }) });
 		this.emitState();
 		return turn;
 	}
@@ -326,17 +419,17 @@ export class Session {
 		const turn = this.running[role];
 		if (turn === undefined) return;
 		this.running[role] = undefined;
-		if (role === "builder" && this.planning) {
+		if (role === this.primary && this.planning) {
 			if (result.text.trim() && result.stopReason !== "cancelled" && result.stopReason !== "error") this.plan = { text: result.text, turn };
-		} else if (role === "builder" && result.text.trim()) this.lastBuilderText = result.text;
+		} else if (role === this.primary && result.text.trim()) this.lastBuilderText = result.text;
 		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd });
 		this.emitState();
-		if (this.usageTimer) void this.refreshUsage(role === "builder" && this.planning ? "planner" : role);
+		if (this.usageTimer) void this.refreshUsage(role === this.primary && this.planning ? PLANNER : role);
 	}
 
 	/** The backend running (or that last ran) the role's pane turns: the planner's after a plan-mode turn. */
 	private active(role: Role): Backend {
-		return role === "builder" && this.planning ? this.backends.planner : this.backends[role];
+		return role === this.primary && this.planning ? this.backends[PLANNER]! : this.backends[role]!;
 	}
 
 	// --- usage ---
@@ -344,9 +437,9 @@ export class Session {
 	/** Poll each backend's plan usage now and every intervalMs; also refreshed after each turn and model change. */
 	startUsagePolling(intervalMs = 60_000) {
 		if (this.usageTimer) return;
-		this.usageTimer = setInterval(() => AGENT_ROLES.forEach((r) => void this.refreshUsage(r)), intervalMs);
+		this.usageTimer = setInterval(() => this.agentIds.forEach((r) => void this.refreshUsage(r)), intervalMs);
 		(this.usageTimer as { unref?: () => void }).unref?.();
-		AGENT_ROLES.forEach((r) => void this.refreshUsage(r));
+		this.agentIds.forEach((r) => void this.refreshUsage(r));
 	}
 
 	stopUsagePolling() {
@@ -357,8 +450,8 @@ export class Session {
 	/** Failures leave the last reading in place. A reading for a backend or model replaced meanwhile is dropped. */
 	async refreshUsage(role: AgentRole): Promise<void> {
 		const b = this.backends[role];
-		if (!b.usage) return;
-		const seq = ++this.usageSeq[role];
+		if (!b?.usage) return;
+		const seq = (this.usageSeq[role] = (this.usageSeq[role] ?? 0) + 1);
 		const model = b.getModel();
 		const u = await b.usage().catch(() => undefined);
 		if (seq !== this.usageSeq[role] || this.backends[role] !== b || b.getModel() !== model || !u) return;
@@ -375,7 +468,7 @@ export class Session {
 	}
 
 	private assertIdle(agent: AgentRole) {
-		const role = paneOf(agent);
+		const role = this.paneOf(agent);
 		if (this.loopCtl) throw new Error("A loop is running. Stop it or wait for it to finish.");
 		if (this.running[role] !== undefined) throw new Error(`The ${role} is busy.`);
 	}
@@ -389,6 +482,7 @@ export class Session {
 	}
 
 	async chat(role: Role, text: string, rawImages?: unknown): Promise<void> {
+		this.assertPane(role);
 		return this.acceptChat(role, text, rawImages, (images) => this.chatTurn(role, text, images));
 	}
 
@@ -404,20 +498,20 @@ export class Session {
 			await this.checkImages(agent, images);
 			this.assertIdle(agent);
 		}
-		const role = paneOf(agent);
+		const role = this.paneOf(agent);
 		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }) });
-		if (role === "builder") this.requestTitle(text);
+		if (role === this.primary) this.requestTitle(text);
 		await run(images);
 	}
 
 	/** agent: planner runs the turn in the builder pane (plan mode). */
 	private async chatTurn(agent: AgentRole, text: string, images?: ImageAttachment[]): Promise<void> {
 		this.beginTurn(agent);
-		const role = paneOf(agent);
+		const role = this.paneOf(agent);
 		let stopReason = "error";
 		try {
 			const p = this.withNotes(role, text, images, agent);
-			const result = await this.backends[agent].send(p.prompt, (e) => this.onAgentEvent(role, e), p.images);
+			const result = await this.backends[agent]!.send(p.prompt, (e) => this.onAgentEvent(role, e), p.images);
 			stopReason = result.stopReason;
 			this.endTurn(role, result);
 		} catch (e) {
@@ -428,7 +522,7 @@ export class Session {
 		// unless the user stopped it (not via Send now); then they wait for the next prompt.
 		const now = this.sendNowPending[role];
 		this.sendNowPending[role] = false;
-		if ((stopReason !== "cancelled" || now) && !this.loopCtl && this.running[role] === undefined && this.steerQueue[role].length) {
+		if ((stopReason !== "cancelled" || now) && !this.loopCtl && this.running[role] === undefined && this.steerQueue[role]!.length) {
 			await this.chatTurn(agent, "");
 		}
 	}
@@ -448,7 +542,7 @@ export class Session {
 	/** Prepend queued steers (and their images) and the peer note to a prompt and clear the queue. With an empty
 	 *  prompt, just the notes. */
 	private withNotes(role: Role, prompt: string, images?: ImageAttachment[], agent: AgentRole = role): { prompt: string; images?: ImageAttachment[] } {
-		const notes = this.steerQueue[role].splice(0);
+		const notes = this.steerQueue[role]!.splice(0);
 		if (notes.length) {
 			this.emit({ type: "steer-delivered", role, ids: notes.map((n) => n.id), ...this.turnOf(role) });
 			const head = notes
@@ -463,12 +557,13 @@ export class Session {
 
 	/** Send a message to a role whose turn is running: injected if the backend can, else queued for its next prompt. */
 	async steer(role: Role, text: string, rawImages?: unknown, rawTo?: unknown): Promise<void> {
+		this.assertPane(role);
 		const images = parseImages(rawImages);
 		const to = parseSteerTarget(rawTo);
 		text = text.trim();
 		if (!text && !images) throw new Error("Empty message.");
 		if (this.running[role] === undefined) throw new Error(`The ${role} is not working; send a normal message.`);
-		const agent: AgentRole = role === "builder" && this.planning ? "planner" : role;
+		const agent: AgentRole = role === this.primary && this.planning ? PLANNER : role;
 		if (images) await this.checkImages(agent, images);
 		const id = `s${++this.steerSeq}`;
 		const b = this.active(role);
@@ -479,7 +574,7 @@ export class Session {
 			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra });
 			return;
 		}
-		this.steerQueue[role].push({ id, text: prompt, ...(images && { images }) });
+		this.steerQueue[role]!.push({ id, text: prompt, ...(images && { images }) });
 		this.emit({ type: "user", role, text, source: "steer", id, queued: true, ...this.turnOf(role), ...extra });
 		// The turn may have ended while we waited on the backend: start the follow-up now.
 		if (!this.loopCtl && this.running[role] === undefined) await this.chatTurn(agent, "");
@@ -494,7 +589,8 @@ export class Session {
 	/** Withdraw a queued steer that has not been delivered yet. Steers the backend took mid-turn are already
 	 *  in the agent's input and can't be withdrawn. */
 	cancelSteer(role: Role, id: string): void {
-		const queue = this.steerQueue[role];
+		this.assertPane(role);
+		const queue = this.steerQueue[role]!;
 		const i = queue.findIndex((n) => n.id === id);
 		if (i < 0) throw new Error("That message was already sent.");
 		queue.splice(i, 1);
@@ -503,16 +599,17 @@ export class Session {
 
 	/** Deliver the role's queued steers now: interrupt its running chat turn and start one with them. */
 	async sendNow(role: Role): Promise<void> {
+		this.assertPane(role);
 		if (this.loopCtl) throw new Error("A loop is running; queued messages go with the role's next loop prompt.");
-		if (!this.steerQueue[role].length) throw new Error("Nothing is waiting to be sent.");
-		if (this.running[role] === undefined) return this.chatTurn(role === "builder" && this.planning ? "planner" : role, "");
+		if (!this.steerQueue[role]!.length) throw new Error("Nothing is waiting to be sent.");
+		if (this.running[role] === undefined) return this.chatTurn(role === this.primary && this.planning ? PLANNER : role, "");
 		this.sendNowPending[role] = true;
 		await this.active(role).interrupt();
 	}
 
 	/** The role's backend, with queued steers prepended to each prompt (for the loop). images go with the first prompt. */
 	private withSteers(role: Role, images?: ImageAttachment[]): Pick<Backend, "send" | "interrupt"> {
-		const b = this.backends[role];
+		const b = this.backends[role]!;
 		return {
 			send: (prompt: string, onEvent: (e: AgentEvent) => void) => {
 				const p = this.withNotes(role, prompt, images);
@@ -529,12 +626,13 @@ export class Session {
 		this.emit({ type: "phase", text: FINISH_PHASES[this.finish] });
 		// Custom mode carries the task, since it says how to deliver.
 		const prompt = this.finish === "custom" && task ? `${FINISH_PROMPTS.custom}\n\nOriginal task:\n${task}` : FINISH_PROMPTS[this.finish];
-		this.beginTurn("builder");
+		const b = this.primary;
+		this.beginTurn(b);
 		try {
-			this.endTurn("builder", await this.backends.builder.send(this.withPeers("builder", prompt), (e) => this.onAgentEvent("builder", e)));
+			this.endTurn(b, await this.backends[b]!.send(this.withPeers(b, prompt), (e) => this.onAgentEvent(b, e)));
 		} catch (e) {
-			this.endTurn("builder", { text: "", stopReason: "error" });
-			this.emit({ type: "error", role: "builder", message: errorText(e) });
+			this.endTurn(b, { text: "", stopReason: "error" });
+			this.emit({ type: "error", role: b, message: errorText(e) });
 		}
 	}
 
@@ -555,17 +653,22 @@ export class Session {
 
 	/** Without a task: review+apply rounds on the work the builder has already done. */
 	async startLoop(task?: string, rawImages?: unknown): Promise<void> {
+		// Without the loop feature a task is a plain message to the primary role.
+		if (!this.features.loop) {
+			if (!task?.trim() && rawImages === undefined) this.assertLoop();
+			return this.chat(this.primary, task ?? "", rawImages);
+		}
 		const images = parseImages(rawImages);
 		if (task && isResetCommand(task) && !images) return this.reset();
 		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		const typed = task?.trim() ?? "";
 		task = typed || (images ? "See the attached image" + (images.length > 1 ? "s." : ".") : undefined);
 		if (images) {
-			await this.checkImages("builder", images);
+			await this.checkImages(this.primary, images);
 			if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		}
 		if (task) this.lastTask = task;
-		if (task) this.emit({ type: "user", role: "builder", text: typed, source: "chat", ...(images && { images }) });
+		if (task) this.emit({ type: "user", role: this.primary, text: typed, source: "chat", ...(images && { images }) });
 		this.requestTitle(typed);
 		await this.runLoop({ task: task ?? this.lastTask, skipBuild: !task, images });
 	}
@@ -575,24 +678,27 @@ export class Session {
 	/** Plan mode: send a message to the planner. The first one since the last hand-over is wrapped in planning
 	 *  instructions; later ones continue the same planner conversation to refine the plan. */
 	async planChat(text: string, rawImages?: unknown): Promise<void> {
-		return this.acceptChat("planner", text, rawImages, (images) => {
+		this.assertPlan();
+		return this.acceptChat(PLANNER, text, rawImages, (images) => {
 			const request = text.trim() || "See the attached image" + (images && images.length > 1 ? "s." : ".");
 			const prompt = this.planRequests.length ? planFollowUpPrompt(request) : planPrompt(request);
 			this.planRequests.push(request);
-			return this.chatTurn("planner", prompt, images);
+			return this.chatTurn(PLANNER, prompt, images);
 		});
 	}
 
 	/** Hand the latest plan to the builder: as a loop task when loop is set, else as a plain chat message. */
 	async buildPlan(loop: boolean): Promise<void> {
+		this.assertPlan();
+		loop &&= this.features.loop;
 		const plan = this.plan;
 		if (!plan) throw new Error("There is no finished plan to build.");
 		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		const requests = this.planRequests;
 		const prompt = buildPlanPrompt(plan.text, requests);
 		this.clearPlan();
-		this.emit({ type: "info", role: "builder", text: "Plan handed to the builder." });
-		if (!loop) return this.chatTurn("builder", prompt);
+		this.emit({ type: "info", role: this.primary, text: `Plan handed to the ${this.config(this.primary).label.toLowerCase()}.` });
+		if (!loop) return this.chatTurn(this.primary, prompt);
 		const original = requests.join("\n\n") || undefined;
 		if (original) this.lastTask = original;
 		await this.runLoop({ task: prompt, finishTask: original });
@@ -606,15 +712,19 @@ export class Session {
 
 	/** Continue the last stopped loop: re-run the interrupted step (with a note saying so), then the remaining ones. */
 	async continueLoop(): Promise<void> {
+		this.assertLoop();
 		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		const it = this.interrupted;
 		if (!it) throw new Error("There is no stopped loop to continue.");
-		this.emit({ type: "info", role: "builder", text: "Continuing the stopped loop." });
+		this.emit({ type: "info", role: this.primary, text: "Continuing the stopped loop." });
 		await this.runLoop({ task: it.task, finishTask: it.finishTask, resume: it.resume });
 	}
 
 	/** finishTask: what the custom finish repeats as the original task, when it isn't the loop's task (a handed-over plan). */
 	private async runLoop(o: { task?: string; finishTask?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume }): Promise<void> {
+		this.assertLoop();
+		// The loop module names its roles builder and simplifier; the builder is the primary role here.
+		const pane = (r: Role) => (r === "builder" ? this.primary : r);
 		const ctl = (this.loopCtl = new AbortController());
 		this.interrupted = undefined;
 		this.emitState();
@@ -625,14 +735,14 @@ export class Session {
 				resume: o.resume,
 				builderMessage: this.lastBuilderText,
 				rounds: this.rounds,
-				builder: this.withSteers("builder", o.images),
-				simplifier: this.withSteers("simplifier"),
+				builder: this.withSteers(this.primary, o.images),
+				simplifier: this.withSteers(SIMPLIFIER),
 				signal: ctl.signal,
 				handedOver: () => this.handingOver,
-				onEvent: (role, e) => this.onAgentEvent(role, e),
+				onEvent: (role, e) => this.onAgentEvent(pane(role), e),
 				onPhase: (text) => this.emit({ type: "phase", text }),
-				onTurnStart: (role) => this.beginTurn(role),
-				onTurnEnd: (role, result) => this.endTurn(role, result),
+				onTurnStart: (role) => this.beginTurn(pane(role)),
+				onTurnEnd: (role, result) => this.endTurn(pane(role), result),
 			});
 			const { resume, ...rest } = summary;
 			if (resume) this.interrupted = { task: o.task, finishTask: o.finishTask, resume };
@@ -641,7 +751,7 @@ export class Session {
 			}
 			this.emit({ type: "loop-end", ...rest });
 		} catch (e) {
-			for (const role of ROLES) this.endTurn(role, { text: "", stopReason: "error" });
+			for (const role of this.panes) this.endTurn(role, { text: "", stopReason: "error" });
 			this.emit({ type: "error", message: errorText(e) });
 			this.emit({ type: "loop-end", rounds: 0, stopped: "error" });
 		} finally {
@@ -652,20 +762,21 @@ export class Session {
 
 	/** Stop the loop's simplifier at once and hand what it wrote so far to the builder; the loop carries on. */
 	async handOver(): Promise<void> {
-		if (!this.loopCtl || this.running.simplifier === undefined) throw new Error("The simplifier isn't reviewing in a loop right now.");
+		this.assertLoop();
+		if (!this.loopCtl || this.running[SIMPLIFIER] === undefined) throw new Error("The simplifier isn't reviewing in a loop right now.");
 		this.handingOver = true;
-		const interrupt = this.backends.simplifier.interrupt();
-		for (const [id, p] of this.permissions) if (p.role === "simplifier") this.answerPermission(id, false);
-		for (const [id, q] of this.questions) if (q.role === "simplifier") this.answerQuestion(id, undefined);
+		const interrupt = this.backends[SIMPLIFIER]!.interrupt();
+		for (const [id, p] of this.permissions) if (p.role === SIMPLIFIER) this.answerPermission(id, false);
+		for (const [id, q] of this.questions) if (q.role === SIMPLIFIER) this.answerQuestion(id, undefined);
 		await interrupt;
 	}
 
 	/** Interrupt whatever runs, abort the loop, deny pending permission requests. */
 	async stop(): Promise<void> {
-		for (const role of ROLES) this.sendNowPending[role] = false;
+		for (const role of this.panes) this.sendNowPending[role] = false;
 		// Interrupt first so a backend waiting on a permission answer sees the turn is cancelled, not just denied.
 		this.loopCtl?.abort();
-		const interrupts = ROLES.filter((r) => this.running[r] !== undefined).map((r) => this.active(r).interrupt());
+		const interrupts = this.panes.filter((r) => this.running[r] !== undefined).map((r) => this.active(r).interrupt());
 		for (const id of this.permissions.keys()) this.answerPermission(id, false);
 		for (const id of this.questions.keys()) this.answerQuestion(id, undefined);
 		await Promise.all(interrupts);
@@ -714,20 +825,21 @@ export class Session {
 	// --- settings ---
 
 	async setModel(role: AgentRole, spec: string): Promise<void> {
+		const cfg = this.config(role);
 		this.assertIdle(role);
 		const { kind, model } = this.o.parseSpec(spec.trim());
-		const old = this.backends[role];
+		const old = this.backends[role]!;
 		if (kind === old.kind) {
 			await old.setModel(model);
-			this.emit({ type: "info", role: paneOf(role), text: `${role === "planner" ? "Planner model" : "Model"} set to ${kind}:${model}.` });
+			this.emit({ type: "info", role: this.paneOf(role), text: `${role === this.paneOf(role) ? "Model" : `${cfg.label} model`} set to ${kind}:${model}.` });
 		} else {
-			const effort = kind !== "claude" ? undefined : role === "builder" ? this.o.builder.effort ?? "low" : role === "planner" ? this.config("planner").effort ?? DEFAULTS.planner.effort : undefined;
+			const effort = kind !== "claude" || role === SIMPLIFIER ? undefined : cfg.effort ?? defaultEffort(role);
 			this.backends[role] = this.make(role, kind, model, effort, false);
-			if (role === "planner") this.clearPlan();
+			if (role === PLANNER) this.clearPlan();
 			else this.interrupted = undefined;
-			if (role === "builder") this.lastBuilderText = undefined;
+			if (role === this.primary) this.lastBuilderText = undefined;
 			await old.close().catch(() => {});
-			this.emit({ type: "info", role: paneOf(role), text: `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.` });
+			this.emit({ type: "info", role: this.paneOf(role), text: `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.` });
 		}
 		this.usage[role] = undefined;
 		this.emitState();
@@ -736,36 +848,42 @@ export class Session {
 
 	async setEffort(role: AgentRole, effort: Effort): Promise<void> {
 		if (!EFFORTS.includes(effort)) throw new Error(`Unknown effort "${effort}".`);
+		const cfg = this.config(role);
 		this.assertIdle(role);
-		await this.backends[role].setEffort(effort);
-		this.emit({ type: "info", role: paneOf(role), text: `${role === "planner" ? "Planner effort" : "Effort"} set to ${effort}.` });
+		await this.backends[role]!.setEffort(effort);
+		this.emit({ type: "info", role: this.paneOf(role), text: `${role === this.paneOf(role) ? "Effort" : `${cfg.label} effort`} set to ${effort}.` });
 		this.emitState();
 	}
 
 	setFinish(finish: Finish) {
+		this.assertLoop();
 		if (!FINISHES.includes(finish)) throw new Error(`Finish must be one of ${FINISHES.join(", ")}.`);
 		this.finish = finish;
 		this.emitState();
 	}
 
 	setRounds(n: number) {
+		this.assertLoop();
 		if (!Number.isInteger(n) || n < 0 || n > 20) throw new Error("Rounds must be a whole number from 0 to 20.");
 		this.rounds = n;
 		this.emitState();
 	}
 
 	async reset(role?: Role): Promise<void> {
-		const roles = role ? [role] : ROLES;
+		if (role !== undefined) this.assertPane(role);
+		const roles = role ? [role] : this.panes;
 		for (const r of roles) this.assertIdle(r);
 		this.interrupted = undefined;
 		for (const r of roles) {
 			await this.btwClose(r);
-			await this.backends[r].reset();
+			await this.backends[r]!.reset();
 			this.steerQueue[r] = [];
 			delete this.peersSeen[r];
-			if (r === "builder") {
-				await this.backends.planner.reset();
-				delete this.peersSeen.planner;
+			if (r === this.primary) {
+				for (const a of this.agentIds.filter((x) => this.paneOf(x) !== x)) {
+					await this.backends[a]!.reset();
+					delete this.peersSeen[a];
+				}
 				this.clearPlan();
 				this.planning = false;
 				this.lastBuilderText = undefined;
@@ -786,14 +904,14 @@ export class Session {
 		// Kinds no role runs yet are probed too, so any role (the builder included) can switch to them.
 		for (const kind of ["claude", "agy"] as const) {
 			if (this.modelCache[kind]) continue;
-			const role = AGENT_ROLES.find((r) => this.backends[r].kind === kind);
+			const role = this.agentIds.find((r) => this.backends[r]!.kind === kind);
 			const model = kind === "agy" ? DEFAULTS.simplifier.model : DEFAULTS.builder.model;
-			const probe = role ? undefined : this.o.create(kind, { role: "builder", model, side: true });
+			const probe = role ? undefined : this.o.create(kind, { role: this.primary, model, side: true });
 			try {
-				this.modelCache[kind] = await (role ? this.backends[role] : probe!).listModels();
+				this.modelCache[kind] = await (role ? this.backends[role]! : probe!).listModels();
 			} catch (e) {
 				// A probed kind that fails (not installed or not signed in) is simply not offered.
-				if (role) this.emit({ type: "error", role: paneOf(role), message: `Could not list ${kind} models: ${errorText(e)}` });
+				if (role) this.emit({ type: "error", role: this.paneOf(role), message: `Could not list ${kind} models: ${errorText(e)}` });
 			} finally {
 				await probe?.close().catch(() => {});
 			}
@@ -810,11 +928,12 @@ export class Session {
 	 * prompts are denied outright so nothing can block on the user.
 	 */
 	async btw(role: Role, text: string): Promise<void> {
+		this.assertPane(role);
 		if (!text.trim()) throw new Error("Type a question after /btw.");
 		let chat = this.btws[role];
 		if (chat?.busy) throw new Error("The side chat is still answering.");
 		if (!chat) {
-			const main = this.backends[role];
+			const main = this.backends[role]!;
 			const { kind } = main;
 			const resumeSessionId = kind === "claude" ? main.currentSessionId?.() : undefined;
 			const backend = this.o.create(kind, {
@@ -845,6 +964,7 @@ export class Session {
 
 	/** Closes the role's side chat, if open, and disposes of its backend. */
 	async btwClose(role: Role): Promise<void> {
+		this.assertPane(role);
 		const chat = this.btws[role];
 		if (!chat) return;
 		delete this.btws[role];
@@ -854,10 +974,10 @@ export class Session {
 	}
 
 	async close(): Promise<void> {
-		await Promise.all(ROLES.map((r) => this.btwClose(r)));
+		await Promise.all(this.panes.map((r) => this.btwClose(r)));
 		this.stopUsagePolling();
 		await this.stop().catch(() => {});
-		await Promise.all(AGENT_ROLES.map((r) => this.backends[r].close().catch(() => {})));
+		await Promise.all(this.agentIds.map((r) => this.backends[r]!.close().catch(() => {})));
 	}
 }
 
@@ -872,8 +992,18 @@ export function formatAnswers(questions: Question[], answers: QuestionAnswer[]):
 		.join("\n");
 }
 
-/** The pane an agent's events show in. */
-const paneOf = (role: AgentRole): Role => (role === "planner" ? "builder" : role);
+/** The role list from SessionOptions: roles as given, else builder, simplifier and planner from their fields. */
+function roleOptions(o: SessionOptions): RoleOption[] {
+	if (o.roles) return o.roles;
+	if (!o.builder) throw new Error("SessionOptions needs roles or a builder.");
+	const list: RoleOption[] = [{ id: "builder", ...o.builder }];
+	if (o.simplifier) list.push({ id: SIMPLIFIER, ...o.simplifier });
+	if (o.features?.plan !== false) list.push({ id: PLANNER, ...(o.planner ?? { spec: `${DEFAULTS.planner.kind}:${DEFAULTS.planner.model}`, effort: DEFAULTS.planner.effort }) });
+	return list;
+}
+
+/** The Claude effort a role gets when switched to Claude without one configured. */
+const defaultEffort = (role: AgentRole): Effort | undefined => (role === PLANNER ? DEFAULTS.planner.effort : DEFAULTS.builder.effort);
 
 /** A steer's subagent target from a client message, or undefined when absent or malformed. */
 export function parseSteerTarget(raw: unknown): SteerTarget | undefined {

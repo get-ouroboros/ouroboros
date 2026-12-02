@@ -49,7 +49,7 @@ if (cfg.resume) {
 		const saved = cfg.resume.roles[role];
 		if (!saved?.sessionId) continue;
 		if (cfg.resume.cwd !== cwd) console.warn(`ouroboros: --cwd differs from the saved session's; the ${role} starts a new conversation.`);
-		else if (parseModelSpec(saved.spec).kind !== parseModelSpec(cfg[role].spec).kind)
+		else if (parseModelSpec(saved.spec).kind !== parseModelSpec(cfg[role as "builder"].spec).kind)
 			console.warn(`ouroboros: the ${role} now uses a different backend; it starts a new conversation.`);
 		else resumeIds[role] = saved.sessionId;
 	}

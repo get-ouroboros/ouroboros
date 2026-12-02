@@ -3,13 +3,31 @@
 import type { Usage } from "./usage.ts";
 import type { ContextUsage } from "./context.ts";
 
-export type Role = "builder" | "simplifier";
+/** A role with its own pane. The default app has "builder" and "simplifier"; a session may configure others
+ *  (see RoleInfo and SessionOptions.roles). */
+export type Role = "builder" | "simplifier" | (string & {});
 export type BackendKind = "claude" | "agy";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+/** The default app's pane roles. A session's own roles are in SessionState.agents. */
 export const ROLES: readonly Role[] = ["builder", "simplifier"];
 /** Every agent a session runs: the two pane roles plus the planner (plan mode), whose turns show in the builder pane. */
 export type AgentRole = Role | "planner";
 export const AGENT_ROLES: readonly AgentRole[] = ["builder", "simplifier", "planner"];
+
+/** An agent a session runs, as the page shows it. hasPane false: its turns show in the primary pane (like the
+ *  planner's). The primary role is the first one with a pane. */
+export interface RoleInfo {
+	id: AgentRole;
+	label: string;
+	hasPane: boolean;
+}
+
+/** Optional parts of a session. loop: builder/simplifier review rounds and finish modes (needs a "simplifier"
+ *  role); plan: plan mode (needs a "planner" role). */
+export interface SessionFeatures {
+	loop: boolean;
+	plan: boolean;
+}
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /** Splits an agy model id like "gemini-4-neon-high" into its base and effort suffix. */
@@ -175,8 +193,8 @@ export interface Backend {
 
 /** A role's default fallback chain; applies only while the role runs its default model. */
 export function defaultFallbacks(role: AgentRole, kind: BackendKind, model: string): string[] | undefined {
-	const d: { kind: BackendKind; model: string; fallbacks?: readonly string[] } = DEFAULTS[role];
-	return d.fallbacks && d.kind === kind && d.model === model ? [...d.fallbacks] : undefined;
+	const d = (DEFAULTS as unknown as Record<string, { kind: BackendKind; model: string; fallbacks?: readonly string[] } | undefined>)[role];
+	return d?.fallbacks && d.kind === kind && d.model === model ? [...d.fallbacks] : undefined;
 }
 
 export const DEFAULTS = {

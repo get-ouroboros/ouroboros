@@ -96,9 +96,9 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		}
 	}
 
-	const builderSpec = v["builder-model"] ?? saved?.roles.builder.spec ?? `${DEFAULTS.builder.kind}:${DEFAULTS.builder.model}`;
+	const builderSpec = v["builder-model"] ?? saved?.roles.builder?.spec ?? `${DEFAULTS.builder.kind}:${DEFAULTS.builder.model}`;
 	const plannerSpec = v["planner-model"] ?? saved?.roles.planner?.spec ?? `${DEFAULTS.planner.kind}:${DEFAULTS.planner.model}`;
-	const simplifierSpec = v["simplifier-model"] ?? saved?.roles.simplifier.spec ?? `${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model}`;
+	const simplifierSpec = v["simplifier-model"] ?? saved?.roles.simplifier?.spec ?? `${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model}`;
 
 	/** Claude takes a separate effort; agy folds it into the model id's suffix, so the spec changes instead. */
 	const effortFlag = (name: string, spec: string, value: string | undefined, fallback?: Effort): { spec: string; effort?: Effort } => {
@@ -110,8 +110,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		if (!parsed) throw new CliError(`--${name}: agy model "${model}" has no effort suffix to replace (e.g. gemini-4-neon-high)`);
 		return { spec: `${kind}:${parsed.base}-${value}` };
 	};
-	const builder = effortFlag("builder-effort", builderSpec, v["builder-effort"], saved?.roles.builder.effort ?? DEFAULTS.builder.effort);
-	const simplifier = effortFlag("simplifier-effort", simplifierSpec, v["simplifier-effort"], saved?.roles.simplifier.effort);
+	const builder = effortFlag("builder-effort", builderSpec, v["builder-effort"], saved?.roles.builder?.effort ?? DEFAULTS.builder.effort);
+	const simplifier = effortFlag("simplifier-effort", simplifierSpec, v["simplifier-effort"], saved?.roles.simplifier?.effort);
 	const planner: CliConfig["planner"] = effortFlag("planner-effort", plannerSpec, v["planner-effort"], saved?.roles.planner ? saved.roles.planner.effort : DEFAULTS.planner.effort);
 	if (v["planner-model"] !== undefined) planner.explicit = true;
 

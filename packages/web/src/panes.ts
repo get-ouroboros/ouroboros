@@ -7,7 +7,7 @@ import { flash, isOnline, send } from "./connection.ts";
 import { $, cap, el, icon, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { EFFORTS, KIND_LABEL, pref, ROLES, store } from "./store.ts";
+import { EFFORTS, hasFeature, KIND_LABEL, pref, roleLabel, ROLES, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
@@ -113,6 +113,9 @@ export interface Pane {
 export const panes = {} as Record<Role, Pane>;
 let loopMode = loopPref.get() === "on";
 let planMode = planPref.get() === "on";
+/** Loop and Plan as they apply: off when the session doesn't have the feature, whatever the preference says. */
+const loopOn = () => loopMode && hasFeature("loop");
+const planOn = () => planMode && hasFeature("plan");
 
 /** The builder composer's Plan toggle, its popover (switch plus the planner's model picker), and the
  *  "Build this plan" button placed under the latest finished plan. */
@@ -287,13 +290,13 @@ export function createPanes(renderState: () => void) {
 			}
 			const extra = images.length ? { images } : {};
 			pin();
-			if (store.state?.roles[role].turn != null) {
+			if (store.state?.roles[role]?.turn != null) {
 				const v = p.viewing;
 				const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
 				send({ type: "steer", role, text, ...extra, ...to });
 			}
-			else if (role === "builder" && planMode) send({ type: "plan", text, ...extra });
-			else send(role === "builder" && loopMode ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+			else if (role === "builder" && planOn()) send({ type: "plan", text, ...extra });
+			else send(role === "builder" && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
 		});
 		const menu = initCommandMenu(p, q("menu"));
 		p.input.addEventListener("keydown", (ev) => {
@@ -390,7 +393,7 @@ function initPlan(b: Pane) {
 	plan.build.type = "button";
 	plan.build.title = "Hand this plan to the builder: as a loop task with Loop on, else as a message";
 	plan.build.addEventListener("click", () => {
-		send({ type: "buildPlan", loop: loopMode });
+		send({ type: "buildPlan", loop: loopOn() });
 		setPlan(false);
 	});
 }
@@ -398,7 +401,7 @@ function initPlan(b: Pane) {
 /** Show Build this plan under the latest finished plan's turn, if there is one. */
 function renderBuildPlan() {
 	const state = store.state;
-	const turn = state?.planner.planTurn;
+	const turn = state?.planner?.planTurn;
 	const box = turn != null ? panes.builder.turns.get(turn)?.box : undefined;
 	if (!box || !state) return plan.build.remove();
 	plan.build.disabled = !isOnline() || state.busy;
@@ -526,14 +529,16 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 	};
 }
 
+const lowerLabel = (r: string) => roleLabel(r).toLowerCase();
+
 function placeholder(role: Role, steering: boolean): string {
-	const who = role === "builder" && store.state?.planner.busy ? "planner" : role;
+	const who = lowerLabel(role === "builder" && store.state?.planner?.busy ? "planner" : role);
 	const viewing = panes[role].viewing;
 	if (steering && viewing) return `Message ${viewing.name} (via the ${who})…`;
 	if (steering) return `Message the ${who} while it works…`;
-	if (role === "simplifier") return "Ask the simplifier (/new to start fresh)";
-	if (planMode) return "What should the planner plan? (/new to start fresh)";
-	return loopMode ? "What should the builder make? (/new to start fresh)" : "Message the builder (/new to start fresh)";
+	if (role === "simplifier") return `Ask the ${who} (/new to start fresh)`;
+	if (planOn()) return `What should the ${lowerLabel("planner")} plan? (/new to start fresh)`;
+	return loopOn() ? `What should the ${who} make? (/new to start fresh)` : `Message the ${who} (/new to start fresh)`;
 }
 
 /** Sync controls with the session state. */
@@ -541,11 +546,16 @@ export function renderPanes() {
 	const state = store.state;
 	const online = isOnline() && !!state;
 	const b = panes.builder;
-	b.loopToggle.setAttribute("aria-pressed", String(loopMode));
-	b.loopSwitch.checked = loopMode;
-	b.rounds.disabled = b.finish.disabled = !loopMode;
-	plan.toggle.setAttribute("aria-pressed", String(planMode));
-	plan.switch.checked = planMode;
+	const loop = loopOn();
+	b.loopToggle.setAttribute("aria-pressed", String(loop));
+	b.loopSwitch.checked = loop;
+	b.rounds.disabled = b.finish.disabled = !loop;
+	plan.toggle.setAttribute("aria-pressed", String(planOn()));
+	plan.switch.checked = planOn();
+	// Controls of features the session doesn't have are hidden.
+	const noLoop = !hasFeature("loop");
+	b.loopToggle.parentElement!.hidden = b.finish.hidden = b.review.hidden = noLoop;
+	plan.toggle.parentElement!.hidden = !hasFeature("plan");
 	renderBuildPlan();
 	if (!state) {
 		for (const role of ROLES) panes[role].input.placeholder = placeholder(role, false);
@@ -555,15 +565,19 @@ export function renderPanes() {
 	b.finish.value = state.finish;
 	b.review.disabled = !online || state.busy;
 	const continueLoop = b.continueLoop;
-	continueLoop.hidden = !state.canContinueLoop;
+	continueLoop.hidden = noLoop || !state.canContinueLoop;
 	continueLoop.disabled = !online || state.busy;
-	panes.simplifier.handOver.hidden = !state.canHandOver;
+	panes.simplifier.handOver.hidden = noLoop || !state.canHandOver;
 	panes.simplifier.handOver.disabled = !online;
 	// Note where a finishing agent's snake was, so the next agent's can slither over from it.
-	for (const role of ROLES) if (!panes[role].busy.hidden && state.roles[role].turn == null) noteSnake(role);
+	for (const role of ROLES) if (!panes[role].busy.hidden && state.roles[role]?.turn == null) noteSnake(role);
 	for (const role of ROLES) {
 		const p = panes[role];
 		const r = state.roles[role];
+		// A role the session doesn't have gets no pane.
+		p.root.hidden = !r;
+		p.root.querySelector('[data-q="name"]')!.textContent = roleLabel(role);
+		if (!r) continue;
 		const busy = r.turn != null;
 		const starting = p.busy.hidden && busy;
 		if (starting) setBusyLabel(p.busy, "Working", true);

@@ -22,6 +22,14 @@ export const store = {
 	models: {} as Partial<Record<BackendKind, ModelInfo[]>>,
 };
 
+/** A role's label from the session state (e.g. "Builder"), else its id capitalised. */
+export function roleLabel(role: string): string {
+	return store.state?.agents?.find((a) => a.id === role)?.label ?? role.charAt(0).toUpperCase() + role.slice(1);
+}
+
+/** Whether the session has the loop / plan mode; assumed on until the first state arrives. */
+export const hasFeature = (f: "loop" | "plan") => store.state?.features?.[f] ?? true;
+
 /** A string preference in localStorage, restricted to known values. */
 export function pref<T extends string>(key: string, fallback: T, allowed: readonly T[]) {
 	return {
