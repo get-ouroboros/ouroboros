@@ -76,7 +76,6 @@ export interface Pane {
 	finish: HTMLSelectElement;
 	loopToggle: HTMLButtonElement;
 	loopSwitch: HTMLInputElement;
-	multiCommit: HTMLInputElement;
 	attachments: Attachments;
 	stick: boolean;
 	turns: Map<number, Turn>;
@@ -120,14 +119,7 @@ const paneHtml = (role: Role) => `
 				<div class="${c.loopPop}" data-q="loopPop" role="dialog" aria-label="Loop settings" hidden>
 					<label class="${c.loopRow}"><span>Loop</span><input type="checkbox" class="${c.loopSwitch}" data-q="loopSwitch" role="switch"></label>
 					<label class="${c.loopRow}" title="Review rounds after the build"><span>Review rounds</span><input type="number" class="${c.rounds}" min="0" max="20" data-q="rounds"></label>
-					<label class="${c.loopRow}" title="How a finished loop delivers its changes"><span>When finished</span><select class="${c.finish}" data-q="finish"><option value="commit">Commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select></label>
-					<div class="${c.loopRow}">
-						<label class="${c.loopLabel}"><input type="checkbox" class="${c.loopSwitch}" data-q="multiCommit"><span>Multi-commit</span></label>
-						<span class="${c.help}">
-							<button type="button" class="${c.helpBtn}" data-q="multiHelp" aria-label="About multi-commit" aria-describedby="${role}-multi-commit-tip" aria-expanded="false">?</button>
-							<span class="${c.tip}" id="${role}-multi-commit-tip" role="tooltip">Make a series of independent, atomic commits, each with a clearly separated concern.</span>
-						</span>
-					</div>
+					<label class="${c.loopRow}" title="How a finished loop delivers its changes"><span>When finished</span><select class="${c.finish}" data-q="finish"><option value="commit">Commit</option><option value="multi" title="A series of independent, atomic commits, each with a clearly separated concern">Multi-commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select></label>
 				</div>
 			</span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
@@ -165,7 +157,6 @@ export function createPanes(renderState: () => void) {
 			finish: q("finish"),
 			loopToggle: q("loopToggle"),
 			loopSwitch: q("loopSwitch"),
-			multiCommit: q("multiCommit"),
 			attachments: initAttachments(form, input, q("bar"), q("spacer")),
 			stick: true,
 			turns: new Map(),
@@ -230,7 +221,6 @@ export function createPanes(renderState: () => void) {
 		renderPanes();
 	};
 	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
-	const multiHelp = b.root.querySelector<HTMLButtonElement>('[data-q="multiHelp"]')!;
 	bindPopoverDismiss(b.loopToggle, loopPop);
 	// Off: a click turns the loop on and shows its settings. On: a click opens the settings; a second click turns it off.
 	b.loopToggle.addEventListener("click", () => {
@@ -248,11 +238,6 @@ export function createPanes(renderState: () => void) {
 	const continueLoop = b.continueLoop;
 	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
 	b.rounds.addEventListener("change", () => send({ type: "setRounds", rounds: Number(b.rounds.value) }));
-	b.multiCommit.addEventListener("change", () => send({ type: "setMultiCommit", on: b.multiCommit.checked }));
-	// The tooltip shows on hover and focus (CSS); a click pins it open, for touch.
-	const setTip = (open: boolean) => multiHelp.setAttribute("aria-expanded", String(open));
-	multiHelp.addEventListener("click", () => setTip(multiHelp.getAttribute("aria-expanded") !== "true"));
-	multiHelp.addEventListener("blur", () => setTip(false));
 	b.finish.addEventListener("change", () => send({ type: "setFinish", finish: b.finish.value as Finish }));
 }
 
@@ -319,14 +304,13 @@ export function renderPanes() {
 	const b = panes.builder;
 	b.loopToggle.setAttribute("aria-pressed", String(loopMode));
 	b.loopSwitch.checked = loopMode;
-	b.rounds.disabled = b.finish.disabled = b.multiCommit.disabled = !loopMode;
+	b.rounds.disabled = b.finish.disabled = !loopMode;
 	if (!state) {
 		for (const role of ROLES) panes[role].input.placeholder = placeholder(role, false);
 		return;
 	}
 	if (document.activeElement !== b.rounds) b.rounds.value = String(state.rounds);
 	b.finish.value = state.finish;
-	b.multiCommit.checked = state.multiCommit;
 	b.review.disabled = !online || state.busy;
 	const continueLoop = b.continueLoop;
 	continueLoop.hidden = !state.canContinueLoop;

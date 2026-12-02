@@ -166,8 +166,8 @@ export const DEFAULTS = {
 
 /** How a finished loop delivers its changes: a commit on the current branch, a pull request, or whatever the task
  *  itself asks for (custom). */
-export type Finish = "commit" | "pr" | "custom";
-export const FINISHES: Finish[] = ["commit", "pr", "custom"];
+export type Finish = "commit" | "multi" | "pr" | "custom";
+export const FINISHES: Finish[] = ["commit", "multi", "pr", "custom"];
 
 /** Client -> server messages. Server -> client: { type: "replay", events: SessionEvent[] } and { type: "state" } on
  *  connect, then every SessionEvent live; { type: "models" } and { type: "rejected", message } go only to the sender. */
@@ -184,7 +184,6 @@ export type ClientMessage =
 	| { type: "setEffort"; role: Role; effort: Effort }
 	| { type: "setRounds"; rounds: number }
 	| { type: "setFinish"; finish: Finish }
-	| { type: "setMultiCommit"; on: boolean }
 	| { type: "reset"; role?: Role }
 	| { type: "listModels" }
 	| { type: "permission"; id: string; allow: boolean }

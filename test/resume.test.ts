@@ -40,7 +40,7 @@ test("parseCli: defaults and --help", () => {
 	expect(c.builder.effort).toBe("low");
 	expect(c.finish).toBe("commit");
 	expect(parseCli(["--finish", "pr"], noLoad).finish).toBe("pr");
-	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of commit, pr, custom/);
+	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of commit, multi, pr, custom/);
 	expect(c.resume).toBeUndefined();
 	expect(parseCli(["-h"], noLoad).help).toBe(true);
 });

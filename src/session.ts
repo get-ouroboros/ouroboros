@@ -34,8 +34,6 @@ export interface SessionState {
 	yolo: boolean;
 	rounds: number;
 	finish: Finish;
-	/** Deliver the changes as a series of independent, atomic commits instead of one. */
-	multiCommit: boolean;
 	busy: boolean;
 	loop: boolean;
 	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */
@@ -75,6 +73,13 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 		"with a concise message: an imperative summary line of at most 72 characters, optionally followed by a blank line " +
 		"and a short body. Follow any commit conventions of the repository or user. If the tree is clean or this isn't " +
 		"a git repository, do nothing. Reply with one line saying what you did.",
+	multi:
+		"The loop is finished. If this is a git repository with uncommitted changes, commit them as a series of " +
+		"independent, atomic commits, each with one clearly separated concern: group related changes, stage them per " +
+		"commit (e.g. `git add -p` or by path), and give each its own concise message (imperative summary of at most 72 " +
+		"characters, optional body). Every commit should make sense on its own. Follow any commit conventions of the " +
+		"repository or user. If the tree is clean or this isn't a git repository, do nothing. Reply with one line per " +
+		"commit you made.",
 	pr:
 		"The loop is finished. Open a pull request with the changes: if you are on the default branch, create a feature " +
 		"branch first. Stage and commit all changes with a concise message (imperative summary of at most 72 characters, " +
@@ -88,13 +93,7 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 		"did (with the pull request URL if you opened one). If a step fails, stop and say which step failed and why.",
 };
 
-/** Appended to the finish prompt in multi-commit mode. */
-export const MULTI_COMMIT_NOTE =
-	"Instead of a single commit, make a series of independent, atomic commits, each with one clearly separated " +
-	"concern: group related changes, stage them per commit (e.g. `git add -p` or by path), and give each commit its " +
-	"own message. Every commit should make sense on its own.";
-
-const FINISH_PHASES: Record<Finish, string> = { commit: "Committing", pr: "Opening the pull request", custom: "Delivering the changes" };
+const FINISH_PHASES: Record<Finish, string> = { commit: "Committing", multi: "Committing", pr: "Opening the pull request", custom: "Delivering the changes" };
 
 export interface SessionOptions {
 	create: BackendFactory;
@@ -142,7 +141,6 @@ export class Session {
 	private usageSeq: Record<Role, number> = { builder: 0, simplifier: 0 };
 	rounds: number;
 	finish: Finish;
-	multiCommit = false;
 	lastTask?: string;
 	lastBuilderText?: string;
 
@@ -224,7 +222,6 @@ export class Session {
 			yolo: !!this.o.yolo,
 			rounds: this.rounds,
 			finish: this.finish,
-			multiCommit: this.multiCommit,
 			busy: this.busy,
 			loop: !!this.loopCtl,
 			canContinueLoop: !this.loopCtl && !!this.interrupted,
@@ -419,9 +416,7 @@ export class Session {
 		if (signal.aborted) return;
 		this.emit({ type: "phase", text: FINISH_PHASES[this.finish] });
 		// Custom mode carries the task, since it says how to deliver.
-		let prompt = FINISH_PROMPTS[this.finish];
-		if (this.multiCommit) prompt += `\n\n${MULTI_COMMIT_NOTE}`;
-		if (this.finish === "custom" && task) prompt += `\n\nOriginal task:\n${task}`;
+		const prompt = this.finish === "custom" && task ? `${FINISH_PROMPTS.custom}\n\nOriginal task:\n${task}` : FINISH_PROMPTS[this.finish];
 		this.beginTurn("builder");
 		try {
 			this.endTurn("builder", await this.backends.builder.send(prompt, (e) => this.onAgentEvent("builder", e)));
@@ -573,11 +568,6 @@ export class Session {
 	setFinish(finish: Finish) {
 		if (!FINISHES.includes(finish)) throw new Error(`Finish must be one of ${FINISHES.join(", ")}.`);
 		this.finish = finish;
-		this.emitState();
-	}
-
-	setMultiCommit(on: boolean) {
-		this.multiCommit = !!on;
 		this.emitState();
 	}
 
