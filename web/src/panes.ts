@@ -99,7 +99,7 @@ const paneHtml = () => `
 		<div class="${s.log}" role="log" data-q="log"></div>
 		<div class="${s.dock}" data-q="dock"></div>
 	</div>
-	<div class="${s.progress}" data-q="busy" role="status" hidden><span class="${s.progressBar}" aria-hidden="true"><span class="${s.progressSeg}"></span></span><span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
+	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
 	<form class="${c.composer}" data-q="form">
 		<ul class="${c.cmdMenu}" role="listbox" aria-label="Commands" data-q="menu" hidden></ul>
 		<textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea>
@@ -302,7 +302,7 @@ export function renderPanes() {
 		const busy = r.turn != null;
 		if (p.busy.hidden && busy) setBusyLabel(p.busy, "Working", true);
 		p.busy.hidden = !busy;
-		if (busy) wander(p.busy);
+		if (busy) crawl(p.busy);
 		p.root.classList.toggle(s.isBusy, busy);
 		// During a loop either pane can stop it, even between turns.
 		p.root.classList.toggle("can-stop", busy || state.loop);
@@ -358,37 +358,60 @@ export function setBusyLabel(busy: HTMLElement, text: string, instant = false) {
 	box.append(next);
 }
 
-const wandering = new WeakSet<HTMLElement>();
+const SNAKE_SEGS = 28;
+const SNAKE_LEN = 0.43; // fraction of the loop the snake covers
+const LOOP_MS = 2400;
 
-/** Drift the progress segment smoothly toward randomly picked positions and widths while the bar is shown. */
-function wander(busy: HTMLElement) {
-	if (wandering.has(busy)) return;
-	const seg = busy.querySelector<HTMLElement>(`.${s.progressSeg}`);
-	if (!seg) return;
-	wandering.add(busy);
-	let x = 0, w = 0.2, tx = 0.4, tw = 0.3, retarget = 0, last = performance.now();
+/** Point on a Gerono lemniscate (2:1 figure-eight) in the 28x14 viewBox, t in loop fractions. */
+function lemniscate(u: number): [number, number] {
+	const t = u * Math.PI * 2;
+	return [14 + 11.5 * Math.cos(t), 7 + 5.75 * Math.sin(2 * t)];
+}
+
+function ouroborosSvg(): string {
+	const pts: string[] = [];
+	for (let i = 0; i <= 96; i++) pts.push(lemniscate(i / 96).map((v) => v.toFixed(2)).join(","));
+	let segs = "";
+	for (let i = 1; i <= SNAKE_SEGS; i++) {
+		const k = i / SNAKE_SEGS; // segments thicken and brighten toward the head
+		segs += `<line stroke-width="${(0.6 + 1.7 * k * k).toFixed(2)}" stroke-opacity="${(0.25 + 0.75 * k).toFixed(2)}"></line>`;
+	}
+	return `<svg class="${s.ouroboros}" viewBox="0 0 28 14" width="28" height="14" aria-hidden="true" focusable="false"><polyline class="${s.ouroTrack}" points="${pts.join(" ")}"></polyline><g class="${s.ouroSnake}">${segs}<circle r="1.3"></circle></g></svg>`;
+}
+
+const crawling = new WeakSet<HTMLElement>();
+
+/** Run the ouroboros along its lemniscate while the indicator is shown; static under reduced motion. */
+function crawl(busy: HTMLElement) {
+	if (crawling.has(busy)) return;
+	const svg = busy.querySelector<SVGSVGElement>(`.${s.ouroboros}`);
+	if (!svg) return;
+	const lines = svg.querySelectorAll("line");
+	const dot = svg.querySelector("circle")!;
+	/** Place the snake with its head at loop position `head`. */
+	const draw = (head: number) => {
+		const tail = head - SNAKE_LEN;
+		let prev = lemniscate(tail);
+		lines.forEach((ln, i) => {
+			const pt = lemniscate(tail + (SNAKE_LEN * (i + 1)) / SNAKE_SEGS);
+			ln.setAttribute("x1", prev[0].toFixed(2));
+			ln.setAttribute("y1", prev[1].toFixed(2));
+			ln.setAttribute("x2", pt[0].toFixed(2));
+			ln.setAttribute("y2", pt[1].toFixed(2));
+			prev = pt;
+		});
+		dot.setAttribute("cx", prev[0].toFixed(2));
+		dot.setAttribute("cy", prev[1].toFixed(2));
+	};
+	if (reducedMotion.matches) return draw(0.6);
+	crawling.add(busy);
+	const start = performance.now();
 	const frame = (now: number) => {
 		if (busy.hidden || !busy.isConnected) {
-			wandering.delete(busy);
+			crawling.delete(busy);
 			return;
 		}
-		const dt = Math.min(now - last, 100);
-		last = now;
-		if (reducedMotion.matches) {
-			seg.style.transform = "";
-			seg.style.width = "";
-		} else {
-			if (now >= retarget) {
-				tw = 0.12 + Math.random() * 0.33;
-				tx = Math.random() * (1 - tw);
-				retarget = now + 700 + Math.random() * 1500;
-			}
-			const k = 1 - Math.exp(-dt / 450);
-			x += (tx - x) * k;
-			w += (tw - w) * k;
-			seg.style.width = `${(w * 100).toFixed(2)}%`;
-			seg.style.transform = `translateX(${((x / w) * 100).toFixed(2)}%)`;
-		}
+		draw(((now - start) / LOOP_MS) % 1);
 		requestAnimationFrame(frame);
 	};
 	requestAnimationFrame(frame);
