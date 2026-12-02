@@ -1,8 +1,21 @@
-/* Sessions sidebar: new-session button, then one row per session (busy dot, name, close). */
-.sidebar { display: flex; flex-direction: column; gap: 10px; width: 232px; min-height: 0; padding: 12px 10px; border-right: 1px solid var(--line); background: var(--sunken); overflow-y: auto; }
-.new { width: 100%; text-align: left; background: var(--raised); }
+/* Sessions sidebar: new-session and hide buttons, then one row per session (busy dot, name, close);
+   the current session's entry also lists its subagents. */
+.sidebar {
+	display: flex; flex-direction: column; gap: 10px; width: 248px; min-height: 0; padding: 12px 10px;
+	border-right: 1px solid var(--line); background: var(--sunken); overflow-x: hidden; overflow-y: auto;
+}
+/* Wide screens: collapse to nothing, sliding the width. Content keeps its width so it doesn't reflow. */
+.sidebar > * { min-width: 228px; }
+.sidebar.ready { transition: width 0.24s var(--ease), padding 0.24s var(--ease), border-color 0.24s, visibility 0s; }
+.sidebar.collapsed { width: 0; padding-inline: 0; border-right-color: transparent; visibility: hidden; }
+.sidebar.ready.collapsed { transition: width 0.24s var(--ease), padding 0.24s var(--ease), border-color 0.24s, visibility 0s 0.24s; }
+.head { display: flex; align-items: center; gap: 6px; }
+.new { flex: 1; min-width: 0; text-align: left; background: var(--raised); }
+.collapse { flex: none; padding: 6px; border-radius: 7px; color: var(--muted); display: grid; place-items: center; }
+.collapse:hover { color: var(--text); }
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.item { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.item { display: flex; flex-direction: column; min-width: 0; }
+.row { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; border-radius: 7px; padding: 6px 8px; color: var(--text-soft); text-align: left; }
 .pick:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .pick[aria-current="true"] { background: var(--raised); color: var(--text); box-shadow: 0 1px 2px rgba(31, 30, 29, 0.12); }
@@ -10,16 +23,35 @@
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line-strong); }
 .dot.busy { background: var(--clay); animation: breathe 1.6s ease-in-out infinite; }
 .close { flex: none; padding: 4px; border-radius: 6px; color: var(--muted); display: grid; place-items: center; opacity: 0; }
-.item:hover .close, .close:focus-visible { opacity: 1; }
+.row:hover .close, .close:focus-visible { opacity: 1; }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.toggle { display: none; flex: none; padding: 4px 10px; }
+/* The current session's subagents, indented under it with a guide line. */
+.agents { margin: 4px 0 4px 11px; padding-left: 8px; border-left: 1px solid var(--line-strong); display: flex; flex-direction: column; gap: 8px; }
+.agents:not(:has(> :not([hidden]))) { display: none; }
+.roleAgents[data-role="simplifier"] { --accent: var(--simplifier); }
+.roleLabel { margin: 0 0 2px; padding: 0 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.agents[data-both="false"] .roleLabel { display: none; }
+.toggle { display: none; flex: none; align-items: center; gap: 6px; padding: 4px 10px; position: relative; }
+:global(body):has(> .sidebar.collapsed) .toggle { display: inline-flex; }
+.badge {
+	min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center;
+	background: var(--clay); color: var(--bg); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
 @keyframes breathe { 50% { transform: scale(1.5); opacity: 0.55; } }
 
 @media (hover: none) {
 	.close { opacity: 1; }
 }
 @media (max-width: 640px) {
-	.toggle { display: block; }
-	.sidebar { display: none; position: fixed; z-index: 20; top: 52px; bottom: 0; left: 0; box-shadow: var(--shadow-focus); }
+	.toggle, :global(body):has(> .sidebar.collapsed) .toggle { display: inline-flex; }
+	.sidebar, .sidebar.collapsed {
+		display: none; position: fixed; z-index: 20; top: 52px; bottom: 0; left: 0; width: min(280px, 85vw);
+		padding: 12px 10px; visibility: visible; border-right-color: var(--line); box-shadow: var(--shadow-focus);
+	}
 	.sidebar.open { display: flex; }
+	.collapse { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.sidebar.ready, .sidebar.ready.collapsed { transition: none; }
+	.dot.busy { animation: none; }
 }

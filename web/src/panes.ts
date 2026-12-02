@@ -28,7 +28,7 @@ export interface Turn {
 	kind: string | null;
 	/** The latest top-level tool run, for grouping consecutive same-name calls. */
 	group?: { name: string; first: HTMLDetailsElement; list?: HTMLElement };
-	/** The dock card listing this turn's subagents, created on the first subagent call. */
+	/** The sidebar list of this turn's subagents, created on the first subagent call. */
 	agents?: AgentCard;
 }
 
@@ -62,7 +62,7 @@ export interface Subagent {
 	kind: string | null;
 	/** Whether the window follows new output (false once the user scrolls up in it). */
 	stick: boolean;
-	/** Its entry in the turn's subagent dock card (top-level subagents only). */
+	/** Its entry in the turn's sidebar subagent list (top-level subagents only). */
 	card?: AgentCard;
 	item?: HTMLButtonElement;
 }
@@ -87,8 +87,6 @@ export interface Pane {
 	usage: HTMLElement;
 	/** Progress indicator above the composer, shown while the agent works. */
 	busy: HTMLElement;
-	/** Pinned to the log's top-right corner: the latest turn's subagent card. */
-	dock: HTMLElement;
 	/** Context budget meter in the composer bar; hidden while unknown. */
 	context: HTMLElement;
 	rounds: HTMLInputElement;
@@ -126,7 +124,6 @@ const paneHtml = () => `
 	</div>
 	<div class="${s.logWrap}">
 		<div class="${s.log}" role="log" data-q="log"></div>
-		<div class="${s.dock}" data-q="dock"></div>
 	</div>
 	<div class="${s.notifyAsk}" data-q="notifyAsk" role="group" aria-label="Notifications" hidden><span>Notify you when work finishes or needs you?</span><button type="button" class="${ui.primary}" data-q="notifyYes">Notify me</button><button type="button" class="${ui.ghost}" data-q="notifyNo">Not now</button></div>
 	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
@@ -202,7 +199,6 @@ export function createPanes(renderState: () => void) {
 			handOver: q("handOver"),
 			usage: q("usage"),
 			busy: q("busy"),
-			dock: q("dock"),
 			context: q("context"),
 			rounds: q("rounds"),
 			finish: q("finish"),
