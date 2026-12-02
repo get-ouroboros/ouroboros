@@ -46,7 +46,7 @@ export class ClaudeBackend implements Backend {
 	private effort: Effort | undefined;
 	private sessionId: string | undefined;
 	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
-	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> } } | undefined;
+	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> }; onCancel: () => void } | undefined;
 
 	constructor(private opts: BackendOptions) {
 		this.role = opts.role;
@@ -104,12 +104,35 @@ export class ClaudeBackend implements Backend {
 	}
 
 	async send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult> {
+		// interrupt() returns at once with the text so far, without waiting for the CLI to wind the turn down.
+		let onCancel!: () => void;
+		const cancelled = new Promise<void>((r) => (onCancel = r));
+		let ended = false;
+		let partial = "";
+		const work = this.runQuery(
+			prompt,
+			(e) => {
+				if (ended) return;
+				if (e.type === "text" && !e.parentId) partial += e.text;
+				onEvent(e);
+			},
+			images,
+			onCancel,
+		);
+		const stopped = cancelled.then((): TurnResult => {
+			ended = true;
+			return { text: partial, stopReason: "cancelled" };
+		});
+		return Promise.race([work, stopped]);
+	}
+
+	private async runQuery(prompt: string, onEvent: (e: AgentEvent) => void, images: ImageAttachment[] | undefined, onCancel: () => void): Promise<TurnResult> {
 		const abort = new AbortController();
 		// Streaming input, so steer() can push messages into the live query.
 		const input = new InputStream();
 		input.push(prompt, undefined, images);
 		const q = query({ prompt: input.messages(), options: this.buildOptions(abort) });
-		const run = { abort, cancelled: false, input, q };
+		const run = { abort, cancelled: false, input, q, onCancel };
 		this.running = run;
 		let costUsd = 0;
 
@@ -250,15 +273,15 @@ export class ClaudeBackend implements Backend {
 		if (!run) return;
 		if (run.cancelled) return;
 		run.cancelled = true;
+		run.onCancel();
 		// A control interrupt ends the turn cleanly and keeps the session's transcript intact, so the next
 		// send() resumes the same conversation. If the CLI doesn't stop promptly, abort the query.
+		// send() has already returned; this only winds the query down in the background.
 		const fallback = setTimeout(() => run.abort.abort(), INTERRUPT_GRACE_MS);
-		try {
-			await run.q.interrupt();
-		} catch {
+		void run.q.interrupt().catch(() => {
 			clearTimeout(fallback);
 			run.abort.abort();
-		}
+		});
 	}
 
 	async reset(): Promise<void> {

@@ -33,6 +33,8 @@ interface Turn {
 	/** A tool call arrived since the last text chunk. */
 	afterTool: boolean;
 	cancelled: boolean;
+	/** Resolves send() as cancelled; called by interrupt(). */
+	onCancel: () => void;
 	/** Session id while the session/prompt request is in flight. */
 	prompting?: string;
 	tools: Map<string, { name: string; summary: string; done: boolean }>;
@@ -119,28 +121,45 @@ export class AcpBackend implements Backend {
 	async send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult> {
 		// The turn exists from the start, so interrupt() works while it waits for the queue, the
 		// connection or the session (agy can take a while to start).
-		const turn: Turn = { onEvent, text: "", afterTool: false, cancelled: false, tools: new Map(), batch: [], planFiles: new Set() };
+		let onCancel!: () => void;
+		const cancelledP = new Promise<void>((r) => (onCancel = r));
+		let ended = false;
+		// Events that arrive after an interrupted send() returned belong to no turn the caller still tracks.
+		const emit = (e: AgentEvent) => void (ended || onEvent(e));
+		const turn: Turn = { onEvent: emit, text: "", afterTool: false, cancelled: false, onCancel, tools: new Map(), batch: [], planFiles: new Set() };
 		this.turn = turn;
 		// antigravity-acp finds a turn's output by watching for new agy conversation files, so
 		// two agy turns running at once (even in separate servers) get each other's output.
 		const prev = agyTurns;
-		let release!: () => void;
-		agyTurns = new Promise((r) => (release = r));
-		try {
-			await prev;
-			// agy rejects every model id as unknown when its model catalog fetch times out; retry.
-			for (let attempt = 1; ; attempt++) {
-				try {
-					return await this.runTurn(turn, prompt, images);
-				} catch (e) {
-					if (attempt >= 3 || turn.cancelled || turn.text || !UNKNOWN_MODEL.test(errorText(e))) throw e;
-					await Bun.sleep(1000 * attempt);
+		const work = (async () => {
+			try {
+				await prev;
+				// agy rejects every model id as unknown when its model catalog fetch times out; retry.
+				for (let attempt = 1; ; attempt++) {
+					try {
+						return await this.runTurn(turn, prompt, images);
+					} catch (e) {
+						if (attempt >= 3 || turn.cancelled || turn.text || !UNKNOWN_MODEL.test(errorText(e))) throw e;
+						await Bun.sleep(1000 * attempt);
+					}
 				}
+			} finally {
+				if (this.turn === turn) this.turn = undefined;
 			}
-		} finally {
-			if (this.turn === turn) this.turn = undefined;
-			release();
-		}
+		})();
+		// The queue moves on only once this turn's work has really settled, even if send() returned early.
+		agyTurns = work.then(
+			() => {},
+			() => {},
+		);
+		// interrupt() returns at once with what the turn produced so far, without waiting for the queue
+		// or for the agent to acknowledge the cancel.
+		const stopped = cancelledP.then((): TurnResult => {
+			this.flushToolSummary(turn);
+			ended = true;
+			return { text: turn.text, stopReason: "cancelled" };
+		});
+		return Promise.race([work, stopped]);
 	}
 
 	private async runTurn(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
@@ -175,9 +194,11 @@ export class AcpBackend implements Backend {
 		const turn = this.turn;
 		if (!turn || turn.cancelled) return;
 		turn.cancelled = true;
+		turn.onCancel();
 		// Before the prompt is sent, runTurn sees the flag and returns; once sent, ask the agent to cancel.
 		// The session stays open, so the next send() continues the same conversation.
-		if (turn.prompting && this.conn) await (await this.conn).agent.notify(methods.agent.session.cancel, { sessionId: turn.prompting });
+		const sessionId = turn.prompting;
+		if (sessionId && this.conn) void this.conn.then((c) => c.agent.notify(methods.agent.session.cancel, { sessionId })).catch(() => {});
 	}
 
 	async reset(): Promise<void> {
