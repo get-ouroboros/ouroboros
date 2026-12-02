@@ -52,6 +52,10 @@ test.if(built)("serves the built page and its assets for 127.0.0.1 and localhost
 	expect(html).toContain("<title>Ouroboros</title>");
 	const asset = /src="(\/assets\/[^"]+\.js)"/.exec(html)![1]!;
 	expect((await fetch(`${base}${asset}`, { headers: { Host: `localhost:${server.port}` } })).status).toBe(200);
+	const icon = /<link rel="icon"[^>]*href="(\/assets\/[^"]+\.svg)"/.exec(html)![1]!;
+	const iconRes = await fetch(`${base}${icon}`);
+	expect(iconRes.status).toBe(200);
+	expect(iconRes.headers.get("content-type")).toContain("image/svg+xml");
 	expect((await fetch(`${base}/assets/missing.js`)).status).toBe(404);
 	expect((await fetch(`${base}/assets/%2e%2e%2f%2e%2e%2fpackage.json`)).status).toBe(404);
 	expect((await fetch(`${base}/index.html`)).status).toBe(404);
