@@ -61,16 +61,14 @@ test("newSession creates a session, routes its client's messages to it, and broa
 	expect(a.msgs.some((m) => m.type === "user")).toBe(false);
 	expect(await a.waitFor((m) => m.type === "sessions" && m.sessions.some((s: any) => s.id === id && s.title === "T only in b"))).toBeTruthy();
 
-	// An unknown id falls back to the first session; the shown session can't be closed from its own client.
+	// An unknown id falls back to the first session; a client can close the session it shows.
 	const c = await connect("nope");
 	b.sock.send(JSON.stringify({ type: "closeSession", id }));
-	expect((await b.waitFor((m) => m.type === "rejected")).message).toMatch(/another session/);
-	c.sock.send(JSON.stringify({ type: "closeSession", id }));
 	expect(await a.waitFor((m) => m.type === "sessions" && m.sessions.length === 1)).toBeTruthy();
 	for (let i = 0; i < 50 && !builders.get(id)!.closed; i++) await Bun.sleep(10);
 	expect(builders.get(id)!.closed).toBe(true);
 	c.sock.send(JSON.stringify({ type: "closeSession", id: first.id }));
-	expect((await c.waitFor((m) => m.type === "rejected")).message).toMatch(/another session|last session/);
+	expect((await c.waitFor((m) => m.type === "rejected")).message).toMatch(/last session/);
 	for (const x of [a, b, c]) x.sock.close();
 });
 

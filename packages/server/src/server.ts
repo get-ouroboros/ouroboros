@@ -199,7 +199,6 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 	const m = JSON.parse(raw) as ClientMessage;
 	if (m.type === "newSession") return reply({ type: "sessionCreated", id: sessions.create().id });
 	if (m.type === "closeSession") {
-		if (m.id === id) throw new Error("Switch to another session before closing this one.");
 		await sessions.close(String(m.id));
 		return;
 	}

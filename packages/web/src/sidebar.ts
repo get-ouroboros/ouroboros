@@ -25,8 +25,11 @@ function closeMenu(refocus = false) {
 	openMenu = null;
 }
 
-/** The row's "⋯" button and its dropdown: Copy session ID, and Close session when `canClose`. */
-function sessionMenu(session: SessionSummary, name: string, canClose: boolean): HTMLElement {
+/**
+ * The row's "⋯" button and its dropdown: Copy session ID, and Close session when `canClose`. Closing the session
+ * on show moves to `fallback` (a neighbouring session).
+ */
+function sessionMenu(session: SessionSummary, name: string, canClose: boolean, fallback?: string): HTMLElement {
 	const wrap = el("div", s.menuWrap);
 	const trigger = wrap.appendChild(el("button", `${ui.ghost} ${s.rowAction}`));
 	trigger.type = "button";
@@ -67,7 +70,9 @@ function sessionMenu(session: SessionSummary, name: string, canClose: boolean): 
 		close.append(icon("cross"), el("span", null, "Close session"));
 		close.addEventListener("click", () => {
 			closeMenu();
-			if (!session.busy || confirm("This session is working. Stop and close it?")) send({ type: "closeSession", id: session.id });
+			if (session.busy && !confirm("This session is working. Stop and close it?")) return;
+			send({ type: "closeSession", id: session.id });
+			if (fallback) switchSession(fallback);
 		});
 	}
 	menu.addEventListener("keydown", (e) => {
@@ -185,7 +190,7 @@ export function renderSessions(next: SessionSummary[]) {
 	const current = sessionId ?? next[0]?.id;
 	closeMenu();
 	list.replaceChildren(
-		...next.map((x) => {
+		...next.map((x, i) => {
 			const li = el("li", s.item);
 			const row = li.appendChild(el("div", s.row));
 			const name = x.title ?? x.lastTask?.trim().split("\n", 1)[0] ?? "New session";
@@ -198,7 +203,7 @@ export function renderSessions(next: SessionSummary[]) {
 			pick.append(dot, el("span", s.name, name));
 			if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
 			pick.addEventListener("click", () => switchSession(x.id));
-			row.append(pick, sessionMenu(x, name, x.id !== current && next.length > 1));
+			row.append(pick, sessionMenu(x, name, next.length > 1, x.id === current ? (next[i + 1] ?? next[i - 1])?.id : undefined));
 			if (x.id === current) li.append(agents);
 			return li;
 		}),

@@ -259,7 +259,7 @@ export type ClientMessage =
 	| { type: "btwClose"; role: Role }
 	/** Start another session in the same directory; replies { type: "sessionCreated", id }. */
 	| { type: "newSession" }
-	/** Close another session (not the last one). */
+	/** Close a session (not the last one), including the one this client shows. */
 	| { type: "closeSession"; id: string };
 
 /** One session in the sidebar list: { type: "sessions", sessions } is broadcast to every client on connect and
