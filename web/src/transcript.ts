@@ -559,7 +559,7 @@ function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 /** Set a tool row's or group's status and its check, cross or spinner mark. */
 function setStatus(row: HTMLElement, status: string) {
 	row.dataset.status = status;
-	row.querySelector(`:scope > summary .${css.mark}, :scope > .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : el("span", css.spin));
+	row.querySelector(`:scope > summary .${css.mark}, :scope > .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : spinner());
 }
 
 const SHOWN_TYPES = new Set<string>(IMAGE_TYPES);
@@ -846,4 +846,11 @@ export function renderEvent(e: SessionEvent): void {
 			appendAll(e.role, () => el("div", css.error, e.message));
 			break;
 	}
+}
+
+/** Working mark: a small ouroboros, a snake chasing its tail around a faint ring. */
+function spinner(): SVGSVGElement {
+	const box = document.createElement("span");
+	box.innerHTML = `<svg class="${css.spin}" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="8" cy="8" r="5.5" stroke-width="1" style="stroke: var(--line)"/><circle cx="8" cy="8" r="5.5" stroke-width="1" opacity="0.45" pathLength="100" stroke-dasharray="30 70"/><circle cx="8" cy="8" r="5.5" stroke-width="1.8" pathLength="100" stroke-dasharray="56 44" stroke-dashoffset="-28"/><circle cx="11.68" cy="3.91" r="1.5" fill="currentColor" stroke="none"/></svg>`;
+	return box.firstElementChild as SVGSVGElement;
 }

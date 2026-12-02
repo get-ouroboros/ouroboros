@@ -74,7 +74,7 @@ details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margi
 :is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark, .agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
 :is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark svg, .agentItem .mark svg { width: 14px; height: 14px; }
 :is(.tool, .toolGroup) > summary .name { flex: none; color: var(--text-soft); font-weight: 500; }
-:is(.tool, .toolGroup, .toolSummary, .subagent) > summary .spin, .agentItem .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+.spin { color: var(--accent); animation: spin 1.4s linear infinite; }
 :is(.tool, .toolGroup, .toolSummary, .subagent)[data-status="completed"] > summary .mark, .agentItem[data-status="completed"] .mark { color: var(--ok); }
 :is(.tool, .toolGroup)[data-status="failed"] > summary, :is(.tool, .toolGroup)[data-status="failed"] > summary .name { color: var(--danger); }
 /* name, description and command share one line; the description and command truncate */
