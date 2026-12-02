@@ -33,7 +33,7 @@
 .ouroTrack { fill: none; stroke: var(--line); stroke-width: 1; stroke-linejoin: round; }
 .ouroSnake { stroke: var(--accent); fill: var(--accent); stroke-linecap: round; }
 /* labels stack in one grid cell so the outgoing one can slide out while the new one slides in */
-.progressLabels { display: grid; min-width: 0; overflow: hidden; }
+.progressLabels { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; overflow: hidden; }
 .progressLabel { grid-area: 1 / 1; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: labelIn 0.32s var(--ease) both; }
 .progressLabel.leaving { animation: labelOut 0.24s var(--ease) both; }
 @keyframes labelIn { from { opacity: 0; transform: translateY(60%); } }
