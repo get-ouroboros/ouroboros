@@ -1,26 +1,10 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": [
-    "typescript",
-    "unicorn",
-    "oxc",
-    "import"
-  ],
   "categories": {
     "correctness": "error",
     "suspicious": "warn"
   },
-  "env": {
-    "browser": true,
-    "node": true,
-    "es2024": true
-  },
-  "ignorePatterns": [
-    "node_modules",
-    "web/dist"
-  ],
   "rules": {
-    "unicorn/no-useless-spread": "off",
     "unicorn/prefer-add-event-listener": "off"
   }
 }

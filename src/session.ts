@@ -376,7 +376,7 @@ export class Session {
 		// Interrupt first so a backend waiting on a permission answer sees the turn is cancelled, not just denied.
 		this.loopCtl?.abort();
 		const interrupts = ROLES.filter((r) => this.running[r] !== undefined).map((r) => this.backends[r].interrupt());
-		for (const id of [...this.permissions.keys()]) this.answerPermission(id, false);
+		for (const id of this.permissions.keys()) this.answerPermission(id, false);
 		await Promise.all(interrupts);
 	}
 

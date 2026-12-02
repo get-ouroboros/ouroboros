@@ -28,6 +28,8 @@ function readBase64(file: File): Promise<ImageAttachment> {
 	});
 }
 
+const hasFiles = (ev: DragEvent) => !!ev.dataTransfer?.types.includes("Files");
+
 /** Wire attachments into a composer form: thumbnails go before `input`, the attach button into `bar` at `before`. */
 export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElement, bar: HTMLElement, before: Element | null): Attachments {
 	let items: Item[] = [];
@@ -99,7 +101,6 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 		add(files);
 	});
 
-	const hasFiles = (ev: DragEvent) => !!ev.dataTransfer?.types.includes("Files");
 	form.addEventListener("dragover", (ev) => {
 		if (!hasFiles(ev)) return;
 		ev.preventDefault();
@@ -132,7 +133,7 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 export function guardPageDrops() {
 	for (const type of ["dragover", "drop"] as const) {
 		window.addEventListener(type, (ev) => {
-			if (ev.dataTransfer?.types.includes("Files")) ev.preventDefault();
+			if (hasFiles(ev)) ev.preventDefault();
 		});
 	}
 }
