@@ -4,18 +4,17 @@
 //   // vite.config.ts
 //   import { defineWebConfig } from "@zolbooo/ouroboros-web/vite-config";
 //   export default defineWebConfig({ root: import.meta.dirname, outDir: "dist" });
+//
+// Plain JavaScript (types in vite-config.d.ts) so Node can load it from node_modules, where it will not strip types.
 
-import { defineConfig, type UserConfig } from "vite";
+import { defineConfig } from "vite";
 
-export interface WebConfigOptions {
-	/** The directory holding index.html. */
-	root: string;
-	/** Where the build goes, relative to root (or absolute); default "dist". */
-	outDir?: string;
-}
-
-/** Vite configuration for a page built on the web UI. No inline scripts, so the server's CSP stays strict. */
-export function defineWebConfig({ root, outDir = "dist" }: WebConfigOptions): UserConfig {
+/**
+ * Vite configuration for a page built on the web UI. No inline scripts, so the server's CSP stays strict.
+ * @param {import("./vite-config.d.ts").WebConfigOptions} options
+ * @returns {import("vite").UserConfig}
+ */
+export function defineWebConfig({ root, outDir = "dist" }) {
 	return defineConfig({
 		root,
 		css: {
