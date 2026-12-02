@@ -1,6 +1,7 @@
 // In-memory Backend for tests. Replies are scripted; "hang" waits until interrupt().
 
 import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "../src/types.ts";
+import { parseAgyEffort } from "../src/types.ts";
 
 export type Reply = string | TurnResult | "hang" | ((prompt: string, onEvent: (e: AgentEvent) => void) => Promise<TurnResult>);
 
@@ -44,11 +45,13 @@ export class FakeBackend implements Backend {
 		this.model = id;
 	}
 	getEffort() {
-		return this.effort;
+		return this.kind === "agy" ? parseAgyEffort(this.model)?.effort : this.effort;
 	}
 	async setEffort(effort: Effort) {
-		if (this.kind === "agy") throw new Error("effort is part of the agy model id");
-		this.effort = effort;
+		if (this.kind !== "agy") return void (this.effort = effort);
+		const parsed = parseAgyEffort(this.model);
+		if (!parsed) throw new Error("agy model id has no effort suffix");
+		this.model = `${parsed.base}-${effort}`;
 	}
 	async supportsImages() {
 		return this.imageSupport;

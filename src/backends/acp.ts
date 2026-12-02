@@ -21,7 +21,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
 import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "../types.ts";
-import { EFFORTS, inputPath } from "../types.ts";
+import { inputPath, parseAgyEffort } from "../types.ts";
 import { parseAgyUsage, type Usage } from "../usage.ts";
 
 /** How long to wait for a model list the server discovers after session/new. */
@@ -416,13 +416,6 @@ export class AcpBackend implements Backend {
 		if (!option || this.turn?.cancelled) return { outcome: { outcome: "cancelled" } };
 		return { outcome: { outcome: "selected", optionId: option.optionId } };
 	}
-}
-
-/** Splits an agy model id like "gemini-4-neon-high" into its base and effort suffix. */
-export function parseAgyEffort(id: string): { base: string; effort: Effort } | undefined {
-	const m = /^(.+)-([a-z]+)$/.exec(id);
-	if (!m || !(EFFORTS as readonly string[]).includes(m[2]!)) return undefined;
-	return { base: m[1]!, effort: m[2] as Effort };
 }
 
 /** The values of a select option (flattening groups); none for other option types. */

@@ -65,6 +65,12 @@ test("parseCli: --resume / -r loads the saved session, explicit flags win", () =
 	expect(d.task).toBe("task here");
 });
 
+test("parseCli: --*-effort on an agy model swaps the model id's effort suffix", () => {
+	const c = parseCli(["--simplifier-model", "agy:gemini-4-neon-low", "--simplifier-effort", "high"], noLoad);
+	expect(c.simplifier).toEqual({ spec: "agy:gemini-4-neon-high" });
+	expect(() => parseCli(["--simplifier-model", "agy:gemini-y", "--simplifier-effort", "high"], noLoad)).toThrow(/no effort suffix/);
+});
+
 test("parseCli: bad --resume ids and missing sessions are errors", () => {
 	expect(() => parseCli(["--resume", "../etc"], noLoad)).toThrow(CliError);
 	expect(() => parseCli(["--resume", "nope"], noLoad)).toThrow(/--resume: no saved session "nope"/);

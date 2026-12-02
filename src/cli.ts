@@ -5,8 +5,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parseModelSpec } from "./backends/index.ts";
 import { isValidId, type SavedSession } from "./persist.ts";
-import { EFFORTS } from "./session.ts";
-import { DEFAULTS, type Effort, FINISHES, type Finish } from "./types.ts";
+import { DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, parseAgyEffort } from "./types.ts";
 
 export const DEFAULT_PORT = 4317;
 
@@ -17,9 +16,10 @@ as arguments starts the builder loop as soon as the page connects.
 
 Options:
   --builder-model <spec>       builder model (default ${DEFAULTS.builder.kind}:${DEFAULTS.builder.model})
-  --builder-effort <level>     low|medium|high|xhigh|max (default ${DEFAULTS.builder.effort}; claude backend only)
+  --builder-effort <level>     low|medium|high|xhigh|max (default ${DEFAULTS.builder.effort});
+                               on agy, replaces the model id's effort suffix
   --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
-  --simplifier-effort <level>  claude backend only
+  --simplifier-effort <level>  same, for the simplifier
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
   --finish <commit|pr|custom>  deliver a finished loop as a commit, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  working directory for both agents (default: current directory)
@@ -94,15 +94,18 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	const builderSpec = v["builder-model"] ?? saved?.roles.builder.spec ?? `${DEFAULTS.builder.kind}:${DEFAULTS.builder.model}`;
 	const simplifierSpec = v["simplifier-model"] ?? saved?.roles.simplifier.spec ?? `${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model}`;
 
-	const effortFlag = (name: string, spec: string, value: string | undefined, fallback?: Effort): Effort | undefined => {
-		const claude = parseModelSpec(spec).kind === "claude";
-		if (value === undefined) return claude ? fallback : undefined;
+	/** Claude takes a separate effort; agy folds it into the model id's suffix, so the spec changes instead. */
+	const effortFlag = (name: string, spec: string, value: string | undefined, fallback?: Effort): { spec: string; effort?: Effort } => {
+		const { kind, model } = parseModelSpec(spec);
+		if (value === undefined) return { spec, effort: kind === "claude" ? fallback : undefined };
 		if (!EFFORTS.includes(value as Effort)) throw new CliError(`--${name} must be one of ${EFFORTS.join(", ")}`);
-		if (!claude) throw new CliError(`--${name} only applies to claude models; agy model ids include the effort`);
-		return value as Effort;
+		if (kind === "claude") return { spec, effort: value as Effort };
+		const parsed = parseAgyEffort(model);
+		if (!parsed) throw new CliError(`--${name}: agy model "${model}" has no effort suffix to replace (e.g. gemini-4-neon-high)`);
+		return { spec: `${kind}:${parsed.base}-${value}` };
 	};
-	const builderEffort = effortFlag("builder-effort", builderSpec, v["builder-effort"], saved?.roles.builder.effort ?? DEFAULTS.builder.effort);
-	const simplifierEffort = effortFlag("simplifier-effort", simplifierSpec, v["simplifier-effort"], saved?.roles.simplifier.effort);
+	const builder = effortFlag("builder-effort", builderSpec, v["builder-effort"], saved?.roles.builder.effort ?? DEFAULTS.builder.effort);
+	const simplifier = effortFlag("simplifier-effort", simplifierSpec, v["simplifier-effort"], saved?.roles.simplifier.effort);
 
 	const rounds = Number(v.rounds ?? saved?.rounds ?? DEFAULTS.rounds);
 	if (!Number.isInteger(rounds) || rounds < 0 || rounds > 20) throw new CliError("--rounds must be a whole number from 0 to 20");
@@ -115,8 +118,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 
 	return {
 		help: false,
-		builder: { spec: builderSpec, effort: builderEffort },
-		simplifier: { spec: simplifierSpec, effort: simplifierEffort },
+		builder,
+		simplifier,
 		rounds,
 		finish,
 		port,

@@ -21,7 +21,7 @@ export interface RoleState {
 	/** `kind:model`, the form setModel accepts. */
 	spec: string;
 	effort?: Effort;
-	/** False when the backend encodes effort in the model id (agy). */
+	/** Claude always; agy when its model id has an effort suffix (e.g. gemini-4-neon-high). */
 	effortSupported: boolean;
 	/** Id of the running turn, if any. */
 	turn?: number;
@@ -205,7 +205,7 @@ export class Session {
 				model: b.getModel(),
 				spec: `${b.kind}:${b.getModel()}`,
 				effort: b.getEffort(),
-				effortSupported: b.kind === "claude",
+				effortSupported: b.kind === "claude" || b.getEffort() !== undefined,
 				turn: this.running[role],
 				usage: this.usage[role],
 			};

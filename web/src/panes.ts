@@ -1,6 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import type { Effort, Finish, Role } from "../../src/types.ts";
+import { type Effort, type Finish, parseAgyEffort, type Role } from "../../src/types.ts";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
@@ -313,9 +313,9 @@ export function renderPanes() {
 		const locked = !online || busy || state.loop;
 		p.picker.disabled = p.reset.disabled = locked;
 		if (locked) closePicker(p);
-		const label = modelLabel(r.spec);
+		const label = baseLabel(r.spec);
 		p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
-		p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (effort is encoded in the model id)"}`;
+		p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}`;
 		renderUsage(p.usage, r.usage);
 	}
 }
@@ -338,8 +338,31 @@ function modelLabel(spec: string): string {
 	return kind === "claude" ? prettyModel(id) : spec;
 }
 
-/** Only Claude takes a separate effort; other backends encode it in the model id. */
-const hasEffort = (spec: string) => spec.startsWith("claude:");
+/** Claude takes a separate effort; agy encodes it as a model id suffix (gemini-4-neon-high). */
+const hasEffort = (spec: string) => spec.startsWith("claude:") || !!agyBase(spec);
+
+/** The effort-less base of an agy spec ("agy:gemini-4-neon"), or undefined. */
+function agyBase(spec: string): string | undefined {
+	if (!spec.startsWith("agy:")) return undefined;
+	const parsed = parseAgyEffort(spec.slice(4));
+	return parsed && `agy:${parsed.base}`;
+}
+
+/** The efforts a spec offers: all for Claude; for agy, those of the listed sibling ids. */
+function effortsFor(spec: string): readonly Effort[] {
+	const parsed = spec.startsWith("agy:") ? parseAgyEffort(spec.slice(4)) : undefined;
+	if (!parsed) return EFFORTS;
+	const list = store.models.agy ?? [];
+	return EFFORTS.filter((e) => e === parsed.effort || list.some((m) => m.id === `${parsed.base}-${e}`));
+}
+
+/** A spec's name without its effort: "Gemini 4 Neon (High)" -> "Gemini 4 Neon". */
+function baseLabel(spec: string): string {
+	const base = agyBase(spec);
+	if (!base) return modelLabel(spec);
+	const name = modelLabel(spec).replace(new RegExp(`[\\s(\\-]*\\b(${EFFORTS.join("|")})\\b\\)?\\s*$`, "i"), "");
+	return name && name !== spec ? name : base.slice(4);
+}
 
 function closePicker(p: Pane) {
 	if (p.pickerPop.hidden) return;
@@ -361,19 +384,23 @@ function initPicker(p: Pane) {
 	const pop = p.pickerPop;
 	const showEfforts = (spec: string) => {
 		const r = store.state?.roles[p.role];
-		const current = r?.spec === spec && r.effortSupported ? r.effort : undefined;
+		const base = agyBase(spec);
+		const same = base ? agyBase(r?.spec ?? "") === base : r?.spec === spec;
+		const current = same && r?.effortSupported ? r.effort : undefined;
 		const head = el("div", c.pickHead);
 		const back = option("\u2039 Model", false, showModels, `${ui.ghost} ${c.pickBack}`);
 		back.removeAttribute("aria-pressed");
-		head.append(back, el("span", c.pickTitle, modelLabel(spec)));
+		head.append(back, el("span", c.pickTitle, baseLabel(spec)));
 		const row = el("div", c.pickEfforts);
 		row.setAttribute("role", "group");
 		row.setAttribute("aria-label", "Effort");
-		for (const e of EFFORTS) {
+		for (const e of effortsFor(spec)) {
 			row.append(
 				option(e, e === current, () => {
 					closePicker(p);
-					send({ type: "setEffort", role: p.role, effort: e as Effort });
+					// agy: the effort picks the sibling model id; nothing was sent at step 1.
+					if (!base) send({ type: "setEffort", role: p.role, effort: e });
+					else if (`${base}-${e}` !== r?.spec) send({ type: "setModel", role: p.role, spec: `${base}-${e}` });
 				}, c.pickEffort),
 			);
 		}
@@ -386,20 +413,27 @@ function initPicker(p: Pane) {
 		const current = store.state?.roles[p.role].spec ?? "";
 		const step = el("div", c.pickStep);
 		let found = false;
+		const currentBase = agyBase(current);
 		const pick = (spec: string) => () => {
-			if (spec !== current) send({ type: "setModel", role: p.role, spec });
+			if (spec !== current && !agyBase(spec)) send({ type: "setModel", role: p.role, spec });
 			if (hasEffort(spec)) showEfforts(spec);
 			else closePicker(p);
 		};
 		for (const [kind, list] of Object.entries(store.models)) {
 			step.append(el("div", c.pickLabel, KIND_LABEL[kind] ?? kind));
+			const bases = new Set<string>();
 			for (const m of list ?? []) {
 				const spec = `${kind}:${m.id}`;
-				found ||= spec === current;
-				step.append(option(m.name || m.id, spec === current, pick(spec)));
+				// agy siblings that differ only in effort share one entry; step 2 picks the suffix.
+				const base = agyBase(spec);
+				if (base && bases.has(base)) continue;
+				if (base) bases.add(base);
+				const on = base ? base === currentBase : spec === current;
+				found ||= on;
+				step.append(option(base ? baseLabel(spec) : m.name || m.id, on, pick(base && base === currentBase ? current : spec)));
 			}
 		}
-		if (!found && current) step.append(option(modelLabel(current), true, pick(current)));
+		if (!found && current) step.append(option(baseLabel(current), true, pick(current)));
 		step.append(
 			option("Custom spec\u2026", false, () => {
 				closePicker(p);

@@ -72,6 +72,11 @@ test("same-kind model change keeps the backend; cross-kind replaces it", async (
 	expect(session.snapshot().roles.builder).toMatchObject({ kind: "agy", spec: "agy:gemini-pro", effortSupported: false });
 	expect(events.some((e) => e.type === "info" && /conversation was lost/.test(e.text))).toBe(true);
 
+	await session.setModel("builder", "agy:gemini-pro-low");
+	expect(session.snapshot().roles.builder).toMatchObject({ effort: "low", effortSupported: true });
+	await session.setEffort("builder", "high");
+	expect(session.snapshot().roles.builder).toMatchObject({ spec: "agy:gemini-pro-high", effort: "high" });
+
 	await session.setModel("builder", "claude:opus");
 	expect(created[3]!.opts?.effort).toBe("low");
 });

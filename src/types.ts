@@ -8,6 +8,13 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export const ROLES: readonly Role[] = ["builder", "simplifier"];
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
+/** Splits an agy model id like "gemini-4-neon-high" into its base and effort suffix. */
+export function parseAgyEffort(id: string): { base: string; effort: Effort } | undefined {
+	const m = /^(.+)-([a-z]+)$/.exec(id);
+	if (!m || !(EFFORTS as readonly string[]).includes(m[2]!)) return undefined;
+	return { base: m[1]!, effort: m[2] as Effort };
+}
+
 /** Image types the UI accepts and the backends forward. */
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 export type ImageType = (typeof IMAGE_TYPES)[number];
@@ -106,7 +113,7 @@ export interface BackendOptions {
 	role: Role;
 	cwd: string;
 	model: string;
-	/** Claude backend only; agy encodes effort in the model id. */
+	/** Claude backend only; agy encodes effort as a model id suffix. */
 	effort?: Effort;
 	/** Simplifier: must not modify files (Claude: read-only tools; agy: plan mode). */
 	readOnly: boolean;
@@ -133,7 +140,7 @@ export interface Backend {
 	/** Takes effect on the next turn; the conversation is kept. */
 	setModel(id: string): Promise<void>;
 	getEffort(): Effort | undefined;
-	/** Throws on backends where effort is part of the model id. */
+	/** On agy, switches to the sibling model id; throws if the id has no effort suffix. */
 	setEffort(effort: Effort): Promise<void>;
 	/** Run one turn in this backend's ongoing conversation. Never called concurrently. */
 	send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult>;

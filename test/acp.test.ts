@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { AcpBackend, batchSummary, parseAgyEffort, toolSummary } from "../src/backends/acp.ts";
-import type { AgentEvent, BackendOptions } from "../src/types.ts";
+import { AcpBackend, batchSummary, toolSummary } from "../src/backends/acp.ts";
+import { type AgentEvent, type BackendOptions, parseAgyEffort } from "../src/types.ts";
 
 process.env.BUILDER_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
 
