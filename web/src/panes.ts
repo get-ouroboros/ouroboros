@@ -75,6 +75,8 @@ export interface Pane {
 	rounds: HTMLInputElement;
 	finish: HTMLSelectElement;
 	loopToggle: HTMLButtonElement;
+	loopPop: HTMLElement;
+	loopSwitch: HTMLInputElement;
 	attachments: Attachments;
 	stick: boolean;
 	turns: Map<number, Turn>;
@@ -113,10 +115,13 @@ const paneHtml = () => `
 			</span>
 			<input class="${c.custom} ${ui.mono}" data-q="custom" hidden placeholder="claude:… or agy:… then Enter" aria-label="Custom model spec">
 			<span class="${ui.spacer}" data-q="spacer"></span>
-			<span class="${c.loopControls} builder-only">
-				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
-				<label class="${c.rounds}" data-q="roundsLabel" title="Review rounds after the build"><input type="number" min="0" max="20" aria-label="Review rounds" data-q="rounds"> rounds</label>
-				<select class="${c.finish}" data-q="finish" aria-label="When the loop finishes" title="How a finished loop delivers its changes"><option value="commit">Commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select>
+			<span class="${c.loopWrap} builder-only">
+				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" aria-haspopup="dialog" aria-expanded="false" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
+				<div class="${c.loopPop}" data-q="loopPop" role="dialog" aria-label="Loop settings" hidden>
+					<label class="${c.loopRow}"><span>Loop</span><input type="checkbox" class="${c.loopSwitch}" data-q="loopSwitch" role="switch"></label>
+					<label class="${c.loopRow}" title="Review rounds after the build"><span>Review rounds</span><input type="number" class="${c.rounds}" min="0" max="20" data-q="rounds"></label>
+					<label class="${c.loopRow}" title="How a finished loop delivers its changes"><span>When finished</span><select class="${c.finish}" data-q="finish"><option value="commit">Commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select></label>
+				</div>
 			</span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
 			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop"></button>
@@ -152,6 +157,8 @@ export function createPanes(renderState: () => void) {
 			rounds: q("rounds"),
 			finish: q("finish"),
 			loopToggle: q("loopToggle"),
+			loopPop: q("loopPop"),
+			loopSwitch: q("loopSwitch"),
 			attachments: initAttachments(form, input, q("bar"), q("spacer")),
 			stick: true,
 			turns: new Map(),
@@ -210,10 +217,35 @@ export function createPanes(renderState: () => void) {
 
 	const b = panes.builder;
 	b.loopToggle.append(icon("loop"), el("span", null, "Loop"));
-	b.loopToggle.addEventListener("click", () => {
-		loopMode = !loopMode;
-		loopPref.set(loopMode ? "on" : "off");
+	const setLoop = (on: boolean) => {
+		loopMode = on;
+		loopPref.set(on ? "on" : "off");
 		renderPanes();
+	};
+	const closeLoop = () => {
+		b.loopPop.hidden = true;
+		b.loopToggle.setAttribute("aria-expanded", "false");
+	};
+	// Off: a click turns the loop on and shows its settings. On: a click opens the settings; a second click turns it off.
+	b.loopToggle.addEventListener("click", () => {
+		if (!loopMode) setLoop(true);
+		else if (!b.loopPop.hidden) {
+			setLoop(false);
+			return closeLoop();
+		}
+		b.loopPop.hidden = false;
+		b.loopToggle.setAttribute("aria-expanded", "true");
+		b.rounds.focus();
+	});
+	b.loopSwitch.addEventListener("change", () => setLoop(b.loopSwitch.checked));
+	document.addEventListener("pointerdown", (ev) => {
+		if (!b.loopPop.hidden && !b.loopToggle.parentElement!.contains(ev.target as Node)) closeLoop();
+	});
+	b.loopPop.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape") return;
+		ev.stopPropagation();
+		closeLoop();
+		b.loopToggle.focus();
 	});
 	b.review.addEventListener("click", () => send({ type: "loop" }));
 	const continueLoop = b.continueLoop;
@@ -284,8 +316,8 @@ export function renderPanes() {
 	const online = isOnline() && !!state;
 	const b = panes.builder;
 	b.loopToggle.setAttribute("aria-pressed", String(loopMode));
-	b.rounds.closest<HTMLElement>("label")!.hidden = !loopMode;
-	b.finish.hidden = !loopMode;
+	b.loopSwitch.checked = loopMode;
+	b.rounds.disabled = b.finish.disabled = !loopMode;
 	if (!state) {
 		for (const role of ROLES) panes[role].input.placeholder = placeholder(role, false);
 		return;
