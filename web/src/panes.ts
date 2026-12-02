@@ -10,7 +10,6 @@ import type { ToolData } from "./transcript.ts";
 import { EFFORTS, KIND_LABEL, pref, ROLES, store } from "./store.ts";
 import { renderUsage } from "./usage.ts";
 
-const CUSTOM = "__custom";
 /** REPL commands offered by the composer's autocomplete. */
 const COMMANDS = [{ name: "/new", hint: "Reset both agents" }];
 const loopPref = pref("loopMode", "on", ["on", "off"]);
@@ -60,9 +59,10 @@ export interface Pane {
 	form: HTMLFormElement;
 	input: HTMLTextAreaElement;
 	send: HTMLButtonElement;
-	model: HTMLSelectElement;
+	/** The model and effort control: a button summarising both that opens a two-step popover. */
+	picker: HTMLButtonElement;
+	pickerPop: HTMLElement;
 	custom: HTMLInputElement;
-	effort: HTMLSelectElement;
 	reset: HTMLButtonElement;
 	review: HTMLButtonElement;
 	continueLoop: HTMLButtonElement;
@@ -107,9 +107,11 @@ const paneHtml = () => `
 		<ul class="${c.cmdMenu}" role="listbox" aria-label="Commands" data-q="menu" hidden></ul>
 		<textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea>
 		<div class="${c.bar}" data-q="bar">
-			<select class="${c.model}" aria-label="Model" data-q="model"></select>
+			<span class="${c.pickerWrap}">
+				<button type="button" class="${c.picker}" data-q="picker" aria-haspopup="dialog" aria-expanded="false"></button>
+				<div class="${c.pickerPop}" data-q="pickerPop" role="dialog" aria-label="Model and effort" hidden></div>
+			</span>
 			<input class="${c.custom} ${ui.mono}" data-q="custom" hidden placeholder="claude:… or agy:… then Enter" aria-label="Custom model spec">
-			<select class="${c.effort}" aria-label="Effort" data-q="effort"></select>
 			<span class="${ui.spacer}" data-q="spacer"></span>
 			<span class="${c.loopControls} builder-only">
 				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
@@ -138,9 +140,9 @@ export function createPanes(renderState: () => void) {
 			form,
 			input,
 			send: q("send"),
-			model: q("model"),
+			picker: q("picker"),
+			pickerPop: q("pickerPop"),
 			custom: q("custom"),
-			effort: q("effort"),
 			reset: q("reset"),
 			review: q("review"),
 			continueLoop: q("continueLoop"),
@@ -167,7 +169,6 @@ export function createPanes(renderState: () => void) {
 		p.log.addEventListener("scroll", () => {
 			p.stick = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight < 40;
 		});
-		p.effort.append(new Option("default effort", ""), ...EFFORTS.map((e) => new Option(e, e)));
 
 		p.form.addEventListener("submit", async (ev) => {
 			ev.preventDefault();
@@ -193,15 +194,7 @@ export function createPanes(renderState: () => void) {
 				p.form.requestSubmit();
 			}
 		});
-		p.model.addEventListener("change", () => {
-			if (p.model.value === CUSTOM) {
-				p.custom.hidden = false;
-				p.custom.focus();
-			} else {
-				p.custom.hidden = true;
-				send({ type: "setModel", role, spec: p.model.value });
-			}
-		});
+		initPicker(p);
 		p.custom.addEventListener("keydown", (ev) => {
 			if (ev.key === "Enter" && p.custom.value.trim()) {
 				send({ type: "setModel", role, spec: p.custom.value.trim() });
@@ -212,7 +205,6 @@ export function createPanes(renderState: () => void) {
 				renderState();
 			}
 		});
-		p.effort.addEventListener("change", () => send({ type: "setEffort", role, effort: p.effort.value as Effort }));
 		p.reset.addEventListener("click", () => send({ type: "reset", role }));
 	}
 
@@ -319,11 +311,11 @@ export function renderPanes() {
 		p.input.placeholder = placeholder(role, busy);
 		p.send.disabled = !online || (!busy && state.loop);
 		const locked = !online || busy || state.loop;
-		p.model.disabled = p.reset.disabled = locked;
-		p.effort.disabled = locked || !r.effortSupported;
-		p.effort.title = r.effortSupported ? "Reasoning effort" : "This backend encodes effort in the model id";
-		p.effort.value = r.effortSupported ? (r.effort ?? "") : "";
-		fillModels(p, r.spec);
+		p.picker.disabled = p.reset.disabled = locked;
+		if (locked) closePicker(p);
+		const label = modelLabel(r.spec);
+		p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
+		p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (effort is encoded in the model id)"}`;
 		renderUsage(p.usage, r.usage);
 	}
 }
@@ -335,29 +327,105 @@ function prettyModel(id: string): string {
 	return `${cap(m[1]!)} ${m[2]}${m[3] ? `.${m[3]}` : ""}${m[4] ? " (1M)" : ""}`;
 }
 
-function fillModels(p: Pane, current: string) {
-	const groups: HTMLOptGroupElement[] = [];
-	let found = false;
-	for (const [kind, list] of Object.entries(store.models)) {
-		const g = document.createElement("optgroup");
-		g.label = KIND_LABEL[kind] ?? kind;
-		for (const m of list ?? []) {
-			const spec = `${kind}:${m.id}`;
-			found ||= spec === current;
-			g.append(new Option(m.name || m.id, spec));
+/** A model spec's display name: the listed name, else a prettified id. */
+function modelLabel(spec: string): string {
+	const i = spec.indexOf(":");
+	const kind = spec.slice(0, i);
+	const id = spec.slice(i + 1);
+	const m = store.models[kind as keyof typeof store.models]?.find((x) => x.id === id);
+	if (m) return m.name || m.id;
+	// The SDK lists aliases ("opus") while the session may hold a full id: label it by name, not the raw spec.
+	return kind === "claude" ? prettyModel(id) : spec;
+}
+
+/** Only Claude takes a separate effort; other backends encode it in the model id. */
+const hasEffort = (spec: string) => spec.startsWith("claude:");
+
+function closePicker(p: Pane) {
+	if (p.pickerPop.hidden) return;
+	p.pickerPop.hidden = true;
+	p.picker.setAttribute("aria-expanded", "false");
+}
+
+/** A popover choice; aria-pressed marks the current one. */
+function option(label: string, on: boolean, pick: () => void, cls = c.pickOption): HTMLButtonElement {
+	const b = el("button", cls, label);
+	b.type = "button";
+	b.setAttribute("aria-pressed", String(on));
+	b.addEventListener("click", pick);
+	return b;
+}
+
+/** Step 1 lists models; picking one that takes an effort moves on to step 2, the efforts in a row. */
+function initPicker(p: Pane) {
+	const pop = p.pickerPop;
+	const showEfforts = (spec: string) => {
+		const r = store.state?.roles[p.role];
+		const current = r?.spec === spec && r.effortSupported ? r.effort : undefined;
+		const head = el("div", c.pickHead);
+		const back = option("\u2039 Model", false, showModels, `${ui.ghost} ${c.pickBack}`);
+		back.removeAttribute("aria-pressed");
+		head.append(back, el("span", c.pickTitle, modelLabel(spec)));
+		const row = el("div", c.pickEfforts);
+		row.setAttribute("role", "group");
+		row.setAttribute("aria-label", "Effort");
+		for (const e of EFFORTS) {
+			row.append(
+				option(e, e === current, () => {
+					closePicker(p);
+					send({ type: "setEffort", role: p.role, effort: e as Effort });
+				}, c.pickEffort),
+			);
 		}
-		groups.push(g);
-	}
-	const extra: HTMLOptionElement[] = [];
-	if (!found) {
-		// The SDK lists aliases ("opus") while the session may hold a full id: label it by name, not the raw spec.
-		const label = current.startsWith("claude:") ? prettyModel(current.slice(7)) : current;
-		extra.push(new Option(label, current));
-	}
-	extra.push(new Option("Custom spec…", CUSTOM));
-	p.model.replaceChildren(...groups, ...extra);
-	p.model.value = current;
-	p.model.title = current;
+		const step = el("div", `${c.pickStep} ${c.pickStep2}`);
+		step.append(head, el("div", c.pickLabel, "Effort"), row);
+		pop.replaceChildren(step);
+		(row.querySelector<HTMLElement>('[aria-pressed="true"]') ?? row.firstElementChild as HTMLElement | null)?.focus();
+	};
+	const showModels = () => {
+		const current = store.state?.roles[p.role].spec ?? "";
+		const step = el("div", c.pickStep);
+		let found = false;
+		const pick = (spec: string) => () => {
+			if (spec !== current) send({ type: "setModel", role: p.role, spec });
+			if (hasEffort(spec)) showEfforts(spec);
+			else closePicker(p);
+		};
+		for (const [kind, list] of Object.entries(store.models)) {
+			step.append(el("div", c.pickLabel, KIND_LABEL[kind] ?? kind));
+			for (const m of list ?? []) {
+				const spec = `${kind}:${m.id}`;
+				found ||= spec === current;
+				step.append(option(m.name || m.id, spec === current, pick(spec)));
+			}
+		}
+		if (!found && current) step.append(option(modelLabel(current), true, pick(current)));
+		step.append(
+			option("Custom spec\u2026", false, () => {
+				closePicker(p);
+				p.custom.hidden = false;
+				p.custom.focus();
+			}, `${c.pickOption} ${c.pickCustom}`),
+		);
+		pop.replaceChildren(step);
+		(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"))?.focus();
+	};
+	p.picker.addEventListener("click", () => {
+		if (!pop.hidden) return closePicker(p);
+		pop.hidden = false;
+		p.picker.setAttribute("aria-expanded", "true");
+		p.custom.hidden = true;
+		showModels();
+	});
+	document.addEventListener("pointerdown", (ev) => {
+		if (!pop.hidden && !p.picker.parentElement!.contains(ev.target as Node)) closePicker(p);
+	});
+	pop.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape") return;
+		ev.stopPropagation();
+		closePicker(p);
+		p.picker.focus();
+	});
 }
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
