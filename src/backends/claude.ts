@@ -4,6 +4,7 @@ import {
 	type CanUseTool,
 	type HookCallback,
 	type Options,
+	type Query,
 	type SDKMessage,
 	type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -552,12 +553,12 @@ function dedent(text: string): string {
 }
 
 /** What fills the context window by category, from the SDK's /context data (cheap "summary" detail); undefined if unavailable. */
-async function contextCategories(q: { getContextUsage?: (opts?: { detail?: "summary" | "full" }) => Promise<{ categories?: { name: string; tokens: number; kind: string }[] }> }): Promise<ContextCategory[] | undefined> {
+async function contextCategories(q: Query): Promise<ContextCategory[] | undefined> {
 	try {
-		const pending = q.getContextUsage?.({ detail: "summary" });
+		const pending = q.getContextUsage({ detail: "summary" });
 		// Never hold up the turn's end on it.
-		pending?.catch(() => {});
-		const r = pending && (await Promise.race([pending, Bun.sleep(2000).then(() => undefined)]));
+		pending.catch(() => {});
+		const r = await Promise.race([pending, Bun.sleep(2000).then(() => undefined)]);
 		const rows = r?.categories?.filter((c) => c.kind === "used" && c.tokens > 0).map(({ name, tokens }) => ({ name, tokens }));
 		return rows?.length ? rows : undefined;
 	} catch {

@@ -76,17 +76,12 @@ function thinkingPreview(text: string): string {
 /** Where text streams: a turn, or a subagent's window. */
 type StreamTarget = { box: HTMLElement; block: HTMLElement | null; kind: string | null };
 
-/** Thinking blocks still streaming (animated), by where they stream; each ends when that target gets anything else. */
-const liveThinking = new Map<StreamTarget, { role: Role; body: HTMLElement }>();
-
+/** Thinking still streaming is marked data-live (animated); it ends when its target gets anything else. */
 function endThinking(t: StreamTarget | undefined) {
-	const live = t && liveThinking.get(t);
-	if (!live) return;
-	delete live.body.parentElement!.dataset.live;
-	liveThinking.delete(t);
+	delete t?.box.querySelector<HTMLElement>(":scope > [data-live]")?.dataset.live;
 }
 
-function streamInto(t: StreamTarget, role: Role, kind: "text" | "thinking", text: string) {
+function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 	if (t.kind !== kind || !t.block) {
 		endThinking(t);
 		if (kind === "thinking") {
@@ -94,10 +89,7 @@ function streamInto(t: StreamTarget, role: Role, kind: "text" | "thinking", text
 			const d = el("div", css.thinking);
 			t.block = d.appendChild(el("div", css.body));
 			t.box.append(enter(d));
-			if (!replaying) {
-				d.dataset.live = "";
-				liveThinking.set(t, { role, body: t.block });
-			}
+			if (!replaying) d.dataset.live = "";
 		} else {
 			// Agent prose sits in a message wrapper that carries its hover actions (Copy).
 			const prose = el("div", css.text);
@@ -326,12 +318,10 @@ function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) 
 	else {
 		// The window goes back into its inline block.
 		prev.root.append(prev.box);
-		prev.root.classList.remove(css.movedOut);
 	}
 	card.selected = sub;
 	for (const b of card.list.querySelectorAll<HTMLElement>(`.${css.agentItem}`)) b.setAttribute("aria-pressed", String(b === (sub ? sub.item : card.main)));
 	if (sub) {
-		sub.root.classList.add(css.movedOut);
 		card.view.replaceChildren(card.view.firstElementChild!, sub.box);
 		syncSubagentTitle(sub);
 		p.log.append(card.view);
@@ -361,8 +351,7 @@ function syncDockItem(role: Role, sub: Subagent, status: string) {
 	item.querySelector(`.${css.summary}`)!.textContent = sub.summary;
 	item.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
 	item.title = `${sub.name}: ${sub.summary}`;
-	item.dataset.status = status;
-	item.querySelector(`.${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : el("span", css.spin));
+	setStatus(item, status);
 	syncSubagentTitle(sub);
 	const subs = [...panes[role].subagents.values()].filter((x) => x.card === card);
 	const running = subs.filter((x) => x.status === "running").length;
@@ -570,7 +559,7 @@ function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 /** Set a tool row's or group's status and its check, cross or spinner mark. */
 function setStatus(row: HTMLElement, status: string) {
 	row.dataset.status = status;
-	row.querySelector(`:scope > summary .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : el("span", css.spin));
+	row.querySelector(`:scope > summary .${css.mark}, :scope > .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : el("span", css.spin));
 }
 
 const SHOWN_TYPES = new Set<string>(IMAGE_TYPES);
@@ -749,7 +738,6 @@ export function clearPane(p: Pane) {
 	p.turns.clear();
 	p.tools.clear();
 	p.subagents.clear();
-	for (const [t, live] of liveThinking) if (live.role === p.role) liveThinking.delete(t);
 	p.dock.replaceChildren();
 	delete p.log.dataset.view;
 	p.stick = true;
@@ -792,7 +780,7 @@ export function renderEvent(e: SessionEvent): void {
 				if (!a.text) break;
 				// Subagent output we cannot place (no known subagent) is dropped, as before.
 				const target = a.parentId ? panes[e.role].subagents.get(a.parentId) : turnBox(e.role, e.turn);
-				if (target) streamInto(target, e.role, a.type, a.text);
+				if (target) streamInto(target, a.type, a.text);
 			} else if (a.type === "tool") toolRow(e.role, e.turn, a);
 			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
@@ -807,7 +795,7 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		}
 		case "turn-end": {
-			for (const [t, live] of liveThinking) if (live.role === e.role) endThinking(t);
+			for (const d of panes[e.role].log.querySelectorAll<HTMLElement>("[data-live]")) delete d.dataset.live;
 			const bits: string[] = [];
 			if (e.stopReason === "cancelled") bits.push("interrupted");
 			else if (e.stopReason !== "end_turn" && e.stopReason !== "success") bits.push(`stopped: ${e.stopReason}`);

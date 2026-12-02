@@ -29,8 +29,8 @@ const count = (v: number | null | undefined) => (typeof v === "number" && v > 0 
 
 /** The parts contextUsed() adds up, with absent counts as 0. */
 export function contextTokens(u: MessageTokens | null | undefined): ContextTokens | undefined {
-	if (contextUsed(u) === undefined) return undefined;
-	return { input: count(u!.input_tokens), cacheWrite: count(u!.cache_creation_input_tokens), cacheRead: count(u!.cache_read_input_tokens), output: count(u!.output_tokens) };
+	if (!u || [u.input_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens, u.output_tokens].every((n) => typeof n !== "number")) return undefined;
+	return { input: count(u.input_tokens), cacheWrite: count(u.cache_creation_input_tokens), cacheRead: count(u.cache_read_input_tokens), output: count(u.output_tokens) };
 }
 
 /** The rows of a context breakdown, largest share first: categories when known, else the last response's tokens. */
@@ -60,10 +60,8 @@ export interface MessageTokens {
 /** Context taken by the conversation after a response: everything sent (fresh, cache-written and cache-read input)
  *  plus what the model wrote, which the next request will carry. Undefined when the usage has no counts. */
 export function contextUsed(u: MessageTokens | null | undefined): number | undefined {
-	if (!u) return undefined;
-	const parts = [u.input_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens, u.output_tokens];
-	if (parts.every((n) => typeof n !== "number")) return undefined;
-	return parts.reduce<number>((sum, n) => sum + (typeof n === "number" && n > 0 ? n : 0), 0);
+	const t = contextTokens(u);
+	return t && t.input + t.cacheWrite + t.cacheRead + t.output;
 }
 
 /** The context window for a model: the one the SDK reported for it (a result's modelUsage, keyed by model id),

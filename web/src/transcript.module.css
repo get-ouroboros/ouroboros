@@ -71,11 +71,11 @@ details:is(.tool, .toolGroup, .toolSummary) > summary > * { line-height: 20px; }
 details:is(.tool, .toolGroup, .toolSummary) > summary .mark { height: 20px; }
 details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margin-left: 2px; margin-top: 6px; opacity: 0.6; }
 .turn > :is(.tool, .toolGroup, .subtools) + :is(.tool, .toolGroup, .subtools), .subtools > .tool + .tool { margin-top: 3px; }
-:is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
-:is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark svg { width: 14px; height: 14px; }
+:is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark, .agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+:is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark svg, .agentItem .mark svg { width: 14px; height: 14px; }
 :is(.tool, .toolGroup) > summary .name { flex: none; color: var(--text-soft); font-weight: 500; }
-:is(.tool, .toolGroup, .toolSummary, .subagent) > summary .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
-:is(.tool, .toolGroup, .toolSummary, .subagent)[data-status="completed"] > summary .mark { color: var(--ok); }
+:is(.tool, .toolGroup, .toolSummary, .subagent) > summary .spin, .agentItem .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+:is(.tool, .toolGroup, .toolSummary, .subagent)[data-status="completed"] > summary .mark, .agentItem[data-status="completed"] .mark { color: var(--ok); }
 :is(.tool, .toolGroup)[data-status="failed"] > summary, :is(.tool, .toolGroup)[data-status="failed"] > summary .name { color: var(--danger); }
 /* name, description and command share one line; the description and command truncate */
 .tool > summary .desc { flex: 0 1 auto; min-width: 0; max-width: 60%; color: var(--text-soft); }
@@ -171,10 +171,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 	border: 0; background: transparent; border-radius: 6px; padding: 4px 6px; font-size: 13px; line-height: 1.4; cursor: pointer;
 }
 .agentItem:active:not(:disabled) { transform: none; }
-.agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--muted); }
-.agentItem .mark svg { width: 14px; height: 14px; }
-.agentItem .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
-.agentItem[data-status="completed"] .mark { color: var(--ok); }
+.agentItem .mark { color: var(--muted); }
 .agentItem:hover, .agentItem[aria-pressed="true"] { background: var(--sunken); }
 .agentItem[aria-pressed="true"] .name { color: var(--text); }
 .agentItem .name, .agentsDetailTitle .name { flex: none; font-weight: 500; color: var(--text-soft); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -190,7 +187,6 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 /* a subagent's window shown in the pane log in place of the main transcript */
 [data-view="subagent"] > :not(.agentView) { display: none !important; }
 .agentView > .agentLog { max-height: none; overflow: visible; border: 0; padding: 0; background: none; }
-.movedOut[open]::after { content: "Shown in the pane"; display: block; padding: 10px 12px; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); }
 /* A newly spawned subagent grows into the list and flashes its row. */
 .spawn { display: grid; animation: spawnIn 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .spawn > .agentItem { animation: spawnFlash 900ms ease-out; }
