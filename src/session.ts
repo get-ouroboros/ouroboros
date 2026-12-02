@@ -104,7 +104,6 @@ export interface SessionOptions {
 	simplifier: { spec: string; effort?: Effort };
 	rounds: number;
 	finish?: Finish;
-	multiCommit?: boolean;
 	yolo?: boolean;
 	historyLimit?: number;
 }
@@ -143,14 +142,13 @@ export class Session {
 	private usageSeq: Record<Role, number> = { builder: 0, simplifier: 0 };
 	rounds: number;
 	finish: Finish;
-	multiCommit: boolean;
+	multiCommit = false;
 	lastTask?: string;
 	lastBuilderText?: string;
 
 	constructor(private o: SessionOptions) {
 		this.rounds = o.rounds;
 		this.finish = o.finish ?? DEFAULTS.finish;
-		this.multiCommit = !!o.multiCommit;
 		this.historyLimit = o.historyLimit ?? 5000;
 		for (const role of ROLES) {
 			const { kind, model } = o.parseSpec(o[role].spec);
