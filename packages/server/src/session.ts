@@ -5,7 +5,7 @@ import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { AGENT_ROLES, type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import { AGENT_ROLES, type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, ROLES, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
 export type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState };
 
@@ -462,8 +462,9 @@ export class Session {
 	}
 
 	/** Send a message to a role whose turn is running: injected if the backend can, else queued for its next prompt. */
-	async steer(role: Role, text: string, rawImages?: unknown): Promise<void> {
+	async steer(role: Role, text: string, rawImages?: unknown, rawTo?: unknown): Promise<void> {
 		const images = parseImages(rawImages);
+		const to = parseSteerTarget(rawTo);
 		text = text.trim();
 		if (!text && !images) throw new Error("Empty message.");
 		if (this.running[role] === undefined) throw new Error(`The ${role} is not working; send a normal message.`);
@@ -471,12 +472,14 @@ export class Session {
 		if (images) await this.checkImages(agent, images);
 		const id = `s${++this.steerSeq}`;
 		const b = this.active(role);
-		const extra = images && { images };
-		if (b.steer && (await b.steer(text, images).catch(() => false))) {
+		const extra = { ...(images && { images }), ...(to && { to }) };
+		// The backend gets the forwarding request; the transcript keeps the user's own words.
+		const prompt = to ? forwardNote(to, text) : text;
+		if (b.steer && (await b.steer(prompt, images).catch(() => false))) {
 			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra });
 			return;
 		}
-		this.steerQueue[role].push({ id, text, ...extra });
+		this.steerQueue[role].push({ id, text: prompt, ...(images && { images }) });
 		this.emit({ type: "user", role, text, source: "steer", id, queued: true, ...this.turnOf(role), ...extra });
 		// The turn may have ended while we waited on the backend: start the follow-up now.
 		if (!this.loopCtl && this.running[role] === undefined) await this.chatTurn(agent, "");
@@ -871,3 +874,19 @@ export function formatAnswers(questions: Question[], answers: QuestionAnswer[]):
 
 /** The pane an agent's events show in. */
 const paneOf = (role: AgentRole): Role => (role === "planner" ? "builder" : role);
+
+/** A steer's subagent target from a client message, or undefined when absent or malformed. */
+export function parseSteerTarget(raw: unknown): SteerTarget | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const { id, agentId, name } = raw as Record<string, unknown>;
+	if (typeof id !== "string" || !id || typeof name !== "string") return undefined;
+	return { id, name, ...(typeof agentId === "string" && agentId && { agentId }) };
+}
+
+/** The text handed to the main agent for a steer meant for one of its subagents: a request to forward it. */
+export function forwardNote(to: SteerTarget, text: string): string {
+	const body = text || "(images only)";
+	if (to.agentId)
+		return `[The user sent this message to your subagent ${to.name} (agentId ${to.agentId}). Forward it to them with SendMessage, verbatim, unless it is clearly meant for you.]\n\n${body}`;
+	return `[The user sent this message to your subagent ${to.name}, which has no agentId yet (it may still be running in the foreground). Pass it on to them verbatim (e.g. with SendMessage) as soon as you can, unless it is clearly meant for you.]\n\n${body}`;
+}

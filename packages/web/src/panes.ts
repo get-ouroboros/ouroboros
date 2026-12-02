@@ -47,6 +47,8 @@ export interface AgentCard {
 
 /** One subagent call: an inline, collapsible block in the transcript holding the subagent's own transcript. */
 export interface Subagent {
+	/** Its Agent tool call id (the key in Pane.subagents). */
+	id: string;
 	/** The block in the transcript, collapsed by default. */
 	root: HTMLDetailsElement;
 	name: string;
@@ -285,7 +287,11 @@ export function createPanes(renderState: () => void) {
 			}
 			const extra = images.length ? { images } : {};
 			pin();
-			if (store.state?.roles[role].turn != null) send({ type: "steer", role, text, ...extra });
+			if (store.state?.roles[role].turn != null) {
+				const v = p.viewing;
+				const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
+				send({ type: "steer", role, text, ...extra, ...to });
+			}
 			else if (role === "builder" && planMode) send({ type: "plan", text, ...extra });
 			else send(role === "builder" && loopMode ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
 		});
@@ -521,7 +527,10 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 }
 
 function placeholder(role: Role, steering: boolean): string {
-	if (steering) return `Message the ${role === "builder" && store.state?.planner.busy ? "planner" : role} while it works…`;
+	const who = role === "builder" && store.state?.planner.busy ? "planner" : role;
+	const viewing = panes[role].viewing;
+	if (steering && viewing) return `Message ${viewing.name} (via the ${who})…`;
+	if (steering) return `Message the ${who} while it works…`;
 	if (role === "simplifier") return "Ask the simplifier (/new to start fresh)";
 	if (planMode) return "What should the planner plan? (/new to start fresh)";
 	return loopMode ? "What should the builder make? (/new to start fresh)" : "Message the builder (/new to start fresh)";

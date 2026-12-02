@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImageAttachment, Question, QuestionAnswer, Role } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImageAttachment, Question, QuestionAnswer, Role, SteerTarget } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -58,7 +58,7 @@ export type SessionEvent =
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
 	 *  places it among that turn's output at this point rather than after the whole turn. */
-	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[] }
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; to?: SteerTarget }
 	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
 	/** Queued steers handed to the backend; turn is the turn that carries them (they move there in the transcript). */

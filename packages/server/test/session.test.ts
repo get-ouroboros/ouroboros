@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FINISH_PROMPTS, formatAnswers, Session, type SessionEvent, type BtwEvent } from "../src/session.ts";
+import { FINISH_PROMPTS, formatAnswers, forwardNote, Session, type SessionEvent, type BtwEvent } from "../src/session.ts";
 import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -263,6 +263,34 @@ test("steer the backend can't take is queued and sent as a follow-up turn", asyn
 	// The queue is drained: the next prompt has no note.
 	await session.chat("simplifier", "again");
 	expect(simplifier.prompts.at(-1)).toBe("again");
+});
+
+test("steer to a subagent asks the main agent to forward it, and the event keeps the user's text", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	const to = { id: "tool-1", agentId: "a42", name: "explorer" };
+	await session.steer("builder", "look in lib/ too", undefined, to);
+	expect(builder.steered).toEqual([forwardNote(to, "look in lib/ too")]);
+	expect(builder.steered[0]).toContain("agentId a42");
+	expect(builder.steered[0]).toEndWith("\n\nlook in lib/ too");
+	expect(events).toContainEqual({ type: "user", role: "builder", text: "look in lib/ too", source: "steer", id: "s1", queued: false, turn: 1, to });
+	await session.stop();
+	await running;
+});
+
+test("queued steer to a subagent without an agentId is forwarded on the next prompt", async () => {
+	const { session, simplifier, events } = setup();
+	simplifier.canSteer = false;
+	let finish!: () => void;
+	simplifier.replies = [() => new Promise((r) => (finish = () => r({ text: "first", stopReason: "end_turn" }))), "second"];
+	const running = session.chat("simplifier", "review");
+	await session.steer("simplifier", "stop early", undefined, { id: "tool-2", name: "checker", bogus: 1 });
+	expect(events).toContainEqual({ type: "user", role: "simplifier", text: "stop early", source: "steer", id: "s1", queued: true, turn: 1, to: { id: "tool-2", name: "checker" } });
+	finish();
+	await running;
+	expect(simplifier.prompts[1]).toContain("subagent checker, which has no agentId yet");
+	expect(simplifier.prompts[1]).toEndWith("\n\nstop early");
 });
 
 test("queued steer is prepended to the next loop prompt, and cleared on reset", async () => {

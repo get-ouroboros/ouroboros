@@ -247,7 +247,7 @@ function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 	head.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus), el("span", css.reportPreview));
 	const box = root.appendChild(el("div", css.agentLog));
 	box.dataset.empty = "No output yet";
-	const sub: Subagent = { root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true };
+	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true };
 	box.addEventListener("scroll", () => {
 		sub.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
 	});
@@ -666,6 +666,12 @@ function userMessage(e: UserEvent): HTMLElement {
 	if (e.text) wrap.append(userBubble(e.text), msgActions(() => e.text, e.role));
 	if (e.source !== "steer") return wrap;
 	wrap.id = `steer-${e.role}-${e.id}`;
+	if (e.to) {
+		// Shown in the subagent's window; the main agent passes it on, so say so.
+		wrap.dataset.to = e.to.id;
+		const via = e.role === "builder" ? "Builder" : "Simplifier";
+		wrap.insertBefore(el("div", css.steerMeta, `To ${e.to.name} via ${via}`), wrap.firstChild);
+	}
 	if (e.queued) {
 		const meta = wrap.appendChild(el("div", css.steerMeta));
 		wrap.classList.add(css.queued);
@@ -705,10 +711,11 @@ function steerDelivered(role: Role, ids: string[], turn: number | undefined) {
 	for (const id of ids) {
 		const wrap = document.getElementById(`steer-${role}-${id}`);
 		if (!wrap) continue;
-		// A queued steer goes with a later turn: move it to the point it was actually sent.
-		placeSteer(role, turn, wrap);
+		// A queued steer goes with a later turn: move it to the point it was actually sent. One for a subagent
+		// stays in its window (unless that window was unknown and it fell back to the main transcript).
+		if (!wrap.dataset.to || !panes[role].subagents.has(wrap.dataset.to)) placeSteer(role, turn, wrap);
 		wrap.classList.remove(css.queued);
-		wrap.querySelector(`.${css.steerMeta}`)!.replaceChildren(el("span", null, "Sent"));
+		wrap.querySelector(`:scope > .${css.steerMeta}:last-child`)!.replaceChildren(el("span", null, "Sent"));
 	}
 }
 
@@ -716,7 +723,7 @@ function steerCancelled(role: Role, id: string) {
 	const wrap = document.getElementById(`steer-${role}-${id}`);
 	if (!wrap) return;
 	wrap.classList.add(css.cancelled);
-	wrap.querySelector(`.${css.steerMeta}`)?.replaceChildren(el("span", null, "Cancelled"));
+	wrap.querySelector(`:scope > .${css.steerMeta}:last-child`)?.replaceChildren(el("span", null, "Cancelled"));
 }
 
 function permissionCard(e: Extract<SessionEvent, { type: "permission" }>) {
@@ -814,7 +821,12 @@ export function renderEvent(e: SessionEvent): void {
 	if (!replaying) notifyEvent(e);
 	switch (e.type) {
 		case "user":
-			if (e.source === "steer") placeSteer(e.role, e.turn, enter(userMessage(e)));
+			if (e.source === "steer") {
+				const node = enter(userMessage(e));
+				const sub = e.to && panes[e.role].subagents.get(e.to.id);
+				if (sub) placeIn(sub, node);
+				else placeSteer(e.role, e.turn, node);
+			}
 			else if (e.source === "question") {
 				// The answers go right after their question card (or at the end when the card is gone).
 				const card = document.getElementById(`question-${e.id}`);

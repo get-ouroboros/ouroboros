@@ -196,9 +196,18 @@ export const FINISHES: Finish[] = ["commit", "multi", "pr", "custom"];
 /** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
  *  client: { type: "replay", events: SessionEvent[] } and { type: "state" } of that session on connect, then every
  *  SessionEvent of it live; { type: "models" } and { type: "rejected", message } go only to the sender. */
+/** A subagent a steer is addressed to. id: its Agent tool call id; agentId: the id SendMessage addresses it by,
+ *  once known; name: its display name. */
+export interface SteerTarget {
+	id: string;
+	agentId?: string;
+	name: string;
+}
+
 export type ClientMessage =
 	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[] }
-	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[] }
+	/** to: a subagent of the role the message is meant for; the role's main agent is asked to forward it. */
+	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; to?: SteerTarget }
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
 	| { type: "sendNow"; role: Role }
 	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
