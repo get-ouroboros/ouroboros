@@ -42,24 +42,12 @@ export function initSidebar() {
 	nav = $("sessions");
 	nav.className = s.sidebar;
 	if (collapsedPref.get() === "collapsed") nav.classList.add(s.collapsed!);
-	const head = el("div", s.head);
 	const newButton = el("button", s.new, "New session");
 	newButton.type = "button";
 	newButton.title = "Start another session in the same working directory";
 	newButton.addEventListener("click", () => send({ type: "newSession" }));
-	const collapse = el("button", `${ui.ghost} ${s.collapse}`);
-	collapse.type = "button";
-	collapse.title = "Hide sessions";
-	collapse.setAttribute("aria-label", "Hide sessions");
-	collapse.setAttribute("aria-controls", "sessions");
-	collapse.append(icon("sidebar"));
-	collapse.addEventListener("click", () => {
-		setShown(false);
-		toggle.focus();
-	});
-	head.append(newButton, collapse);
 	list = el("ul", s.list);
-	nav.append(head, list);
+	nav.append(newButton, list);
 	for (const r of ROLES) {
 		running[r] = 0;
 		const slot = el("section", s.roleAgents);
@@ -69,7 +57,7 @@ export function initSidebar() {
 		agents.append(slot);
 	}
 
-	// Shown in the header when the sidebar is hidden (collapsed, or a closed drawer on narrow screens).
+	// Always in the header: collapses/expands the sidebar on wide screens, opens/closes the drawer on narrow ones.
 	toggle = el("button", `${ui.ghost} ${s.toggle}`);
 	toggle.type = "button";
 	toggle.setAttribute("aria-controls", "sessions");
