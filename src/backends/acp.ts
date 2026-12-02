@@ -128,7 +128,15 @@ export class AcpBackend implements Backend {
 		agyTurns = new Promise((r) => (release = r));
 		try {
 			await prev;
-			return await this.runTurn(turn, prompt, images);
+			// agy rejects every model id as unknown when its model catalog fetch times out; retry.
+			for (let attempt = 1; ; attempt++) {
+				try {
+					return await this.runTurn(turn, prompt, images);
+				} catch (e) {
+					if (attempt >= 3 || turn.cancelled || turn.text || !UNKNOWN_MODEL.test(errorText(e))) throw e;
+					await Bun.sleep(1000 * attempt);
+				}
+			}
 		} finally {
 			if (this.turn === turn) this.turn = undefined;
 			release();
@@ -486,6 +494,9 @@ async function agyUsage(model: string): Promise<Usage | undefined> {
 		return undefined;
 	}
 }
+
+/** agy's error when it could not load its model catalog in time. */
+const UNKNOWN_MODEL = /is not recognized as a known model/;
 
 /** Fallback model list from `agy models` (lines of `<id>\t<name>`). */
 async function agyModels(): Promise<ModelInfo[]> {
