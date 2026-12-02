@@ -180,6 +180,8 @@ export type ClientMessage =
 	| { type: "sendNow"; role: Role }
 	| { type: "loop"; task?: string; images?: ImageAttachment[] }
 	| { type: "stop" }
+	/** Stop the loop's simplifier now and pass its review so far on to the builder. */
+	| { type: "handOver" }
 	/** Continue the last stopped loop from the step it was interrupted at. */
 	| { type: "continueLoop" }
 	| { type: "setModel"; role: Role; spec: string }

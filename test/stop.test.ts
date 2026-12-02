@@ -1,7 +1,7 @@
 // Stop: interrupts turns (also with a permission prompt open or mid-loop) and leaves the session usable.
 import { afterEach, expect, test } from "bun:test";
 import { AcpBackend } from "../src/backends/acp.ts";
-import { CONTINUE_NOTE } from "../src/loop.ts";
+import { CONTINUE_NOTE, HANDOVER_NOTE } from "../src/loop.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
 import type { BackendKind, TurnResult } from "../src/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
@@ -92,6 +92,57 @@ test("stop between loop turns does not start the next turn", async () => {
 	expect(session.snapshot()).toMatchObject({ busy: false, canContinueLoop: true });
 });
 
+test("stop resolves at once even while the backend's turn keeps running", async () => {
+	const { session, simplifier } = setup();
+	// A turn that ignores interrupt for a long time; the fake still resolves send() via interrupt().
+	simplifier.replies = ["hang"];
+	const running = session.chat("simplifier", "review");
+	await tick();
+	const t0 = Date.now();
+	await session.stop();
+	await running;
+	expect(Date.now() - t0).toBeLessThan(100);
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("hand over stops the simplifier at once and passes its partial review to the builder", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = ["Built.", "Applied partial."];
+	simplifier.replies = [
+		async (_p, on) => {
+			on({ type: "text", text: "1. cut a\n" });
+			return new Promise<TurnResult>(() => {}); // only interrupt() can end it
+		},
+		"NO_SUGGESTIONS",
+	];
+	const loop = session.startLoop("make it");
+	while (!session.snapshot().canHandOver) await tick();
+	await session.handOver();
+	await loop;
+	expect(builder.prompts[1]).toContain(HANDOVER_NOTE);
+	expect(builder.prompts[1]).toContain("1. cut a");
+	expect(simplifier.prompts).toHaveLength(2); // the loop carried on with round 2
+	expect(events.findLast((e) => e.type === "loop-end")).toMatchObject({ stopped: "no-suggestions" });
+	expect(session.snapshot()).toMatchObject({ busy: false, canHandOver: false, canContinueLoop: false });
+});
+
+test("hand over with nothing written yet ends the reviews and finishes", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = ["Built.", "Finished."];
+	simplifier.replies = ["hang"];
+	const loop = session.startLoop("make it");
+	while (!session.snapshot().canHandOver) await tick();
+	await session.handOver();
+	await loop;
+	expect(builder.prompts).toHaveLength(2); // build, then the finish turn
+	expect(events.findLast((e) => e.type === "loop-end")).toMatchObject({ stopped: "no-suggestions" });
+});
+
+test("hand over is rejected when the simplifier isn't reviewing in a loop", async () => {
+	const { session } = setup();
+	await expect(session.handOver()).rejects.toThrow(/isn't reviewing/);
+});
+
 const acps: AcpBackend[] = [];
 afterEach(async () => {
 	await Promise.all(acps.splice(0).map((b) => b.close()));
@@ -108,6 +159,20 @@ test("ACP: interrupt before the session is up cancels the turn, and the session 
 	await Bun.sleep(300);
 	await b.interrupt();
 	expect(await slow).toMatchObject({ stopReason: "cancelled" });
+	const after = await b.send("again", () => {});
+	expect(after.text).toContain("echo: again");
+});
+
+test("ACP: interrupt returns at once, without waiting for the agent to acknowledge", async () => {
+	const b = new AcpBackend({ role: "simplifier", cwd: import.meta.dir, model: "fake-large", readOnly: false });
+	acps.push(b);
+	await b.send("warm up", () => {});
+	const slow = b.send("SLOW", () => {});
+	await Bun.sleep(300);
+	const t0 = Date.now();
+	void b.interrupt();
+	expect(await slow).toMatchObject({ stopReason: "cancelled" });
+	expect(Date.now() - t0).toBeLessThan(100);
 	const after = await b.send("again", () => {});
 	expect(after.text).toContain("echo: again");
 	expect(after.text).toContain("session=mock-1");

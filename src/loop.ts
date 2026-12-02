@@ -20,6 +20,8 @@ export interface LoopOptions {
 	onTurnStart?: (role: Role) => void;
 	onTurnEnd?: (role: Role, result: TurnResult) => void;
 	signal?: AbortSignal;
+	/** Asked when a simplifier turn ends cancelled: true if the user stopped it to hand its partial review on. */
+	handedOver?: () => boolean;
 	/** Continue an interrupted loop from this step (task and rounds as before). */
 	resume?: LoopResume;
 }
@@ -43,6 +45,9 @@ export interface LoopSummary {
 	/** When stopped is "cancelled": the interrupted step, to continue the loop from. */
 	resume?: LoopResume;
 }
+
+/** Prefixed to a partial review the user handed over before the simplifier finished. */
+export const HANDOVER_NOTE = "(The user stopped the reviewer before it finished; these are its suggestions so far, possibly incomplete.)";
 
 /** Prefixed to the prompt of a step that is re-run after the user stopped it. */
 export const CONTINUE_NOTE = "Your previous turn on this step was stopped by the user before it finished. Continue from where you left off.";
@@ -109,11 +114,16 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 		active = role === "builder" ? o.builder : o.simplifier;
 		o.onTurnStart?.(role);
 		let result: TurnResult;
+		let streamed = ""; // top-level text so far, in case a cancelled turn reports none
 		try {
-			result = await active.send(prompt, (e) => o.onEvent(role, e));
+			result = await active.send(prompt, (e) => {
+				if (e.type === "text" && !e.parentId) streamed += e.text;
+				o.onEvent(role, e);
+			});
 		} finally {
 			active = undefined;
 		}
+		if (result.stopReason === "cancelled" && !result.text.trim()) result = { ...result, text: streamed };
 		o.onTurnEnd?.(role, result);
 		if (result.costUsd !== undefined) costUsd = (costUsd ?? 0) + result.costUsd;
 		return result;
@@ -141,10 +151,13 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 			else {
 				o.onPhase(`review ${round}/${o.rounds}`);
 				const review = await turn("simplifier", reviewPrompt(round, o.task, builderMessage));
-				const hr = halt(review);
+				let hr = halt(review);
+				// Stopped with "hand over": pass on whatever the simplifier wrote so far instead of discarding it.
+				const handedOver = hr === "cancelled" && !o.signal?.aborted && !!o.handedOver?.();
+				if (handedOver) hr = undefined;
 				if (hr) return finish(round, hr, failed(hr, "simplifier"), { phase: "review", round });
-				if (isNoSuggestions(review.text)) return finish(round, "no-suggestions", "done: simplifier had no suggestions");
-				suggestions = review.text.trim();
+				if (isNoSuggestions(review.text)) return finish(round, "no-suggestions", handedOver ? "done: simplifier stopped before suggesting anything" : "done: simplifier had no suggestions");
+				suggestions = handedOver ? `${HANDOVER_NOTE}\n\n${review.text.trim()}` : review.text.trim();
 			}
 
 			o.onPhase(`apply ${round}/${o.rounds}`);

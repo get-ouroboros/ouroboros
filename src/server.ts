@@ -131,6 +131,8 @@ async function handle(session: Session, settings: SettingsStore | undefined, raw
 			return session.startLoop(m.task, m.images);
 		case "stop":
 			return session.stop();
+		case "handOver":
+			return session.handOver();
 		case "continueLoop":
 			return session.continueLoop();
 		case "setModel":

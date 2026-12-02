@@ -38,6 +38,8 @@ export interface SessionState {
 	loop: boolean;
 	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */
 	canContinueLoop: boolean;
+	/** The loop's simplifier is reviewing and can be stopped with its review handed over (handOver). */
+	canHandOver: boolean;
 	lastTask?: string;
 	/** Short task title generated from the first builder message. */
 	title?: string;
@@ -124,6 +126,8 @@ export class Session {
 	private lastTurn: Record<Role, number> = { builder: 0, simplifier: 0 };
 	private turnSeq = 0;
 	private loopCtl?: AbortController;
+	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
+	private handingOver = false;
 	private permissions = new Map<string, { role: Role; resolve: (allow: boolean) => void }>();
 	private permSeq = 0;
 	private questions = new Map<string, { role: Role; count: number; resolve: (answers: QuestionAnswer[] | undefined) => void }>();
@@ -273,6 +277,7 @@ export class Session {
 			busy: this.busy,
 			loop: !!this.loopCtl,
 			canContinueLoop: !this.loopCtl && !!this.interrupted,
+			canHandOver: !!this.loopCtl && this.running.simplifier !== undefined,
 			lastTask: this.lastTask,
 			title: this.title,
 			roles,
@@ -300,6 +305,7 @@ export class Session {
 	}
 
 	private beginTurn(role: Role): number {
+		if (role === "simplifier") this.handingOver = false;
 		const turn = ++this.turnSeq;
 		this.running[role] = turn;
 		this.lastTurn[role] = turn;
@@ -531,6 +537,7 @@ export class Session {
 				builder: this.withSteers("builder", o.images),
 				simplifier: this.withSteers("simplifier"),
 				signal: ctl.signal,
+				handedOver: () => this.handingOver,
 				onEvent: (role, e) => this.onAgentEvent(role, e),
 				onPhase: (text) => this.emit({ type: "phase", text }),
 				onTurnStart: (role) => this.beginTurn(role),
@@ -550,6 +557,16 @@ export class Session {
 			this.loopCtl = undefined;
 			this.emitState();
 		}
+	}
+
+	/** Stop the loop's simplifier at once and hand what it wrote so far to the builder; the loop carries on. */
+	async handOver(): Promise<void> {
+		if (!this.loopCtl || this.running.simplifier === undefined) throw new Error("The simplifier isn't reviewing in a loop right now.");
+		this.handingOver = true;
+		const interrupt = this.backends.simplifier.interrupt();
+		for (const [id, p] of this.permissions) if (p.role === "simplifier") this.answerPermission(id, false);
+		for (const [id, q] of this.questions) if (q.role === "simplifier") this.answerQuestion(id, undefined);
+		await interrupt;
 	}
 
 	/** Interrupt whatever runs, abort the loop, deny pending permission requests. */

@@ -66,6 +66,8 @@ export interface Pane {
 	reset: HTMLButtonElement;
 	review: HTMLButtonElement;
 	continueLoop: HTMLButtonElement;
+	/** Simplifier only: stop the review now and pass what it wrote so far to the builder. */
+	handOver: HTMLButtonElement;
 	/** Plan usage and its trajectory, in the pane header. */
 	usage: HTMLElement;
 	/** Progress indicator above the composer, shown while the agent works. */
@@ -97,6 +99,7 @@ const paneHtml = () => `
 		<span class="${ui.spacer}"></span>
 		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
 		<button class="${ui.ghost} builder-only" data-q="review" title="Run review rounds on what the builder has already done">Review existing work</button>
+		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
 		<button class="${ui.ghost}" data-q="reset" title="Start a fresh conversation">New chat</button>
 	</div>
 	<div class="${s.logWrap}">
@@ -156,6 +159,7 @@ export function createPanes(renderState: () => void) {
 			reset: q("reset"),
 			review: q("review"),
 			continueLoop: q("continueLoop"),
+			handOver: q("handOver"),
 			usage: q("usage"),
 			busy: q("busy"),
 			dock: q("dock"),
@@ -177,6 +181,7 @@ export function createPanes(renderState: () => void) {
 		const stopTurn = q<HTMLButtonElement>("stopTurn");
 		stopTurn.append(icon("stop"));
 		stopTurn.addEventListener("click", () => send({ type: "stop" }));
+		p.handOver.addEventListener("click", () => send({ type: "handOver" }));
 		p.log.addEventListener("scroll", () => {
 			p.stick = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight < 40;
 		});
@@ -316,6 +321,8 @@ export function renderPanes() {
 	const continueLoop = b.continueLoop;
 	continueLoop.hidden = !state.canContinueLoop;
 	continueLoop.disabled = !online || state.busy;
+	panes.simplifier.handOver.hidden = !state.canHandOver;
+	panes.simplifier.handOver.disabled = !online;
 	// Note where a finishing agent's snake was, so the next agent's can slither over from it.
 	for (const role of ROLES) if (!panes[role].busy.hidden && state.roles[role].turn == null) noteSnake(role);
 	for (const role of ROLES) {
