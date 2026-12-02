@@ -46,6 +46,8 @@ export interface Subagent {
 	name: string;
 	summary: string;
 	status: string;
+	/** The id other agents address it by, once its call has reported it. */
+	agentId?: string;
 	log: HTMLElement;
 	/** The text block being streamed into, reset by a tool call. */
 	block: HTMLElement | null;

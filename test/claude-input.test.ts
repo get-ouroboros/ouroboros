@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answerInput, InputStream, parseAgentResult, parseHandback, parseQuestions, resultImages } from "../src/backends/claude.ts";
+import { agentMessage, answerInput, InputStream, parseAgentResult, parseHandback, parseQuestions, resultImages } from "../src/backends/claude.ts";
 
 test("a turn is over only when every sent message is answered", () => {
 	const input = new InputStream();
@@ -113,4 +113,10 @@ test("an injected hand-back yields the de-indented report", () => {
 </agent-message>`;
 	expect(parseHandback(msg)).toEqual({ agentId: "a8b23ae2a25fdf42e", report: "## Changes\n- edited src/a.ts\n  - nested" });
 	expect(parseHandback("<system-reminder>unrelated</system-reminder>")).toBeUndefined();
+});
+
+test("a SendMessage call yields its recipient and message; other tools none", () => {
+	expect(agentMessage("SendMessage", { to: "a8b23", message: "  ## Next\n- fix tests  " })).toEqual({ to: "a8b23", text: "## Next\n- fix tests" });
+	expect(agentMessage("SendMessage", { message: "hi" })).toEqual({ to: "agent", text: "hi" });
+	expect(agentMessage("Agent", { prompt: "x" })).toBeUndefined();
 });

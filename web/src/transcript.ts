@@ -303,6 +303,13 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 		p.subagents.set(e.id, sub);
 	}
 	if (e.summary) sub.summary = e.summary;
+	if (e.agentId) sub.agentId = e.agentId;
+	const prompt = e.input && typeof e.input === "object" ? (e.input as Record<string, unknown>).prompt : undefined;
+	if (typeof prompt === "string" && prompt.trim() && !sub.log.querySelector(`[id="task-${role}-${e.id}"]`)) {
+		// The task the parent gave it: the subagent's first message, from its parent rather than the user.
+		const d = messageCard(`task-${role}-${e.id}`, "Task", `from ${cap(role)}`, `Task ${cap(role)} gave this subagent`, prompt);
+		sub.log.prepend(d);
+	}
 	sub.name = e.name.replace(/^(Agent|Task)\((.*)\)$/, "$2");
 	sub.status = e.status === "started" ? "running" : e.status === "failed" ? "failed" : "done";
 	if (e.status === "failed" && e.output) sub.log.append(el("div", css.error, e.output));
@@ -330,6 +337,41 @@ function subagentReport(role: Role, turn: number, id: string, sub: Subagent, out
 	t.box.append(enter(d));
 	t.kind = "handback";
 	touched();
+}
+
+/** A message between agents: an open card with the body as markdown and the other party as a label. */
+function messageCard(id: string, title: string, who: string, tooltip: string, body: string): HTMLDetailsElement {
+	const d = reportCard(id, `${css.handback} ${css.message}`, title, who, undefined, tooltip, body || "(empty message)");
+	d.querySelector(`:scope > summary .${css.mark}`)!.replaceChildren(icon("send"));
+	return d;
+}
+
+/** Where a message goes: a subagent's log, or the pane's turn (main agent). */
+function placeCard(role: Role, turn: number, sub: Subagent | undefined, d: HTMLElement) {
+	if (sub) {
+		sub.log.append(d);
+		sub.block = null;
+		if (sub.card.selected === sub) touched();
+	} else {
+		const t = turnBox(role, turn);
+		t.box.append(enter(d));
+		t.kind = "handback";
+		touched();
+	}
+}
+
+/** A message one agent sent another (SendMessage): a report in the sender's view, a labelled message in the recipient's. */
+function agentMessage(role: Role, turn: number, e: Extract<AgentEvent, { type: "agent-message" }>) {
+	if (document.getElementById(`msg-out-${role}-${e.id}`)) return;
+	const subs = panes[role].subagents;
+	const from = e.parentId ? subs.get(e.parentId) : undefined;
+	const fromName = from?.name ?? cap(role);
+	const target = [...subs.values()].find((x) => x !== from && (x.agentId === e.to || x.name === e.to));
+	// A subagent writing to someone we can't place is writing to its parent, the main agent.
+	const toMain = !target && !!e.parentId;
+	const toName = target?.name ?? (toMain ? cap(role) : e.to);
+	placeCard(role, turn, from, messageCard(`msg-out-${role}-${e.id}`, "Message", `to ${toName}`, `Message from ${fromName} to ${e.to}`, e.text));
+	if (target || toMain) placeCard(role, turn, target, messageCard(`msg-in-${role}-${e.id}`, "Message", `from ${fromName}`, `Message from ${fromName}`, e.text));
 }
 
 /** Text from a subagent goes to its own transcript. */
@@ -641,6 +683,7 @@ export function renderEvent(e: SessionEvent): void {
 				}
 				else streamInto(e.role, e.turn, a.type, a.text);
 			} else if (a.type === "tool") toolRow(e.role, e.turn, a);
+			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
 			else if (a.type === "notice") {

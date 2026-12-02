@@ -114,6 +114,7 @@ export class ClaudeBackend implements Backend {
 		let costUsd = 0;
 
 		const tools = new Map<string, { name: string; summary: string }>();
+		const messages = new Set<string>(); // SendMessage tool ids, shown as agent-message events rather than tool rows
 		const handbacks = new Map<string, string>(); // Agent tool id -> its subagent's SubagentHandback message
 		const awaitingReport = new Map<string, string>(); // agentId -> Agent tool id whose result pointed elsewhere
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
@@ -148,6 +149,12 @@ export class ClaudeBackend implements Backend {
 					for (const block of msg.message.content) {
 						if (block.type === "tool_use") {
 							const input = (block.input ?? {}) as Record<string, unknown>;
+							const sent = agentMessage(block.name, input);
+							if (sent) {
+								messages.add(block.id);
+								onEvent({ type: "agent-message", id: block.id, ...sent, parentId: msg.parent_tool_use_id ?? undefined });
+								continue;
+							}
 							const tool = { name: toolName(block.name, input), summary: summarize(block.name, input), parentId: msg.parent_tool_use_id ?? undefined };
 							tools.set(block.id, tool);
 							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof input.message === "string") handbacks.set(msg.parent_tool_use_id, input.message);
@@ -174,16 +181,22 @@ export class ClaudeBackend implements Backend {
 					if (typeof content === "string") continue;
 					for (const block of content) {
 						if (block.type !== "tool_result") continue;
+						if (messages.has(block.tool_use_id)) {
+							if (block.is_error) onEvent({ type: "notice", text: `Message not delivered: ${toolOutput(block.content) ?? "unknown error"}` });
+							continue;
+						}
 						const tool = tools.get(block.tool_use_id) ?? { name: "tool", summary: "" };
 						const status = block.is_error ? "failed" : "completed";
 						let output = toolOutput(block.content);
+						let agentId: string | undefined;
 						if (output !== undefined && tool.name.startsWith("Agent(") && !block.is_error) {
 							const r = parseAgentResult(output);
+							agentId = r.agentId;
 							const report = r.report || (r.delivered ? (handbacks.get(block.tool_use_id) ?? "").trim() : "");
 							if (!report && r.delivered && r.agentId) awaitingReport.set(r.agentId, block.tool_use_id);
 							output = report ? toolOutput(report) : undefined;
 						}
-						onEvent({ type: "tool", id: block.tool_use_id, ...tool, status, output });
+						onEvent({ type: "tool", id: block.tool_use_id, ...tool, status, output, ...(agentId && { agentId }) });
 						for (const img of resultImages(block.content)) onEvent({ type: "image", ...img, parentId: block.tool_use_id });
 					}
 				} else if (msg.type === "tool_use_summary") {
@@ -445,6 +458,14 @@ export function resultImages(content: unknown): { mimeType: string; data: string
 		const src = b?.type === "image" ? b.source : undefined;
 		return src?.type === "base64" && typeof src.data === "string" ? [{ mimeType: String(src.media_type), data: src.data }] : [];
 	});
+}
+
+/** A SendMessage call's recipient and message text; undefined for any other tool. */
+export function agentMessage(name: string, input: Record<string, unknown>): { to: string; text: string } | undefined {
+	if (name !== "SendMessage") return undefined;
+	const raw = input.message ?? input.content ?? input.text;
+	const text = typeof raw === "string" ? raw : raw == null ? "" : JSON.stringify(raw, null, 2);
+	return { to: str(input.to) || str(input.recipient) || "agent", text: text.trim() };
 }
 
 /** An Agent/Task tool result, split into the report proper and its footer. delivered: the report itself

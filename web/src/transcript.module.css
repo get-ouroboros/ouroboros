@@ -188,6 +188,9 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .handback > summary .name { flex: none; font-weight: 500; color: var(--text); }
 .handback > summary .summary { min-width: 0; }
 .subagentReport > summary .handbackTitle { color: var(--accent); }
+/* messages between agents: a quieter card, labelled with the other party */
+.message { background: var(--sunken); }
+.message > summary .mark { color: var(--muted); }
 .handbackBody { margin-top: 8px; font-size: 15px; min-width: 0; }
 .tableWrap { overflow-x: auto; max-width: 100%; }
 .text table { border-collapse: collapse; font-size: 14.5px; line-height: 1.5; }

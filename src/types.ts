@@ -53,7 +53,12 @@ export type AgentEvent =
 			output?: string;
 			/** Id of the tool call (e.g. a subagent) this one ran under. */
 			parentId?: string;
+			/** For a finished subagent call: the id other agents address it by (e.g. in SendMessage). */
+			agentId?: string;
 	  }
+	/** A message one agent sent another (Claude's SendMessage). parentId: the subagent call that sent it,
+	 *  if a subagent did; to: the recipient as the sender named it (an agent id or name). */
+	| { type: "agent-message"; id: string; to: string; text: string; parentId?: string }
 	/** A one-line description of the tool calls in toolIds (Claude's tool_use_summary). */
 	| { type: "tool-summary"; summary: string; toolIds: string[] }
 	/** An image the agent or a tool returned. parentId: the tool call it came from, if any. */
