@@ -204,7 +204,8 @@ export class ClaudeBackend implements Backend {
 		// Streaming input, so steer() can push messages into the live query.
 		const input = new InputStream();
 		input.push(taskNoteFor(this.opts) + prompt, undefined, images);
-		const q = query({ prompt: input.messages(), options: this.buildOptions(abort) });
+		const options = this.buildOptions(abort);
+		const q = query({ prompt: input.messages(), options });
 		const run = { abort, cancelled: false, input, q, onCancel };
 		this.running = run;
 		let costUsd = 0;
@@ -215,6 +216,7 @@ export class ClaudeBackend implements Backend {
 		const agentTools = new Map<string, string>(); // agentId -> its Agent tool id, for reports after a resume
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		const subContext = new Map<string, number>(); // Agent tool id -> its subagent's last reported context
+		const subTypes = new Map<string, string>(); // Agent tool id -> its subagent_type
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
 		let tokens: ContextTokens | undefined; // the last main-agent response's counts
@@ -258,12 +260,13 @@ export class ClaudeBackend implements Backend {
 							emitContext(used);
 						}
 					} else if (msg.parent_tool_use_id) {
-						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext, this.effort);
+						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext, subagentEffort(options.agents, subTypes.get(msg.parent_tool_use_id), this.effort));
 						if (ev) onEvent(ev);
 					}
 					for (const block of msg.message.content) {
 						if (block.type === "tool_use") {
 							const args = (block.input ?? {}) as Record<string, unknown>;
+							if ((block.name === "Agent" || block.name === "Task") && typeof args.subagent_type === "string") subTypes.set(block.id, args.subagent_type);
 							const sent = agentMessage(block.name, args);
 							if (sent) {
 								messages.add(block.id);
@@ -631,13 +634,18 @@ function dedent(text: string): string {
 	return lines.map((l) => l.slice(Math.min(n, /^[ \t]*/.exec(l)![0].length))).join("\n");
 }
 
+/** A subagent's effort: its agent definition's own effort when set, else the session's. */
+export function subagentEffort(agents: Options["agents"], type: string | undefined, effort: Effort | undefined): Effort | undefined {
+	const own = type !== undefined ? agents?.[type]?.effort : undefined;
+	return typeof own === "string" ? (own as Effort) : effort;
+}
+
 /** A subagent's own context event (parentId: its Agent tool call), or undefined if unknown or unchanged since last. */
 export function subagentContext(parentId: string, model: string | undefined, usage: Parameters<typeof contextUsed>[0], last: Map<string, number>, effort?: Effort): Extract<AgentEvent, { type: "context" }> | undefined {
 	const used = contextUsed(usage);
 	if (!used || last.get(parentId) === used) return undefined;
 	last.set(parentId, used);
 	const tokens = contextTokens(usage);
-	// Subagents run at the session's effort (the SDK passes it down).
 	return { type: "context", parentId, ...(model && { model }), ...(effort && { effort }), used, size: contextWindow(model ?? ""), ...(tokens && { tokens }) };
 }
 
