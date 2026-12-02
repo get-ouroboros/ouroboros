@@ -11,6 +11,7 @@ import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabe
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
+import { sendChoice } from "./modelPrefs.ts";
 
 /** REPL commands offered by the composer's autocomplete. */
 const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
@@ -373,7 +374,7 @@ function createPane(role: Role) {
 		bindPopoverDismiss(p.picker, p.pickerPop);
 		p.custom.addEventListener("keydown", (ev) => {
 			if (ev.key === "Enter" && p.custom.value.trim()) {
-				send({ type: "setModel", role, spec: p.custom.value.trim() });
+				sendChoice({ type: "setModel", role, spec: p.custom.value.trim() });
 				p.custom.value = "";
 				p.custom.hidden = true;
 			} else if (ev.key === "Escape") {
@@ -438,7 +439,7 @@ function initPlan(b: Pane) {
 	plan.switch.addEventListener("change", () => setPlan(plan.switch.checked));
 	custom.addEventListener("keydown", (ev) => {
 		if (ev.key === "Enter" && custom.value.trim()) {
-			send({ type: "setModel", role: "planner", spec: custom.value.trim() });
+			sendChoice({ type: "setModel", role: "planner", spec: custom.value.trim() });
 			custom.value = "";
 			custom.hidden = true;
 		}
@@ -777,8 +778,8 @@ function initPicker(p: PickerTarget): () => void {
 				option(e, e === current, () => {
 					p.close();
 					// agy: the effort picks the sibling model id; nothing was sent at step 1.
-					if (!base) send({ type: "setEffort", role: p.role, effort: e });
-					else if (`${base}-${e}` !== r?.spec) send({ type: "setModel", role: p.role, spec: `${base}-${e}` });
+					if (!base) sendChoice({ type: "setEffort", role: p.role, effort: e });
+					else if (`${base}-${e}` !== r?.spec) sendChoice({ type: "setModel", role: p.role, spec: `${base}-${e}` });
 				}, c.pickEffort),
 			);
 		}
@@ -793,7 +794,7 @@ function initPicker(p: PickerTarget): () => void {
 		let found = false;
 		const currentBase = agyBase(current);
 		const pick = (spec: string) => () => {
-			if (spec !== current && !agyBase(spec)) send({ type: "setModel", role: p.role, spec });
+			if (spec !== current && !agyBase(spec)) sendChoice({ type: "setModel", role: p.role, spec });
 			if (hasEffort(spec)) showEfforts(spec);
 			else p.close();
 		};

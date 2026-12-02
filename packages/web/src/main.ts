@@ -10,6 +10,7 @@ import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage } from "./extend.ts";
 import { initLayout, renderLayout } from "./layout.ts";
 import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
+import { applyModelPrefs, expectNewSession, isFresh } from "./modelPrefs.ts";
 import { initSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
@@ -91,7 +92,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 	if (m.type === "user" && m.role === primaryRole() && m.source === "chat") setTaskTitle(m.text, !replaying);
 	switch (m.type) {
 		case "state": {
+			// A fresh session on first load takes the user's last model picks too (as new sessions do).
+			if (!store.state && isFresh(m.state)) expectNewSession();
 			store.state = m.state;
+			applyModelPrefs();
 			if (syncPanes().length) bindDrafts();
 			const events = pendingReplay;
 			pendingReplay = undefined;
@@ -110,6 +114,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "models":
 			store.models = m.models;
+			applyModelPrefs();
 			renderState();
 			break;
 		case "settings":
@@ -127,6 +132,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderSessions(m.sessions);
 			break;
 		case "sessionCreated":
+			expectNewSession();
 			switchSession(m.id);
 			break;
 		default:
