@@ -79,7 +79,14 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 		"optional body; follow any commit conventions of the repository or user), push the branch with -u, and open the " +
 		"pull request with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, " +
 		"stop and say which step failed and why.",
+	custom:
+		"The loop is finished. Deliver the changes the way the user's original task (repeated below) asks for, for " +
+		"example a commit, a pull request, or leaving them uncommitted. Follow any commit conventions of the repository " +
+		"or user. If the task doesn't say how to deliver the changes, do nothing. Reply with one line saying what you " +
+		"did (with the pull request URL if you opened one). If a step fails, stop and say which step failed and why.",
 };
+
+const FINISH_PHASES: Record<Finish, string> = { commit: "Committing", pr: "Opening the pull request", custom: "Delivering the changes" };
 
 export interface SessionOptions {
 	create: BackendFactory;
@@ -397,13 +404,15 @@ export class Session {
 		};
 	}
 
-	/** One more builder turn that commits or opens a pull request, per the finish setting. */
-	private async finishTurn(signal: AbortSignal): Promise<void> {
+	/** One more builder turn that commits, opens a pull request, or does what the task asked, per the finish setting. */
+	private async finishTurn(signal: AbortSignal, task?: string): Promise<void> {
 		if (signal.aborted) return;
-		this.emit({ type: "phase", text: this.finish === "pr" ? "Opening the pull request" : "Committing" });
+		this.emit({ type: "phase", text: FINISH_PHASES[this.finish] });
+		// Custom mode carries the task, since it says how to deliver.
+		const prompt = this.finish === "custom" && task ? `${FINISH_PROMPTS.custom}\n\nOriginal task:\n${task}` : FINISH_PROMPTS[this.finish];
 		this.beginTurn("builder");
 		try {
-			this.endTurn("builder", await this.backends.builder.send(FINISH_PROMPTS[this.finish], (e) => this.onAgentEvent("builder", e)));
+			this.endTurn("builder", await this.backends.builder.send(prompt, (e) => this.onAgentEvent("builder", e)));
 		} catch (e) {
 			this.endTurn("builder", { text: "", stopReason: "error" });
 			this.emit({ type: "error", role: "builder", message: errorText(e) });
@@ -457,7 +466,7 @@ export class Session {
 			const { resume, ...rest } = summary;
 			if (resume) this.interrupted = { task: o.task, resume };
 			if (rest.stopped === "no-suggestions" || rest.stopped === "max-rounds") {
-				await this.finishTurn(ctl.signal);
+				await this.finishTurn(ctl.signal, o.task);
 			}
 			this.emit({ type: "loop-end", ...rest });
 		} catch (e) {

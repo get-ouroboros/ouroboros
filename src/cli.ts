@@ -21,7 +21,7 @@ Options:
   --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
   --simplifier-effort <level>  claude backend only
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
-  --finish <commit|pr>         deliver a finished loop as a commit or a pull request (default ${DEFAULTS.finish})
+  --finish <commit|pr|custom>  deliver a finished loop as a commit, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  working directory for both agents (default: current directory)
   --port <n>                   port on 127.0.0.1 (default ${DEFAULT_PORT}, or a free port if taken)
   -r, --resume <id>            resume a saved session (both agents' conversations, models and

@@ -112,7 +112,7 @@ const paneHtml = () => `
 			<span class="${c.loopControls} builder-only">
 				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
 				<label class="${c.rounds}" data-q="roundsLabel" title="Review rounds after the build"><input type="number" min="0" max="20" aria-label="Review rounds" data-q="rounds"> rounds</label>
-				<select class="${c.finish}" data-q="finish" aria-label="When the loop finishes" title="How a finished loop delivers its changes"><option value="commit">Commit</option><option value="pr">Pull request</option></select>
+				<select class="${c.finish}" data-q="finish" aria-label="When the loop finishes" title="How a finished loop delivers its changes"><option value="commit">Commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select>
 			</span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
 			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop"></button>
