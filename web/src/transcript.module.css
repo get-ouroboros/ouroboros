@@ -67,9 +67,10 @@ details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margi
 :is(.tool, .toolGroup, .toolSummary, .subagent) > summary .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
 :is(.tool, .toolGroup, .toolSummary, .subagent)[data-status="completed"] > summary .mark { color: var(--ok); }
 :is(.tool, .toolGroup)[data-status="failed"] > summary, :is(.tool, .toolGroup)[data-status="failed"] > summary .name { color: var(--danger); }
-.tool > summary .desc { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; color: var(--text-soft); }
+/* name, description and command share one line; the description and command truncate */
+.tool > summary .desc { flex: 0 1 auto; min-width: 0; max-width: 60%; color: var(--text-soft); }
 .tool > summary .desc:empty { display: none; }
-.tool > summary .summary { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }
+.tool > summary .summary { flex: 1 1 0; min-width: 0; font-family: var(--mono); font-size: 12px; }
 .toolSummary > summary .name, .toolGroup > summary .name { white-space: normal; overflow-wrap: anywhere; }
 .toolGroup .count, .toolSummary > summary .count { font-size: 11.5px; padding: 0 7px; border-radius: 999px; background: var(--sunken); font-variant-numeric: tabular-nums; }
 .toolBody { margin: 6px 0 8px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
