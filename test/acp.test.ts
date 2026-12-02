@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { AcpBackend, batchSummary, toolSummary } from "../src/backends/acp.ts";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { AcpBackend, acpTimings, batchSummary, toolSummary } from "../src/backends/acp.ts";
 import { type AgentEvent, type BackendOptions, parseAgyEffort } from "../src/types.ts";
 
 process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
@@ -11,8 +11,14 @@ function make(opts: Partial<BackendOptions> = {}): AcpBackend {
 	return b;
 }
 
+const defaultTimings = { ...acpTimings };
+beforeEach(() => {
+	Object.assign(acpTimings, { idleFinishMs: 300, watchdogMs: 50, killGraceMs: 200, queueNoticeMs: 100 });
+});
+
 afterEach(async () => {
 	await Promise.all(backends.splice(0).map((b) => b.close()));
+	Object.assign(acpTimings, defaultTimings);
 });
 
 test("streams events and returns the turn text", async () => {
@@ -185,4 +191,56 @@ test("agy tool JSON: toolSummary is extracted and the rest rendered readably", a
 	expect(agyToolJson("ls -la")).toBeUndefined();
 	expect(agyToolJson("{not json")).toBeUndefined();
 	expect(agyToolJson({ foo: 1 })).toBeUndefined();
+});
+
+const notices = (events: AgentEvent[]) => events.flatMap((e) => (e.type === "notice" ? [e.text] : []));
+
+test("a read-only turn that replied then went quiet ends on its own; a stuck agy is restarted", async () => {
+	const b = make({ readOnly: true });
+	const events: AgentEvent[] = [];
+	expect(await b.send("HANG", (e) => events.push(e))).toEqual({ text: "review", stopReason: "end_turn" });
+	expect(notices(events)).toEqual([expect.stringContaining("went quiet")]);
+	const next: AgentEvent[] = [];
+	const res = await b.send("hello", (e) => next.push(e));
+	expect(res.text).toContain("echo: hello");
+	// A restarted mock server numbers sessions from 1 again; the notice shows the restart.
+	// It queued behind the stuck turn, then learned agy was restarted.
+	expect(notices(next)).toEqual([expect.stringContaining("Waiting for another agy turn"), expect.stringContaining("agy was restarted")]);
+});
+
+test("a writing turn is not ended for going quiet", async () => {
+	const b = make();
+	const turn = b.send("HANG", () => {});
+	const r = await Promise.race([turn, Bun.sleep(600).then(() => "pending")]);
+	expect(r).toBe("pending");
+	await b.interrupt();
+	expect((await turn).stopReason).toBe("cancelled");
+});
+
+test("interrupting a turn stuck on a child kills the child and keeps the conversation", async () => {
+	const b = make();
+	const started = Promise.withResolvers<void>();
+	const turn = b.send("HANGCHILD", (e) => e.type === "text" && started.resolve());
+	await started.promise;
+	await b.interrupt();
+	expect((await turn).stopReason).toBe("cancelled");
+	const t0 = Date.now();
+	const res = await b.send("hello", () => {});
+	expect(Date.now() - t0).toBeLessThan(2000);
+	expect(res.text).toContain("session=mock-1");
+});
+
+test("a turn waiting behind another agy turn says so", async () => {
+	const a = make();
+	const b = make();
+	const started = Promise.withResolvers<void>();
+	const ta = a.send("SLOW", (e) => e.type === "text" && started.resolve());
+	await started.promise;
+	const events: AgentEvent[] = [];
+	const tb = b.send("hello", (e) => events.push(e));
+	await Bun.sleep(250);
+	expect(notices(events)).toEqual([expect.stringContaining("Waiting for another agy turn")]);
+	await a.interrupt();
+	await ta;
+	expect((await tb).text).toContain("echo: hello");
 });

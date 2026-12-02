@@ -27,14 +27,27 @@ import { parseAgyUsage, type Usage } from "../usage.ts";
 /** How long to wait for a model list the server discovers after session/new. */
 const MODEL_WAIT_MS = 5000;
 
+/** Timings for stuck agy turns (tests lower these). */
+export const acpTimings = { killGraceMs: 5000, idleFinishMs: 180_000, watchdogMs: 15_000, queueNoticeMs: 2000 };
+
+const IDLE_NOTICE = "agy went quiet for 3 minutes after replying; ending its turn with that reply";
+const QUEUE_NOTICE = "Waiting for another agy turn to finish (agy runs one turn at a time)";
+const RESTART_NOTICE = "The previous agy turn could not be stopped, so agy was restarted; this conversation starts fresh.";
+
 interface Turn {
 	onEvent: (e: AgentEvent) => void;
 	text: string;
 	/** A tool call arrived since the last text chunk. */
 	afterTool: boolean;
 	cancelled: boolean;
-	/** Resolves send() as cancelled; called by interrupt(). */
-	onCancel: () => void;
+	/** Resolves send() early with this result (interrupt, idle finish). */
+	end: (result: TurnResult) => void;
+	/** send() has returned; later events are dropped. */
+	ended: boolean;
+	/** The turn's work promise has settled. */
+	settled: boolean;
+	lastActivity: number;
+	last: "text" | "other";
 	/** Session id while the session/prompt request is in flight. */
 	prompting?: string;
 	tools: Map<string, { name: string; summary: string; done: boolean }>;
@@ -64,6 +77,9 @@ export class AcpBackend implements Backend {
 	private optionsChanged = () => {};
 	private waitedForModels = false;
 	private turn?: Turn;
+	/** The turn whose session/prompt is in flight; session updates belong to it. */
+	private live?: Turn;
+	private restartNote?: string;
 	/** Session to load/resume on the first ensureSession(), from --resume. */
 	private resumeId?: string;
 	private canResume = false;
@@ -121,19 +137,44 @@ export class AcpBackend implements Backend {
 	async send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult> {
 		// The turn exists from the start, so interrupt() works while it waits for the queue, the
 		// connection or the session (agy can take a while to start).
-		let onCancel!: () => void;
-		const cancelledP = new Promise<void>((r) => (onCancel = r));
-		let ended = false;
-		// Events that arrive after an interrupted send() returned belong to no turn the caller still tracks.
-		const emit = (e: AgentEvent) => void (ended || onEvent(e));
-		const turn: Turn = { onEvent: emit, text: "", afterTool: false, cancelled: false, onCancel, tools: new Map(), batch: [], planFiles: new Set() };
+		const ended = Promise.withResolvers<TurnResult>();
+		// Events that arrive after send() returned belong to no turn the caller still tracks.
+		const emit = (e: AgentEvent) => void (turn.ended || onEvent(e));
+		const turn: Turn = {
+			onEvent: emit,
+			text: "",
+			afterTool: false,
+			cancelled: false,
+			end: (result) => {
+				if (turn.ended) return;
+				turn.ended = true;
+				ended.resolve(result);
+			},
+			ended: false,
+			settled: false,
+			lastActivity: Date.now(),
+			last: "other",
+			tools: new Map(),
+			batch: [],
+			planFiles: new Set(),
+		};
 		this.turn = turn;
 		// antigravity-acp finds a turn's output by watching for new agy conversation files, so
 		// two agy turns running at once (even in separate servers) get each other's output.
 		const prev = agyTurns;
 		const work = (async () => {
 			try {
-				await prev;
+				const noticeTimer = setTimeout(() => emit({ type: "notice", text: QUEUE_NOTICE }), acpTimings.queueNoticeMs);
+				try {
+					await prev;
+				} finally {
+					clearTimeout(noticeTimer);
+				}
+				// Checked after the queue: a stuck previous turn restarts agy only once it is killed.
+				if (this.restartNote) {
+					emit({ type: "notice", text: this.restartNote });
+					this.restartNote = undefined;
+				}
 				// agy rejects every model id as unknown when its model catalog fetch times out; retry.
 				for (let attempt = 1; ; attempt++) {
 					try {
@@ -144,22 +185,28 @@ export class AcpBackend implements Backend {
 					}
 				}
 			} finally {
+				turn.settled = true;
 				if (this.turn === turn) this.turn = undefined;
 			}
 		})();
 		// The queue moves on only once this turn's work has really settled, even if send() returned early.
+		// forceStop() makes sure it does settle.
 		agyTurns = work.then(
 			() => {},
 			() => {},
 		);
-		// interrupt() returns at once with what the turn produced so far, without waiting for the queue
-		// or for the agent to acknowledge the cancel.
-		const stopped = cancelledP.then((): TurnResult => {
-			this.flushToolSummary(turn);
-			ended = true;
-			return { text: turn.text, stopReason: "cancelled" };
-		});
-		return Promise.race([work, stopped]);
+		// Mark the turn ended when the work wins too, so late events are dropped.
+		const done = work.then(
+			(r) => {
+				turn.ended = true;
+				return r;
+			},
+			(e) => {
+				turn.ended = true;
+				throw e;
+			},
+		);
+		return Promise.race([done, ended.promise]);
 	}
 
 	private async runTurn(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
@@ -172,13 +219,19 @@ export class AcpBackend implements Backend {
 		const conn = await this.connect();
 		if (turn.cancelled) return stopped();
 		const proc = this.proc;
+		let watchdog: ReturnType<typeof setInterval> | undefined;
 		try {
 			const blocks: ContentBlock[] = (images ?? []).map((img) => ({ type: "image", mimeType: img.mimeType, data: img.data }));
 			blocks.push({ type: "text", text: this.opts.readOnly ? `${prompt}\n\n${CHAT_ONLY}` : prompt });
 			turn.prompting = sessionId;
+			turn.lastActivity = Date.now();
+			this.live = turn;
+			if (this.opts.readOnly) watchdog = setInterval(() => this.checkIdle(turn), acpTimings.watchdogMs);
 			const res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
-			this.flushToolSummary(turn);
-			await this.surfacePlanFiles(turn);
+			if (!turn.ended) {
+				this.flushToolSummary(turn);
+				await this.surfacePlanFiles(turn);
+			}
 			return { text: turn.text, stopReason: turn.cancelled ? "cancelled" : res.stopReason };
 		} catch (e) {
 			if (turn.cancelled) return stopped();
@@ -186,7 +239,9 @@ export class AcpBackend implements Backend {
 			const code = conn.signal.aborted && proc ? await Promise.race([proc.exited, Bun.sleep(500)]) : undefined;
 			throw new Error(typeof code === "number" ? `agy: ACP server exited with code ${code}` : `agy: ${errorText(e)}`, { cause: e });
 		} finally {
+			clearInterval(watchdog);
 			turn.prompting = undefined;
+			if (this.live === turn) this.live = undefined;
 		}
 	}
 
@@ -194,11 +249,49 @@ export class AcpBackend implements Backend {
 		const turn = this.turn;
 		if (!turn || turn.cancelled) return;
 		turn.cancelled = true;
-		turn.onCancel();
+		this.flushToolSummary(turn);
+		turn.end({ text: turn.text, stopReason: "cancelled" });
 		// Before the prompt is sent, runTurn sees the flag and returns; once sent, ask the agent to cancel.
 		// The session stays open, so the next send() continues the same conversation.
+		this.forceStop(turn);
+	}
+
+	/** Idle finish for read-only turns: agy replied, then went silent without ending its turn. */
+	private checkIdle(turn: Turn): void {
+		if (turn.cancelled || turn.ended || !turn.prompting) return;
+		if (!turn.text.trim() || turn.last !== "text") return;
+		for (const t of turn.tools.values()) if (!t.done) return;
+		if (Date.now() - turn.lastActivity < acpTimings.idleFinishMs) return;
+		turn.onEvent({ type: "notice", text: IDLE_NOTICE });
+		turn.cancelled = true;
+		this.flushToolSummary(turn);
+		void this.surfacePlanFiles(turn).finally(() => {
+			turn.end({ text: turn.text, stopReason: "end_turn" });
+			this.forceStop(turn);
+		});
+	}
+
+	/**
+	 * Ask the agent to cancel the turn; if its work has not settled after a grace period, kill agy
+	 * (the server's children), and after another, restart the server.
+	 */
+	private forceStop(turn: Turn): void {
 		const sessionId = turn.prompting;
-		if (sessionId && this.conn) void this.conn.then((c) => c.agent.notify(methods.agent.session.cancel, { sessionId })).catch(() => {});
+		if (!sessionId) return;
+		if (this.conn) void this.conn.then((c) => c.agent.notify(methods.agent.session.cancel, { sessionId })).catch(() => {});
+		const proc = this.proc;
+		if (!proc) return;
+		void (async () => {
+			await Bun.sleep(acpTimings.killGraceMs);
+			if (turn.settled || this.proc !== proc) return;
+			await killTree(proc.pid, false);
+			await Bun.sleep(acpTimings.killGraceMs);
+			if (turn.settled || this.proc !== proc) return;
+			await killTree(proc.pid, true);
+			this.dropConnection();
+			this.resumeId = undefined;
+			this.restartNote = RESTART_NOTICE;
+		})();
 	}
 
 	async reset(): Promise<void> {
@@ -359,8 +452,10 @@ export class AcpBackend implements Backend {
 			this.optionsChanged();
 			return;
 		}
-		const turn = this.turn;
+		const turn = this.live;
 		if (!turn) return;
+		turn.lastActivity = Date.now();
+		turn.last = u.sessionUpdate === "agent_message_chunk" && u.content.type === "text" ? "text" : "other";
 		switch (u.sessionUpdate) {
 			case "agent_message_chunk":
 				if (u.content.type === "image") turn.onEvent({ type: "image", mimeType: u.content.mimeType, data: u.content.data });
@@ -447,6 +542,32 @@ export class AcpBackend implements Backend {
 			p.options.find((o) => o.kind === `${kind}_once`) ?? p.options.find((o) => o.kind.startsWith(kind));
 		if (!option || this.turn?.cancelled) return { outcome: { outcome: "cancelled" } };
 		return { outcome: { outcome: "selected", optionId: option.optionId } };
+	}
+}
+
+/** Every descendant of pid, parents before children; none if pgrep is unavailable. */
+async function descendants(pid: number): Promise<number[]> {
+	try {
+		const proc = Bun.spawn(["pgrep", "-P", String(pid)], { stdout: "pipe", stderr: "ignore" });
+		const out = await new Response(proc.stdout).text();
+		await proc.exited;
+		const kids = out.split(/\s+/).filter(Boolean).map(Number).filter((n) => n > 0);
+		const all: number[] = [];
+		for (const k of kids) all.push(k, ...(await descendants(k)));
+		return all;
+	} catch {
+		return [];
+	}
+}
+
+/** SIGKILL pid's descendants deepest first, and pid itself when withRoot. */
+async function killTree(pid: number, withRoot: boolean): Promise<void> {
+	const pids = (await descendants(pid)).toReversed();
+	if (withRoot) pids.push(pid);
+	for (const p of pids) {
+		try {
+			process.kill(p, "SIGKILL");
+		} catch {}
 	}
 }
 
