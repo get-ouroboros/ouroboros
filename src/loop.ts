@@ -81,6 +81,15 @@ export function applyPrompt(suggestions: string): string {
 	].join("\n\n");
 }
 
+function halt(r: TurnResult): StopReason | undefined {
+	// A turn that finished before a stop landed counts; the next turn() then returns cancelled without running.
+	return r.stopReason === "cancelled" ? "cancelled" : r.stopReason === "error" ? "error" : undefined;
+}
+
+function failed(h: StopReason, who: string): string {
+	return h === "cancelled" ? "cancelled" : `stopped: ${who} turn failed`;
+}
+
 export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 	if (!o.resume && !o.skipBuild && !o.task?.trim()) throw new Error("runLoop: a task is required unless skipBuild is set");
 	let costUsd: number | undefined;
@@ -109,15 +118,11 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 		if (result.costUsd !== undefined) costUsd = (costUsd ?? 0) + result.costUsd;
 		return result;
 	};
-	const halt = (r: TurnResult): StopReason | undefined =>
-		// A turn that finished before a stop landed counts; the next turn() then returns cancelled without running.
-		r.stopReason === "cancelled" ? "cancelled" : r.stopReason === "error" ? "error" : undefined;
 	const finish = (rounds: number, stopped: StopReason, phase: string, step?: LoopStep): LoopSummary => {
 		o.onPhase(phase);
 		const resume = stopped === "cancelled" && step ? { resume: { step, builderMessage } } : {};
 		return { rounds, stopped, costUsd, ...resume };
 	};
-	const failed = (h: StopReason, who: string) => (h === "cancelled" ? "cancelled" : `stopped: ${who} turn failed`);
 
 	try {
 		const start: LoopStep = o.resume?.step ?? (o.skipBuild ? { phase: "review", round: 1 } : { phase: "build" });

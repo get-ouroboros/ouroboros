@@ -217,7 +217,7 @@ test("reset and close", async () => {
 	expect([builder.resets, simplifier.resets]).toEqual([0, 1]);
 	await session.reset();
 	expect([builder.resets, simplifier.resets]).toEqual([1, 2]);
-	expect(Object.keys(await session.listModels()).sort()).toEqual(["agy", "claude"]);
+	expect(Object.keys(await session.listModels()).toSorted()).toEqual(["agy", "claude"]);
 	await session.close();
 	expect(builder.closed && simplifier.closed).toBe(true);
 });
@@ -291,6 +291,11 @@ test("queued steer is prepended to the next loop prompt, and cleared on reset", 
 	expect(builder.prompts.at(-1)).toBe("fresh");
 });
 
+/** Text deltas and steer markers, in order. */
+function order(list: SessionEvent[]): string[] {
+	return list.flatMap((e) => (e.type === "agent" && e.event.type === "text" ? [e.event.text] : e.type === "user" && e.source === "steer" ? [`steer@${e.turn}`] : []));
+}
+
 test("a steer sits between the turn's output before and after it, in events and history", async () => {
 	const { session, builder, events } = setup();
 	let resume!: () => void;
@@ -307,8 +312,6 @@ test("a steer sits between the turn's output before and after it, in events and 
 	await session.steer("builder", "also add tests");
 	resume();
 	await running;
-	const order = (list: SessionEvent[]) =>
-		list.flatMap((e) => (e.type === "agent" && e.event.type === "text" ? [e.event.text] : e.type === "user" && e.source === "steer" ? [`steer@${e.turn}`] : []));
 	expect(order(events)).toEqual(["before", "steer@1", "after"]);
 	// Replay on reload: the text deltas on either side of the steer are not merged across it.
 	expect(order(session.history())).toEqual(["before", "steer@1", "after"]);

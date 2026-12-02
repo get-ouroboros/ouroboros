@@ -75,7 +75,7 @@ function render(b: HTMLElement, st: StreamState, now: number) {
 		const t = Math.min(1, (now - at) / FADE_MS);
 		return { len, opacity: 0.1 + 0.9 * (1 - (1 - t) ** 2) };
 	});
-	if (runs.length) fadeTail(b, runs.reverse());
+	if (runs.length) fadeTail(b, runs.toReversed());
 }
 
 function fadeTail(root: HTMLElement, runs: { len: number; opacity: number }[]) {

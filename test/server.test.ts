@@ -67,9 +67,12 @@ test.if(!built)("asks for a build when web/dist is missing", async () => {
 	expect(await res.text()).toContain("bun run build");
 });
 
+function ws(path: string, h: Record<string, string>) {
+	return fetch(`${base}${path}`, { headers: upgradeHeaders(h) });
+}
+
 test("WebSocket upgrade needs a same-origin Origin, the right Host, and the token", async () => {
 	const origin = `http://127.0.0.1:${server.port}`;
-	const ws = (path: string, h: Record<string, string>) => fetch(`${base}${path}`, { headers: upgradeHeaders(h) });
 	expect((await ws("/ws?token=secret", { Origin: "http://evil.example" })).status).toBe(403);
 	expect((await ws("/ws?token=secret", {})).status).toBe(403);
 	expect((await ws("/ws?token=secret", { Origin: origin, Host: `evil.example:${server.port}` })).status).toBe(403);

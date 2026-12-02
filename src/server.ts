@@ -23,7 +23,6 @@ export interface ServerOptions {
 
 export function startServer({ session, port, token = crypto.randomUUID(), onFirstConnect }: ServerOptions) {
 	let connected = false;
-	const sameOrigin = (host: string) => `http://${host}`;
 
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
@@ -35,7 +34,7 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 			}
 			const url = new URL(req.url);
 			if (url.pathname === "/ws") {
-				if (req.headers.get("origin") !== sameOrigin(host)) return new Response("Forbidden: bad Origin\n", { status: 403 });
+				if (req.headers.get("origin") !== `http://${host}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
 				if (url.searchParams.get("token") !== token) return new Response("Unauthorized: bad token\n", { status: 401 });
 				return srv.upgrade(req) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
 			}

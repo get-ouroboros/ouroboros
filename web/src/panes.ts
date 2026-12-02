@@ -89,7 +89,7 @@ let loopMode = loopPref.get() === "on";
 /** State classes on a pane root that other components' styles key off. */
 
 /** A pane's markup. Static (no model output); classes come from the CSS modules. */
-const paneHtml = (role: Role) => `
+const paneHtml = () => `
 	<div class="${s.head}">
 		<span class="${s.roleDot}" aria-hidden="true"></span>
 		<h2 data-q="name"></h2>
@@ -127,11 +127,17 @@ const paneHtml = (role: Role) => `
 		</div>
 	</form>`;
 
+function setLoop(on: boolean) {
+	loopMode = on;
+	loopPref.set(on ? "on" : "off");
+	renderPanes();
+}
+
 export function createPanes(renderState: () => void) {
 	$("panes").className = s.panes;
 	for (const role of ROLES) {
 		const root = el("section", s.pane);
-		root.innerHTML = paneHtml(role);
+		root.innerHTML = paneHtml();
 		root.dataset.role = role;
 		$("panes").append(root);
 		const q = <T extends Element>(name: string) => root.querySelector(`[data-q="${name}"]`) as T;
@@ -215,11 +221,6 @@ export function createPanes(renderState: () => void) {
 
 	const b = panes.builder;
 	b.loopToggle.append(icon("loop"), el("span", null, "Loop"));
-	const setLoop = (on: boolean) => {
-		loopMode = on;
-		loopPref.set(on ? "on" : "off");
-		renderPanes();
-	};
 	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
 	bindPopoverDismiss(b.loopToggle, loopPop);
 	// Off: a click turns the loop on and shows its settings. On: a click opens the settings; a second click turns it off.

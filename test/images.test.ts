@@ -35,7 +35,7 @@ test("parseImages accepts the allowed types and rejects bad ones", () => {
 	expect(() => parseImages("x")).toThrow(/must be a list/);
 	expect(() => parseImages([{ mimeType: "image/svg+xml", data: "AAAA" }])).toThrow(/unsupported type/);
 	expect(() => parseImages([{ mimeType: "image/png", data: "not base64!" }])).toThrow(/not valid base64/);
-	expect(() => parseImages(Array(MAX_IMAGES + 1).fill(PNG))).toThrow(/Too many images/);
+	expect(() => parseImages(Array.from({ length: MAX_IMAGES + 1 }, () => ({ ...PNG })))).toThrow(/Too many images/);
 	const big = "A".repeat(Math.ceil(((MAX_IMAGE_BYTES + 3) * 4) / 3 / 4) * 4);
 	expect(base64Bytes(big)).toBeGreaterThan(MAX_IMAGE_BYTES);
 	expect(() => parseImages([PNG, { mimeType: "image/webp", data: big }])).toThrow(/Image 2 is 5\.0 MB; the limit is 5 MB/);
