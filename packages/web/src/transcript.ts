@@ -830,7 +830,8 @@ function progress(role: Role, a: AgentEvent) {
 		else if (running) label = `Waiting on ${running} subagent${running === 1 ? "" : "s"}`;
 		else label = "Working";
 	}
-	if (label) setBusyLabel(panes[role].busy, label);
+	// Replaying history (switching sessions) swaps the label at once instead of sliding it.
+	if (label) setBusyLabel(panes[role].busy, label, replaying);
 }
 
 /** Render one transcript event; other events are ignored. */
