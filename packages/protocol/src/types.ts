@@ -215,7 +215,9 @@ export const FINISHES: Finish[] = ["commit", "multi", "pr", "custom"];
 
 /** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
  *  client: { type: "replay", events: SessionEvent[] } and { type: "state" } of that session on connect, then every
- *  SessionEvent of it live; { type: "models" } and { type: "rejected", message } go only to the sender. */
+ *  SessionEvent of it live; { type: "models" } and { type: "rejected", message, id? } go only to the sender. Any client
+ *  message may carry a string `id`; a rejection of it echoes that id (for messages whose `id` names a target, such as
+ *  closeSession or permission, that is the id echoed). */
 /** A subagent a steer is addressed to. id: its Agent tool call id; agentId: the id SendMessage addresses it by,
  *  once known; name: its display name. */
 export interface SteerTarget {
@@ -224,7 +226,8 @@ export interface SteerTarget {
 	name: string;
 }
 
-export type ClientMessage =
+/** Any client message may also carry a client-supplied request `id` (see above). */
+export type ClientMessage = { id?: string } & (
 	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[] }
 	/** to: a subagent of the role the message is meant for; the role's main agent is asked to forward it. */
 	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; to?: SteerTarget }
@@ -260,7 +263,8 @@ export type ClientMessage =
 	/** Start another session in the same directory; replies { type: "sessionCreated", id }. */
 	| { type: "newSession" }
 	/** Close a session (not the last one), including the one this client shows. */
-	| { type: "closeSession"; id: string };
+	| { type: "closeSession"; id: string }
+);
 
 /** One session in the sidebar list: { type: "sessions", sessions } is broadcast to every client on connect and
  *  whenever a session is added, removed, retitled or starts or stops working. */

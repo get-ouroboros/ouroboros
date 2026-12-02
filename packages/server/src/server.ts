@@ -51,7 +51,9 @@ export interface MessageContext {
 	/** The session the client shows. */
 	sessionId: string;
 	session: Session;
-	/** Replies to this client only. */
+	/** The client-supplied request `id` of the message, if it carried a string one. */
+	id?: string;
+	/** Replies to this client only. An object reply without its own `id` gets the request's `id` added. */
 	reply: (msg: unknown) => void;
 }
 
@@ -142,9 +144,16 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 			},
 			message(ws, raw) {
-				handle(sessions, ws.data.id, settings, onMessage, String(raw), (msg) => ws.send(JSON.stringify(msg))).catch((e) =>
-					ws.send(JSON.stringify({ type: "rejected", message: e instanceof Error ? e.message : String(e) })),
-				);
+				const send = (msg: unknown) => ws.send(JSON.stringify(msg));
+				let m: ClientMessage | undefined;
+				try {
+					m = JSON.parse(String(raw)) as ClientMessage;
+				} catch (e) {
+					send(rejected(e));
+					return;
+				}
+				const reqId = requestId(m);
+				handle(sessions, ws.data.id, settings, onMessage, m, send, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -195,8 +204,17 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	};
 }
 
-async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, onMessage: ServerOptions<never>["onMessage"], raw: string, reply: (msg: unknown) => void): Promise<void> {
-	const m = JSON.parse(raw) as ClientMessage;
+/** The client-supplied request id of a message: its `id` when that is a string. */
+const requestId = (m: unknown): string | undefined => {
+	const id = m && typeof m === "object" ? (m as { id?: unknown }).id : undefined;
+	return typeof id === "string" ? id : undefined;
+};
+
+/** A `rejected` message for an error, echoing the request id when there is one. */
+const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e instanceof Error ? e.message : String(e), ...(id !== undefined && { id }) });
+
+async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, onMessage: ServerOptions<never>["onMessage"], m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	if (m.type === "newSession") return reply({ type: "sessionCreated", id: sessions.create().id });
 	if (m.type === "closeSession") {
 		await sessions.close(String(m.id));
@@ -252,7 +270,12 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		default: {
 			const type = (m as { type?: unknown }).type;
-			if (typeof type === "string" && onMessage && (await onMessage(m as never, { sessionId: id, session, reply }))) return;
+			if (typeof type === "string" && onMessage && (await onMessage(m as never, {
+						sessionId: id,
+						session,
+						id: reqId,
+						reply: (msg) => reply(reqId !== undefined && msg && typeof msg === "object" && !Array.isArray(msg) && !("id" in msg) ? { ...msg, id: reqId } : msg),
+					}))) return;
 			throw new Error(`Unknown message type "${String(type)}".`);
 		}
 	}

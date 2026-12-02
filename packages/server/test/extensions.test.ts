@@ -27,6 +27,11 @@ const server = startServer({
 	onConnect: (send, ctx) => send({ type: "workspace", session: ctx.sessionId }),
 	onMessage: async (msg, ctx) => {
 		if (msg.type === "boom") throw new Error("boom failed");
+		if (msg.type === "echo") {
+			ctx.reply({ type: "echoed", id: ctx.id });
+			ctx.reply({ type: "echoed2" });
+			return true;
+		}
 		if (msg.type !== "setWish") return false;
 		seen.push(msg);
 		ctx.reply({ type: "wishSet", id: msg.id });
@@ -71,6 +76,15 @@ test("onMessage handles unknown types; unhandled and thrown ones are rejected", 
 	expect(seen).toEqual([{ type: "setWish", id: "w1" }]);
 	sock.send(JSON.stringify({ type: "nope" }));
 	expect((await waitFor((m) => m.type === "rejected")).message).toBe('Unknown message type "nope".');
+	sock.send(JSON.stringify({ type: "nope", id: "r1" }));
+	expect(await waitFor((m) => m.type === "rejected" && m.id === "r1")).toEqual({ type: "rejected", message: 'Unknown message type "nope".', id: "r1" });
+	sock.send(JSON.stringify({ type: "echo", id: "r2" }));
+	expect(await waitFor((m) => m.type === "echoed")).toEqual({ type: "echoed", id: "r2" });
+	expect(await waitFor((m) => m.type === "echoed2")).toEqual({ type: "echoed2", id: "r2" });
+	sock.send(JSON.stringify({ type: "boom", id: "r3" }));
+	expect(await waitFor((m) => m.type === "rejected" && m.id === "r3")).toEqual({ type: "rejected", message: "boom failed", id: "r3" });
+	sock.send("not json");
+	expect(await waitFor((m) => m.type === "rejected" && m.id === undefined && /JSON/i.test(m.message))).toBeTruthy();
 	sock.send(JSON.stringify({ type: "boom" }));
 	expect(await waitFor((m) => m.type === "rejected" && m.message === "boom failed")).toBeTruthy();
 	sock.close();

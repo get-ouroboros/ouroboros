@@ -12,7 +12,7 @@ export type ServerMessage =
 	| BtwEvent
 	| { type: "replay"; events: SessionEvent[] }
 	| { type: "models"; models: Partial<Record<BackendKind, ModelInfo[]>> }
-	| { type: "rejected"; message: string }
+	| { type: "rejected"; message: string; id?: string }
 	| { type: "sessions"; sessions: SessionSummary[] }
 	| { type: "sessionCreated"; id: string }
 	| SettingsMessage;
