@@ -5,14 +5,14 @@ import "./global.css";
 import { guardPageDrops } from "./attachments.ts";
 import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
 import { renderBtw } from "./btw.ts";
-import { $ } from "./dom.ts";
-import { initDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
-import { type CustomMessage, dispatchCustom } from "./extend.ts";
+import { $, ensureShell } from "./dom.ts";
+import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
+import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage } from "./extend.ts";
 import { initLayout, renderLayout } from "./layout.ts";
-import { createPanes, panes, renderPanes } from "./panes.ts";
+import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { initSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions } from "./sidebar.ts";
-import { ROLES, type ServerMessage, store } from "./store.ts";
+import { primaryRole, type ServerMessage, store } from "./store.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
 function renderState() {
@@ -26,6 +26,8 @@ function renderState() {
 	$("cwd").textContent = state.cwd;
 	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
 }
+
+ensureShell();
 
 /** The app name: the server writes it into <title> and the heading (`appName`). */
 const BASE_TITLE = document.title;
@@ -59,31 +61,52 @@ function showTitle(title?: string, animate = false) {
 	};
 	step();
 }
-/** Titles the page after the task: the first line of the first message sent to the builder. */
+/** Titles the page after the task: the first line of the first message sent to the primary role. */
 function setTaskTitle(text: string, animate: boolean) {
 	const line = text.trim().split("\n", 1)[0]!.trim();
 	if (currentTitle || !line) return;
 	showTitle(line.length > 60 ? `${line.slice(0, 59).trimEnd()}\u2026` : line, animate);
 }
 
+/** A session's history, held until the state that follows it says which panes there are. */
+let pendingReplay: ServerMessage[] | undefined;
+/** Whether the primary composer got focus after its pane was first made. */
+let focused = false;
+
+function replay(events: ServerMessage[]) {
+	showTitle(undefined);
+	restoreDrafts();
+	for (const p of Object.values(panes)) clearPane(p);
+	setReplaying(true);
+	try {
+		for (const e of events) handle(e, true);
+	} finally {
+		setReplaying(false);
+	}
+}
+
 /** `replaying` marks events from a session's history, so the title appears without typing. */
-function handle(m: ServerMessage, replaying = false) {
-	if (m.type === "user" && m.role === "builder" && m.source === "chat") setTaskTitle(m.text, !replaying);
+/** True when an extension's onServerMessage handler took over the message (a type the page does not know). */
+function handle(m: ServerMessage, replaying = false): boolean {
+	if (m.type === "user" && m.role === primaryRole() && m.source === "chat") setTaskTitle(m.text, !replaying);
 	switch (m.type) {
-		case "state":
+		case "state": {
 			store.state = m.state;
+			if (syncPanes().length) bindDrafts();
+			const events = pendingReplay;
+			pendingReplay = undefined;
+			if (events) replay(events);
 			renderState();
-			break;
-		case "replay":
-			showTitle(undefined);
-			restoreDrafts();
-			for (const r of ROLES) clearPane(panes[r]);
-			setReplaying(true);
-			try {
-				for (const e of m.events) handle(e, true);
-			} finally {
-				setReplaying(false);
+			if (!focused && primaryPane()) {
+				focused = true;
+				primaryPane()!.input.focus();
 			}
+			notifyState(m.state);
+			break;
+		}
+		case "replay":
+			// The server sends the state right after the history; replay once the panes for it exist.
+			pendingReplay = m.events;
 			break;
 		case "models":
 			store.models = m.models;
@@ -97,7 +120,7 @@ function handle(m: ServerMessage, replaying = false) {
 			renderState();
 			break;
 		case "btw":
-			renderBtw(m);
+			if (panes[m.role]) renderBtw(m);
 			break;
 		case "sessions":
 			syncDrafts(m.sessions.map((x) => x.id));
@@ -107,28 +130,34 @@ function handle(m: ServerMessage, replaying = false) {
 			switchSession(m.id);
 			break;
 		default:
-			if (dispatchCustom(m as CustomMessage)) break;
-			if (m.type === "cleared" && m.role === "builder") showTitle(undefined);
+			if (dispatchCustom(m as CustomMessage)) return true;
+			if (m.type === "cleared" && m.role === primaryRole()) showTitle(undefined);
 			renderEvent(m);
 	}
+	return false;
 }
 
 createPanes(renderState);
-initDrafts();
 guardPageDrops();
 initLayout();
 initSettings();
 initSidebar();
 renderState();
-panes.builder.input.focus();
 
 if (token) {
 	connect({
-		message: handle,
+		message: (m) => {
+			// Extensions observe after the page has handled the message.
+			if (!handle(m)) observeMessage(m as CustomMessage);
+		},
 		open: () => {
 			send({ type: "listModels" });
+			notifyConnection(true);
 		},
-		close: renderState,
+		close: () => {
+			renderState();
+			notifyConnection(false);
+		},
 	});
 } else {
 	document.body.classList.add("offline");

@@ -20,17 +20,19 @@ test("buildOptions is unchanged without configure", () => {
 	expect(o.model).toBe("claude-opus-5-5");
 });
 
-test("configure rewrites the turn options with side: false", () => {
-	const seen: boolean[] = [];
-	const o = new Probe({
-		...base,
-		configure: (opts, { side }) => {
-			seen.push(side);
-			return { ...opts, settingSources: [] };
-		},
-	}).options();
+test("configure rewrites the turn options with idle: false; side reflects the side-chat option", () => {
+	const seen: { idle: boolean; side: boolean }[] = [];
+	const configure: ClaudeBackendOptions["configure"] = (opts, ctx) => {
+		seen.push(ctx);
+		return { ...opts, settingSources: [] };
+	};
+	const o = new Probe({ ...base, configure }).options();
 	expect(o.settingSources).toEqual([]);
-	expect(seen).toEqual([false]);
+	new Probe({ ...base, configure, side: true }).options();
+	expect(seen).toEqual([
+		{ idle: false, side: false },
+		{ idle: false, side: true },
+	]);
 });
 
 test("agy backend from createBackend is an AcpBackend that answers sync getters without connecting", async () => {
@@ -53,6 +55,10 @@ test("compileEntrySource embeds web files with paths relative to the out file", 
 		expect(files).toEqual(["assets/a.js", "index.html"]);
 		expect(source).toContain('import web0 from "../web/assets/a.js" with { type: "file" };');
 		expect(source).toContain('await import("../src/main.ts");');
+		expect(source).toContain("antigravity-acp");
+		const noAcp = compileEntrySource({ entry: `${dir}/src/main.ts`, webDir: `${dir}/web`, outFile: `${dir}/build/entry.ts`, acp: false }).source;
+		expect(noAcp).not.toContain("antigravity-acp");
+		expect(noAcp).toContain('await import("../src/main.ts");');
 		expect(() => compileEntrySource({ entry: "x", webDir: `${dir}/src`, outFile: "y" })).toThrow();
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

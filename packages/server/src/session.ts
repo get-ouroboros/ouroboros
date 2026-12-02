@@ -88,7 +88,11 @@ export interface SessionOptions {
 	features?: Partial<SessionFeatures>;
 	/** Opaque data reported in SessionState.extra (see setExtra). */
 	extra?: Record<string, unknown>;
-	rounds: number;
+	/** Backend kinds the app supports: listModels probes only these (through `create`, with `side: true`) for
+	 *  kinds no role runs yet. Default: claude and agy. */
+	kinds?: readonly BackendKind[];
+	/** Loop rounds (default DEFAULTS.rounds); only used when features.loop is on. */
+	rounds?: number;
 	finish?: Finish;
 	yolo?: boolean;
 	historyLimit?: number;
@@ -96,10 +100,16 @@ export interface SessionOptions {
 	generateTitle?: (text: string, cwd: string) => Promise<string | undefined>;
 	/** Transcript of a resumed session: becomes history() so the page shows it as before the restart. */
 	restore?: { events: SessionEvent[]; title?: string; lastTask?: string };
+	/** Old role id -> current role id, for transcripts saved before a role was renamed: restore's events are moved
+	 *  to the new id. loadSaved takes the same map for the saved session's roles. */
+	roleAliases?: Record<string, AgentRole>;
 	/** Status of other sessions working in the same directory, or undefined when there are none. Prepended to an
 	 *  agent's next prompt whenever it differs from what that agent last saw. */
 	peers?: () => string | undefined;
 }
+
+/** The model a kind's model-listing probe is created with. */
+const PROBE_MODELS: Record<BackendKind, string> = { claude: "claude-opus-5-5", agy: "gemini-4-neon-medium" };
 
 /** Tool events in history that keep their input/output (each up to ~8 KB). */
 const DETAILED_TOOL_EVENTS = 500;
@@ -181,7 +191,7 @@ export class Session {
 	private peersSeen: Partial<Record<AgentRole, string>> = {};
 
 	constructor(private o: SessionOptions) {
-		this.rounds = o.rounds;
+		this.rounds = o.rounds ?? DEFAULTS.rounds;
 		this.finish = o.finish ?? DEFAULTS.finish;
 		this.historyLimit = o.historyLimit ?? 5000;
 		this.extraData = o.extra;
@@ -257,8 +267,12 @@ export class Session {
 		const open = new Map<number, Role>();
 		const pending = new Map<string, "permission" | "question">();
 		const seq = (id: string) => Number(id.slice(1)) || 0;
-		for (const e of r.events) {
-			if (e.type === "state") continue;
+		const aliases = this.o.roleAliases ?? {};
+		for (const raw of r.events) {
+			if (raw.type === "state") continue;
+			// Events saved under a renamed role (SessionOptions.roleAliases) move to its new id.
+			const alias = "role" in raw && raw.role !== undefined ? aliases[raw.role] : undefined;
+			const e = alias ? ({ ...raw, role: alias } as SessionEvent) : raw;
 			this.log.push(e);
 			if (e.type === "turn-start") {
 				open.set(e.turn, e.role);
@@ -361,17 +375,22 @@ export class Session {
 		return {
 			cwd: this.o.cwd,
 			yolo: !!this.o.yolo,
-			rounds: this.rounds,
-			finish: this.finish,
 			busy: this.busy,
-			loop: !!this.loopCtl,
-			canContinueLoop: !this.loopCtl && !!this.interrupted,
-			canHandOver: !!this.loopCtl && this.running[SIMPLIFIER] !== undefined,
+			...(this.features.loop && {
+				rounds: this.rounds,
+				finish: this.finish,
+				loop: !!this.loopCtl,
+				canContinueLoop: !this.loopCtl && !!this.interrupted,
+				canHandOver: !!this.loopCtl && this.running[SIMPLIFIER] !== undefined,
+			}),
 			lastTask: this.lastTask,
 			title: this.title,
 			roles,
 			...(planner && { planner }),
-			agents: this.roleDefs.map(({ id, label, hasPane }): RoleInfo => ({ id, label, hasPane })),
+			agents: this.roleDefs.map(({ id, label, hasPane }): RoleInfo => {
+				const primary = id === this.primary;
+				return { id, label, hasPane, primary };
+			}),
 			features: { ...this.features },
 			...(this.extraData && { extra: this.extraData }),
 		};
@@ -902,12 +921,15 @@ export class Session {
 	/** Models for each backend kind, cached per kind. A kind whose listing fails is left out. */
 	async listModels(): Promise<Partial<Record<BackendKind, ModelInfo[]>>> {
 		// Kinds no role runs yet are probed too, so any role (the builder included) can switch to them.
-		for (const kind of ["claude", "agy"] as const) {
+		// Kinds a role runs are always listed; other kinds only when the app supports them (SessionOptions.kinds).
+		const kinds = new Set<BackendKind>([...this.agentIds.map((r) => this.backends[r]!.kind), ...(this.o.kinds ?? (["claude", "agy"] as const))]);
+		for (const kind of kinds) {
 			if (this.modelCache[kind]) continue;
 			const role = this.agentIds.find((r) => this.backends[r]!.kind === kind);
-			const model = kind === "agy" ? DEFAULTS.simplifier.model : DEFAULTS.builder.model;
-			const probe = role ? undefined : this.o.create(kind, { role: this.primary, model, side: true });
+			let probe: Backend | undefined;
 			try {
+				// A factory that refuses the kind (throws) just leaves it out, like a failed listing.
+				if (!role) probe = this.o.create(kind, { role: this.primary, model: PROBE_MODELS[kind], side: true });
 				this.modelCache[kind] = await (role ? this.backends[role]! : probe!).listModels();
 			} catch (e) {
 				// A probed kind that fails (not installed or not signed in) is simply not offered.

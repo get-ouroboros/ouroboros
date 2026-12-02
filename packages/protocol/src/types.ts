@@ -20,6 +20,8 @@ export interface RoleInfo {
 	id: AgentRole;
 	label: string;
 	hasPane: boolean;
+	/** The primary role: the first with a pane (plain chat, the loop's builder, titles, plans). */
+	primary: boolean;
 }
 
 /** Optional parts of a session. loop: builder/simplifier review rounds and finish modes (needs a "simplifier"

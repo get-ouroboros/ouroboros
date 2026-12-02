@@ -13,7 +13,12 @@ export const MAX_MESSAGE_BYTES = Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 
 /** "/" or a hashed Vite asset; anything else (including path traversal) is not served. */
 const webFile = (path: string) => (path === "/" ? "index.html" : /^\/assets\/[\w.-]+$/.test(path) && !path.includes("..") ? path.slice(1) : undefined);
 
-export interface ServerOptions {
+/** A client message the server does not know, as `onMessage` gets it: unchecked beyond having a string `type`. */
+export type CustomMessage = { type: string; [key: string]: unknown };
+
+/** M: the message type `onMessage` declares it handles (default CustomMessage). The server only checks `type` is a
+ *  string, so a handler for a narrower M must still validate the fields it reads. */
+export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** The sessions served; or a single `session` (then new sessions can't be created). */
 	sessions?: SessionManager;
 	session?: Session;
@@ -34,8 +39,9 @@ export interface ServerOptions {
 	/**
 	 * Handles a client message type this server does not know. Return true when handled;
 	 * false (or no handler) rejects it as unknown. Throwing rejects it with the error's message.
+	 * The message is only checked to have a string `type`; declaring a narrower M is the handler's claim.
 	 */
-	onMessage?: (msg: { type: string; [key: string]: unknown }, ctx: MessageContext) => boolean | Promise<boolean>;
+	onMessage?: (msg: M, ctx: MessageContext) => boolean | Promise<boolean>;
 	/** Called for each client after its replay, state, sessions and settings messages; `send` writes to that client only. */
 	onConnect?: (send: (msg: unknown) => void, ctx: { sessionId: string; session: Session }) => void;
 }
@@ -54,7 +60,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 
-export function startServer({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, webDir, appName, onMessage, onConnect }: ServerOptions) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, webDir, appName, onMessage, onConnect }: ServerOptions<M>) {
 	if (!/^[a-z0-9-]+\.localhost$/.test(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	const sessions = given ?? new SessionManager();
 	if (!given) {
@@ -177,7 +183,7 @@ export function startServer({ sessions: given, session: single, port, host = ran
 		token,
 		url: `http://${host}:${server.port}/?token=${token}`,
 		/** Sends a message to every connected client, whatever session it shows. */
-		publish(msg: unknown) {
+		publish<M extends { type: string }>(msg: M) {
 			server.publish(GLOBAL_TOPIC, JSON.stringify(msg));
 		},
 		stop() {
@@ -189,7 +195,7 @@ export function startServer({ sessions: given, session: single, port, host = ran
 	};
 }
 
-async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, onMessage: ServerOptions["onMessage"], raw: string, reply: (msg: unknown) => void): Promise<void> {
+async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, onMessage: ServerOptions<never>["onMessage"], raw: string, reply: (msg: unknown) => void): Promise<void> {
 	const m = JSON.parse(raw) as ClientMessage;
 	if (m.type === "newSession") return reply({ type: "sessionCreated", id: sessions.create().id });
 	if (m.type === "closeSession") {
@@ -247,7 +253,7 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		default: {
 			const type = (m as { type?: unknown }).type;
-			if (typeof type === "string" && onMessage && (await onMessage(m as unknown as { type: string }, { sessionId: id, session, reply }))) return;
+			if (typeof type === "string" && onMessage && (await onMessage(m as never, { sessionId: id, session, reply }))) return;
 			throw new Error(`Unknown message type "${String(type)}".`);
 		}
 	}

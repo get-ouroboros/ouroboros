@@ -5,6 +5,49 @@ import ui from "./controls.module.css";
 /** Shared control classes: ghost, primary, round, mono, spacer. */
 export { ui };
 
+function addMissing(parent: HTMLElement, tag: string, id: string, attrs: Record<string, string> = {}) {
+	if (document.getElementById(id)) return;
+	const e = document.createElement(tag);
+	e.id = id;
+	for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+	parent.append(e);
+}
+
+/**
+ * Creates the page shell an index.html may leave out: header#top (h1, nav#modes, #flash, #conn, #cwd),
+ * nav#sessions and main#panes. Elements already present are kept; idempotent.
+ */
+export function ensureShell() {
+	const body = document.body;
+	let top = document.getElementById("top");
+	if (!top) {
+		top = document.createElement("header");
+		top.id = "top";
+		body.prepend(top);
+	}
+	if (!top.querySelector("h1")) {
+		const h1 = document.createElement("h1");
+		h1.textContent = document.title || "Ouroboros";
+		top.prepend(h1);
+	}
+	addMissing(top, "nav", "modes", { "aria-label": "View" });
+	addMissing(top, "span", "flash", { role: "status" });
+	addMissing(top, "span", "conn");
+	addMissing(top, "span", "cwd", { title: "Working directory" });
+	if (!document.getElementById("sessions")) {
+		const nav = document.createElement("nav");
+		nav.id = "sessions";
+		nav.setAttribute("aria-label", "Sessions");
+		top.after(nav);
+	}
+	if (!document.getElementById("panes")) {
+		const main = document.createElement("main");
+		main.id = "panes";
+		document.getElementById("sessions")!.after(main);
+	}
+	body.dataset.mode ??= "split";
+}
+
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, text?: string | null): HTMLElementTagNameMap[K] {

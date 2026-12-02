@@ -15,6 +15,9 @@ export interface CompileEntryOptions {
 	/** Target platform/arch of the embedded Claude Code CLI; defaults to the current process's. */
 	platform?: string;
 	arch?: string;
+	/** Embed the antigravity-acp server for agy models (default true). False leaves it out, for Claude-only apps
+	 *  that don't install the optional antigravity-acp peer. */
+	acp?: boolean;
 }
 
 /** An import specifier for `path` from the directory of `fromFile`. */
@@ -38,12 +41,16 @@ export function compileEntrySource(o: CompileEntryOptions): { source: string; fi
 		"\tclaudeBin: () => extractFromBunfs(claudeBin),",
 		"};",
 		"",
-		'if (process.env.OUROBOROS_ACP_SERVER === "1") {',
-		"\tdelete process.env.OUROBOROS_ACP_SERVER;",
-		'\tawait import("antigravity-acp/index.ts");',
-		"} else {",
-		`\tawait import(${spec(o.outFile, o.entry)});`,
-		"}",
+		...(o.acp === false
+			? [`await import(${spec(o.outFile, o.entry)});`]
+			: [
+					'if (process.env.OUROBOROS_ACP_SERVER === "1") {',
+					"\tdelete process.env.OUROBOROS_ACP_SERVER;",
+					'\tawait import("antigravity-acp/index.ts");',
+					"} else {",
+					`\tawait import(${spec(o.outFile, o.entry)});`,
+					"}",
+				]),
 		"",
 	];
 	return { source: lines.join("\n"), files };

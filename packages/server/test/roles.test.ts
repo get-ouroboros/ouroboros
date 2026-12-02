@@ -35,10 +35,12 @@ test("the default app's state carries labels and both features", () => {
 	const s = session.snapshot();
 	expect(created.map((b) => b.role)).toEqual(["builder", "simplifier", "planner"]);
 	expect(s.agents).toEqual([
-		{ id: "builder", label: "Builder", hasPane: true },
-		{ id: "simplifier", label: "Simplifier", hasPane: true },
-		{ id: "planner", label: "Planner", hasPane: false },
+		{ id: "builder", label: "Builder", hasPane: true, primary: true },
+		{ id: "simplifier", label: "Simplifier", hasPane: true, primary: false },
+		{ id: "planner", label: "Planner", hasPane: false, primary: false },
 	]);
+	expect(s.rounds).toBe(2);
+	expect(s.loop).toBe(false);
 	expect(s.features).toEqual({ loop: true, plan: true });
 	expect(Object.keys(s.roles)).toEqual(["builder", "simplifier"]);
 	expect(s.planner).toBeDefined();
@@ -52,7 +54,9 @@ test("a session with a single custom role chats, and rejects loop and plan opera
 	expect(created).toHaveLength(1);
 	expect(created[0]!.opts?.fallbackModels).toEqual(["opus"]);
 	const s = session.snapshot();
-	expect(s.agents).toEqual([{ id: "root", label: "Root", hasPane: true }]);
+	expect(s.agents).toEqual([{ id: "root", label: "Root", hasPane: true, primary: true }]);
+	// Without the loop the loop fields are left out of the state.
+	for (const k of ["rounds", "finish", "loop", "canContinueLoop", "canHandOver"]) expect(k in s).toBe(false);
 	expect(s.features).toEqual({ loop: false, plan: false });
 	expect(Object.keys(s.roles)).toEqual(["root"]);
 	expect(s.planner).toBeUndefined();
@@ -85,7 +89,7 @@ test("builder only: no simplifier, plan still available", async () => {
 	// With the loop off, a plan is always handed over as a chat message.
 	await session.buildPlan(true);
 	expect(created[0]!.prompts[0]).toContain("Implement this plan");
-	expect(session.snapshot().loop).toBe(false);
+	expect(session.snapshot().loop).toBeUndefined();
 });
 
 test("features can turn off loop and plan in the default role set", async () => {
@@ -127,7 +131,7 @@ test("extra is reported in the state and replaced with setExtra", () => {
 test("saved sessions: roles that aren't configured may be missing, extra round-trips", () => {
 	const dir = mkdtempSync(join(tmpdir(), "ouro-roles-"));
 	try {
-		const store = new SessionStore({ id: "r1", cwd: "/w", rounds: 0, roles: { root: { spec: "claude:x" } }, extra: { recon: { model: "haiku" }, list: [1, 2] } }, dir);
+		const store = new SessionStore({ id: "r1", cwd: "/w", roles: { root: { spec: "claude:x" } }, extra: { recon: { model: "haiku" }, list: [1, 2] } }, dir);
 		store.setSessionId("root", "sess-1");
 		const saved = loadSaved("r1", dir, ["root"]);
 		expect(saved.roles).toEqual({ root: { spec: "claude:x", sessionId: "sess-1" } });
@@ -150,10 +154,35 @@ test("saved sessions: roles that aren't configured may be missing, extra round-t
 		writeFileSync(join(dir, "m1.json"), JSON.stringify({ id: "m1", cwd: "/w", rounds: 2, roles: { builder: { spec: "claude:opus" }, simplifier: {} } }));
 		expect(() => loadSaved("m1", dir)).toThrow(/malformed/);
 
-		// update() handles any role ids.
-		store.update({ root: { spec: "claude:y" } }, 0);
-		expect(JSON.parse(readFileSync(join(dir, "r1.json"), "utf8")).roles.root.spec).toBe("claude:y");
+		// update() handles any role ids; without loop settings, rounds and finish are left out of the file.
+		store.update({ root: { spec: "claude:y" } });
+		const file = JSON.parse(readFileSync(join(dir, "r1.json"), "utf8"));
+		expect(file.roles.root.spec).toBe("claude:y");
+		expect("rounds" in file || "finish" in file).toBe(false);
+
+		// A role saved under an old id loads under its alias.
+		writeFileSync(join(dir, "a1.json"), JSON.stringify({ id: "a1", cwd: "/w", updatedAt: "", roles: { builder: { spec: "claude:opus", sessionId: "s" } } }));
+		expect(() => loadSaved("a1", dir, ["root"])).toThrow(/malformed/);
+		expect(loadSaved("a1", dir, ["root"], { builder: "root" }).roles).toEqual({ root: { spec: "claude:opus", sessionId: "s" } });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("roleAliases moves restored events saved under an old role id", () => {
+	const { session } = setup({
+		roles: [{ id: "root", spec: "claude:opus" }],
+		roleAliases: { builder: "root" },
+		restore: {
+			events: [
+				{ type: "user", role: "builder", text: "hi", source: "chat" },
+				{ type: "turn-start", role: "builder", turn: 3 },
+			],
+		},
+	});
+	expect(session.history()).toEqual([
+		{ type: "user", role: "root", text: "hi", source: "chat" },
+		{ type: "turn-start", role: "root", turn: 3 },
+		{ type: "turn-end", role: "root", turn: 3, stopReason: "cancelled" },
+	]);
 });

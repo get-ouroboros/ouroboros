@@ -7,7 +7,7 @@ import { flash, isOnline, send } from "./connection.ts";
 import { $, cap, el, icon, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { EFFORTS, hasFeature, KIND_LABEL, pref, roleLabel, ROLES, store } from "./store.ts";
+import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
@@ -110,7 +110,15 @@ export interface Pane {
 	subagents: Map<string, Subagent>;
 }
 
+/** The panes made so far, by role id (see syncPanes); a role without a pane has no entry. */
 export const panes = {} as Record<Role, Pane>;
+/** The pane of the primary role (loop, plan, task title), once the first state has arrived. */
+export const primaryPane = (): Pane | undefined => {
+	const r = primaryRole();
+	return r ? panes[r] : undefined;
+};
+/** The panes on show, in order. */
+const shownPanes = () => paneRoles().flatMap((r) => (panes[r] ? [panes[r]] : []));
 let loopMode = loopPref.get() === "on";
 let planMode = planPref.get() === "on";
 /** Loop and Plan as they apply: off when the session doesn't have the feature, whatever the preference says. */
@@ -187,9 +195,53 @@ function setPlan(on: boolean) {
 	renderPanes();
 }
 
+let rerender: () => void = () => {};
+/** The pane that has the loop and plan controls wired (the first primary pane). */
+let controlsPane: Pane | undefined;
+
+/** Prepares the pane container; panes themselves are made by syncPanes once the first state arrives. */
 export function createPanes(renderState: () => void) {
+	rerender = renderState;
 	$("panes").className = s.panes;
-	for (const role of ROLES) {
+	initEscapeStop();
+}
+
+/**
+ * Makes a pane for each role in the session's agents that has none yet, orders them, and marks the primary.
+ * Returns the roles whose panes were just made.
+ */
+/** The role list syncPanes last arranged the panes for (as in layout.ts's builtFor). */
+let syncedFor: string | undefined;
+
+export function syncPanes(): Role[] {
+	const roles = paneRoles();
+	const key = roles.join("\n");
+	if (key === syncedFor) return [];
+	syncedFor = key;
+	const made = roles.filter((r) => !panes[r]);
+	for (const role of made) createPane(role);
+	const primary = roles[0];
+	for (const role of roles) {
+		const p = panes[role]!;
+		p.root.toggleAttribute("data-primary", role === primary);
+		$("panes").append(p.root);
+	}
+	for (const [role, p] of Object.entries(panes)) if (!roles.includes(role)) p.root.hidden = true;
+	if (primary && !controlsPane) {
+		controlsPane = panes[primary];
+		initPrimaryControls(controlsPane!);
+	}
+	return made;
+}
+
+const EMPTY_TEXT: Record<string, string> = {
+	builder: "What should we build?",
+	simplifier: "Reviews the builder's work and suggests what to cut. It never edits files.",
+};
+
+function createPane(role: Role) {
+	const renderState = rerender;
+	{
 		const root = el("section", s.pane);
 		root.innerHTML = paneHtml();
 		root.dataset.role = role;
@@ -232,7 +284,7 @@ export function createPanes(renderState: () => void) {
 				for (const x of document.querySelectorAll<HTMLElement>('[data-q="notifyAsk"]')) x.hidden = true;
 			});
 		p.input.title = "Enter to send, Shift+Enter or Option+Enter for a new line";
-		p.log.dataset.empty = role === "builder" ? "What should we build?" : "Reviews the builder's work and suggests what to cut. It never edits files.";
+		if (EMPTY_TEXT[role]) p.log.dataset.empty = EMPTY_TEXT[role];
 		p.send.append(icon("send"));
 		const stopTurn = q<HTMLButtonElement>("stopTurn");
 		stopTurn.append(icon("stop"));
@@ -295,8 +347,8 @@ export function createPanes(renderState: () => void) {
 				const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
 				send({ type: "steer", role, text, ...extra, ...to });
 			}
-			else if (role === "builder" && planOn()) send({ type: "plan", text, ...extra });
-			else send(role === "builder" && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+			else if (role === primaryRole() && planOn()) send({ type: "plan", text, ...extra });
+			else send(role === primaryRole() && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
 		});
 		const menu = initCommandMenu(p, q("menu"));
 		p.input.addEventListener("keydown", (ev) => {
@@ -331,9 +383,10 @@ export function createPanes(renderState: () => void) {
 		});
 		p.reset.addEventListener("click", () => send({ type: "reset", role }));
 	}
+}
 
-	initEscapeStop();
-	const b = panes.builder;
+/** Wires the primary pane's loop, plan, review and finish controls. */
+function initPrimaryControls(b: Pane) {
 	b.loopToggle.append(icon("loop"), el("span", null, "Loop"));
 	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
 	bindPopoverDismiss(b.loopToggle, loopPop);
@@ -402,8 +455,8 @@ function initPlan(b: Pane) {
 function renderBuildPlan() {
 	const state = store.state;
 	const turn = state?.planner?.planTurn;
-	const box = turn != null ? panes.builder.turns.get(turn)?.box : undefined;
-	if (!box || !state) return plan.build.remove();
+	const box = turn != null ? primaryPane()?.turns.get(turn)?.box : undefined;
+	if (!box || !state) return plan.build?.remove();
 	plan.build.disabled = !isOnline() || state.busy;
 	if (box.lastElementChild !== plan.build) box.append(plan.build);
 }
@@ -459,9 +512,9 @@ function initEscapeStop() {
 	document.addEventListener("keydown", (ev) => {
 		if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
 		const focused = document.activeElement;
-		let pane = ROLES.map((r) => panes[r]).find((x) => x.root.contains(focused));
+		let pane = shownPanes().find((x) => x.root.contains(focused));
 		if (!pane && (!focused || focused === document.body)) {
-			const stoppable = ROLES.map((r) => panes[r]).filter((x) => x.root.classList.contains("can-stop") && x.root.offsetParent);
+			const stoppable = shownPanes().filter((x) => x.root.classList.contains("can-stop") && x.root.offsetParent);
 			pane = stoppable.length === 1 ? stoppable[0] : undefined;
 		}
 		if (!pane?.root.classList.contains("can-stop")) return disarm();
@@ -532,11 +585,12 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 const lowerLabel = (r: string) => roleLabel(r).toLowerCase();
 
 function placeholder(role: Role, steering: boolean): string {
-	const who = lowerLabel(role === "builder" && store.state?.planner?.busy ? "planner" : role);
+	const primary = role === primaryRole();
+	const who = lowerLabel(primary && store.state?.planner?.busy ? "planner" : role);
 	const viewing = panes[role].viewing;
 	if (steering && viewing) return `Message ${viewing.name} (via the ${who})…`;
 	if (steering) return `Message the ${who} while it works…`;
-	if (role === "simplifier") return `Ask the ${who} (/new to start fresh)`;
+	if (!primary) return `Ask the ${who} (/new to start fresh)`;
 	if (planOn()) return `What should the ${lowerLabel("planner")} plan? (/new to start fresh)`;
 	return loopOn() ? `What should the ${who} make? (/new to start fresh)` : `Message the ${who} (/new to start fresh)`;
 }
@@ -544,8 +598,10 @@ function placeholder(role: Role, steering: boolean): string {
 /** Sync controls with the session state. */
 export function renderPanes() {
 	const state = store.state;
-	const online = isOnline() && !!state;
-	const b = panes.builder;
+	const b = primaryPane();
+	// No state means no primary pane (paneRoles() is empty).
+	if (!b || b !== controlsPane || !state) return;
+	const online = isOnline();
 	const loop = loopOn();
 	b.loopToggle.setAttribute("aria-pressed", String(loop));
 	b.loopSwitch.checked = loop;
@@ -557,22 +613,22 @@ export function renderPanes() {
 	b.loopToggle.parentElement!.hidden = b.finish.hidden = b.review.hidden = noLoop;
 	plan.toggle.parentElement!.hidden = !hasFeature("plan");
 	renderBuildPlan();
-	if (!state) {
-		for (const role of ROLES) panes[role].input.placeholder = placeholder(role, false);
-		return;
-	}
-	if (document.activeElement !== b.rounds) b.rounds.value = String(state.rounds);
-	b.finish.value = state.finish;
+	const inLoop = state.loop ?? false;
+	if (document.activeElement !== b.rounds && state.rounds != null) b.rounds.value = String(state.rounds);
+	if (state.finish) b.finish.value = state.finish;
 	b.review.disabled = !online || state.busy;
 	const continueLoop = b.continueLoop;
 	continueLoop.hidden = noLoop || !state.canContinueLoop;
 	continueLoop.disabled = !online || state.busy;
-	panes.simplifier.handOver.hidden = noLoop || !state.canHandOver;
-	panes.simplifier.handOver.disabled = !online;
+	// Stop & hand over: in the reviewing panes (every pane but the primary) while the loop allows it.
+	for (const p of shownPanes()) {
+		p.handOver.hidden = p === b || noLoop || !state.canHandOver;
+		p.handOver.disabled = !online;
+	}
 	// Note where a finishing agent's snake was, so the next agent's can slither over from it.
-	for (const role of ROLES) if (!panes[role].busy.hidden && state.roles[role]?.turn == null) noteSnake(role);
-	for (const role of ROLES) {
-		const p = panes[role];
+	for (const p of shownPanes()) if (!p.busy.hidden && state.roles[p.role]?.turn == null) noteSnake(p.role);
+	for (const p of shownPanes()) {
+		const role = p.role;
 		const r = state.roles[role];
 		// A role the session doesn't have gets no pane.
 		p.root.hidden = !r;
@@ -586,12 +642,12 @@ export function renderPanes() {
 		if (starting) handoff(role);
 		p.root.classList.toggle(s.isBusy, busy);
 		// During a loop either pane can stop it, even between turns.
-		p.root.classList.toggle("can-stop", busy || state.loop);
+		p.root.classList.toggle("can-stop", busy || inLoop);
 		// Queued steers wait for the next loop prompt; "Send now" is for chat turns only.
-		p.root.classList.toggle("in-loop", state.loop);
+		p.root.classList.toggle("in-loop", inLoop);
 		p.input.placeholder = placeholder(role, busy);
-		p.send.disabled = !online || (!busy && state.loop);
-		const locked = !online || busy || state.loop;
+		p.send.disabled = !online || (!busy && inLoop);
+		const locked = !online || busy || inLoop;
 		p.reset.disabled = locked;
 		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
 		p.picker.disabled = locked || !!p.viewing;
@@ -873,7 +929,9 @@ function noteSnake(role: Role) {
 }
 
 function handoff(to: Role) {
-	const from = ROLES.find((r) => r !== to)!;
+	// The other agent whose snake was noted most recently.
+	const from = (Object.keys(lastSnake) as Role[]).filter((r) => r !== to && panes[r]).toSorted((a, b) => lastSnake[b]!.at - lastSnake[a]!.at)[0];
+	if (!from) return;
 	const src = lastSnake[from];
 	delete lastSnake[from];
 	const svg = snakeSvg(to);

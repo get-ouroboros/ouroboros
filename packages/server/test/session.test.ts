@@ -658,3 +658,25 @@ test("listModels offers agy even when no role runs it, so the builder can switch
 	await session.setModel("builder", "agy:gemini-4-neon-high");
 	expect(session.snapshot().roles.builder!.spec).toBe("agy:gemini-4-neon-high");
 });
+
+test("listModels probes only SessionOptions.kinds, and a factory that refuses a kind just leaves it out", async () => {
+	const probed: [string, string][] = [];
+	const make = (kinds?: BackendKind[]) =>
+		new Session({
+			create: (kind, o) => {
+				if (o.side) {
+					probed.push([kind, o.model]);
+					if (kind === "agy") throw new Error("no agy here");
+				}
+				return new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+			},
+			parseSpec,
+			cwd: "/tmp/x",
+			roles: [{ id: "root", spec: "claude:opus" }],
+			kinds,
+		});
+	expect(Object.keys(await make(["claude"]).listModels())).toEqual(["claude"]);
+	expect(probed).toEqual([]);
+	expect(Object.keys(await make().listModels())).toEqual(["claude"]);
+	expect(probed).toEqual([["agy", "gemini-4-neon-medium"]]);
+});

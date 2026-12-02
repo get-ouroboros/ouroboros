@@ -4,9 +4,9 @@
 
 import type { Role, SessionSummary } from "@zolbooo/ouroboros-protocol";
 import { send, sessionId, switchSession } from "./connection.ts";
-import { $, cap, el, icon, ui } from "./dom.ts";
+import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
-import { pref, ROLES } from "./store.ts";
+import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
 
 let list: HTMLUListElement;
 let nav: HTMLElement;
@@ -80,8 +80,25 @@ function sessionMenu(session: SessionSummary, name: string, canClose: boolean): 
 
 /** The current session's subagents, kept across re-renders of the session list. */
 const agents = el("div", s.agents);
-const roleSlots = {} as Record<Role, HTMLElement>;
-const running = {} as Record<Role, number>;
+const roleSlots: Partial<Record<Role, HTMLElement>> = {};
+const running: Partial<Record<Role, number>> = {};
+
+/** A role's slot under the current session, made on first use and kept in the panes' order. */
+function slotFor(role: Role): HTMLElement {
+	let slot = roleSlots[role];
+	if (!slot) {
+		slot = el("section", s.roleAgents);
+		slot.dataset.role = role;
+		slot.hidden = true;
+		roleSlots[role] = slot;
+	}
+	slot.toggleAttribute("data-primary", role === primaryRole());
+	if (slot.parentNode !== agents) {
+		agents.append(slot);
+		for (const r of paneRoles()) if (roleSlots[r]) agents.append(roleSlots[r]);
+	}
+	return slot;
+}
 
 /** Whether the sidebar is showing: on narrow screens the drawer is open, otherwise it is not collapsed. */
 const isShown = () => (narrow.matches ? nav.classList.contains(s.open!) : !nav.classList.contains(s.collapsed!));
@@ -114,14 +131,6 @@ export function initSidebar() {
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
-	for (const r of ROLES) {
-		running[r] = 0;
-		const slot = el("section", s.roleAgents);
-		slot.dataset.role = r;
-		slot.hidden = true;
-		roleSlots[r] = slot;
-		agents.append(slot);
-	}
 
 	// Always in the header: collapses/expands the sidebar on wide screens, opens/closes the drawer on narrow ones.
 	toggle = el("button", `${ui.ghost} ${s.toggle}`);
@@ -152,18 +161,18 @@ export function initSidebar() {
  * both agents have subagents.
  */
 export function setRoleAgents(role: Role, content: HTMLElement | null) {
-	const slot = roleSlots[role];
+	const slot = slotFor(role);
 	slot.replaceChildren();
-	if (content) slot.append(el("h3", s.roleLabel, cap(role)), content);
+	if (content) slot.append(el("h3", s.roleLabel, roleLabel(role)), content);
 	slot.hidden = !content;
-	const shown = ROLES.filter((r) => !roleSlots[r].hidden);
+	const shown = Object.values(roleSlots).filter((x) => !x!.hidden);
 	agents.dataset.both = String(shown.length > 1);
 }
 
 /** How many of a role's listed subagents are running, for the badge on the header button. */
 export function setRunningAgents(role: Role, n: number) {
 	running[role] = n;
-	const total = ROLES.reduce((a, r) => a + running[r], 0);
+	const total = Object.values(running).reduce((sum: number, x) => sum + (x ?? 0), 0);
 	badge.hidden = total === 0;
 	badge.textContent = String(total);
 	toggle.setAttribute("aria-label", total ? `Sessions (${total} subagent${total === 1 ? "" : "s"} running)` : "Sessions");

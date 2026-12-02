@@ -18,7 +18,8 @@ export interface SavedRole {
 export interface SavedSession {
 	id: string;
 	cwd: string;
-	rounds: number;
+	/** Loop settings; absent when the session has no loop. */
+	rounds?: number;
 	finish?: Finish;
 	yolo?: boolean;
 	updatedAt: string;
@@ -38,7 +39,12 @@ export interface SavedHistory {
 	events: SessionEvent[];
 }
 
-export const sessionsDir = () => process.env.OUROBOROS_SESSIONS_DIR ?? join(homedir(), ".ouroboros", "sessions");
+/** The environment variable prefix for an app name: "sec-ouroboros" -> "SEC_OUROBOROS". */
+export const envPrefix = (appName: string) => appName.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+
+/** Saved sessions' directory: $<APP>_SESSIONS_DIR, else ~/.<appName>/sessions (default app: OUROBOROS_SESSIONS_DIR,
+ *  ~/.ouroboros/sessions). */
+export const sessionsDir = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_SESSIONS_DIR`] ?? join(homedir(), `.${appName}`, "sessions");
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const isValidId = (id: string) => ID_RE.test(id);
@@ -46,8 +52,8 @@ export const isValidId = (id: string) => ID_RE.test(id);
 export const newSessionId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 
 /** required: the roles the caller configures, each of which must be saved (default: builder). Any role that is
- *  saved must have a spec. */
-export function loadSaved(id: string, dir = sessionsDir(), required: readonly AgentRole[] = ["builder"]): SavedSession {
+ *  saved must have a spec. aliases: old role id -> current one, for sessions saved before a role was renamed. */
+export function loadSaved(id: string, dir = sessionsDir(), required: readonly AgentRole[] = ["builder"], aliases: Record<string, AgentRole> = {}): SavedSession {
 	if (!isValidId(id)) throw new Error(`invalid session id "${id}"`);
 	let text: string;
 	try {
@@ -56,6 +62,13 @@ export function loadSaved(id: string, dir = sessionsDir(), required: readonly Ag
 		throw new Error(`no saved session "${id}" in ${dir}`);
 	}
 	const s = JSON.parse(text) as SavedSession;
+	// Roles saved under an old id (aliases: old -> new) are renamed, unless the new id is saved too.
+	if (s?.roles && typeof s.roles === "object")
+		for (const [from, to] of Object.entries(aliases))
+			if (s.roles[from] && !s.roles[to]) {
+				s.roles[to] = s.roles[from];
+				delete s.roles[from];
+			}
 	const roles = s?.roles && typeof s.roles === "object" ? Object.values(s.roles) : [];
 	const ok = !!s?.cwd && roles.length > 0 && roles.every((r) => typeof r?.spec === "string" && !!r.spec) && required.every((r) => !!s.roles[r]?.spec);
 	if (!ok || (s.extra !== undefined && (typeof s.extra !== "object" || s.extra === null || Array.isArray(s.extra)))) throw new Error(`saved session "${id}" is malformed`);
@@ -91,6 +104,8 @@ export class SessionStore {
 		const roles: SavedRoles = {};
 		for (const [role, r] of Object.entries(init.roles)) if (r) roles[role] = { ...r };
 		this.data = { ...init, updatedAt: new Date().toISOString(), roles };
+		if (init.rounds === undefined) delete this.data.rounds;
+		if (init.finish === undefined) delete this.data.finish;
 	}
 
 	get id(): string {
@@ -109,11 +124,14 @@ export class SessionStore {
 		this.save();
 	}
 
-	/** Model/effort/rounds/finish changes. A different backend kind drops the role's session id. */
-	update(roles: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>, rounds: number, finish?: Finish) {
+	/** Model/effort/rounds/finish changes. A different backend kind drops the role's session id. rounds and finish
+	 *  undefined (a session without the loop) leave them out of the saved file. */
+	update(roles: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>, rounds?: number, finish?: Finish) {
 		let changed = rounds !== this.data.rounds || finish !== this.data.finish;
-		this.data.rounds = rounds;
-		this.data.finish = finish;
+		if (rounds === undefined) delete this.data.rounds;
+		else this.data.rounds = rounds;
+		if (finish === undefined) delete this.data.finish;
+		else this.data.finish = finish;
 		for (const [role, next] of Object.entries(roles)) {
 			if (!next) continue;
 			const cur = (this.data.roles[role] ??= { spec: next.spec, effort: next.effort });

@@ -9,3 +9,21 @@
 .head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .head h2 { flex: 1; margin: 0; font: 500 15px/1.3 var(--serif); }
 .body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.open { display: inline-flex; align-items: center; gap: 6px; }
+.badge {
+	min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--raised);
+	font-size: 11px; line-height: 18px; text-align: center;
+}
+.badge[hidden] { display: none; }
+.panel:focus { outline: none; }
+.header, .footer { flex: none; padding: 10px 14px; }
+.header { border-bottom: 1px solid var(--line); }
+.footer { border-top: 1px solid var(--line); }
+.header:empty, .footer:empty { display: none; }
+/* docked: below the header, beside the panes, which narrow to make room */
+.docked { top: var(--panel-top, 0); z-index: 5; box-shadow: none; }
+:global(body[data-panel-docked]) :global(#panes) { margin-right: min(420px, 100vw); }
+@media (max-width: 640px) {
+	.docked { top: 0; z-index: 20; }
+	:global(body[data-panel-docked]) :global(#panes) { margin-right: 0; }
+}

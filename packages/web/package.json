@@ -19,6 +19,7 @@
   "exports": {
     ".": "./index.ts",
     "./index.html": "./index.html",
+    "./vite-config": "./vite-config.ts",
     "./src/*": "./src/*",
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
@@ -26,6 +27,7 @@
   "files": [
     "index.ts",
     "index.html",
+    "vite-config.ts",
     "vite.config.ts",
     "tsconfig.json",
     "src",

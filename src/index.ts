@@ -79,7 +79,7 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 	});
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
-			if (side) return createBackend(kind, { ...o, cwd, readOnly: true, onNotice });
+			if (side) return createBackend(kind, { ...o, cwd, readOnly: true, side, onNotice });
 			// Only the first backend made for a role continues the saved session.
 			const resumeSessionId = resume[o.role];
 			delete resume[o.role];

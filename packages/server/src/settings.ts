@@ -4,12 +4,15 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { GlobalSettings } from "@zolbooo/ouroboros-protocol/types";
+import { envPrefix } from "./persist.ts";
 
 export type { GlobalSettings } from "@zolbooo/ouroboros-protocol/types";
 
 export const DEFAULT_SETTINGS: GlobalSettings = { preventSleep: true, allowClosedDisplaySleep: true };
 
-export const settingsPath = () => process.env.OUROBOROS_SETTINGS_FILE ?? join(homedir(), ".ouroboros", "settings.json");
+/** Global settings file: $<APP>_SETTINGS_FILE, else ~/.<appName>/settings.json (default app: OUROBOROS_SETTINGS_FILE,
+ *  ~/.ouroboros/settings.json). */
+export const settingsPath = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_SETTINGS_FILE`] ?? join(homedir(), `.${appName}`, "settings.json");
 
 /** Known boolean keys from `v`; anything else is dropped. */
 export function parseSettings(v: unknown): Partial<GlobalSettings> {

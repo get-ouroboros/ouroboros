@@ -4,7 +4,7 @@ import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTH
 import { send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, baseLabel, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
-import { ROLES } from "./store.ts";
+import { paneRoles, roleLabel } from "./store.ts";
 import { setRoleAgents, setRunningAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -52,7 +52,7 @@ function append<T extends Element>(role: Role, node: T): T {
 	touched();
 	return node;
 }
-const appendAll = (role: Role | undefined, make: () => Element) => (role ? [role] : ROLES).forEach((r) => append(r, make()));
+const appendAll = (role: Role | undefined, make: () => Element) => (role ? [role] : paneRoles()).filter((r) => panes[r]).forEach((r) => append(r, make()));
 
 function turnBox(role: Role, turn: number): Turn {
 	const p = panes[role];
@@ -669,7 +669,7 @@ function userMessage(e: UserEvent): HTMLElement {
 	if (e.to) {
 		// Shown in the subagent's window; the main agent passes it on, so say so.
 		wrap.dataset.to = e.to.id;
-		const via = e.role === "builder" ? "Builder" : "Simplifier";
+		const via = roleLabel(e.role);
 		wrap.insertBefore(el("div", css.steerMeta, `To ${e.to.name} via ${via}`), wrap.firstChild);
 	}
 	if (e.queued) {
@@ -819,6 +819,8 @@ function progress(role: Role, a: AgentEvent) {
 /** Render one transcript event; other events are ignored. */
 export function renderEvent(e: SessionEvent): void {
 	if (!replaying) notifyEvent(e);
+	// A role without a pane (an app's events for agents the page does not show) has nowhere to render.
+	if ("role" in e && typeof e.role === "string" && !panes[e.role]) return;
 	switch (e.type) {
 		case "user":
 			if (e.source === "steer") {

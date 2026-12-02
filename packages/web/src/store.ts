@@ -1,6 +1,6 @@
 // Shared client state: what the server last told us, plus persisted UI preferences.
 
-import type { BackendKind, BtwEvent, ModelInfo, SessionEvent, SessionState, SessionSummary } from "@zolbooo/ouroboros-protocol";
+import { type BackendKind, type BtwEvent, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type SessionSummary } from "@zolbooo/ouroboros-protocol";
 import type { SettingsMessage } from "./settings.ts";
 
 export { EFFORTS, ROLES } from "@zolbooo/ouroboros-protocol";
@@ -30,15 +30,35 @@ export function roleLabel(role: string): string {
 /** Whether the session has the loop / plan mode; assumed on until the first state arrives. */
 export const hasFeature = (f: "loop" | "plan") => store.state?.features?.[f] ?? true;
 
-/** A string preference in localStorage, restricted to known values. */
+/** The app's id for storage keys: its name (the server writes `appName` into <title>) in lowercase, dashed. */
+const APP_ID = document.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ouroboros";
+/** A localStorage key scoped to the app: unchanged for ouroboros, `<app>.<key>` (minus any `ouroboros.` prefix) for any other app. */
+export const storageKey = (key: string) => (APP_ID === "ouroboros" ? key : `${APP_ID}.${key.replace(/^ouroboros\./, "")}`);
+
+/** A string preference in localStorage (key scoped by storageKey), restricted to known values. */
 export function pref<T extends string>(key: string, fallback: T, allowed: readonly T[]) {
+	const k = storageKey(key);
 	return {
 		get(): T {
-			const v = localStorage.getItem(key) as T | null;
+			const v = localStorage.getItem(k) as T | null;
 			return v != null && allowed.includes(v) ? v : fallback;
 		},
 		set(v: T) {
-			localStorage.setItem(key, v);
+			localStorage.setItem(k, v);
 		},
 	};
 }
+
+/** The roles that get a pane, in order: the session's agents with a pane (before the first state: none). */
+export function paneRoles(): Role[] {
+	const state = store.state;
+	if (!state) return [];
+	const agents = state.agents;
+	if (!agents?.length) return ROLES.filter((r) => state.roles?.[r]);
+	const roles = agents.filter((a) => a.hasPane).map((a) => a.id);
+	const primary = agents.find((a) => a.primary && a.hasPane)?.id;
+	return primary ? [primary, ...roles.filter((r) => r !== primary)] : roles;
+}
+
+/** The primary role (the first pane, or the agent flagged primary): it gets the loop and plan controls and titles the task. */
+export const primaryRole = (): Role | undefined => paneRoles()[0];

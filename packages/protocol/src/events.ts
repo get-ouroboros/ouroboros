@@ -36,14 +36,16 @@ export interface PlannerState extends Omit<RoleState, "turn"> {
 export interface SessionState {
 	cwd: string;
 	yolo: boolean;
-	rounds: number;
-	finish: Finish;
 	busy: boolean;
-	loop: boolean;
+	/** rounds, finish, loop, canContinueLoop, canHandOver: present exactly when features.loop is on. */
+	rounds?: number;
+	finish?: Finish;
+	/** A loop is running. */
+	loop?: boolean;
 	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */
-	canContinueLoop: boolean;
+	canContinueLoop?: boolean;
 	/** The loop's simplifier is reviewing and can be stopped with its review handed over (handOver). */
-	canHandOver: boolean;
+	canHandOver?: boolean;
 	lastTask?: string;
 	/** Short task title generated from the first builder message. */
 	title?: string;

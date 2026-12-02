@@ -50,11 +50,14 @@ const PLANNER_APPEND =
 /** Options for {@link ClaudeBackend}: the shared {@link BackendOptions} plus Claude-specific hooks. */
 export interface ClaudeBackendOptions extends BackendOptions {
 	/**
-	 * Adjust the Claude Agent SDK options before each query starts. Called with `side: false` for every turn's
-	 * query (after the default options are built) and with `side: true` for the side queries that never run a
-	 * turn (model listing and usage lookups). Return the options to use; the default is to use them unchanged.
+	 * Adjust the Claude Agent SDK options before each query starts. `idle` is true for the queries that never run a
+	 * turn (model listing and usage lookups) and false for every turn's query (after the default options are built).
+	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
+	 * default is to use them unchanged.
 	 */
-	configure?: (options: Options, ctx: { side: boolean }) => Options;
+	configure?: (options: Options, ctx: { idle: boolean; side: boolean }) => Options;
+	/** This backend is a /btw side chat (the factory's `side` option); reported to `configure`. */
+	side?: boolean;
 }
 
 export class ClaudeBackend implements Backend {
@@ -98,7 +101,7 @@ export class ClaudeBackend implements Backend {
 	/** A session whose input stream never sends a message: no paid turn runs. */
 	protected idleQuery() {
 		const options: Options = { cwd: this.opts.cwd, pathToClaudeCodeExecutable: claudeExecutable() };
-		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: this.opts.configure?.(options, { side: true }) ?? options });
+		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: this.opts.configure?.(options, { idle: true, side: !!this.opts.side }) ?? options });
 	}
 
 	async usage(): Promise<Usage | undefined> {
@@ -429,7 +432,7 @@ export class ClaudeBackend implements Backend {
 			};
 			options.canUseTool = canUseTool;
 		}
-		return this.opts.configure?.(options, { side: false }) ?? options;
+		return this.opts.configure?.(options, { idle: false, side: !!this.opts.side }) ?? options;
 	}
 }
 

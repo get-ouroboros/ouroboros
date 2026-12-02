@@ -3,9 +3,9 @@
 
 export * from "@zolbooo/ouroboros-protocol";
 
-export { Session, FINISH_PROMPTS, formatAnswers, type BackendFactory, type SessionOptions } from "./session.ts";
+export { Session, FINISH_PROMPTS, formatAnswers, type BackendFactory, type RoleOption, type SessionOptions } from "./session.ts";
 export { SessionManager, type ManagedSession, type ManagerEvent, type SessionBuilder } from "./sessions.ts";
-export { startServer, MAX_MESSAGE_BYTES, type ServerOptions, type MessageContext } from "./server.ts";
+export { startServer, MAX_MESSAGE_BYTES, type CustomMessage, type ServerOptions, type MessageContext } from "./server.ts";
 export { createBackend, parseModelSpec } from "./backends/index.ts";
 export { AcpBackend } from "./backends/acp.ts";
 export { ClaudeBackend, type ClaudeBackendOptions } from "./backends/claude.ts";
@@ -28,12 +28,13 @@ export {
 	resumeHint,
 	isValidId,
 	sessionsDir,
+	envPrefix,
 	type SavedHistory,
 	type SavedRole,
 	type SavedRoles,
 	type SavedSession,
 } from "./persist.ts";
-export { SettingsStore, DEFAULT_SETTINGS } from "./settings.ts";
+export { SettingsStore, DEFAULT_SETTINGS, settingsPath, parseSettings } from "./settings.ts";
 export { WakeLock, type WakeLockDeps } from "./wakelock.ts";
 export { generateTitle, cleanTitle, TITLE_PROMPT, type TitleOptions } from "./title.ts";
 export { writeCompileEntry, compileEntrySource, type CompileEntryOptions } from "./compile-entry.ts";
