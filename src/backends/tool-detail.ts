@@ -43,11 +43,11 @@ export function toolOutput(v: unknown): string | undefined {
 
 function flatten(v: unknown): string {
 	if (v === undefined || v === null) return "";
-	if (typeof v === "string") return v;
+	if (typeof v === "string") return jsonString(v) ?? v;
 	if (Array.isArray(v)) return v.map(flatten).filter(Boolean).join("\n");
 	if (typeof v === "object") {
 		const o = v as Record<string, unknown>;
-		if (typeof o.text === "string") return o.text; // text block
+		if (typeof o.text === "string") return flatten(o.text); // text block
 		if (o.type === "content" && o.content) return flatten(o.content); // ACP ToolCallContent
 		if (o.type === "diff" && typeof o.path === "string") return `diff ${o.path}\n${typeof o.newText === "string" ? o.newText : ""}`;
 		if (o.type === "image") return "[image]";
@@ -58,6 +58,35 @@ function flatten(v: unknown): string {
 	} catch {
 		return String(v);
 	}
+}
+
+const TEXT_KEYS = ["text", "content", "message", "output", "result", "stdout"];
+
+/**
+ * A string that is itself JSON (as agy often returns) made readable: the text it carries when it has one,
+ * otherwise pretty-printed. Undefined when the string is not a JSON object or array.
+ */
+function jsonString(v: string, depth = 0): string | undefined {
+	const s = v.trim();
+	if (depth > 4 || !/^[[{]/.test(s)) return undefined;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(s);
+	} catch {
+		return undefined;
+	}
+	if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+		const o = parsed as Record<string, unknown>;
+		const keys = Object.keys(o);
+		const k = TEXT_KEYS.find((k) => typeof o[k] === "string" && (o[k] as string).trim());
+		// Only unwrap when the text field is the substance, not one field among many.
+		if (k && keys.every((x) => TEXT_KEYS.includes(x) || ["type", "status", "success", "isError", "exitCode"].includes(x))) {
+			const inner = o[k] as string;
+			return jsonString(inner, depth + 1) ?? inner;
+		}
+		if (o.type === "content" || Array.isArray(o.content)) return flatten(o) || undefined;
+	}
+	return JSON.stringify(parsed, null, 2);
 }
 
 /**
