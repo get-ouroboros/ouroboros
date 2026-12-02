@@ -169,11 +169,12 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 }
 .agentItem:active:not(:disabled) { transform: none; }
 .agentItem .mark { color: var(--muted); }
-.agentItem:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
-.agentItem[aria-pressed="true"] { background: var(--raised); box-shadow: 0 1px 2px rgba(31, 30, 29, 0.12); }
+.agentItem:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.agentItem[aria-pressed="true"], .agentItem[aria-pressed="true"]:hover { background: var(--raised); box-shadow: 0 1px 2px rgba(31, 30, 29, 0.12); }
 /* In the sidebar a row is two lines: mark, name and status, then the task. */
 .agents .agentItem { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 6px; row-gap: 0; padding: 5px 6px; font-size: 12.5px; }
 .agents .agentItem .name { max-width: none; }
+.agents .agentItem > :only-child { grid-column: 1 / -1; }
 .agents .agentItem .summary { grid-row: 2; grid-column: 2 / -1; font-size: 12px; }
 .agents .agentItem .agentStatus { grid-row: 1; grid-column: 3; font-size: 11.5px; }
 .agentItem[aria-pressed="true"] .name { color: var(--text); }
