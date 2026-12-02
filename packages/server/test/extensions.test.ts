@@ -33,14 +33,14 @@ const server = startServer({
 		return true;
 	},
 });
-const base = `http://127.0.0.1:${server.port}`;
+const base = `http://${server.host}:${server.port}`;
 afterAll(() => {
 	server.stop();
 	rmSync(webDir, { recursive: true, force: true });
 });
 
 async function connect() {
-	const sock = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=t`, { headers: { Origin: base } } as unknown as string[]);
+	const sock = new WebSocket(`ws://${server.host}:${server.port}/ws?token=t`, { headers: { Origin: base } } as unknown as string[]);
 	const msgs: any[] = [];
 	const waitFor = async (pred: (m: any) => boolean) => {
 		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);

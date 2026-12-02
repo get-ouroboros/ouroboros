@@ -24,7 +24,7 @@ Options:
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
   --finish <commit|multi|pr|custom>  deliver a finished loop as a commit, atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  working directory for both agents (default: current directory)
-  --port <n>                   port on 127.0.0.1 (default ${DEFAULT_PORT}, or a free port if taken)
+  --port <n>                   port on 127.0.0.1, reached via a random .localhost name (default ${DEFAULT_PORT}, or a free port if taken)
   -r, --resume <id>            resume a saved session (both agents' conversations, models and
                                cwd); the id is printed when ouroboros exits
   --yolo                       skip permission prompts

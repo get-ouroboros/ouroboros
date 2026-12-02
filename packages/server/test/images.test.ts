@@ -93,8 +93,8 @@ test("images over the WebSocket reach the backend; invalid ones come back as rej
 	const { session, builder } = setup();
 	const server = startServer({ session, port: 0, token: "t" });
 	try {
-		const sock = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=t`, {
-			headers: { Origin: `http://127.0.0.1:${server.port}` },
+		const sock = new WebSocket(`ws://${server.host}:${server.port}/ws?token=t`, {
+			headers: { Origin: `http://${server.host}:${server.port}` },
 		} as unknown as string[]);
 		const msgs: any[] = [];
 		const waitFor = async (pred: (m: any) => boolean) => {

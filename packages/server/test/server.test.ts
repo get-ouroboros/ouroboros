@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { startServer } from "../src/server.ts";
+import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
 import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
@@ -18,8 +18,9 @@ const session = new Session({
 	rounds: 1,
 });
 const webDir = `${import.meta.dir}/../../web/dist`;
-const server = startServer({ session, port: 0, token: "secret", webDir });
-const base = `http://127.0.0.1:${server.port}`;
+const host = randomLocalhost();
+const server = startServer({ session, port: 0, host, token: "secret", webDir });
+const base = `http://${server.host}:${server.port}`;
 afterAll(() => server.stop());
 
 const upgradeHeaders = (extra: Record<string, string>) => ({
@@ -32,7 +33,7 @@ const upgradeHeaders = (extra: Record<string, string>) => ({
 
 /** An open, authorised client socket and a poller over the messages it has received. */
 async function connect() {
-	const sock = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=secret`, { headers: { Origin: base } } as unknown as string[]);
+	const sock = new WebSocket(`ws://${server.host}:${server.port}/ws?token=secret`, { headers: { Origin: base } } as unknown as string[]);
 	const msgs: any[] = [];
 	const waitFor = async (pred: (m: any) => boolean) => {
 		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);
@@ -45,7 +46,7 @@ async function connect() {
 
 const built = await Bun.file(`${webDir}/index.html`).exists();
 
-test.if(built)("serves the built page and its assets for 127.0.0.1 and localhost Hosts only", async () => {
+test.if(built)("serves the built page and its assets for its random .localhost, 127.0.0.1 and localhost Hosts only", async () => {
 	const ok = await fetch(`${base}/`);
 	expect(ok.status).toBe(200);
 	expect(ok.headers.get("content-security-policy")).toContain("default-src 'self'");
@@ -63,6 +64,9 @@ test.if(built)("serves the built page and its assets for 127.0.0.1 and localhost
 	expect((await fetch(`${base}/`, { method: "POST" })).status).toBe(404);
 	expect((await fetch(`${base}/`, { headers: { Host: `evil.example:${server.port}` } })).status).toBe(403);
 	expect((await fetch(`${base}/`, { headers: { Host: "127.0.0.1:1" } })).status).toBe(403);
+	expect((await fetch(`${base}/`, { headers: { Host: `${randomLocalhost()}:${server.port}` } })).status).toBe(403);
+	expect((await fetch(`${base}/`, { headers: { Host: `${host}:1` } })).status).toBe(403);
+	expect((await fetch(`${base}/`, { headers: { Host: `127.0.0.1:${server.port}` } })).status).toBe(200);
 	expect((await fetch(`${base}/../package.json`)).status).toBe(404);
 });
 
@@ -77,13 +81,16 @@ function ws(path: string, h: Record<string, string>) {
 }
 
 test("WebSocket upgrade needs a same-origin Origin, the right Host, and the token", async () => {
-	const origin = `http://127.0.0.1:${server.port}`;
+	const origin = base;
 	expect((await ws("/ws?token=secret", { Origin: "http://evil.example" })).status).toBe(403);
 	expect((await ws("/ws?token=secret", {})).status).toBe(403);
 	expect((await ws("/ws?token=secret", { Origin: origin, Host: `evil.example:${server.port}` })).status).toBe(403);
 	expect((await ws("/ws", { Origin: origin })).status).toBe(401);
 	expect((await ws("/ws?token=wrong", { Origin: origin })).status).toBe(401);
+	expect((await ws("/ws?token=secret", { Origin: `http://${randomLocalhost()}:${server.port}` })).status).toBe(403);
 	expect((await ws("/ws?token=secret", { Origin: origin })).status).toBe(101);
+	expect(server.url).toBe(`${base}/?token=secret`);
+	expect(() => startServer({ session, port: 0, host: "evil.com" })).toThrow();
 });
 
 test("a connected client gets replay + state, live events, and rejections", async () => {

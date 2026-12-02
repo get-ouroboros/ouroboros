@@ -28,11 +28,11 @@ const manager = new SessionManager(
 );
 const first = manager.create();
 const server = startServer({ sessions: manager, port: 0, token: "secret" });
-const base = `http://127.0.0.1:${server.port}`;
+const base = `http://${server.host}:${server.port}`;
 afterAll(() => server.stop());
 
 async function connect(session?: string) {
-	const sock = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=secret${session ? `&session=${session}` : ""}`, { headers: { Origin: base } } as unknown as string[]);
+	const sock = new WebSocket(`ws://${server.host}:${server.port}/ws?token=secret${session ? `&session=${session}` : ""}`, { headers: { Origin: base } } as unknown as string[]);
 	const msgs: any[] = [];
 	const waitFor = async (pred: (m: any) => boolean) => {
 		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);

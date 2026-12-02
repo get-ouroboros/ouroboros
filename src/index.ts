@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Entry point: parse flags, create the session, serve the web UI on 127.0.0.1.
+// Entry point: parse flags, create the session, serve the web UI at a random <label>.localhost (bound to 127.0.0.1).
 
 import {
 	AGENT_ROLES,

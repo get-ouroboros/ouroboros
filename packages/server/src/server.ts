@@ -19,6 +19,8 @@ export interface ServerOptions {
 	session?: Session;
 	/** 0 picks a free port (tests). */
 	port: number;
+	/** The `<label>.localhost` name the page is reached at; a fresh random one per launch by default. */
+	host?: string;
 	token?: string;
 	/** Called once, when the first WebSocket client connects. */
 	onFirstConnect?: () => void;
@@ -52,7 +54,8 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 
-export function startServer({ sessions: given, session: single, port, token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, webDir, appName, onMessage, onConnect }: ServerOptions) {
+export function startServer({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, webDir, appName, onMessage, onConnect }: ServerOptions) {
+	if (!/^[a-z0-9-]+\.localhost$/.test(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	const sessions = given ?? new SessionManager();
 	if (!given) {
 		if (!single) throw new Error("startServer needs sessions or a session.");
@@ -66,13 +69,16 @@ export function startServer({ sessions: given, session: single, port, token = cr
 		hostname: "127.0.0.1",
 		port,
 		async fetch(req, srv) {
-			const host = req.headers.get("host") ?? "";
-			if (host !== `127.0.0.1:${srv.port}` && host !== `localhost:${srv.port}`) {
+			// DNS-rebinding guard: only loopback names reach the page. The random .localhost name is the one
+			// printed; 127.0.0.1 and localhost stay accepted so persisted UI state (drafts, preferences in
+			// localStorage) can still be reached on a stable origin.
+			const reqHost = req.headers.get("host") ?? "";
+			if (reqHost !== `${host}:${srv.port}` && reqHost !== `127.0.0.1:${srv.port}` && reqHost !== `localhost:${srv.port}`) {
 				return new Response("Forbidden: unexpected Host header\n", { status: 403 });
 			}
 			const url = new URL(req.url);
 			if (url.pathname === "/ws") {
-				if (req.headers.get("origin") !== `http://${host}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
+				if (req.headers.get("origin") !== `http://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
 				if (url.searchParams.get("token") !== token) return new Response("Unauthorized: bad token\n", { status: 401 });
 				const id = sessions.get(url.searchParams.get("session")).id;
 				return srv.upgrade(req, { data: { id } }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
@@ -167,8 +173,9 @@ export function startServer({ sessions: given, session: single, port, token = cr
 	];
 	return {
 		port: server.port!,
+		host,
 		token,
-		url: `http://127.0.0.1:${server.port}/?token=${token}`,
+		url: `http://${host}:${server.port}/?token=${token}`,
 		/** Sends a message to every connected client, whatever session it shows. */
 		publish(msg: unknown) {
 			server.publish(GLOBAL_TOPIC, JSON.stringify(msg));
@@ -256,4 +263,14 @@ function parseAnswers(v: unknown): QuestionAnswer[] | undefined {
 		if (o.other !== undefined && typeof o.other !== "string") throw new Error("An answer's description must be text.");
 		return { selected: o.selected as string[], ...(typeof o.other === "string" && { other: o.other }) };
 	});
+}
+
+const ADJECTIVES = ["brave", "calm", "clever", "eager", "fancy", "gentle", "happy", "jolly", "kind", "lively", "lucky", "merry", "nimble", "proud", "quiet", "rapid", "shiny", "silly", "swift", "witty"];
+const NOUNS = ["otter", "badger", "falcon", "fox", "heron", "koala", "lemur", "lynx", "marten", "moose", "newt", "owl", "panda", "puffin", "raven", "seal", "tiger", "walrus", "wombat", "yak"];
+
+/** A fresh readable `<adjective>-<noun>-<n>.localhost` name; browsers and Bun resolve *.localhost to loopback. */
+export function randomLocalhost() {
+	const pick = (words: string[]) => words[crypto.getRandomValues(new Uint32Array(1))[0]! % words.length];
+	const n = crypto.getRandomValues(new Uint32Array(1))[0]! % 1000;
+	return `${pick(ADJECTIVES)}-${pick(NOUNS)}-${n}.localhost`;
 }
