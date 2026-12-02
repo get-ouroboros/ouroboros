@@ -46,7 +46,7 @@ const MODEL_WAIT_MS = 5000;
 export const acpTimings = { killGraceMs: 5000, idleFinishMs: 180_000, watchdogMs: 15_000, queueNoticeMs: 2000 };
 
 const IDLE_NOTICE = "agy went quiet for 3 minutes after replying; ending its turn with that reply";
-const QUEUE_NOTICE = "Waiting for another agy turn to finish (agy runs one turn at a time)";
+const QUEUE_NOTICE = "Waiting for another agy conversation to start (agy starts one at a time)";
 const RESTART_NOTICE = "The previous agy turn could not be stopped, so agy was restarted; this conversation starts fresh.";
 
 interface Turn {
@@ -80,8 +80,8 @@ const CHAT_ONLY = `Write your complete answer in your chat reply. Do not create 
 
 const PLAN_FILE = /[\\/]antigravity-cli[\\/]brain[\\/].*\.md$/;
 
-/** Tail of the queue of agy turns across all AcpBackend instances. */
-let agyTurns: Promise<void> = Promise.resolve();
+/** Tail of the queue of agy turns that start a new agy conversation, across all AcpBackend instances. */
+let agyStarts: Promise<void> = Promise.resolve();
 
 export class AcpBackend implements Backend {
 	readonly kind = "agy" as const;
@@ -98,6 +98,12 @@ export class AcpBackend implements Backend {
 	/** The turn whose session/prompt is in flight; session updates belong to it. */
 	private live?: Turn;
 	private restartNote?: string;
+	/** Tail of this backend's own turns: a new turn waits for the previous one to really settle. */
+	private turns: Promise<void> = Promise.resolve();
+	/** The ACP session known to be bound to an agy conversation (resumed, or agy has streamed output for it). */
+	private boundSession?: string;
+	/** Releases this backend's place in the agyStarts queue once its conversation is bound. */
+	private releaseStart?: () => void;
 	/** Session to load/resume on the first ensureSession(), from --resume. */
 	private resumeId?: string;
 	private canResume = false;
@@ -206,16 +212,25 @@ export class AcpBackend implements Backend {
 			questions: [],
 		};
 		this.turn = turn;
-		// antigravity-acp finds a turn's output by watching for new agy conversation files, so
-		// two agy turns running at once (even in separate servers) get each other's output.
-		const prev = agyTurns;
+		// antigravity-acp binds a session's first turn to the agy conversation file that appears while it runs, so
+		// two such turns at once (even in separate servers) get each other's output. Once bound, a turn passes
+		// --conversation to agy and reads only that file, so turns of bound sessions run in parallel; only
+		// unbound ones queue, and only until agy has started their conversation.
+		const own = this.turns;
 		const work = (async () => {
 			try {
-				const noticeTimer = setTimeout(() => emit({ type: "notice", text: QUEUE_NOTICE }), acpTimings.queueNoticeMs);
-				try {
-					await prev;
-				} finally {
-					clearTimeout(noticeTimer);
+				await own;
+				if (!turn.cancelled && (this.sessionId === undefined || this.boundSession !== this.sessionId)) {
+					const start = Promise.withResolvers<void>();
+					const prevStart = agyStarts;
+					agyStarts = start.promise;
+					this.releaseStart = start.resolve;
+					const noticeTimer = setTimeout(() => emit({ type: "notice", text: QUEUE_NOTICE }), acpTimings.queueNoticeMs);
+					try {
+						await prevStart;
+					} finally {
+						clearTimeout(noticeTimer);
+					}
 				}
 				// Checked after the queue: a stuck previous turn restarts agy only once it is killed.
 				if (this.restartNote) {
@@ -232,6 +247,8 @@ export class AcpBackend implements Backend {
 					}
 				}
 			} finally {
+				this.releaseStart?.();
+				this.releaseStart = undefined;
 				turn.settled = true;
 				turn.ended = true;
 				if (this.turn === turn) this.turn = undefined;
@@ -239,7 +256,7 @@ export class AcpBackend implements Backend {
 		})();
 		// The queue moves on only once this turn's work has really settled, even if send() returned early.
 		// forceStop() makes sure it does settle.
-		agyTurns = work.then(
+		this.turns = work.then(
 			() => {},
 			() => {},
 		);
@@ -422,6 +439,7 @@ export class AcpBackend implements Backend {
 			const resumed = await this.resumeSession(conn);
 			const res = resumed ?? (await conn.agent.request(sdk!.methods.agent.session.new, { cwd: this.opts.cwd, mcpServers: [] }));
 			this.sessionId = res.sessionId;
+			if (resumed) this.boundSession = res.sessionId;
 			this.options = res.configOptions ?? [];
 			this.opts.onSessionId?.(res.sessionId);
 			await this.applyConfig(res.sessionId);
@@ -495,6 +513,11 @@ export class AcpBackend implements Backend {
 			this.optionsChanged();
 			return;
 		}
+		// Besides those two, antigravity-acp streams nothing until it has bound the session to agy's conversation file.
+		if (u.sessionUpdate === "available_commands_update") return;
+		this.boundSession = sessionId;
+		this.releaseStart?.();
+		this.releaseStart = undefined;
 		const turn = this.live;
 		if (!turn) return;
 		turn.lastActivity = Date.now();

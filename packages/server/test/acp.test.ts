@@ -204,8 +204,8 @@ test("a read-only turn that replied then went quiet ends on its own; a stuck agy
 	const res = await b.send("hello", (e) => next.push(e));
 	expect(res.text).toContain("echo: hello");
 	// A restarted mock server numbers sessions from 1 again; the notice shows the restart.
-	// It queued behind the stuck turn, then learned agy was restarted.
-	expect(notices(next)).toEqual([expect.stringContaining("Waiting for another agy turn"), expect.stringContaining("agy was restarted")]);
+	// It waited for the stuck turn, then learned agy was restarted.
+	expect(notices(next)).toEqual([expect.stringContaining("agy was restarted")]);
 });
 
 test("a writing turn is not ended for going quiet", async () => {
@@ -230,19 +230,32 @@ test("interrupting a turn stuck on a child kills the child and keeps the convers
 	expect(res.text).toContain("session=mock-1");
 });
 
-test("a turn waiting behind another agy turn says so", async () => {
+test("a first turn waits while another agy conversation is starting, and says so", async () => {
+	const a = make();
+	const b = make();
+	const ta = a.send("QUIET", () => {});
+	await Bun.sleep(50);
+	const events: AgentEvent[] = [];
+	const tb = b.send("hello", (e) => events.push(e));
+	await Bun.sleep(250);
+	expect(notices(events)).toEqual([expect.stringContaining("Waiting for another agy conversation")]);
+	await a.interrupt();
+	await ta;
+	expect((await tb).text).toContain("echo: hello");
+});
+
+test("agy turns run in parallel once their conversations have started", async () => {
 	const a = make();
 	const b = make();
 	const started = Promise.withResolvers<void>();
 	const ta = a.send("SLOW", (e) => e.type === "text" && started.resolve());
 	await started.promise;
 	const events: AgentEvent[] = [];
-	const tb = b.send("hello", (e) => events.push(e));
-	await Bun.sleep(250);
-	expect(notices(events)).toEqual([expect.stringContaining("Waiting for another agy turn")]);
+	const res = await b.send("hello", (e) => events.push(e));
+	expect(res.text).toContain("echo: hello");
+	expect(notices(events)).toEqual([]);
 	await a.interrupt();
 	await ta;
-	expect((await tb).text).toContain("echo: hello");
 });
 
 test("agy's ask_question reaches askQuestion and the answers go back as the next prompt", async () => {

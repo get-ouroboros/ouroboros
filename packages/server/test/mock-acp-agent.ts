@@ -1,4 +1,5 @@
 // Minimal ACP agent over stdio for tests. Prompts containing SLOW wait for session/cancel,
+// QUIET do the same without replying first (like agy before it has started the conversation),
 // FAIL return a JSON-RPC error, DIE make the process exit mid-turn,
 // HANG/HANGCHILD reply then never finish (HANGCHILD waits on a child process), ignoring cancel.
 
@@ -110,6 +111,10 @@ const conn = agent({ name: "mock" })
 			// Replies, then never ends the turn, ignoring session/cancel.
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "review" } });
 			await new Promise<never>(() => {});
+		}
+		if (text.includes("QUIET")) {
+			await new Promise<void>((resolve) => (s.cancel = resolve));
+			return { stopReason: "cancelled" };
 		}
 		if (text.includes("SLOW")) {
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } });
