@@ -44,26 +44,30 @@ export type BackendFactory = (
 /** The builder's last turn of a finished loop, by finish mode. */
 export const FINISH_PROMPTS: Record<Finish, string> = {
 	commit:
-		"The loop is finished. If this is a git repository with uncommitted changes, stage all changes and commit them " +
-		"with a concise message: an imperative summary line of at most 72 characters, optionally followed by a blank line " +
+		"The loop is finished. If this is a git repository with uncommitted changes from this session, stage only " +
+		"those changes (by path, or `git add -p` for files others also touched; never stage or revert changes you didn't " +
+		"make, since other sessions may share the directory) and commit them with a concise message: an imperative summary line of at most 72 characters, optionally followed by a blank line " +
 		"and a short body. Follow any commit conventions of the repository or user. If the tree is clean or this isn't " +
 		"a git repository, do nothing. Reply with one line saying what you did.",
 	multi:
-		"The loop is finished. If this is a git repository with uncommitted changes, commit them as a series of " +
+		"The loop is finished. If this is a git repository with uncommitted changes from this session, commit them as a series of " +
 		"independent, atomic commits, each with one clearly separated concern: group related changes, stage them per " +
 		"commit (e.g. `git add -p` or by path), and give each its own concise message (imperative summary of at most 72 " +
-		"characters, optional body). Every commit should make sense on its own. Follow any commit conventions of the " +
+		"characters, optional body). Stage only changes made in this session; never stage or revert changes " +
+		"you didn't make, since other sessions may share the directory. Every commit should make sense on its own. Follow any commit conventions of the " +
 		"repository or user. If the tree is clean or this isn't a git repository, do nothing. Reply with one line per " +
 		"commit you made.",
 	pr:
 		"The loop is finished. Open a pull request with the changes: if you are on the default branch, create a feature " +
-		"branch first. Stage and commit all changes with a concise message (imperative summary of at most 72 characters, " +
+		"branch first. Stage only the changes made in this session " +
+		"(never stage or revert changes you didn't make, since other sessions may share the directory) and commit them with a concise message (imperative summary of at most 72 characters, " +
 		"optional body; follow any commit conventions of the repository or user), push the branch with -u, and open the " +
 		"pull request with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, " +
 		"stop and say which step failed and why.",
 	custom:
 		"The loop is finished. Deliver the changes the way the user's original task (repeated below) asks for, for " +
-		"example a commit, a pull request, or leaving them uncommitted. Follow any commit conventions of the repository " +
+		"example a commit, a pull request, or leaving them uncommitted. When committing, stage only " +
+		"changes made in this session, never ones you didn't make. Follow any commit conventions of the repository " +
 		"or user. If the task doesn't say how to deliver the changes, do nothing. Reply with one line saying what you " +
 		"did (with the pull request URL if you opened one). If a step fails, stop and say which step failed and why.",
 };
