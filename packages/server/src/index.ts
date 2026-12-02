@@ -7,7 +7,7 @@ export { Session, FINISH_PROMPTS, formatAnswers, type BackendFactory, type RoleO
 export { SessionManager, type ManagedSession, type ManagerEvent, type SessionBuilder } from "./sessions.ts";
 export { startServer, MAX_MESSAGE_BYTES, type CustomMessage, type ServerOptions, type MessageContext } from "./server.ts";
 export { createBackend, parseModelSpec, type BackendConstructor, type BackendRegistry } from "./backends/index.ts";
-export { ClaudeBackend, type ClaudeBackendOptions } from "./backends/claude.ts";
+export { ClaudeBackend, taskNoteFor, type ClaudeBackendOptions } from "./backends/claude.ts";
 export {
 	runLoop,
 	isNoSuggestions,

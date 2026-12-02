@@ -130,3 +130,7 @@ test("taskNote: undefined keeps the role default, a string replaces it, false dr
 	expect(taskNoteFor({ role: "simplifier", readOnly: true, taskNote: "Note. " })).toBe("Note. ");
 	expect(taskNoteFor({ role: "builder", readOnly: false, taskNote: false })).toBe("");
 });
+
+test("taskNoteFor is part of the package's public API", async () => {
+	expect((await import("../src/index.ts")).taskNoteFor).toBe(taskNoteFor);
+});
