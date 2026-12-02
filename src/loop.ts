@@ -1,0 +1,155 @@
+// The builder loop: build, then alternate simplifier review and builder apply. UI-free.
+
+import type { AgentEvent, Backend, Role, TurnResult } from "./types.ts";
+
+export const NO_SUGGESTIONS = "NO_SUGGESTIONS";
+
+export interface LoopOptions {
+	/** The task for the initial build turn; also shown to the simplifier as context. */
+	task?: string;
+	/** Skip the build turn and review the work the builder has already done. */
+	skipBuild?: boolean;
+	/** With skipBuild: the builder's last message, shown to the simplifier. */
+	builderMessage?: string;
+	rounds: number;
+	builder: Pick<Backend, "send" | "interrupt">;
+	simplifier: Pick<Backend, "send" | "interrupt">;
+	onEvent: (role: Role, e: AgentEvent) => void;
+	onPhase: (phase: string) => void;
+	/** Optional hooks around each agent turn (the session uses them to tag events with turn ids). */
+	onTurnStart?: (role: Role) => void;
+	onTurnEnd?: (role: Role, result: TurnResult) => void;
+	signal?: AbortSignal;
+	/** Continue an interrupted loop from this step (task and rounds as before). */
+	resume?: LoopResume;
+}
+
+export type StopReason = "no-suggestions" | "max-rounds" | "cancelled" | "error";
+
+/** A step of the loop; where an interrupted loop picks up again. */
+export type LoopStep = { phase: "build" } | { phase: "review"; round: number } | { phase: "apply"; round: number; suggestions: string };
+
+export interface LoopResume {
+	step: LoopStep;
+	/** The builder's latest message at that point (shown to the simplifier). */
+	builderMessage?: string;
+}
+
+export interface LoopSummary {
+	/** Review rounds started. */
+	rounds: number;
+	stopped: StopReason;
+	costUsd?: number;
+	/** When stopped is "cancelled": the interrupted step, to continue the loop from. */
+	resume?: LoopResume;
+}
+
+/** Prefixed to the prompt of a step that is re-run after the user stopped it. */
+export const CONTINUE_NOTE = "Your previous turn on this step was stopped by the user before it finished. Continue from where you left off.";
+
+export function isNoSuggestions(reply: string): boolean {
+	const t = reply.trim();
+	return t === "" || (t.includes(NO_SUGGESTIONS) && t.length <= 300);
+}
+
+export function reviewPrompt(round: number, task: string | undefined, builderMessage: string | undefined): string {
+	const message = `The builder's latest message:\n<builder_message>\n${builderMessage?.trim() || "(none available)"}\n</builder_message>`;
+	const format = `Reply with a short numbered list. For each item give the file, what to change, and why. Write the whole review directly in your chat reply: do not save it to a file, plan, artifact or document, and do not create or edit any files yourself; the builder will make the changes. If nothing is worth changing, reply with exactly ${NO_SUGGESTIONS}.`;
+	if (round > 1) {
+		return [
+			`The builder has applied (or declined, with reasons) your earlier suggestions.`,
+			message,
+			`Look at the current files again and suggest only simplifications that still remain. Don't repeat a suggestion the builder declined unless its reason is wrong.`,
+			format,
+		].join("\n\n");
+	}
+	return [
+		`You are reviewing work that another agent, the builder, did in this working directory.`,
+		task ? `The task it was given:\n<task>\n${task.trim()}\n</task>` : `The builder's task isn't restated here; infer it from the code and its message.`,
+		message,
+		`Don't rely on that summary. Inspect the actual files and the diff (git status / git diff, if this is a git repository) yourself.`,
+		`Suggest concrete simplifications that keep the behaviour the same: removing code, abstractions, options or files that aren't needed, merging duplicated logic, deleting dead code, or using a plainly simpler approach. Only include changes that are clearly worth making.`,
+		format,
+	].join("\n\n");
+}
+
+export function applyPrompt(suggestions: string): string {
+	return [
+		`A reviewer looked at your work and suggested the simplifications below. The reviewer cannot edit files, so making the changes is up to you.`,
+		`<suggestions>\n${suggestions}\n</suggestions>`,
+		`Implement the suggestions you agree with. Skip any that would change behaviour or make the code worse. Afterwards, re-run whatever checks the project has (tests, typecheck, lint). End with a brief list of what you applied and what you skipped, with a reason for each skip.`,
+	].join("\n\n");
+}
+
+export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
+	if (!o.resume && !o.skipBuild && !o.task?.trim()) throw new Error("runLoop: a task is required unless skipBuild is set");
+	let costUsd: number | undefined;
+	let active: LoopOptions["builder"] | undefined;
+	const onAbort = () => void active?.interrupt();
+	o.signal?.addEventListener("abort", onAbort);
+
+	let builderMessage = o.resume ? o.resume.builderMessage : o.builderMessage;
+	/** The first turn re-runs a step the user stopped. */
+	let continuing = !!o.resume;
+	const cancelled: TurnResult = { text: "", stopReason: "cancelled" };
+	const turn = async (role: Role, prompt: string): Promise<TurnResult> => {
+		// Stopped between turns: don't start the next one.
+		if (o.signal?.aborted) return cancelled;
+		if (continuing) prompt = `${CONTINUE_NOTE}\n\n${prompt}`;
+		continuing = false;
+		active = role === "builder" ? o.builder : o.simplifier;
+		o.onTurnStart?.(role);
+		let result: TurnResult;
+		try {
+			result = await active.send(prompt, (e) => o.onEvent(role, e));
+		} finally {
+			active = undefined;
+		}
+		o.onTurnEnd?.(role, result);
+		if (result.costUsd !== undefined) costUsd = (costUsd ?? 0) + result.costUsd;
+		return result;
+	};
+	const halt = (r: TurnResult): StopReason | undefined =>
+		// A turn that finished before a stop landed counts; the next turn() then returns cancelled without running.
+		r.stopReason === "cancelled" ? "cancelled" : r.stopReason === "error" ? "error" : undefined;
+	const finish = (rounds: number, stopped: StopReason, phase: string, step?: LoopStep): LoopSummary => {
+		o.onPhase(phase);
+		const resume = stopped === "cancelled" && step ? { resume: { step, builderMessage } } : {};
+		return { rounds, stopped, costUsd, ...resume };
+	};
+	const failed = (h: StopReason, who: string) => (h === "cancelled" ? "cancelled" : `stopped: ${who} turn failed`);
+
+	try {
+		const start: LoopStep = o.resume?.step ?? (o.skipBuild ? { phase: "review", round: 1 } : { phase: "build" });
+		if (o.signal?.aborted) return finish(0, "cancelled", "cancelled", start);
+		if (start.phase === "build") {
+			o.onPhase("build");
+			const r = await turn("builder", o.task!);
+			const h = halt(r);
+			if (h) return finish(0, h, failed(h, "builder"), start);
+			builderMessage = r.text;
+		}
+		const first = start.phase === "build" ? 1 : start.round;
+		for (let round = first; round <= o.rounds || (round === first && start.phase === "apply"); round++) {
+			let suggestions: string;
+			if (round === first && start.phase === "apply") suggestions = start.suggestions;
+			else {
+				o.onPhase(`review ${round}/${o.rounds}`);
+				const review = await turn("simplifier", reviewPrompt(round, o.task, builderMessage));
+				const hr = halt(review);
+				if (hr) return finish(round, hr, failed(hr, "simplifier"), { phase: "review", round });
+				if (isNoSuggestions(review.text)) return finish(round, "no-suggestions", "done: simplifier had no suggestions");
+				suggestions = review.text.trim();
+			}
+
+			o.onPhase(`apply ${round}/${o.rounds}`);
+			const apply = await turn("builder", applyPrompt(suggestions));
+			const ha = halt(apply);
+			if (ha) return finish(round, ha, failed(ha, "builder"), { phase: "apply", round, suggestions });
+			builderMessage = apply.text;
+		}
+		return finish(o.rounds, "max-rounds", `done: ran ${o.rounds} round${o.rounds === 1 ? "" : "s"}`);
+	} finally {
+		o.signal?.removeEventListener("abort", onAbort);
+	}
+}

@@ -1,0 +1,131 @@
+// Shared contract between the CLI/loop and the two agent backends.
+
+export type Role = "builder" | "simplifier";
+export type BackendKind = "claude" | "agy";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export const ROLES: readonly Role[] = ["builder", "simplifier"];
+export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** Image types the UI accepts and the backends forward. */
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export type ImageType = (typeof IMAGE_TYPES)[number];
+/** Per image, decoded. */
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMAGES = 10;
+
+/** An image attached to a user message (or returned by an agent): base64 data without a data: prefix. */
+export interface ImageAttachment {
+	mimeType: ImageType;
+	data: string;
+}
+
+/** Streamed while a turn runs. Backends emit these; the UI renders them. */
+export type AgentEvent =
+	/** Assistant text delta. parentId: the subagent call (e.g. an Agent tool call) that produced it. */
+	| { type: "text"; text: string; parentId?: string }
+	| { type: "thinking"; text: string; parentId?: string } // reasoning delta (may be empty/absent)
+	| {
+			type: "tool";
+			id: string;
+			name: string; // e.g. "Edit", "Bash", "Agent(implementer)"
+			summary: string; // one line: file path, command, subagent task...
+			status: "started" | "completed" | "failed";
+			/** Full input, on "started" (long strings truncated). */
+			input?: unknown;
+			/** Result text, on "completed"/"failed" (truncated). */
+			output?: string;
+			/** Id of the tool call (e.g. a subagent) this one ran under. */
+			parentId?: string;
+	  }
+	/** A one-line description of the tool calls in toolIds (Claude's tool_use_summary). */
+	| { type: "tool-summary"; summary: string; toolIds: string[] }
+	/** An image the agent or a tool returned. parentId: the tool call it came from, if any. */
+	| { type: "image"; mimeType: string; data: string; parentId?: string }
+	| { type: "notice"; text: string }; // retries, model fallbacks, etc.
+
+export interface TurnResult {
+	/** Full assistant text of the turn (what the other agent gets to read). */
+	text: string;
+	/** "end_turn", "cancelled", "max_turns", "error", ... */
+	stopReason: string;
+	/** Cost of this turn only, not a running total. */
+	costUsd?: number;
+}
+
+export interface ModelInfo {
+	id: string;
+	name: string;
+}
+
+export interface PermissionRequest {
+	tool: string;
+	summary: string;
+}
+
+export interface BackendOptions {
+	role: Role;
+	cwd: string;
+	model: string;
+	/** Claude backend only; agy encodes effort in the model id. */
+	effort?: Effort;
+	/** Simplifier: must not modify files (Claude: read-only tools; agy: plan mode). */
+	readOnly: boolean;
+	/** Skip permission prompts entirely. */
+	yolo?: boolean;
+	/** Asked before a tool that is not auto-approved runs. Resolve true to allow. */
+	askPermission?: (req: PermissionRequest) => Promise<boolean>;
+	/** Backend session to continue (Claude: SDK resume; agy: ACP session/resume or session/load). */
+	resumeSessionId?: string;
+	/** Called when the backend's session id changes (undefined after reset), so it can be persisted. */
+	onSessionId?: (id: string | undefined) => void;
+	/** Warnings meant for the terminal, e.g. a session that could not be resumed. */
+	onNotice?: (text: string) => void;
+}
+
+export interface Backend {
+	readonly kind: BackendKind;
+	readonly role: Role;
+	/** Models selectable on this backend. */
+	listModels(): Promise<ModelInfo[]>;
+	getModel(): string;
+	/** Takes effect on the next turn; the conversation is kept. */
+	setModel(id: string): Promise<void>;
+	getEffort(): Effort | undefined;
+	/** Throws on backends where effort is part of the model id. */
+	setEffort(effort: Effort): Promise<void>;
+	/** Run one turn in this backend's ongoing conversation. Never called concurrently. */
+	send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult>;
+	/** Inject a user message into the running turn. Resolves false if it could not be delivered. */
+	steer?(text: string, images?: ImageAttachment[]): Promise<boolean>;
+	/** Whether prompts may carry images. Treated as true when absent. */
+	supportsImages?(): Promise<boolean>;
+	/** Stop the running turn, if any; send() then resolves with stopReason "cancelled". */
+	interrupt(): Promise<void>;
+	/** Drop the conversation; the next send() starts a fresh one. */
+	reset(): Promise<void>;
+	close(): Promise<void>;
+}
+
+export const DEFAULTS = {
+	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "low" as Effort },
+	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
+	rounds: 2,
+};
+
+/** Client -> server messages. Server -> client: { type: "replay", events: SessionEvent[] } and { type: "state" } on
+ *  connect, then every SessionEvent live; { type: "models" } and { type: "rejected", message } go only to the sender. */
+export type ClientMessage =
+	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[] }
+	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[] }
+	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
+	| { type: "sendNow"; role: Role }
+	| { type: "loop"; task?: string; images?: ImageAttachment[] }
+	| { type: "stop" }
+	/** Continue the last stopped loop from the step it was interrupted at. */
+	| { type: "continueLoop" }
+	| { type: "setModel"; role: Role; spec: string }
+	| { type: "setEffort"; role: Role; effort: Effort }
+	| { type: "setRounds"; rounds: number }
+	| { type: "reset"; role?: Role }
+	| { type: "listModels" }
+	| { type: "permission"; id: string; allow: boolean };

@@ -1,0 +1,114 @@
+/* Global layer: theme tokens, reset and bare-element defaults. Component styles live in *.module.css next to their TS. */
+/* Warm paper surfaces, serif for what the agents say, sans for the controls, one clay accent. */
+:root {
+	color-scheme: light dark;
+	--bg: #faf9f5;
+	--raised: #ffffff;
+	--sunken: #f0eee6;
+	--text: #1f1e1d;
+	--text-soft: #3d3d3a;
+	--muted: #6b6a64;
+	--line: rgba(31, 30, 29, 0.14);
+	--line-strong: rgba(31, 30, 29, 0.28);
+	--clay: #b85a36;
+	--clay-hover: #a44e2d;
+	--on-clay: #ffffff;
+	--simplifier: #4f7fae;
+	--danger: #b3261e;
+	--ok: #4d7a3a;
+	--shadow: 0 1px 2px rgba(31, 30, 29, 0.04), 0 4px 20px rgba(31, 30, 29, 0.06);
+	--shadow-focus: 0 1px 2px rgba(31, 30, 29, 0.06), 0 6px 28px rgba(31, 30, 29, 0.1);
+	--serif: "Anthropic Serif", "Tiempos Text", ui-serif, "New York", "Iowan Old Style", Charter, Georgia, serif;
+	--sans: "Anthropic Sans", "Styrene B", system-ui, -apple-system, "Segoe UI", sans-serif;
+	--mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	--ease: cubic-bezier(0.16, 1, 0.3, 1);
+	/* the role colour; panes override it for the simplifier */
+	--accent: var(--clay);
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #262624;
+		--raised: #30302e;
+		--sunken: #1f1e1d;
+		--text: #faf9f5;
+		--text-soft: #dedcd1;
+		--muted: #a6a39a;
+		--line: rgba(222, 220, 209, 0.14);
+		--line-strong: rgba(222, 220, 209, 0.3);
+		--clay: #d97757;
+		--clay-hover: #e08a6d;
+		--on-clay: #1f1e1d;
+		--simplifier: #7fa9d3;
+		--danger: #f0857a;
+		--ok: #9cc487;
+		--shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 4px 20px rgba(0, 0, 0, 0.18);
+		--shadow-focus: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 28px rgba(0, 0, 0, 0.28);
+	}
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+	margin: 0;
+	height: 100dvh;
+	overflow: hidden;
+	display: grid;
+	/* minmax(0, ...) so the panes row never grows past the viewport and pushes the composer off-screen */
+	grid-template-rows: auto minmax(0, 1fr);
+	background: var(--bg);
+	color: var(--text);
+	font: 14px/1.5 var(--sans);
+	accent-color: var(--clay);
+	caret-color: var(--clay);
+	-webkit-font-smoothing: antialiased;
+}
+::selection { background: color-mix(in srgb, var(--clay) 28%, transparent); }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+[hidden] { display: none !important; }
+
+/* bare controls */
+button, select, input, textarea { font: inherit; color: inherit; }
+button {
+	border: 1px solid var(--line-strong);
+	background: transparent;
+	border-radius: 8px;
+	padding: 5px 12px;
+	cursor: pointer;
+	white-space: nowrap;
+	transition: background-color 0.15s, border-color 0.15s, transform 0.15s var(--ease);
+}
+button:hover:not(:disabled) { background: var(--sunken); }
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled, select:disabled, input:disabled { opacity: 0.45; cursor: default; }
+select {
+	border: 0;
+	background: transparent;
+	border-radius: 6px;
+	padding: 4px 2px 4px 6px;
+	color: var(--text-soft);
+	cursor: pointer;
+	max-width: 100%;
+	min-width: 0;
+}
+select:hover:not(:disabled) { background: var(--sunken); }
+:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+
+/* disclosure rows */
+summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; min-width: 0; }
+summary::-webkit-details-marker { display: none; }
+summary::before {
+	content: "";
+	width: 6px;
+	height: 6px;
+	flex: none;
+	border-right: 1.5px solid currentColor;
+	border-bottom: 1.5px solid currentColor;
+	transform: rotate(-45deg);
+	transition: transform 0.2s var(--ease);
+}
+details[open] > summary::before { transform: rotate(45deg); }
+summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
+}

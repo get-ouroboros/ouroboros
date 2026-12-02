@@ -1,0 +1,89 @@
+# builder
+
+A small coding-agent harness with a local web UI. Its main feature is the builder loop: a builder agent writes the code, a simplifier agent reviews the result and suggests simplifications without editing anything, and the builder then implements the suggestions it agrees with. You can also chat with either agent directly, and the output of both is streamed live, one at a time or side by side.
+
+## Prerequisites
+
+- [Bun](https://bun.sh)
+- For Claude models (the Claude Agent SDK): a Claude Code login, or `ANTHROPIC_API_KEY` set
+- For Antigravity models: `agy` installed and signed in
+
+Install dependencies with `bun install`, then build the web UI with `bun run build` (`bun run start` builds first; `bun run dev:web` rebuilds on change). The UI is a Vite + TypeScript project in `web/`; the server serves its build output from `web/dist`. Styles are CSS Modules (`*.module.css`) next to the component that uses them; `web/src/global.css` holds only the theme tokens, the reset and bare-element defaults.
+
+## Running
+
+```sh
+bun src/index.ts [options] [task...]
+```
+
+or run `bun link` once and then use `builder`. The server listens on `127.0.0.1` only and prints a URL such as `http://127.0.0.1:4317/?token=…` (another free port if 4317 is taken), which it opens in your browser (macOS). If a task is given as arguments, the loop starts with it as soon as the page connects. Press Ctrl+C in the terminal to quit; both agents are shut down.
+
+Once either agent has started a conversation, builder saves each agent's backend session id, model and effort to `~/.builder/sessions/<id>.json` (`BUILDER_SESSIONS_DIR` overrides the directory), and on exit, including crashes, prints `To resume this session: builder --resume <id>`. Resuming continues the Claude conversation through the Agent SDK's `resume` option and the Antigravity one through ACP `session/resume` or `session/load`; if the ACP agent supports neither, that agent starts a new conversation with a warning. The web transcript is not restored.
+
+Options:
+
+| Flag | Meaning |
+| --- | --- |
+| `--builder-model <spec>` | Builder model, default `claude:claude-opus-5-5` |
+| `--builder-effort <level>` | `low`, `medium`, `high`, `xhigh` or `max`; default `low` (Claude only) |
+| `--simplifier-model <spec>` | Simplifier model, default `agy:gemini-4-neon-medium` |
+| `--simplifier-effort <level>` | Only valid when the simplifier uses a Claude model |
+| `--rounds <n>` | Review/apply rounds per loop, default 2 |
+| `--cwd <dir>` | Working directory for both agents, default the current directory |
+| `--port <n>` | Port. Without it the server tries 4317 and falls back to a free port if 4317 is taken; with it, the server exits with an error if that port is taken |
+| `-r`, `--resume <id>` | Resume a saved session: both agents' conversations, models, effort, rounds and working directory. Flags given alongside override the saved settings; a role whose backend kind or cwd changes starts a new conversation |
+| `--yolo` | Skip permission prompts |
+| `--no-open` | Don't open the browser |
+| `-h`, `--help` | Show help |
+
+## The page
+
+The header has a view selector: **Builder**, **Simplifier** or **Split** (remembered per browser; Builder by default). While an agent works, a thin animated bar with a status line (thinking, writing, running a tool, waiting on subagents) sits at the bottom of its chat, just above the composer. In single view, a small pulsing dot on the other agent's button shows when it is working. In Split view both conversations show side by side (stacked on narrow screens); when exactly one agent is working its pane widens to about 70%, and when both or neither are working they share the width evenly.
+
+Each conversation has a composer at the bottom (Enter sends, Shift+Enter adds a line) that holds the model picker (models listed by each backend in use, plus a custom spec) and the effort picker (disabled for Antigravity, where effort is part of the model id). The round button sends. While an agent's turn is running, the round button becomes a stop button and the composer stays usable: Enter sends your message to the running turn (steering). Stopping interrupts whatever is running and denies any open permission request. A stopped agent keeps its conversation: send another message to carry on. After a stopped loop, **Continue loop** in the builder's header re-runs the interrupted step (telling the agent it was stopped) and then the remaining steps.
+
+**Images.** You can attach images in either composer: the paperclip button opens a file picker, or paste an image (Cmd/Ctrl+V) into the text box, or drop image files onto the composer. Attached images show as thumbnails above the text, each with a remove button. PNG, JPEG, GIF and WebP are accepted, up to 5 MB each and 10 per message; a message may be images alone. They go with whatever the message does: a chat message, a loop start (only the build prompt gets them, not the later review and apply prompts), or a steering message (a queued steer's images go with the role's next prompt). Sent images appear above your message in the transcript; click one to see it full size (Escape or a click closes it). Claude receives them as base64 image blocks in the user message. An ACP agent receives them as image content blocks only if it reports `promptCapabilities.image` when it starts; otherwise the message is refused and the page shows an error saying that model does not accept images. Images that an agent or a tool returns (for example a screenshot tool's result) are shown in the transcript too. Like the rest of the transcript, images are kept in memory only.
+
+The builder's composer also has a **Loop** toggle and the number of review rounds. With Loop on (the default), your message starts a loop: a build followed by review and apply rounds. With Loop off it is a plain message to the builder. **Review existing work** runs review and apply rounds on what the builder has already done in this session, with no build step. **New chat** starts a fresh conversation for that agent and clears its chat window; **Reset session** (or sending `/new` in either composer) does that for both agents.
+
+Switching a role to a model on a different backend replaces that backend, so its conversation is lost. Claude agents run in auto mode, where a classifier approves safe tool calls; the requests it escalates appear in the conversation with Allow and Deny buttons. Chat is refused while a loop runs; outside a loop you can chat with one agent while the other is working.
+
+Each tool call in the transcript can be expanded to show its input (the command for Bash, the old and new text for Edit, file paths, otherwise JSON) and its output; calls a subagent makes appear in that subagent's view in the Subagents card. The **Tool details** header toggle turns these expanders off. Read calls always show the path being read on their one-line row (a run of consecutive Reads lists the file names), with or without tool details; expanding one shows only its output. When a summary folds a single call, expanding it shows that call's details directly instead of repeating its row.
+
+Thinking is shown as it streams. Short thinking stays visible inline; once a block grows past about 600 characters or 8 lines it collapses behind a "Thinking" row with a one-line preview, which you can expand.
+
+
+While an agent is working you can still send it a message (steering). It appears as a normal message bubble with a small status line under it. A Claude agent gets it inside the running turn, at its next step ("Sent mid-turn"). Antigravity can't take messages mid-turn, so the message is queued ("Queued for when this turn ends", shown with an outlined bubble) and prepended to its next prompt; after a plain chat turn a follow-up turn with the queued messages starts automatically (not after a stopped turn, and not inside a loop, where the next loop prompt carries them). Outside a loop a queued message has a **Send now** button: it interrupts the running turn and starts one with the queued messages straight away (or, after a stopped turn, just sends them). Once delivered, the status reads "Sent".
+
+Only what you type appears as your messages; the prompts the loop builds for each agent (the review request, the suggestions handed to the builder, queued notes) are sent to the agents but not shown.
+
+Tool calls show their full input and their result (long values truncated); when Claude spawns subagents, they are listed in a **Subagents** card pinned to the top-right corner of that agent's chat (name, task, running/done/failed; the latest turn's subagents, collapsible from its header) instead of being interleaved with the main transcript; select one to see its own messages and tool calls inside the card, and use "All subagents" to go back. A subagent's final report (Claude's `SubagentHandback` tool) shows as a **Report** card with the agent's name and the markdown-rendered report, collapsed when long. Antigravity does not report subagents, so it has no card. When Claude summarises a run of tool calls, the summary line replaces them in the transcript and the calls fold under it; Antigravity tool calls show agy's title for each call, updated as agy refines it.
+
+Assistant text streams in smoothly: incoming text is buffered and revealed a few words per frame with a soft fade-in, catching up quickly when far behind. New transcript items ease in. Both are turned off with the system's reduced-motion setting, and history shown on reload appears at once.
+
+The transcript is kept in memory (bounded), so reloading the page or opening a second tab shows it again. The transcript is not written to disk (only the session ids used by `--resume` are).
+
+## How the loop works
+
+1. The builder gets the task.
+2. The simplifier gets the task and the builder's final message, is told to inspect the actual files and diff itself, and replies with a short numbered list of behaviour-preserving simplifications (file, change, reason), or exactly `NO_SUGGESTIONS`.
+3. If there are suggestions, the builder receives them verbatim, implements the ones it agrees with, skips any that would change behaviour, re-runs the project's checks, and lists what it applied and skipped.
+4. Steps 2 and 3 repeat up to the round limit. The loop stops early when the simplifier has no suggestions or a turn is interrupted.
+
+## Model specs
+
+- `claude:<id>`, for example `claude:claude-opus-5-5`, uses the Claude Agent SDK.
+- `agy:<id>`, for example `agy:gemini-4-neon-medium`, uses Antigravity over ACP. `agy models` lists the ids; the effort is part of the id.
+- A bare id goes to Antigravity if it starts with `gemini-`, otherwise to Claude.
+
+## Environment variables
+
+- `BUILDER_ACP_CMD`: the command that starts the ACP server, instead of the bundled `antigravity-acp`; for example `agy acp`.
+- `BUILDER_SESSIONS_DIR`: where saved sessions for `--resume` go, instead of `~/.builder/sessions`.
+- `BUILDER_DEBUG`: set to show backend debug output, including the ACP server's stderr.
+
+## Notes
+
+- The Claude builder delegates implementation work to Opus `implementer` subagents and reviews what they report.
+- antigravity-acp always runs `agy` with its permission prompts skipped. If you choose an agy model as the builder, its tool calls are not gated by this harness's permission prompts. As the simplifier it runs in agy's read-only plan mode.
+- The agents can run shell commands, so the page is protected from other websites: the server binds to `127.0.0.1`, refuses requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, refuses WebSocket connections from other origins, and requires the random token generated at each launch (it is part of the printed URL).

@@ -1,0 +1,368 @@
+import {
+	query,
+	type AgentDefinition,
+	type CanUseTool,
+	type Options,
+	type SDKMessage,
+	type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { toolInput, toolOutput } from "./tool-detail.ts";
+import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "../types.ts";
+
+/** How long an interrupted turn may take to stop before its query is aborted. */
+const INTERRUPT_GRACE_MS = 3000;
+
+const STATIC_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
+
+const IMPLEMENTER: AgentDefinition = {
+	description:
+		"Implements a well-defined piece of code: give it the goal, the files involved and any constraints. " +
+		"It writes the code, checks it, and reports what it changed.",
+	prompt:
+		"You are an implementer. Carry out the implementation task you are given: read the relevant code, " +
+		"make the changes, and check they work (type-check or run tests when that is cheap). " +
+		"Stay within the scope you were given. When done, report briefly which files you changed, " +
+		"what you changed, and anything left unfinished or uncertain.",
+	model: "opus",
+};
+
+const BUILDER_APPEND =
+	"You plan and orchestrate. Delegate non-trivial implementation work to `implementer` subagents, " +
+	"giving each a clear, self-contained task; run several in parallel when the pieces are independent. " +
+	"Make trivial edits yourself. Review what the implementers report before you finish.";
+
+const SIMPLIFIER_APPEND =
+	"You are a reviewer. Read the code and suggest concrete simplifications, but never edit files: " +
+	"your output is suggestions for another agent to apply. " +
+	"Always print your full review in the chat reply; never save it to a file.";
+
+export class ClaudeBackend implements Backend {
+	readonly kind = "claude" as const;
+	readonly role: Role;
+	private model: string;
+	private effort: Effort | undefined;
+	private sessionId: string | undefined;
+	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
+	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> } } | undefined;
+
+	constructor(private opts: BackendOptions) {
+		this.role = opts.role;
+		this.model = opts.model;
+		this.effort = opts.effort;
+		this.sessionId = opts.resumeSessionId;
+	}
+
+	async listModels(): Promise<ModelInfo[]> {
+		const q = this.idleQuery();
+		try {
+			const models = await q.supportedModels();
+			if (models.length) return models.map((m) => ({ id: m.value, name: m.displayName }));
+		} catch {
+			// fall through to the static list
+		} finally {
+			q.close();
+		}
+		return STATIC_MODELS.map((id) => ({ id, name: id }));
+	}
+
+	/** A session whose input stream never sends a message: no paid turn runs. */
+	private idleQuery() {
+		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: { cwd: this.opts.cwd } });
+	}
+
+	getModel(): string {
+		return this.model;
+	}
+
+	async setModel(id: string): Promise<void> {
+		this.model = id;
+	}
+
+	getEffort(): Effort | undefined {
+		return this.effort;
+	}
+
+	async setEffort(effort: Effort): Promise<void> {
+		this.effort = effort;
+	}
+
+	async send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult> {
+		const abort = new AbortController();
+		// Streaming input, so steer() can push messages into the live query.
+		const input = new InputStream();
+		input.push(prompt, undefined, images);
+		const q = query({ prompt: input.messages(), options: this.buildOptions(abort) });
+		const run = { abort, cancelled: false, input, q };
+		this.running = run;
+		let costUsd = 0;
+
+		const tools = new Map<string, { name: string; summary: string }>();
+		const streamed = new Set<string>(); // message ids whose text arrived as deltas
+		let text = ""; // top-level assistant text, exactly as emitted
+		let newBlock = false;
+		const emitText = (t: string) => {
+			if (newBlock && text) t = `\n\n${t}`;
+			newBlock = false;
+			text += t;
+			onEvent({ type: "text", text: t });
+		};
+
+		try {
+			for await (const msg of q) {
+				if (msg.session_id && msg.session_id !== this.sessionId) {
+					this.sessionId = msg.session_id;
+					this.opts.onSessionId?.(msg.session_id);
+				}
+				const top = !("parent_tool_use_id" in msg) || msg.parent_tool_use_id === null;
+
+				if (msg.type === "stream_event") {
+					if (!top) continue;
+					const ev = msg.event;
+					if (ev.type === "message_start") streamed.add(ev.message.id);
+					else if (ev.type === "content_block_start" && ev.content_block.type === "text") newBlock = true;
+					else if (ev.type === "content_block_delta") {
+						if (ev.delta.type === "text_delta") emitText(ev.delta.text);
+						else if (ev.delta.type === "thinking_delta") onEvent({ type: "thinking", text: ev.delta.thinking });
+					}
+				} else if (msg.type === "assistant") {
+					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
+					for (const block of msg.message.content) {
+						if (block.type === "tool_use") {
+							const input = (block.input ?? {}) as Record<string, unknown>;
+							const tool = { name: toolName(block.name, input), summary: summarize(block.name, input), parentId: msg.parent_tool_use_id ?? undefined };
+							tools.set(block.id, tool);
+							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: toolInput(input) });
+						} else if (block.type === "text" && !top) {
+							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
+							if (block.text.trim()) onEvent({ type: "text", text: block.text, parentId: msg.parent_tool_use_id ?? undefined });
+						} else if (block.type === "text" && top && !streamed.has(msg.message.id)) {
+							// Not streamed (e.g. a synthetic error message): emit it whole.
+							newBlock = true;
+							emitText(block.text);
+						}
+					}
+				} else if (msg.type === "user") {
+					const content = msg.message.content;
+					if (typeof content === "string") continue;
+					for (const block of content) {
+						if (block.type !== "tool_result") continue;
+						const tool = tools.get(block.tool_use_id) ?? { name: "tool", summary: "" };
+						const status = block.is_error ? "failed" : "completed";
+						onEvent({ type: "tool", id: block.tool_use_id, ...tool, status, output: toolOutput(block.content) });
+						for (const img of resultImages(block.content)) onEvent({ type: "image", ...img, parentId: block.tool_use_id });
+					}
+				} else if (msg.type === "tool_use_summary") {
+					if (msg.summary.trim()) onEvent({ type: "tool-summary", summary: msg.summary.trim(), toolIds: msg.preceding_tool_use_ids });
+				} else if (msg.type === "system") {
+					const notice = noticeFor(msg);
+					if (notice) onEvent({ type: "notice", text: notice });
+				} else if (msg.type === "result") {
+					if (run.cancelled) break;
+					costUsd += msg.total_cost_usd >= this.sessionCost ? msg.total_cost_usd - this.sessionCost : msg.total_cost_usd;
+					this.sessionCost = msg.total_cost_usd;
+					// A steer either folds into the running turn or, if it arrived too late, runs as its own
+					// turn with its own result. Keep reading until every message we sent has been answered.
+					const uuids = msg.user_message_uuids ?? (msg.user_message_uuid ? [msg.user_message_uuid] : undefined);
+					const answered = input.answered(uuids, msg.queued_turn_count);
+					if (msg.subtype === "success" && !msg.is_error) {
+						if (!answered) continue;
+						return { text, stopReason: msg.stop_reason ?? "end_turn", costUsd };
+					}
+					if (msg.subtype === "error_max_turns" || msg.subtype === "error_max_budget_usd") {
+						return { text, stopReason: msg.subtype.slice("error_".length), costUsd };
+					}
+					const detail = msg.subtype === "success" ? msg.result : `${msg.subtype}: ${msg.errors.join("; ")}`;
+					throw new Error(`Claude turn failed: ${detail || "unknown error"}`);
+				}
+			}
+			if (run.cancelled) return { text, stopReason: "cancelled" };
+			throw new Error("Claude session ended without a result");
+		} catch (err) {
+			if (run.cancelled) return { text, stopReason: "cancelled" };
+			throw err instanceof Error ? err : new Error(String(err));
+		} finally {
+			if (this.running === run) this.running = undefined;
+			input.end();
+			q.close();
+		}
+	}
+
+	async steer(text: string, images?: ImageAttachment[]): Promise<boolean> {
+		const run = this.running;
+		if (!run || run.cancelled || run.input.ended) return false;
+		// "next": fold into the running turn at its next step rather than waiting for the turn to end.
+		run.input.push(text, "next", images);
+		return true;
+	}
+
+	async interrupt(): Promise<void> {
+		const run = this.running;
+		if (!run) return;
+		if (run.cancelled) return;
+		run.cancelled = true;
+		// A control interrupt ends the turn cleanly and keeps the session's transcript intact, so the next
+		// send() resumes the same conversation. If the CLI doesn't stop promptly, abort the query.
+		const fallback = setTimeout(() => run.abort.abort(), INTERRUPT_GRACE_MS);
+		try {
+			await run.q.interrupt();
+		} catch {
+			clearTimeout(fallback);
+			run.abort.abort();
+		}
+	}
+
+	async reset(): Promise<void> {
+		this.sessionId = undefined;
+		this.opts.onSessionId?.(undefined);
+		this.sessionCost = 0;
+	}
+
+	async close(): Promise<void> {
+		await this.interrupt();
+	}
+
+	private buildOptions(abort: AbortController): Options {
+		const { readOnly, yolo, cwd, askPermission } = this.opts;
+		const options: Options = {
+			cwd,
+			model: this.model,
+			effort: this.effort,
+			resume: this.sessionId,
+			abortController: abort,
+			includePartialMessages: true,
+			thinking: { type: "adaptive", display: "summarized" },
+			// Subagents and shell commands default to running in the background, which would let a
+			// turn end before its work is done.
+			env: { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+			settingSources: ["user", "project", "local"],
+			systemPrompt: { type: "preset", preset: "claude_code", append: readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND },
+		};
+		if (readOnly) options.tools = ["Read", "Grep", "Glob"];
+		else options.agents = { implementer: IMPLEMENTER };
+
+		if (yolo) {
+			options.permissionMode = "bypassPermissions";
+			options.allowDangerouslySkipPermissions = true;
+		} else {
+			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
+			options.permissionMode = "auto";
+			const canUseTool: CanUseTool = async (name, input) => {
+				const ok = askPermission ? await askPermission({ tool: toolName(name, input), summary: summarize(name, input) }) : true;
+				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
+			};
+			options.canUseTool = canUseTool;
+		}
+		return options;
+	}
+}
+
+/** The query's input: user messages we push, each stamped with a uuid so results can be matched to them. */
+export class InputStream {
+	ended = false;
+	private queue: SDKUserMessage[] = [];
+	private pending = new Set<string>();
+	private wake?: () => void;
+
+	push(text: string, priority?: SDKUserMessage["priority"], images?: ImageAttachment[]): string {
+		const uuid = crypto.randomUUID();
+		this.pending.add(uuid);
+		this.queue.push({ type: "user", message: { role: "user", content: userContent(text, images) }, parent_tool_use_id: null, uuid, ...(priority && { priority }) });
+		this.wake?.();
+		return uuid;
+	}
+
+	/** Record a result; true when no sent message is left unanswered (the turn is over). */
+	answered(uuids: string[] | undefined, queuedTurns = 0): boolean {
+		if (!uuids) {
+			// Older CLI without per-result uuids: trust its queue count.
+			if (queuedTurns > 0 || this.queue.length) return false;
+			this.pending.clear();
+		}
+		for (const u of uuids ?? []) this.pending.delete(u);
+		if (this.pending.size) return false;
+		this.end();
+		return true;
+	}
+
+	end(): void {
+		this.ended = true;
+		this.wake?.();
+	}
+
+	async *messages(): AsyncGenerator<SDKUserMessage> {
+		while (true) {
+			const m = this.queue.shift();
+			if (m) yield m;
+			else if (this.ended) return;
+			else {
+				await new Promise<void>((r) => (this.wake = r));
+				this.wake = undefined;
+			}
+		}
+	}
+}
+
+function toolName(name: string, input: Record<string, unknown>): string {
+	if (name === "Agent" || name === "Task") return `Agent(${str(input.subagent_type) || "general-purpose"})`;
+	return name;
+}
+
+function summarize(name: string, input: Record<string, unknown>): string {
+	const key: Record<string, string> = {
+		Read: "file_path",
+		Edit: "file_path",
+		MultiEdit: "file_path",
+		Write: "file_path",
+		NotebookEdit: "notebook_path",
+		Bash: "command",
+		Grep: "pattern",
+		Glob: "pattern",
+		Agent: "description",
+		Task: "description",
+		WebFetch: "url",
+		WebSearch: "query",
+		SubagentHandback: "message",
+	};
+	let s = key[name] ? str(input[key[name]]) : "";
+	if (!s) s = Object.values(input).map(str).find(Boolean) ?? "";
+	s = s.replace(/\s+/g, " ").trim();
+	return s.length > 100 ? `${s.slice(0, 99)}…` : s;
+}
+
+function str(v: unknown): string {
+	return typeof v === "string" ? v : "";
+}
+
+function noticeFor(msg: Extract<SDKMessage, { type: "system" }>): string | undefined {
+	switch (msg.subtype) {
+		case "api_retry":
+			return `API error (${msg.error_status ?? msg.error}), retrying in ${Math.round(msg.retry_delay_ms / 1000)}s (attempt ${msg.attempt}/${msg.max_retries})`;
+		case "model_refusal_fallback":
+		case "model_refusal_no_fallback":
+			return msg.content;
+		case "compact_boundary":
+			return "Conversation compacted";
+		case "informational":
+			return msg.level === "warning" ? msg.content : undefined;
+		default:
+			return undefined;
+	}
+}
+
+/** A user message's content: plain text, or base64 image blocks followed by the text. */
+export function userContent(text: string, images?: ImageAttachment[]): SDKUserMessage["message"]["content"] {
+	if (!images?.length) return text;
+	return [
+		...images.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType, data: img.data } })),
+		...(text ? [{ type: "text" as const, text }] : []),
+	];
+}
+
+/** Base64 images inside a tool result's content blocks. */
+export function resultImages(content: unknown): { mimeType: string; data: string }[] {
+	if (!Array.isArray(content)) return [];
+	return content.flatMap((b) => {
+		const src = b?.type === "image" ? b.source : undefined;
+		return src?.type === "base64" && typeof src.data === "string" ? [{ mimeType: String(src.media_type), data: src.data }] : [];
+	});
+}

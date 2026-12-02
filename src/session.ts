@@ -1,0 +1,469 @@
+// UI-free session state: the two agents, the loop, permissions, and an event stream with history.
+
+import { runLoop, type LoopResume } from "./loop.ts";
+import { parseImages } from "./images.ts";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, type Effort, EFFORTS, type ImageAttachment, type ModelInfo, type Role, ROLES, type TurnResult } from "./types.ts";
+
+export { EFFORTS, ROLES };
+
+export type BackendFactory = (
+	kind: BackendKind,
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission">,
+) => Backend;
+
+export interface RoleState {
+	kind: BackendKind;
+	model: string;
+	/** `kind:model`, the form setModel accepts. */
+	spec: string;
+	effort?: Effort;
+	/** False when the backend encodes effort in the model id (agy). */
+	effortSupported: boolean;
+	/** Id of the running turn, if any. */
+	turn?: number;
+}
+
+export interface SessionState {
+	cwd: string;
+	yolo: boolean;
+	rounds: number;
+	busy: boolean;
+	loop: boolean;
+	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */
+	canContinueLoop: boolean;
+	lastTask?: string;
+	roles: Record<Role, RoleState>;
+}
+
+/** Everything the page renders. JSON-serialisable. */
+export type SessionEvent =
+	| { type: "state"; state: SessionState }
+	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[] }
+	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
+	 *  for the role's next prompt (see steer-delivered). */
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; images?: ImageAttachment[] }
+	| { type: "steer-delivered"; role: Role; ids: string[] }
+	| { type: "turn-start"; role: Role; turn: number }
+	| { type: "agent"; role: Role; turn: number; event: AgentEvent }
+	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number }
+	| { type: "phase"; text: string }
+	| { type: "loop-end"; rounds: number; stopped: string; costUsd?: number }
+	| { type: "permission"; id: string; role: Role; tool: string; summary: string }
+	| { type: "permission-resolved"; id: string; allow: boolean }
+	| { type: "cleared"; role: Role }
+	| { type: "info"; role?: Role; text: string }
+	| { type: "error"; role?: Role; message: string };
+
+export interface SessionOptions {
+	create: BackendFactory;
+	parseSpec: (spec: string) => { kind: BackendKind; model: string };
+	cwd: string;
+	builder: { spec: string; effort?: Effort };
+	simplifier: { spec: string; effort?: Effort };
+	rounds: number;
+	yolo?: boolean;
+	historyLimit?: number;
+}
+
+/** Tool events in history that keep their input/output (each up to ~8 KB). */
+const DETAILED_TOOL_EVENTS = 500;
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export class Session {
+	private backends = {} as Record<Role, Backend>;
+	private running: Record<Role, number | undefined> = { builder: undefined, simplifier: undefined };
+	private lastTurn: Record<Role, number> = { builder: 0, simplifier: 0 };
+	private turnSeq = 0;
+	private loopCtl?: AbortController;
+	private permissions = new Map<string, { role: Role; resolve: (allow: boolean) => void }>();
+	private permSeq = 0;
+	private modelCache: Partial<Record<BackendKind, ModelInfo[]>> = {};
+	private listeners = new Set<(e: SessionEvent) => void>();
+	private log: SessionEvent[] = [];
+	private detailed: SessionEvent[] = []; // logged tool events that still carry input/output
+	/** Steers the backend could not take mid-turn; prepended to the role's next prompt. */
+	private steerQueue: Record<Role, { id: string; text: string; images?: ImageAttachment[] }[]> = { builder: [], simplifier: [] };
+	private steerSeq = 0;
+	/** Set by sendNow: the interrupted chat turn is followed by one carrying the queued steers. */
+	private sendNowPending: Record<Role, boolean> = { builder: false, simplifier: false };
+	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes. */
+	private interrupted?: { task?: string; resume: LoopResume };
+	private historyLimit: number;
+	rounds: number;
+	lastTask?: string;
+	lastBuilderText?: string;
+
+	constructor(private o: SessionOptions) {
+		this.rounds = o.rounds;
+		this.historyLimit = o.historyLimit ?? 5000;
+		for (const role of ROLES) {
+			const { kind, model } = o.parseSpec(o[role].spec);
+			this.backends[role] = this.make(role, kind, model, o[role].effort);
+		}
+	}
+
+	// --- events ---
+
+	subscribe(fn: (e: SessionEvent) => void): () => void {
+		this.listeners.add(fn);
+		return () => this.listeners.delete(fn);
+	}
+
+	/** Past events (state events excluded). Consecutive text deltas are merged. */
+	history(): SessionEvent[] {
+		return [...this.log];
+	}
+
+	private emit(e: SessionEvent) {
+		for (const fn of this.listeners) fn(e);
+		if (e.type === "state") return;
+		const last = this.log.at(-1);
+		if (
+			e.type === "agent" &&
+			(e.event.type === "text" || e.event.type === "thinking") &&
+			last?.type === "agent" &&
+			last.turn === e.turn &&
+			last.event.type === e.event.type &&
+			last.event.parentId === e.event.parentId
+		) {
+			const event = { ...e.event, text: (last.event as { text: string }).text + e.event.text };
+			this.log[this.log.length - 1] = { ...last, event };
+			return;
+		}
+		this.log.push(e);
+		if (e.type === "agent" && e.event.type === "tool" && (e.event.input !== undefined || e.event.output !== undefined)) {
+			// Tool inputs/outputs are large: keep them only on the most recent calls.
+			this.detailed.push(e);
+			for (const old of this.detailed.splice(0, Math.max(0, this.detailed.length - DETAILED_TOOL_EVENTS))) {
+				const i = this.log.indexOf(old);
+				if (i >= 0 && old.type === "agent" && old.event.type === "tool") {
+					const { input: _i, output: _o, ...rest } = old.event;
+					this.log[i] = { ...old, event: rest };
+				}
+			}
+		}
+		if (this.log.length > this.historyLimit) this.log.splice(0, this.log.length - this.historyLimit);
+	}
+
+	snapshot(): SessionState {
+		const roles = {} as Record<Role, RoleState>;
+		for (const role of ROLES) {
+			const b = this.backends[role];
+			roles[role] = {
+				kind: b.kind,
+				model: b.getModel(),
+				spec: `${b.kind}:${b.getModel()}`,
+				effort: b.getEffort(),
+				effortSupported: b.kind === "claude",
+				turn: this.running[role],
+			};
+		}
+		return {
+			cwd: this.o.cwd,
+			yolo: !!this.o.yolo,
+			rounds: this.rounds,
+			busy: this.busy,
+			loop: !!this.loopCtl,
+			canContinueLoop: !this.loopCtl && !!this.interrupted,
+			lastTask: this.lastTask,
+			roles,
+		};
+	}
+
+	private emitState() {
+		this.emit({ type: "state", state: this.snapshot() });
+	}
+
+	get busy(): boolean {
+		return !!this.loopCtl || ROLES.some((r) => this.running[r] !== undefined);
+	}
+
+	// --- turns ---
+
+	private make(role: Role, kind: BackendKind, model: string, effort?: Effort): Backend {
+		return this.o.create(kind, {
+			role,
+			model,
+			effort: kind === "claude" ? effort : undefined,
+			askPermission: (req) => this.askPermission(role, req.tool, req.summary),
+		});
+	}
+
+	private beginTurn(role: Role): number {
+		const turn = ++this.turnSeq;
+		this.running[role] = turn;
+		this.lastTurn[role] = turn;
+		this.emit({ type: "turn-start", role, turn });
+		this.emitState();
+		return turn;
+	}
+
+	private endTurn(role: Role, result: TurnResult) {
+		const turn = this.running[role];
+		if (turn === undefined) return;
+		this.running[role] = undefined;
+		if (role === "builder" && result.text.trim()) this.lastBuilderText = result.text;
+		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd });
+		this.emitState();
+	}
+
+	private onAgentEvent(role: Role, event: AgentEvent) {
+		this.emit({ type: "agent", role, turn: this.running[role] ?? this.lastTurn[role], event });
+	}
+
+	private assertIdle(role: Role) {
+		if (this.loopCtl) throw new Error("A loop is running. Stop it or wait for it to finish.");
+		if (this.running[role] !== undefined) throw new Error(`The ${role} is busy.`);
+	}
+
+	/** Throws a readable error when the role's model cannot take images. */
+	private async checkImages(role: Role, images: ImageAttachment[] | undefined) {
+		const b = this.backends[role];
+		if (images?.length && b.supportsImages && !(await b.supportsImages())) {
+			throw new Error(`The ${role}'s model (${b.kind}:${b.getModel()}) does not accept images. Remove them or switch models.`);
+		}
+	}
+
+	async chat(role: Role, text: string, rawImages?: unknown): Promise<void> {
+		const images = parseImages(rawImages);
+		if (!text.trim() && !images) throw new Error("Empty message.");
+		if (text.trim() === "/new" && !images) return this.reset();
+		this.assertIdle(role);
+		if (images) {
+			await this.checkImages(role, images);
+			this.assertIdle(role);
+		}
+		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }) });
+		await this.chatTurn(role, text, images);
+	}
+
+	private async chatTurn(role: Role, text: string, images?: ImageAttachment[]): Promise<void> {
+		this.beginTurn(role);
+		let stopReason = "error";
+		try {
+			const p = this.withNotes(role, text, images);
+			const result = await this.backends[role].send(p.prompt, (e) => this.onAgentEvent(role, e), p.images);
+			stopReason = result.stopReason;
+			this.endTurn(role, result);
+		} catch (e) {
+			this.endTurn(role, { text: "", stopReason: "error" });
+			this.emit({ type: "error", role, message: errorText(e) });
+		}
+		// Steers that arrived during a chat turn and could not be injected get their own turn,
+		// unless the user stopped it (not via Send now); then they wait for the next prompt.
+		const now = this.sendNowPending[role];
+		this.sendNowPending[role] = false;
+		if ((stopReason !== "cancelled" || now) && !this.loopCtl && this.running[role] === undefined && this.steerQueue[role].length) {
+			await this.chatTurn(role, "");
+		}
+	}
+
+	/** Prepend queued steers (and their images) to a prompt and clear the queue. With an empty prompt, just the notes. */
+	private withNotes(role: Role, prompt: string, images?: ImageAttachment[]): { prompt: string; images?: ImageAttachment[] } {
+		const notes = this.steerQueue[role].splice(0);
+		if (!notes.length) return { prompt, images };
+		this.emit({ type: "steer-delivered", role, ids: notes.map((n) => n.id) });
+		const head = notes
+			.map((n) => `Note from the user, sent while you were working:\n${n.text || "(images only)"}${n.images ? ` [${n.images.length} image${n.images.length === 1 ? "" : "s"} attached]` : ""}`)
+			.join("\n\n");
+		const all = [...notes.flatMap((n) => n.images ?? []), ...(images ?? [])];
+		return { prompt: prompt ? `${head}\n\n${prompt}` : head, images: all.length ? all : undefined };
+	}
+
+	/** Send a message to a role whose turn is running: injected if the backend can, else queued for its next prompt. */
+	async steer(role: Role, text: string, rawImages?: unknown): Promise<void> {
+		const images = parseImages(rawImages);
+		text = text.trim();
+		if (!text && !images) throw new Error("Empty message.");
+		if (this.running[role] === undefined) throw new Error(`The ${role} is not working; send a normal message.`);
+		if (images) await this.checkImages(role, images);
+		const id = `s${++this.steerSeq}`;
+		const b = this.backends[role];
+		const extra = images && { images };
+		if (b.steer && (await b.steer(text, images).catch(() => false))) {
+			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...extra });
+			return;
+		}
+		this.steerQueue[role].push({ id, text, ...extra });
+		this.emit({ type: "user", role, text, source: "steer", id, queued: true, ...extra });
+		// The turn may have ended while we waited on the backend: start the follow-up now.
+		if (!this.loopCtl && this.running[role] === undefined) await this.chatTurn(role, "");
+	}
+
+	/** Deliver the role's queued steers now: interrupt its running chat turn and start one with them. */
+	async sendNow(role: Role): Promise<void> {
+		if (this.loopCtl) throw new Error("A loop is running; queued messages go with the role's next loop prompt.");
+		if (!this.steerQueue[role].length) throw new Error("Nothing is waiting to be sent.");
+		if (this.running[role] === undefined) return this.chatTurn(role, "");
+		this.sendNowPending[role] = true;
+		await this.backends[role].interrupt();
+	}
+
+	/** The role's backend, with queued steers prepended to each prompt (for the loop). images go with the first prompt. */
+	private withSteers(role: Role, images?: ImageAttachment[]): Pick<Backend, "send" | "interrupt"> {
+		const b = this.backends[role];
+		return {
+			send: (prompt: string, onEvent: (e: AgentEvent) => void) => {
+				const p = this.withNotes(role, prompt, images);
+				images = undefined;
+				return b.send(p.prompt, onEvent, p.images);
+			},
+			interrupt: () => b.interrupt(),
+		};
+	}
+
+	/** Without a task: review+apply rounds on the work the builder has already done. */
+	async startLoop(task?: string, rawImages?: unknown): Promise<void> {
+		const images = parseImages(rawImages);
+		if (task?.trim() === "/new" && !images) return this.reset();
+		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+		const typed = task?.trim() ?? "";
+		task = typed || (images ? "See the attached image" + (images.length > 1 ? "s." : ".") : undefined);
+		if (images) {
+			await this.checkImages("builder", images);
+			if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+		}
+		if (task) this.lastTask = task;
+		if (task) this.emit({ type: "user", role: "builder", text: typed, source: "chat", ...(images && { images }) });
+		await this.runLoop({ task: task ?? this.lastTask, skipBuild: !task, images });
+	}
+
+	/** Continue the last stopped loop: re-run the interrupted step (with a note saying so), then the remaining ones. */
+	async continueLoop(): Promise<void> {
+		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+		const it = this.interrupted;
+		if (!it) throw new Error("There is no stopped loop to continue.");
+		this.emit({ type: "info", role: "builder", text: "Continuing the stopped loop." });
+		await this.runLoop({ task: it.task, resume: it.resume });
+	}
+
+	private async runLoop(o: { task?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume }): Promise<void> {
+		const ctl = (this.loopCtl = new AbortController());
+		this.interrupted = undefined;
+		this.emitState();
+		try {
+			const summary = await runLoop({
+				task: o.task,
+				skipBuild: o.skipBuild,
+				resume: o.resume,
+				builderMessage: this.lastBuilderText,
+				rounds: this.rounds,
+				builder: this.withSteers("builder", o.images),
+				simplifier: this.withSteers("simplifier"),
+				signal: ctl.signal,
+				onEvent: (role, e) => this.onAgentEvent(role, e),
+				onPhase: (text) => this.emit({ type: "phase", text }),
+				onTurnStart: (role) => this.beginTurn(role),
+				onTurnEnd: (role, result) => this.endTurn(role, result),
+			});
+			const { resume, ...rest } = summary;
+			if (resume) this.interrupted = { task: o.task, resume };
+			this.emit({ type: "loop-end", ...rest });
+		} catch (e) {
+			for (const role of ROLES) this.endTurn(role, { text: "", stopReason: "error" });
+			this.emit({ type: "error", message: errorText(e) });
+			this.emit({ type: "loop-end", rounds: 0, stopped: "error" });
+		} finally {
+			this.loopCtl = undefined;
+			this.emitState();
+		}
+	}
+
+	/** Interrupt whatever runs, abort the loop, deny pending permission requests. */
+	async stop(): Promise<void> {
+		for (const role of ROLES) this.sendNowPending[role] = false;
+		// Interrupt first so a backend waiting on a permission answer sees the turn is cancelled, not just denied.
+		this.loopCtl?.abort();
+		const interrupts = ROLES.filter((r) => this.running[r] !== undefined).map((r) => this.backends[r].interrupt());
+		for (const id of [...this.permissions.keys()]) this.answerPermission(id, false);
+		await Promise.all(interrupts);
+	}
+
+	// --- permissions ---
+
+	private askPermission(role: Role, tool: string, summary: string): Promise<boolean> {
+		const id = `p${++this.permSeq}`;
+		return new Promise((resolve) => {
+			this.permissions.set(id, { role, resolve });
+			this.emit({ type: "permission", id, role, tool, summary });
+		});
+	}
+
+	answerPermission(id: string, allow: boolean) {
+		const p = this.permissions.get(id);
+		if (!p) throw new Error("That permission request is no longer pending.");
+		this.permissions.delete(id);
+		this.emit({ type: "permission-resolved", id, allow });
+		p.resolve(allow);
+	}
+
+	// --- settings ---
+
+	async setModel(role: Role, spec: string): Promise<void> {
+		this.assertIdle(role);
+		const { kind, model } = this.o.parseSpec(spec.trim());
+		const old = this.backends[role];
+		if (kind === old.kind) {
+			await old.setModel(model);
+			this.emit({ type: "info", role, text: `Model set to ${kind}:${model}.` });
+		} else {
+			const effort = kind === "claude" && role === "builder" ? this.o.builder.effort ?? "low" : undefined;
+			this.backends[role] = this.make(role, kind, model, effort);
+			this.interrupted = undefined;
+			if (role === "builder") this.lastBuilderText = undefined;
+			await old.close().catch(() => {});
+			this.emit({ type: "info", role, text: `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.` });
+		}
+		this.emitState();
+	}
+
+	async setEffort(role: Role, effort: Effort): Promise<void> {
+		if (!EFFORTS.includes(effort)) throw new Error(`Unknown effort "${effort}".`);
+		this.assertIdle(role);
+		await this.backends[role].setEffort(effort);
+		this.emit({ type: "info", role, text: `Effort set to ${effort}.` });
+		this.emitState();
+	}
+
+	setRounds(n: number) {
+		if (!Number.isInteger(n) || n < 0 || n > 20) throw new Error("Rounds must be a whole number from 0 to 20.");
+		this.rounds = n;
+		this.emitState();
+	}
+
+	async reset(role?: Role): Promise<void> {
+		const roles = role ? [role] : ROLES;
+		for (const r of roles) this.assertIdle(r);
+		this.interrupted = undefined;
+		for (const r of roles) {
+			await this.backends[r].reset();
+			this.steerQueue[r] = [];
+			if (r === "builder") this.lastBuilderText = undefined;
+			this.log = this.log.filter((e) => !("role" in e) || e.role !== r);
+			this.detailed = this.detailed.filter((e) => this.log.includes(e));
+			this.emit({ type: "cleared", role: r });
+			this.emit({ type: "info", role: r, text: "Started a fresh conversation." });
+		}
+		this.emitState();
+	}
+
+	/** Models for each backend kind currently in use, cached per kind. A kind whose listing fails is left out. */
+	async listModels(): Promise<Partial<Record<BackendKind, ModelInfo[]>>> {
+		for (const role of ROLES) {
+			const b = this.backends[role];
+			if (this.modelCache[b.kind]) continue;
+			try {
+				this.modelCache[b.kind] = await b.listModels();
+			} catch (e) {
+				this.emit({ type: "error", role, message: `Could not list ${b.kind} models: ${errorText(e)}` });
+			}
+		}
+		return { ...this.modelCache };
+	}
+
+	async close(): Promise<void> {
+		await this.stop().catch(() => {});
+		await Promise.all(ROLES.map((r) => this.backends[r].close().catch(() => {})));
+	}
+}

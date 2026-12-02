@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Builder loop</title>
+	<script type="module" src="/src/main.ts"></script>
+</head>
+<body data-mode="builder">
+	<header id="top">
+		<h1>Builder loop</h1>
+		<nav id="modes" aria-label="View">
+			<button type="button" data-mode="builder" aria-pressed="true"><span class="role-dot" aria-hidden="true"></span>Builder</button>
+			<button type="button" data-mode="simplifier" aria-pressed="false"><span class="role-dot" aria-hidden="true"></span>Simplifier</button>
+			<button type="button" data-mode="split" aria-pressed="false">Split</button>
+		</nav>
+		<span id="flash" role="status"></span>
+		<span id="conn"></span>
+		<span id="cwd" title="Working directory"></span>
+		<button id="tool-details" type="button" aria-pressed="true" title="Show expandable input and output for each tool call">Tool details</button>
+	</header>
+	<main id="panes"></main>
+</body>
+</html>

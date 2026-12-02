@@ -1,0 +1,124 @@
+// Command-line parsing, separate from index.ts so it can be tested.
+
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { parseModelSpec } from "./backends/index.ts";
+import { isValidId, type SavedSession } from "./persist.ts";
+import { EFFORTS } from "./session.ts";
+import { DEFAULTS, type Effort } from "./types.ts";
+
+export const DEFAULT_PORT = 4317;
+
+export const HELP = `Usage: builder [options] [task...]
+
+Starts a local web UI for a builder agent and a simplifier agent. A task given
+as arguments starts the builder loop as soon as the page connects.
+
+Options:
+  --builder-model <spec>       builder model (default ${DEFAULTS.builder.kind}:${DEFAULTS.builder.model})
+  --builder-effort <level>     low|medium|high|xhigh|max (default ${DEFAULTS.builder.effort}; claude backend only)
+  --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
+  --simplifier-effort <level>  claude backend only
+  --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
+  --cwd <dir>                  working directory for both agents (default: current directory)
+  --port <n>                   port on 127.0.0.1 (default ${DEFAULT_PORT}, or a free port if taken)
+  -r, --resume <id>            resume a saved session (both agents' conversations, models and
+                               cwd); the id is printed when builder exits
+  --yolo                       skip permission prompts
+  --no-open                    don't open the browser
+  -h, --help                   show this help
+
+Model specs: claude:<id>, agy:<id>, or a bare id (gemini-* goes to agy, anything else to claude).
+`;
+
+export class CliError extends Error {}
+
+export interface CliConfig {
+	help: boolean;
+	builder: { spec: string; effort?: Effort };
+	simplifier: { spec: string; effort?: Effort };
+	rounds: number;
+	port: number;
+	/** --port was given: don't fall back to a free port. */
+	portExplicit: boolean;
+	cwd: string;
+	yolo: boolean;
+	open: boolean;
+	task: string;
+	/** The saved session being resumed. */
+	resume?: SavedSession;
+}
+
+/** Flags given explicitly override the resumed session's settings. */
+export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession): CliConfig {
+	let args;
+	try {
+		args = parseArgs({
+			args: argv,
+			allowPositionals: true,
+			options: {
+				"builder-model": { type: "string" },
+				"builder-effort": { type: "string" },
+				"simplifier-model": { type: "string" },
+				"simplifier-effort": { type: "string" },
+				rounds: { type: "string" },
+				cwd: { type: "string" },
+				port: { type: "string" },
+				resume: { type: "string", short: "r" },
+				yolo: { type: "boolean" },
+				"no-open": { type: "boolean" },
+				help: { type: "boolean", short: "h" },
+			},
+		});
+	} catch (e) {
+		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
+	}
+	const { values: v, positionals } = args;
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, port: 0, portExplicit: false, cwd: "", yolo: false, open: true, task: "" };
+	if (v.help) return { ...base, help: true };
+
+	let saved: SavedSession | undefined;
+	if (v.resume !== undefined) {
+		if (!isValidId(v.resume)) throw new CliError(`--resume: invalid session id "${v.resume}"`);
+		try {
+			saved = loadSaved(v.resume);
+		} catch (e) {
+			throw new CliError(`--resume: ${(e as Error).message}`);
+		}
+	}
+
+	const builderSpec = v["builder-model"] ?? saved?.roles.builder.spec ?? `${DEFAULTS.builder.kind}:${DEFAULTS.builder.model}`;
+	const simplifierSpec = v["simplifier-model"] ?? saved?.roles.simplifier.spec ?? `${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model}`;
+
+	const effortFlag = (name: string, spec: string, value: string | undefined, fallback?: Effort): Effort | undefined => {
+		const claude = parseModelSpec(spec).kind === "claude";
+		if (value === undefined) return claude ? fallback : undefined;
+		if (!EFFORTS.includes(value as Effort)) throw new CliError(`--${name} must be one of ${EFFORTS.join(", ")}`);
+		if (!claude) throw new CliError(`--${name} only applies to claude models; agy model ids include the effort`);
+		return value as Effort;
+	};
+	const builderEffort = effortFlag("builder-effort", builderSpec, v["builder-effort"], saved?.roles.builder.effort ?? DEFAULTS.builder.effort);
+	const simplifierEffort = effortFlag("simplifier-effort", simplifierSpec, v["simplifier-effort"], saved?.roles.simplifier.effort);
+
+	const rounds = Number(v.rounds ?? saved?.rounds ?? DEFAULTS.rounds);
+	if (!Number.isInteger(rounds) || rounds < 0 || rounds > 20) throw new CliError("--rounds must be a whole number from 0 to 20");
+	const port = Number(v.port ?? DEFAULT_PORT);
+	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new CliError("--port must be a port number");
+	const cwd = resolve(v.cwd ?? saved?.cwd ?? process.cwd());
+	if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new CliError(`--cwd ${cwd} is not a directory`);
+
+	return {
+		help: false,
+		builder: { spec: builderSpec, effort: builderEffort },
+		simplifier: { spec: simplifierSpec, effort: simplifierEffort },
+		rounds,
+		port,
+		portExplicit: v.port !== undefined,
+		cwd,
+		yolo: !!(v.yolo ?? saved?.yolo),
+		open: !v["no-open"],
+		task: positionals.join(" ").trim(),
+		resume: saved,
+	};
+}

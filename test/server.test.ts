@@ -1,0 +1,87 @@
+import { afterAll, expect, test } from "bun:test";
+import { startServer } from "../src/server.ts";
+import { Session } from "../src/session.ts";
+import type { BackendKind } from "../src/types.ts";
+import { FakeBackend } from "./fake-backend.ts";
+
+const session = new Session({
+	create: (kind, o) => new FakeBackend(kind, o.role, o.model, o.effort, [], o),
+	parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
+	cwd: "/tmp",
+	builder: { spec: "claude:opus" },
+	simplifier: { spec: "agy:gemini" },
+	rounds: 1,
+});
+const server = startServer({ session, port: 0, token: "secret" });
+const base = `http://127.0.0.1:${server.port}`;
+afterAll(() => server.stop());
+
+const upgradeHeaders = (extra: Record<string, string>) => ({
+	Upgrade: "websocket",
+	Connection: "Upgrade",
+	"Sec-WebSocket-Version": "13",
+	"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+	...extra,
+});
+
+const built = await Bun.file(`${import.meta.dir}/../web/dist/index.html`).exists();
+
+test.if(built)("serves the built page and its assets for 127.0.0.1 and localhost Hosts only", async () => {
+	const ok = await fetch(`${base}/`);
+	expect(ok.status).toBe(200);
+	expect(ok.headers.get("content-security-policy")).toContain("default-src 'self'");
+	const html = await ok.text();
+	expect(html).toContain("<title>Builder loop</title>");
+	const asset = /src="(\/assets\/[^"]+\.js)"/.exec(html)![1]!;
+	expect((await fetch(`${base}${asset}`, { headers: { Host: `localhost:${server.port}` } })).status).toBe(200);
+	expect((await fetch(`${base}/assets/missing.js`)).status).toBe(404);
+	expect((await fetch(`${base}/assets/%2e%2e%2f%2e%2e%2fpackage.json`)).status).toBe(404);
+	expect((await fetch(`${base}/index.html`)).status).toBe(404);
+	expect((await fetch(`${base}/`, { method: "POST" })).status).toBe(404);
+	expect((await fetch(`${base}/`, { headers: { Host: `evil.example:${server.port}` } })).status).toBe(403);
+	expect((await fetch(`${base}/`, { headers: { Host: "127.0.0.1:1" } })).status).toBe(403);
+	expect((await fetch(`${base}/../package.json`)).status).toBe(404);
+});
+
+test.if(!built)("asks for a build when web/dist is missing", async () => {
+	const res = await fetch(`${base}/`);
+	expect(res.status).toBe(500);
+	expect(await res.text()).toContain("bun run build");
+});
+
+test("WebSocket upgrade needs a same-origin Origin, the right Host, and the token", async () => {
+	const origin = `http://127.0.0.1:${server.port}`;
+	const ws = (path: string, h: Record<string, string>) => fetch(`${base}${path}`, { headers: upgradeHeaders(h) });
+	expect((await ws("/ws?token=secret", { Origin: "http://evil.example" })).status).toBe(403);
+	expect((await ws("/ws?token=secret", {})).status).toBe(403);
+	expect((await ws("/ws?token=secret", { Origin: origin, Host: `evil.example:${server.port}` })).status).toBe(403);
+	expect((await ws("/ws", { Origin: origin })).status).toBe(401);
+	expect((await ws("/ws?token=wrong", { Origin: origin })).status).toBe(401);
+	expect((await ws("/ws?token=secret", { Origin: origin })).status).toBe(101);
+});
+
+test("a connected client gets replay + state, live events, and rejections", async () => {
+	await session.chat("builder", "before connect");
+	const sock = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=secret`, {
+		headers: { Origin: `http://127.0.0.1:${server.port}` },
+	} as unknown as string[]);
+	const msgs: any[] = [];
+	const waitFor = async (pred: (m: any) => boolean) => {
+		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);
+		return msgs.find(pred);
+	};
+	sock.onmessage = (m) => msgs.push(JSON.parse(String(m.data)));
+	await new Promise((r) => (sock.onopen = r));
+
+	const replay = await waitFor((m) => m.type === "replay");
+	expect(replay.events.some((e: any) => e.type === "user" && e.text === "before connect")).toBe(true);
+	expect(await waitFor((m) => m.type === "state")).toBeTruthy();
+
+	sock.send(JSON.stringify({ type: "chat", role: "simplifier", text: "live" }));
+	expect(await waitFor((m) => m.type === "turn-end" && m.role === "simplifier")).toBeTruthy();
+	sock.send(JSON.stringify({ type: "setEffort", role: "simplifier", effort: "high" }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/agy model id/);
+	sock.send(JSON.stringify({ type: "listModels" }));
+	expect((await waitFor((m) => m.type === "models")).models.claude).toBeArray();
+	sock.close();
+});

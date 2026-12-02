@@ -1,0 +1,143 @@
+import { afterEach, expect, test } from "bun:test";
+import { AcpBackend, toolSummary } from "../src/backends/acp.ts";
+import type { AgentEvent, BackendOptions } from "../src/types.ts";
+
+process.env.BUILDER_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
+
+const backends: AcpBackend[] = [];
+function make(opts: Partial<BackendOptions> = {}): AcpBackend {
+	const b = new AcpBackend({ role: "simplifier", cwd: import.meta.dir, model: "fake-large", readOnly: false, ...opts });
+	backends.push(b);
+	return b;
+}
+
+afterEach(async () => {
+	await Promise.all(backends.splice(0).map((b) => b.close()));
+});
+
+test("streams events and returns the turn text", async () => {
+	const b = make();
+	const events: AgentEvent[] = [];
+	const res = await b.send("hello", (e) => events.push(e));
+	expect(res.stopReason).toBe("end_turn");
+	expect(res.text).toBe("echo: hello [model=fake-large mode=default session=mock-1]");
+	expect(events).toEqual([
+		{ type: "thinking", text: "pondering" },
+		{ type: "tool", id: "t1", name: "Read", summary: "Read notes.txt", status: "started" },
+		{ type: "tool", id: "t1", name: "Read", summary: "Read notes.txt", status: "completed" },
+		{ type: "text", text: "echo: hello" },
+		{ type: "text", text: " [model=fake-large mode=default session=mock-1]" },
+	]);
+});
+
+test("readOnly applies plan mode; setModel switches model", async () => {
+	const b = make({ readOnly: true });
+	expect((await b.send("a", () => {})).text).toContain("model=fake-large mode=plan");
+	await b.setModel("fake-small");
+	expect(b.getModel()).toBe("fake-small");
+	expect((await b.send("b", () => {})).text).toContain("model=fake-small mode=plan");
+	await expect(b.setModel("nope")).rejects.toThrow(/unknown agy model "nope"/);
+	expect(b.getModel()).toBe("fake-small");
+});
+
+test("reset starts a new session with the same config", async () => {
+	const b = make({ readOnly: true });
+	expect((await b.send("a", () => {})).text).toContain("session=mock-1");
+	await b.reset();
+	const text = (await b.send("b", () => {})).text;
+	expect(text).toContain("session=mock-2");
+	expect(text).toContain("model=fake-large mode=plan");
+});
+
+test("interrupt resolves the turn as cancelled", async () => {
+	const b = make();
+	const started = Promise.withResolvers<void>();
+	const turn = b.send("SLOW", (e) => e.type === "text" && started.resolve());
+	await started.promise;
+	await b.interrupt();
+	expect(await turn).toEqual({ text: "working", stopReason: "cancelled" });
+});
+
+test("listModels reads the model config option", async () => {
+	expect(await make().listModels()).toEqual([
+		{ id: "fake-small", name: "Fake Small" },
+		{ id: "fake-large", name: "Fake Large" },
+	]);
+});
+
+test("effort is not separately settable", async () => {
+	const b = make();
+	expect(b.getEffort()).toBeUndefined();
+	await expect(b.setEffort("high")).rejects.toThrow(/model id/);
+	expect(b.kind).toBe("agy");
+});
+
+test("a failed prompt rejects with the server's message", async () => {
+	await expect(make().send("FAIL", () => {})).rejects.toThrow("agy: agy failed: boom");
+});
+
+test("a dying server rejects the pending turn, and the next send respawns it", async () => {
+	const b = make();
+	await expect(b.send("DIE", () => {})).rejects.toThrow(/exited with code 3/);
+	expect((await b.send("again", () => {})).text).toContain("echo: again");
+});
+
+test("toolSummary shows the path for read tool calls", () => {
+	expect(toolSummary({ toolCallId: "1", kind: "read", title: "Read file", locations: [{ path: "/a/b.ts" }] })).toBe("/a/b.ts");
+	expect(toolSummary({ toolCallId: "1", kind: "read", title: "Read file", rawInput: { file_path: "/x.ts" } })).toBe("/x.ts");
+	expect(toolSummary({ toolCallId: "1", kind: "execute", title: "Run ls", locations: [{ path: "/a" }] })).toBe("Run ls");
+});
+
+test("resumeSessionId: loads the session when the agent supports session/load", async () => {
+	process.env.MOCK_ACP_LOAD = "1";
+	try {
+		const ids: (string | undefined)[] = [];
+		const b = make({ resumeSessionId: "saved-7", onSessionId: (id) => ids.push(id) });
+		const res = await b.send("hi", () => {});
+		expect(res.text).toBe("echo: hi [model=fake-large mode=default session=saved-7]");
+		expect(ids).toEqual(["saved-7"]);
+		await b.reset();
+		expect((await b.send("again", () => {})).text).toContain("session=mock-1");
+		expect(ids).toEqual(["saved-7", undefined, "mock-1"]);
+	} finally {
+		delete process.env.MOCK_ACP_LOAD;
+	}
+});
+
+test("resumeSessionId: falls back to a new session with a notice", async () => {
+	const notices: string[] = [];
+	const b = make({ resumeSessionId: "saved-7", onNotice: (t) => notices.push(t) });
+	expect((await b.send("hi", () => {})).text).toContain("session=mock-1");
+	expect(notices).toEqual(["agy cannot resume sessions; the simplifier starts a new conversation."]);
+
+	process.env.MOCK_ACP_LOAD = "1";
+	try {
+		const notices2: string[] = [];
+		const c = make({ resumeSessionId: "gone", onNotice: (t) => notices2.push(t) });
+		expect((await c.send("hi", () => {})).text).toContain("session=mock-1");
+		expect(notices2[0]).toMatch(/Could not resume the simplifier's agy session/);
+	} finally {
+		delete process.env.MOCK_ACP_LOAD;
+	}
+});
+
+const PNG = { mimeType: "image/png" as const, data: "iVBORw0KGgo=" };
+
+test("images go to the agent as image blocks when it advertises promptCapabilities.image", async () => {
+	process.env.MOCK_ACP_IMAGE = "1";
+	try {
+		const b = make();
+		expect(await b.supportsImages()).toBe(true);
+		const events: AgentEvent[] = [];
+		await b.send("look", (e) => events.push(e), [PNG]);
+		expect(events[0]).toEqual({ type: "image", ...PNG });
+	} finally {
+		delete process.env.MOCK_ACP_IMAGE;
+	}
+});
+
+test("images are refused with a clear error when the agent cannot take them", async () => {
+	const b = make();
+	expect(await b.supportsImages()).toBe(false);
+	await expect(b.send("look", () => {}, [PNG])).rejects.toThrow(/does not accept images/);
+});

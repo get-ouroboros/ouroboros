@@ -1,0 +1,128 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseModelSpec } from "../src/backends/index.ts";
+import { CliError, parseCli } from "../src/cli.ts";
+import { loadSaved, resumeHint, SessionStore, type SavedSession } from "../src/persist.ts";
+import { Session } from "../src/session.ts";
+import type { BackendOptions } from "../src/types.ts";
+import { FakeBackend } from "./fake-backend.ts";
+
+const dirs: string[] = [];
+const tmp = () => {
+	const d = mkdtempSync(join(tmpdir(), "builder-test-"));
+	dirs.push(d);
+	return d;
+};
+afterEach(() => {
+	for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const saved = (cwd: string): SavedSession => ({
+	id: "abc123",
+	cwd,
+	rounds: 4,
+	updatedAt: "",
+	roles: {
+		builder: { spec: "claude:claude-x", effort: "high", sessionId: "c-1" },
+		simplifier: { spec: "agy:gemini-y", sessionId: "a-1" },
+	},
+});
+const noLoad = (id: string): SavedSession => {
+	throw new Error(`no saved session "${id}"`);
+};
+
+test("parseCli: defaults and --help", () => {
+	const c = parseCli([], noLoad);
+	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
+	expect(c.builder.effort).toBe("low");
+	expect(c.resume).toBeUndefined();
+	expect(parseCli(["-h"], noLoad).help).toBe(true);
+});
+
+test("parseCli: --resume / -r loads the saved session, explicit flags win", () => {
+	const cwd = tmp();
+	const ids: string[] = [];
+	const load = (id: string) => (ids.push(id), saved(cwd));
+	const c = parseCli(["--resume", "abc123"], load);
+	expect(ids).toEqual(["abc123"]);
+	expect(c.resume?.id).toBe("abc123");
+	expect(c.cwd).toBe(cwd);
+	expect(c.rounds).toBe(4);
+	expect(c.builder).toEqual({ spec: "claude:claude-x", effort: "high" });
+	expect(c.simplifier).toEqual({ spec: "agy:gemini-y", effort: undefined });
+
+	const d = parseCli(["-r", "abc123", "--builder-effort", "max", "--rounds", "1", "task", "here"], load);
+	expect(d.builder.effort).toBe("max");
+	expect(d.rounds).toBe(1);
+	expect(d.task).toBe("task here");
+});
+
+test("parseCli: bad --resume ids and missing sessions are errors", () => {
+	expect(() => parseCli(["--resume", "../etc"], noLoad)).toThrow(CliError);
+	expect(() => parseCli(["--resume", "nope"], noLoad)).toThrow(/--resume: no saved session "nope"/);
+	expect(() => parseCli(["--resume"], noLoad)).toThrow(CliError);
+});
+
+test("SessionStore: writes only once started, round-trips through loadSaved", () => {
+	const dir = tmp();
+	const store = new SessionStore(
+		{ id: "s1", cwd: "/w", rounds: 2, roles: { builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" } } },
+		dir,
+	);
+	store.update({ builder: { spec: "claude:m2" }, simplifier: { spec: "agy:g" } }, 3);
+	expect(store.started).toBe(false);
+	expect(() => loadSaved("s1", dir)).toThrow(/no saved session/);
+
+	store.setSessionId("builder", "c-9");
+	expect(store.started).toBe(true);
+	const s = loadSaved("s1", dir);
+	expect(s.roles.builder).toEqual({ spec: "claude:m2", sessionId: "c-9" });
+	expect(s.rounds).toBe(3);
+
+	// A new backend kind drops that role's session id.
+	store.setSessionId("simplifier", "a-9");
+	store.update({ builder: { spec: "agy:g2" }, simplifier: { spec: "agy:g" } }, 3);
+	const t = JSON.parse(readFileSync(join(dir, "s1.json"), "utf8")) as SavedSession;
+	expect(t.roles.builder.sessionId).toBeUndefined();
+	expect(t.roles.simplifier.sessionId).toBe("a-9");
+	expect(resumeHint("s1")).toBe("To resume this session: builder --resume s1");
+});
+
+test("session ids from the backends are persisted; state changes update the store", async () => {
+	const dir = tmp();
+	const store = new SessionStore(
+		{ id: "s2", cwd: "/w", rounds: 2, roles: { builder: { spec: "claude:m1" }, simplifier: { spec: "agy:m1" } } },
+		dir,
+	);
+	const made: FakeBackend[] = [];
+	const session = new Session({
+		create: (kind, o) => {
+			const opts: Partial<BackendOptions> = { resumeSessionId: o.role === "builder" ? "c-old" : undefined };
+			const b = new FakeBackend(kind, o.role, o.model, o.effort, [], opts);
+			// Like the real backends: report the session id once a turn runs.
+			b.replies.push(async () => {
+				store.setSessionId(o.role, opts.resumeSessionId ?? `${o.role}-new`);
+				return { text: "ok", stopReason: "end_turn" };
+			});
+			made.push(b);
+			return b;
+		},
+		parseSpec: parseModelSpec,
+		cwd: "/w",
+		builder: { spec: "claude:m1", effort: "low" },
+		simplifier: { spec: "agy:m1" },
+		rounds: 2,
+	});
+	session.subscribe((e) => {
+		if (e.type === "state") store.update(e.state.roles, e.state.rounds);
+	});
+	await session.chat("builder", "hi");
+	await session.chat("simplifier", "hi");
+	await session.setEffort("builder", "max");
+	const s = loadSaved("s2", dir);
+	expect(s.roles.builder).toEqual({ spec: "claude:m1", effort: "max", sessionId: "c-old" });
+	expect(s.roles.simplifier).toEqual({ spec: "agy:m1", sessionId: "simplifier-new" });
+	await session.close();
+});

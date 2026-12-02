@@ -1,0 +1,289 @@
+import { expect, test } from "bun:test";
+import { Session, type SessionEvent } from "../src/session.ts";
+import type { BackendKind } from "../src/types.ts";
+import { FakeBackend } from "./fake-backend.ts";
+
+const parseSpec = (spec: string) => {
+	const [kind, model] = spec.split(":") as [BackendKind, string];
+	return { kind, model };
+};
+
+function setup(historyLimit?: number) {
+	const created: FakeBackend[] = [];
+	const session = new Session({
+		create: (kind, o) => {
+			const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+			created.push(b);
+			return b;
+		},
+		parseSpec,
+		cwd: "/tmp/x",
+		builder: { spec: "claude:opus", effort: "low" },
+		simplifier: { spec: "agy:gemini" },
+		rounds: 2,
+		historyLimit,
+	});
+	const events: SessionEvent[] = [];
+	session.subscribe((e) => events.push(e));
+	const [builder, simplifier] = created as [FakeBackend, FakeBackend];
+	return { session, created, builder, simplifier, events };
+}
+
+test("chat goes to the chosen role and emits a tagged turn", async () => {
+	const { session, builder, simplifier, events } = setup();
+	await session.chat("simplifier", "hello");
+	expect(simplifier.prompts).toEqual(["hello"]);
+	expect(builder.prompts).toEqual([]);
+	const turnEvents = events.filter((e) => e.type !== "state");
+	expect(turnEvents).toEqual([
+		{ type: "user", role: "simplifier", text: "hello", source: "chat" },
+		{ type: "turn-start", role: "simplifier", turn: 1 },
+		{ type: "agent", role: "simplifier", turn: 1, event: { type: "text", text: "ok" } },
+		{ type: "turn-end", role: "simplifier", turn: 1, stopReason: "end_turn", costUsd: undefined },
+	]);
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("one turn per backend; the other role can chat meanwhile", async () => {
+	const { session, builder } = setup();
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	expect(session.snapshot().roles.builder.turn).toBe(1);
+	await expect(session.chat("builder", "again")).rejects.toThrow(/builder is busy/);
+	await session.chat("simplifier", "meanwhile");
+	await session.stop();
+	await running;
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("same-kind model change keeps the backend; cross-kind replaces it", async () => {
+	const { session, created, builder, events } = setup();
+	await session.setModel("builder", "claude:sonnet");
+	expect(created.length).toBe(2);
+	expect(builder.getModel()).toBe("sonnet");
+	expect(builder.closed).toBe(false);
+
+	await session.setModel("builder", "agy:gemini-pro");
+	expect(created.length).toBe(3);
+	expect(builder.closed).toBe(true);
+	const fresh = created[2]!;
+	expect(fresh.kind).toBe("agy");
+	expect(fresh.opts?.effort).toBeUndefined();
+	expect(session.snapshot().roles.builder).toMatchObject({ kind: "agy", spec: "agy:gemini-pro", effortSupported: false });
+	expect(events.some((e) => e.type === "info" && /conversation was lost/.test(e.text))).toBe(true);
+
+	await session.setModel("builder", "claude:opus");
+	expect(created[3]!.opts?.effort).toBe("low");
+});
+
+test("effort errors from the backend surface; rounds are validated", async () => {
+	const { session } = setup();
+	await expect(session.setEffort("simplifier", "high")).rejects.toThrow(/agy model id/);
+	await session.setEffort("builder", "high");
+	expect(session.snapshot().roles.builder.effort).toBe("high");
+	session.setRounds(4);
+	expect(session.snapshot().rounds).toBe(4);
+	expect(() => session.setRounds(-1)).toThrow();
+});
+
+test("a running loop rejects chat; stop ends it", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = ["hang"];
+	const loop = session.startLoop("make it");
+	expect(session.snapshot().loop).toBe(true);
+	await expect(session.chat("simplifier", "hi")).rejects.toThrow(/loop is running/);
+	await expect(session.startLoop("again")).rejects.toThrow();
+	await session.stop();
+	await loop;
+	expect(events.find((e) => e.type === "loop-end")).toMatchObject({ stopped: "cancelled" });
+	expect(session.snapshot()).toMatchObject({ loop: false, busy: false, lastTask: "make it" });
+});
+
+test("loop without a task reviews the builder's earlier work", async () => {
+	const { session, builder, simplifier } = setup();
+	builder.replies = ["I added parser.ts"];
+	await session.chat("builder", "add a parser");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.startLoop();
+	expect(builder.prompts).toEqual(["add a parser"]);
+	expect(simplifier.prompts[0]).toContain("I added parser.ts");
+});
+
+test("permission requests are broadcast, answerable, and denied on stop", async () => {
+	const { session, builder, events } = setup();
+	const answers: boolean[] = [];
+	const ask = async () => {
+		answers.push(await builder.opts!.askPermission!({ tool: "Bash", summary: "rm -rf build" }));
+		return { text: "", stopReason: "end_turn" };
+	};
+	builder.replies = [ask, ask];
+
+	const first = session.chat("builder", "go");
+	const req = events.find((e) => e.type === "permission");
+	expect(req).toMatchObject({ role: "builder", tool: "Bash", summary: "rm -rf build" });
+	session.answerPermission((req as { id: string }).id, true);
+	await first;
+
+	const second = session.chat("builder", "go again");
+	await session.stop();
+	await second;
+	expect(answers).toEqual([true, false]);
+	expect(events.filter((e) => e.type === "permission-resolved").map((e) => (e as { allow: boolean }).allow)).toEqual([true, false]);
+	expect(() => session.answerPermission("nope", true)).toThrow();
+});
+
+test("history merges text deltas, skips state, and is bounded", async () => {
+	const { session, builder } = setup();
+	builder.replies = [
+		async (_p, onEvent) => {
+			for (const t of ["a", "b", "c"]) onEvent({ type: "text", text: t });
+			onEvent({ type: "tool", id: "1", name: "Edit", summary: "x.ts", status: "started" });
+			onEvent({ type: "text", text: "d" });
+			return { text: "abcd", stopReason: "end_turn" };
+		},
+	];
+	await session.chat("builder", "hi");
+	const h = session.history();
+	expect(h.some((e) => e.type === "state")).toBe(false);
+	expect(h.filter((e) => e.type === "agent").map((e) => (e as { event: unknown }).event)).toEqual([
+		{ type: "text", text: "abc" },
+		{ type: "tool", id: "1", name: "Edit", summary: "x.ts", status: "started" },
+		{ type: "text", text: "d" },
+	]);
+
+	const small = setup(3);
+	await small.session.chat("builder", "one");
+	await small.session.chat("builder", "two");
+	expect(small.session.history().length).toBe(3);
+	expect(small.session.history().at(-1)).toMatchObject({ type: "turn-end", turn: 2 });
+});
+
+test("reset and close", async () => {
+	const { session, builder, simplifier } = setup();
+	await session.reset("simplifier");
+	expect([builder.resets, simplifier.resets]).toEqual([0, 1]);
+	await session.reset();
+	expect([builder.resets, simplifier.resets]).toEqual([1, 2]);
+	expect(Object.keys(await session.listModels()).sort()).toEqual(["agy", "claude"]);
+	await session.close();
+	expect(builder.closed && simplifier.closed).toBe(true);
+});
+
+test("/new resets both agents and clears their history", async () => {
+	const { session, builder, simplifier, events } = setup();
+	await session.chat("builder", "hi");
+	await session.chat("simplifier", "hey");
+	await session.chat("builder", "  /new ");
+	expect([builder.resets, simplifier.resets]).toEqual([1, 1]);
+	expect(events).toContainEqual({ type: "cleared", role: "builder" });
+	expect(events).toContainEqual({ type: "cleared", role: "simplifier" });
+	expect(session.history().some((e) => "role" in e && e.type === "user")).toBe(false);
+});
+
+test("steer is injected into the running turn", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	await session.steer("builder", "also add tests");
+	expect(builder.steered).toEqual(["also add tests"]);
+	expect(events).toContainEqual({ type: "user", role: "builder", text: "also add tests", source: "steer", id: "s1", queued: false });
+	await session.stop();
+	await running;
+	expect(builder.prompts).toEqual(["build"]);
+});
+
+test("steer the backend can't take is queued and sent as a follow-up turn", async () => {
+	const { session, simplifier, events } = setup();
+	simplifier.canSteer = false;
+	let finish!: () => void;
+	simplifier.replies = [() => new Promise((r) => (finish = () => r({ text: "first", stopReason: "end_turn" }))), "second"];
+	const running = session.chat("simplifier", "review");
+	await session.steer("simplifier", "focus on src/");
+	expect(events).toContainEqual({ type: "user", role: "simplifier", text: "focus on src/", source: "steer", id: "s1", queued: true });
+	expect(events.some((e) => e.type === "info")).toBe(false);
+	finish();
+	await running;
+	expect(events).toContainEqual({ type: "steer-delivered", role: "simplifier", ids: ["s1"] });
+	expect(simplifier.prompts).toEqual(["review", "Note from the user, sent while you were working:\nfocus on src/"]);
+	expect(events.filter((e) => e.type === "turn-end")).toHaveLength(2);
+	expect(session.snapshot().busy).toBe(false);
+	// The queue is drained: the next prompt has no note.
+	await session.chat("simplifier", "again");
+	expect(simplifier.prompts.at(-1)).toBe("again");
+});
+
+test("queued steer is prepended to the next loop prompt, and cleared on reset", async () => {
+	const { session, builder } = setup();
+	builder.canSteer = false;
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	await session.steer("builder", "use tabs");
+	await session.steer("builder", "and no deps");
+	// Stopping the turn doesn't start a follow-up; the notes wait for the next prompt.
+	await session.stop();
+	await running;
+	expect(builder.prompts).toEqual(["build"]);
+	builder.replies = ["NO_SUGGESTIONS"];
+	await session.startLoop("task");
+	expect(builder.prompts[1]).toBe(
+		"Note from the user, sent while you were working:\nuse tabs\n\nNote from the user, sent while you were working:\nand no deps\n\ntask",
+	);
+	builder.replies = ["hang"];
+	const again = session.chat("builder", "more");
+	await session.steer("builder", "dropped");
+	await session.stop();
+	await again;
+	await session.reset("builder");
+	await session.chat("builder", "fresh");
+	expect(builder.prompts.at(-1)).toBe("fresh");
+});
+
+test("steer when idle is rejected", async () => {
+	const { session } = setup();
+	await expect(session.steer("builder", "hi")).rejects.toThrow("The builder is not working; send a normal message.");
+});
+
+test("tool details pass through to agent events", async () => {
+	const { session, builder, events } = setup();
+	const tool = { type: "tool", id: "t1", name: "Bash", summary: "ls", parentId: "p0" } as const;
+	builder.replies = [
+		async (_p, onEvent) => {
+			onEvent({ ...tool, status: "started", input: { command: "ls" } });
+			onEvent({ ...tool, status: "completed", output: "a\nb" });
+			return { text: "", stopReason: "end_turn" };
+		},
+	];
+	await session.chat("builder", "go");
+	const toolEvents = events.flatMap((e) => (e.type === "agent" && e.event.type === "tool" ? [e.event] : []));
+	expect(toolEvents).toEqual([
+		{ ...tool, status: "started", input: { command: "ls" } },
+		{ ...tool, status: "completed", output: "a\nb" },
+	]);
+	expect(session.history().filter((e) => e.type === "agent" && e.event.type === "tool")).toHaveLength(2);
+});
+
+test("send now interrupts the chat turn and sends the queued steers at once", async () => {
+	const { session, simplifier, events } = setup();
+	simplifier.canSteer = false;
+	simplifier.replies = ["hang", "noted"];
+	const running = session.chat("simplifier", "review");
+	await session.steer("simplifier", "stop, look at src/ only");
+	await session.sendNow("simplifier");
+	await running;
+	expect(simplifier.prompts).toEqual(["review", "Note from the user, sent while you were working:\nstop, look at src/ only"]);
+	expect(events.filter((e) => e.type === "turn-end").map((e) => e.type === "turn-end" && e.stopReason)).toEqual(["cancelled", "end_turn"]);
+	expect(session.snapshot().busy).toBe(false);
+	await expect(session.sendNow("simplifier")).rejects.toThrow("Nothing is waiting to be sent.");
+});
+
+test("send now on a stopped turn's queued steers starts a turn with them", async () => {
+	const { session, builder } = setup();
+	builder.canSteer = false;
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	await session.steer("builder", "use tabs");
+	await session.stop();
+	await running;
+	await session.sendNow("builder");
+	expect(builder.prompts).toEqual(["build", "Note from the user, sent while you were working:\nuse tabs"]);
+});
