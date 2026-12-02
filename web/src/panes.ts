@@ -172,6 +172,7 @@ export function createPanes(renderState: () => void) {
 		p.log.addEventListener("scroll", () => {
 			p.stick = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight < 40;
 		});
+		initSubagentReturn(p);
 
 		p.form.addEventListener("submit", async (ev) => {
 			ev.preventDefault();
@@ -233,6 +234,41 @@ export function createPanes(renderState: () => void) {
 	b.rounds.addEventListener("change", () => send({ type: "setRounds", rounds: Number(b.rounds.value) }));
 	b.finish.addEventListener("change", () => send({ type: "setFinish", finish: b.finish.value as Finish }));
 }
+
+/**
+ * Once a finished subagent's window has been read to the end, return to the main transcript: when the user
+ * scrolls (wheel, touch, keys or scrollbar) to the bottom of a completed or failed subagent's window, collapse
+ * it and keep its header in view. Programmatic scrolls (following output, opening the block) never trigger it,
+ * and neither does a window that fits without scrolling.
+ */
+function initSubagentReturn(p: Pane) {
+	let intentAt = 0;
+	const intent = () => {
+		intentAt = performance.now();
+	};
+	for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) p.log.addEventListener(type, intent, { capture: true, passive: true });
+	const wasAtBottom = new WeakMap<Element, boolean>();
+	// Scroll events don't bubble, so catch the subagent windows' scrolls on the way down.
+	p.log.addEventListener(
+		"scroll",
+		(ev) => {
+			const box = ev.target as HTMLElement;
+			if (box === p.log) return;
+			const sub = [...p.subagents.values()].find((x) => x.box === box);
+			if (!sub) return;
+			const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 4;
+			const before = wasAtBottom.get(box) ?? true;
+			wasAtBottom.set(box, atBottom);
+			if (!atBottom || before || sub.status === "running" || !sub.root.open) return;
+			if (performance.now() - intentAt > 1000) return;
+			sub.root.open = false;
+			sub.root.scrollIntoView({ block: "nearest" });
+		},
+		{ capture: true },
+	);
+}
+
+const ESC_WINDOW_MS = 2000;
 
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
 function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) => boolean {
