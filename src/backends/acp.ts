@@ -21,7 +21,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
 import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "../types.ts";
-import { inputPath } from "../types.ts";
+import { EFFORTS, inputPath } from "../types.ts";
 import { parseAgyUsage, type Usage } from "../usage.ts";
 
 /** How long to wait for a model list the server discovers after session/new. */
@@ -95,11 +95,14 @@ export class AcpBackend implements Backend {
 	}
 
 	getEffort(): Effort | undefined {
-		return undefined;
+		return parseAgyEffort(this.model)?.effort;
 	}
 
-	async setEffort(_effort: Effort): Promise<void> {
-		throw new Error("agy has no separate effort setting: it is part of the model id (e.g. gemini-4-neon-high)");
+	/** agy encodes effort as a model id suffix, so this switches to the sibling model id. */
+	async setEffort(effort: Effort): Promise<void> {
+		const parsed = parseAgyEffort(this.model);
+		if (!parsed) throw new Error(`agy model "${this.model}" has no effort suffix in its model id (e.g. gemini-4-neon-high)`);
+		if (parsed.effort !== effort) await this.setModel(`${parsed.base}-${effort}`);
 	}
 
 	async listModels(): Promise<ModelInfo[]> {
@@ -413,6 +416,13 @@ export class AcpBackend implements Backend {
 		if (!option || this.turn?.cancelled) return { outcome: { outcome: "cancelled" } };
 		return { outcome: { outcome: "selected", optionId: option.optionId } };
 	}
+}
+
+/** Splits an agy model id like "gemini-4-neon-high" into its base and effort suffix. */
+export function parseAgyEffort(id: string): { base: string; effort: Effort } | undefined {
+	const m = /^(.+)-([a-z]+)$/.exec(id);
+	if (!m || !(EFFORTS as readonly string[]).includes(m[2]!)) return undefined;
+	return { base: m[1]!, effort: m[2] as Effort };
 }
 
 /** The values of a select option (flattening groups); none for other option types. */

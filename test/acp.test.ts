@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { AcpBackend, batchSummary, toolSummary } from "../src/backends/acp.ts";
+import { AcpBackend, batchSummary, parseAgyEffort, toolSummary } from "../src/backends/acp.ts";
 import type { AgentEvent, BackendOptions } from "../src/types.ts";
 
 process.env.BUILDER_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
@@ -65,11 +65,26 @@ test("listModels reads the model config option", async () => {
 	]);
 });
 
-test("effort is not separately settable", async () => {
+test("a model id without an effort suffix has no effort", async () => {
 	const b = make();
 	expect(b.getEffort()).toBeUndefined();
 	await expect(b.setEffort("high")).rejects.toThrow(/model id/);
 	expect(b.kind).toBe("agy");
+});
+
+test("parseAgyEffort reads the effort suffix of a model id", () => {
+	expect(parseAgyEffort("gemini-4-neon-high")).toEqual({ base: "gemini-4-neon", effort: "high" });
+	expect(parseAgyEffort("gemini-4-neon-xhigh")).toEqual({ base: "gemini-4-neon", effort: "xhigh" });
+	expect(parseAgyEffort("gemini-4-neon")).toBeUndefined();
+	expect(parseAgyEffort("low")).toBeUndefined();
+});
+
+test("setEffort switches to the model id with the new suffix", async () => {
+	const b = make({ model: "gemini-4-neon-medium" });
+	expect(b.getEffort()).toBe("medium");
+	await b.setEffort("high");
+	expect(b.getModel()).toBe("gemini-4-neon-high");
+	expect(b.getEffort()).toBe("high");
 });
 
 test("a failed prompt rejects with the server's message", async () => {
