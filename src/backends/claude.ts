@@ -8,6 +8,7 @@ import {
 	type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { toolInput, toolOutput } from "./tool-detail.ts";
+import { parseClaudeUsage, type Usage } from "../usage.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type TurnResult } from "../types.ts";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
@@ -69,6 +70,20 @@ export class ClaudeBackend implements Backend {
 	/** A session whose input stream never sends a message: no paid turn runs. */
 	private idleQuery() {
 		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: { cwd: this.opts.cwd } });
+	}
+
+	async usage(): Promise<Usage | undefined> {
+		const q = this.idleQuery();
+		try {
+			const u = parseClaudeUsage(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }));
+			if (u) return u;
+		} catch {
+			// no plan limits (API key, Bedrock, ...) or an older CLI: fall back to cost
+		} finally {
+			q.close();
+		}
+		// The idle query's session has no cost; report this backend's own running total instead.
+		return { windows: [], sessionCostUsd: this.sessionCost };
 	}
 
 	getModel(): string {

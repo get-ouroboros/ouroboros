@@ -83,12 +83,14 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 	});
 
 	const unsubscribe = session.subscribe((e) => server.publish("events", JSON.stringify(e)));
+	session.startUsagePolling();
 	return {
 		port: server.port!,
 		token,
 		url: `http://127.0.0.1:${server.port}/?token=${token}`,
 		stop() {
 			unsubscribe();
+			session.stopUsagePolling();
 			server.stop(true);
 		},
 	};

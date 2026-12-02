@@ -21,6 +21,7 @@ import {
 import type { Subprocess } from "bun";
 import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "../types.ts";
 import { inputPath } from "../types.ts";
+import { parseAgyUsage, type Usage } from "../usage.ts";
 
 /** How long to wait for a model list the server discovers after session/new. */
 const MODEL_WAIT_MS = 5000;
@@ -71,6 +72,10 @@ export class AcpBackend implements Backend {
 		this.role = opts.role;
 		this.model = opts.model;
 		this.resumeId = opts.resumeSessionId;
+	}
+
+	usage(): Promise<Usage | undefined> {
+		return agyUsage(this.model);
 	}
 
 	getModel(): string {
@@ -456,6 +461,20 @@ function errorText(e: unknown): string {
 		return msg === "Internal error" && details ? String(details) : msg;
 	}
 	return e instanceof Error ? e.message : String(e);
+}
+
+/** `agy usage --json` for the current model's group; undefined when agy is missing or fails. */
+async function agyUsage(model: string): Promise<Usage | undefined> {
+	try {
+		const proc = Bun.spawn([process.env.AGY_BIN || "agy", "usage", "--json"], { stdout: "pipe", stderr: "ignore" });
+		const timer = setTimeout(() => proc.kill(), 15_000);
+		const out = await new Response(proc.stdout).text();
+		clearTimeout(timer);
+		if ((await proc.exited) !== 0) return undefined;
+		return parseAgyUsage(JSON.parse(out), model);
+	} catch {
+		return undefined;
+	}
 }
 
 /** Fallback model list from `agy models` (lines of `<id>\t<name>`). */

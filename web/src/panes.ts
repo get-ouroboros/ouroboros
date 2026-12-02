@@ -8,6 +8,7 @@ import { $, cap, el, icon, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
 import { EFFORTS, KIND_LABEL, pref, ROLES, store } from "./store.ts";
+import { renderUsage } from "./usage.ts";
 
 const CUSTOM = "__custom";
 /** REPL commands offered by the composer's autocomplete. */
@@ -63,6 +64,8 @@ export interface Pane {
 	reset: HTMLButtonElement;
 	review: HTMLButtonElement;
 	continueLoop: HTMLButtonElement;
+	/** Plan usage and its trajectory, in the pane header. */
+	usage: HTMLElement;
 	/** Progress indicator above the composer, shown while the agent works. */
 	busy: HTMLElement;
 	/** Pinned to the log's top-right corner: the latest turn's subagent card. */
@@ -86,6 +89,7 @@ const paneHtml = () => `
 	<div class="${s.head}">
 		<span class="${s.roleDot}" aria-hidden="true"></span>
 		<h2 data-q="name"></h2>
+		<span data-q="usage" hidden></span>
 		<span class="${ui.spacer}"></span>
 		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
 		<button class="${ui.ghost} builder-only" data-q="review" title="Run review rounds on what the builder has already done">Review existing work</button>
@@ -136,6 +140,7 @@ export function createPanes(renderState: () => void) {
 			reset: q("reset"),
 			review: q("review"),
 			continueLoop: q("continueLoop"),
+			usage: q("usage"),
 			busy: q("busy"),
 			dock: q("dock"),
 			rounds: q("rounds"),
@@ -311,6 +316,7 @@ export function renderPanes() {
 		p.effort.title = r.effortSupported ? "Reasoning effort" : "This backend encodes effort in the model id";
 		p.effort.value = r.effortSupported ? (r.effort ?? "") : "";
 		fillModels(p, r.spec);
+		renderUsage(p.usage, r.usage);
 	}
 }
 

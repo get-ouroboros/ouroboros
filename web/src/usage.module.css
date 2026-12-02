@@ -1,0 +1,8 @@
+/* Plan usage in a pane header: "5h 54% used · wk 22% used  on pace" */
+.usage { display: inline-flex; gap: 8px; align-items: baseline; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.usage[hidden] { display: none; }
+.used { font-variant-numeric: tabular-nums; }
+.pace { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.ok { color: var(--ok); }
+.ahead { color: var(--clay); border-color: color-mix(in srgb, var(--clay) 40%, transparent); }
+.limit { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); font-weight: 500; }

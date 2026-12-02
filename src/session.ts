@@ -2,6 +2,7 @@
 
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
+import type { Usage } from "./usage.ts";
 import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, type Effort, EFFORTS, type ImageAttachment, type ModelInfo, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, imageMimeType, inputPath, isReadTool } from "./types.ts";
 
 export { EFFORTS, ROLES };
@@ -24,6 +25,8 @@ export interface RoleState {
 	effortSupported: boolean;
 	/** Id of the running turn, if any. */
 	turn?: number;
+	/** Plan usage limits of the role's backend, when known (see startUsagePolling). */
+	usage?: Usage;
 }
 
 export interface SessionState {
@@ -111,6 +114,9 @@ export class Session {
 	private historyLimit: number;
 	/** Absolute paths of image files an agent read this session: the only files the server serves as previews. */
 	private readImages = new Set<string>();
+	private usage: Partial<Record<Role, Usage>> = {};
+	private usageTimer?: ReturnType<typeof setInterval>;
+	private usageSeq: Record<Role, number> = { builder: 0, simplifier: 0 };
 	rounds: number;
 	lastTask?: string;
 	lastBuilderText?: string;
@@ -184,6 +190,7 @@ export class Session {
 				effort: b.getEffort(),
 				effortSupported: b.kind === "claude",
 				turn: this.running[role],
+				usage: this.usage[role],
 			};
 		}
 		return {
@@ -233,6 +240,34 @@ export class Session {
 		this.running[role] = undefined;
 		if (role === "builder" && result.text.trim()) this.lastBuilderText = result.text;
 		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd });
+		this.emitState();
+		if (this.usageTimer) void this.refreshUsage(role);
+	}
+
+	// --- usage ---
+
+	/** Poll each backend's plan usage now and every intervalMs; also refreshed after each turn and model change. */
+	startUsagePolling(intervalMs = 60_000) {
+		if (this.usageTimer) return;
+		this.usageTimer = setInterval(() => ROLES.forEach((r) => void this.refreshUsage(r)), intervalMs);
+		(this.usageTimer as { unref?: () => void }).unref?.();
+		ROLES.forEach((r) => void this.refreshUsage(r));
+	}
+
+	stopUsagePolling() {
+		clearInterval(this.usageTimer);
+		this.usageTimer = undefined;
+	}
+
+	/** Failures leave the last reading in place. A reading for a backend or model replaced meanwhile is dropped. */
+	async refreshUsage(role: Role): Promise<void> {
+		const b = this.backends[role];
+		if (!b.usage) return;
+		const seq = ++this.usageSeq[role];
+		const model = b.getModel();
+		const u = await b.usage().catch(() => undefined);
+		if (seq !== this.usageSeq[role] || this.backends[role] !== b || b.getModel() !== model || !u) return;
+		this.usage[role] = u;
 		this.emitState();
 	}
 
@@ -494,7 +529,9 @@ export class Session {
 			await old.close().catch(() => {});
 			this.emit({ type: "info", role, text: `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.` });
 		}
+		this.usage[role] = undefined;
 		this.emitState();
+		if (this.usageTimer) void this.refreshUsage(role);
 	}
 
 	async setEffort(role: Role, effort: Effort): Promise<void> {
@@ -542,6 +579,7 @@ export class Session {
 	}
 
 	async close(): Promise<void> {
+		this.stopUsagePolling();
 		await this.stop().catch(() => {});
 		await Promise.all(ROLES.map((r) => this.backends[r].close().catch(() => {})));
 	}

@@ -1,5 +1,7 @@
 // Shared contract between the CLI/loop and the two agent backends.
 
+import type { Usage } from "./usage.ts";
+
 export type Role = "builder" | "simplifier";
 export type BackendKind = "claude" | "agy";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -136,6 +138,8 @@ export interface Backend {
 	supportsImages?(): Promise<boolean>;
 	/** Stop the running turn, if any; send() then resolves with stopReason "cancelled". */
 	interrupt(): Promise<void>;
+	/** Plan usage limits for the current model; undefined when unavailable. Must not run a paid turn. */
+	usage?(): Promise<Usage | undefined>;
 	/** Drop the conversation; the next send() starts a fresh one. */
 	reset(): Promise<void>;
 	close(): Promise<void>;
