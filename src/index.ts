@@ -2,6 +2,7 @@
 // Entry point: parse flags, create the session, serve the web UI on 127.0.0.1.
 
 import { createBackend, parseModelSpec } from "./backends/index.ts";
+import { printBanner } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
 import { loadSaved, newSessionId, resumeHint, SessionStore } from "./persist.ts";
 import { startServer } from "./server.ts";
@@ -21,6 +22,7 @@ try {
 	if (e instanceof CliError) fail(e.message);
 	throw e;
 }
+printBanner();
 if (cfg.help) {
 	console.log(HELP);
 	process.exit(0);
