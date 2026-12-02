@@ -12,12 +12,13 @@ import { claudeExecutable } from "../compiled.ts";
 import { toolDescription, toolInput, toolOutput, toolText } from "./tool-detail.ts";
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "../context.ts";
 import { parseClaudeUsage, type Usage } from "../usage.ts";
+import { runWithFallback } from "./fallback.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "../types.ts";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
 
-const STATIC_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
+const STATIC_MODELS = ["claude-mythos-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
 const IMPLEMENTER: AgentDefinition = {
 	description:
@@ -51,6 +52,8 @@ export class ClaudeBackend implements Backend {
 	readonly role: AgentRole;
 	private model: string;
 	private effort: Effort | undefined;
+	/** Models to fall back to, in order, while the current one is unavailable; cleared by an explicit setModel. */
+	private fallbacks: string[];
 	private sessionId: string | undefined;
 	private window?: number; // context window the SDK reported for the current model
 	private contextUsed?: number; // last context count emitted
@@ -60,6 +63,7 @@ export class ClaudeBackend implements Backend {
 	constructor(private opts: BackendOptions) {
 		this.role = opts.role;
 		this.model = opts.model;
+		this.fallbacks = [...(opts.fallbackModels ?? [])];
 		this.effort = opts.effort;
 		this.sessionId = opts.resumeSessionId;
 	}
@@ -106,6 +110,7 @@ export class ClaudeBackend implements Backend {
 
 	async setModel(id: string): Promise<void> {
 		this.model = id;
+		this.fallbacks = []; // an explicitly chosen model gets no fallback chain
 		this.window = undefined;
 	}
 
@@ -123,15 +128,35 @@ export class ClaudeBackend implements Backend {
 		const cancelled = new Promise<void>((r) => (onCancel = r));
 		let ended = false;
 		let partial = "";
-		const work = this.runQuery(
-			prompt,
-			(e) => {
-				if (ended) return;
-				if (e.type === "text" && !e.parentId) partial += e.text;
-				onEvent(e);
+		const startSession = this.sessionId;
+		const work = runWithFallback(
+			this.model,
+			this.fallbacks,
+			(model, produced) => {
+				this.model = model;
+				return this.runQuery(
+					prompt,
+					(e) => {
+						if (ended) return;
+						if (e.type === "text" && !e.parentId) partial += e.text;
+						if (e.type !== "notice" && e.type !== "context") produced();
+						onEvent(e);
+					},
+					images,
+					onCancel,
+				);
 			},
-			images,
-			onCancel,
+			(from, to) => {
+				// Remember the hop so later turns start on the model that works.
+				this.fallbacks = this.fallbacks.slice(this.fallbacks.indexOf(to) + 1);
+				this.window = undefined;
+				// The failed attempt may have recorded the prompt in a new session; retry from where the turn began.
+				if (this.sessionId !== startSession) {
+					this.sessionId = startSession;
+					this.opts.onSessionId?.(startSession);
+				}
+				if (!ended) onEvent({ type: "notice", text: `${from} unavailable, falling back to ${to}` });
+			},
 		);
 		const stopped = cancelled.then((): TurnResult => {
 			ended = true;
@@ -342,6 +367,8 @@ export class ClaudeBackend implements Backend {
 			cwd,
 			pathToClaudeCodeExecutable: claudeExecutable(),
 			model: this.model,
+			// The SDK's own in-turn fallback for overloads; it re-tries the primary each turn.
+			...(this.fallbacks.length && { fallbackModel: this.fallbacks.join(",") }),
 			effort: this.effort,
 			resume: this.sessionId,
 			// Fork only off the session we were given; later turns continue the fork itself.

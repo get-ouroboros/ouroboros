@@ -3,7 +3,7 @@
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "./usage.ts";
-import { AGENT_ROLES, type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, imageMimeType, inputPath, isReadTool } from "./types.ts";
+import { AGENT_ROLES, type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "./types.ts";
 
 export { EFFORTS, ROLES };
 
@@ -15,7 +15,7 @@ const resolvePath = (cwd: string, path: string) => decodeURIComponent(new URL(pa
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "forkSession">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "forkSession" | "fallbackModels">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -131,8 +131,8 @@ export interface SessionOptions {
 	cwd: string;
 	builder: { spec: string; effort?: Effort };
 	simplifier: { spec: string; effort?: Effort };
-	/** Default: DEFAULTS.planner. */
-	planner?: { spec: string; effort?: Effort };
+	/** Default: DEFAULTS.planner. explicit: the user chose this model, so it gets no fallback chain. */
+	planner?: { spec: string; effort?: Effort; explicit?: boolean };
 	rounds: number;
 	finish?: Finish;
 	yolo?: boolean;
@@ -224,12 +224,12 @@ export class Session {
 		for (const role of AGENT_ROLES) {
 			const cfg = this.config(role);
 			const { kind, model } = o.parseSpec(cfg.spec);
-			this.backends[role] = this.make(role, kind, model, cfg.effort);
+			this.backends[role] = this.make(role, kind, model, cfg.effort, !cfg.explicit);
 		}
 		if (o.restore) this.restore(o.restore);
 	}
 
-	private config(role: AgentRole): { spec: string; effort?: Effort } {
+	private config(role: AgentRole): { spec: string; effort?: Effort; explicit?: boolean } {
 		if (role !== "planner") return this.o[role];
 		return this.o.planner ?? { spec: `${DEFAULTS.planner.kind}:${DEFAULTS.planner.model}`, effort: DEFAULTS.planner.effort };
 	}
@@ -370,10 +370,13 @@ export class Session {
 
 	// --- turns ---
 
-	private make(role: AgentRole, kind: BackendKind, model: string, effort?: Effort): Backend {
+	/** fallbacks: false for an explicitly chosen model, which gets no fallback chain. */
+	private make(role: AgentRole, kind: BackendKind, model: string, effort?: Effort, fallbacks = true): Backend {
+		const fallbackModels = fallbacks ? defaultFallbacks(role, kind, model) : undefined;
 		return this.o.create(kind, {
 			role,
 			model,
+			...(fallbackModels && { fallbackModels }),
 			effort: kind === "claude" ? effort : undefined,
 			askPermission: (req) => this.askPermission(paneOf(role), req.tool, req.summary),
 			askQuestion: (questions) => this.askQuestion(paneOf(role), questions),
@@ -781,7 +784,7 @@ export class Session {
 			this.emit({ type: "info", role: paneOf(role), text: `${role === "planner" ? "Planner model" : "Model"} set to ${kind}:${model}.` });
 		} else {
 			const effort = kind !== "claude" ? undefined : role === "builder" ? this.o.builder.effort ?? "low" : role === "planner" ? this.config("planner").effort ?? DEFAULTS.planner.effort : undefined;
-			this.backends[role] = this.make(role, kind, model, effort);
+			this.backends[role] = this.make(role, kind, model, effort, false);
 			if (role === "planner") this.clearPlan();
 			else this.interrupted = undefined;
 			if (role === "builder") this.lastBuilderText = undefined;

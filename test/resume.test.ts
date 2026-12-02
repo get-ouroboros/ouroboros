@@ -38,8 +38,8 @@ test("parseCli: defaults and --help", () => {
 	const c = parseCli([], noLoad);
 	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
 	expect(c.builder.effort).toBe("low");
-	expect(c.planner).toEqual({ spec: "claude:claude-opus-5-5", effort: "high" });
-	expect(parseCli(["--planner-model", "claude:sonnet", "--planner-effort", "max"], noLoad).planner).toEqual({ spec: "claude:sonnet", effort: "max" });
+	expect(c.planner).toEqual({ spec: "claude:claude-mythos-5-2", effort: "high" });
+	expect(parseCli(["--planner-model", "claude:sonnet", "--planner-effort", "max"], noLoad).planner).toEqual({ spec: "claude:sonnet", effort: "max", explicit: true });
 	expect(c.finish).toBe("commit");
 	expect(parseCli(["--finish", "pr"], noLoad).finish).toBe("pr");
 	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of commit, multi, pr, custom/);

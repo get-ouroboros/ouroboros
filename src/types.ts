@@ -122,6 +122,8 @@ export interface BackendOptions {
 	role: AgentRole;
 	cwd: string;
 	model: string;
+	/** Models to try, in order, when `model` is unavailable (e.g. not permitted for this account). Claude only. */
+	fallbackModels?: string[];
 	/** Claude backend only; agy encodes effort as a model id suffix. */
 	effort?: Effort;
 	/** Simplifier and planner: must not modify files (Claude: read-only tools; agy: plan mode). */
@@ -170,10 +172,17 @@ export interface Backend {
 	close(): Promise<void>;
 }
 
+/** A role's default fallback chain; applies only while the role runs its default model. */
+export function defaultFallbacks(role: AgentRole, kind: BackendKind, model: string): string[] | undefined {
+	const d: { kind: BackendKind; model: string; fallbacks?: readonly string[] } = DEFAULTS[role];
+	return d.fallbacks && d.kind === kind && d.model === model ? [...d.fallbacks] : undefined;
+}
+
 export const DEFAULTS = {
 	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "low" as Effort },
 	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
-	planner: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "high" as Effort },
+	// Mythos is limited to verified organizations, so the planner falls back when it is unavailable.
+	planner: { kind: "claude" as BackendKind, model: "claude-mythos-5-2", effort: "high" as Effort, fallbacks: ["claude-fable-5-2", "claude-opus-5-5"] },
 	rounds: 2,
 	finish: "commit" as Finish,
 };

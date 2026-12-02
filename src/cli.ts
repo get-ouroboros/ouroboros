@@ -20,7 +20,8 @@ Options:
                                on agy, replaces the model id's effort suffix
   --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
   --simplifier-effort <level>  same, for the simplifier
-  --planner-model <spec>       plan-mode planner model (default ${DEFAULTS.planner.kind}:${DEFAULTS.planner.model})
+  --planner-model <spec>       plan-mode planner model (default ${DEFAULTS.planner.kind}:${DEFAULTS.planner.model},
+                               falling back to ${DEFAULTS.planner.fallbacks.join(", then ")} if unavailable)
   --planner-effort <level>     same, for the planner (default ${DEFAULTS.planner.effort})
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
   --finish <commit|multi|pr|custom>  deliver a finished loop as a commit, atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
@@ -41,7 +42,8 @@ export interface CliConfig {
 	help: boolean;
 	builder: { spec: string; effort?: Effort };
 	simplifier: { spec: string; effort?: Effort };
-	planner: { spec: string; effort?: Effort };
+	/** explicit: set by --planner-model, which turns off the default model's fallback chain. */
+	planner: { spec: string; effort?: Effort; explicit?: boolean };
 	rounds: number;
 	finish: Finish;
 	port: number;
@@ -113,6 +115,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	const builder = effortFlag("builder-effort", builderSpec, v["builder-effort"], saved?.roles.builder.effort ?? DEFAULTS.builder.effort);
 	const simplifier = effortFlag("simplifier-effort", simplifierSpec, v["simplifier-effort"], saved?.roles.simplifier.effort);
 	const planner: CliConfig["planner"] = effortFlag("planner-effort", plannerSpec, v["planner-effort"], saved?.roles.planner ? saved.roles.planner.effort : DEFAULTS.planner.effort);
+	if (v["planner-model"] !== undefined) planner.explicit = true;
 
 	const rounds = Number(v.rounds ?? saved?.rounds ?? DEFAULTS.rounds);
 	if (!Number.isInteger(rounds) || rounds < 0 || rounds > 20) throw new CliError("--rounds must be a whole number from 0 to 20");

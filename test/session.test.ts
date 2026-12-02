@@ -503,7 +503,7 @@ test("plan mode: messages go to the planner, shown as planner turns in the build
 	expect(planner.opts?.role).toBe("planner");
 	expect(planner.opts?.askQuestion).toBeDefined();
 	expect(events).toContainEqual({ type: "user", role: "builder", text: "add X", source: "chat" });
-	expect(events).toContainEqual({ type: "turn-start", role: "builder", turn: 1, agent: "planner", model: "claude:claude-opus-5-5" });
+	expect(events).toContainEqual({ type: "turn-start", role: "builder", turn: 1, agent: "planner", model: "claude:claude-mythos-5-2" });
 	expect(session.snapshot().planner.planTurn).toBe(1);
 	// A follow-up continues the planner conversation with a revise prompt.
 	planner.replies = ["Plan: do X and Y"];
@@ -576,4 +576,31 @@ test("the planner's model and effort are set separately", async () => {
 	await session.setModel("planner", "claude:sonnet");
 	expect(session.snapshot().planner).toMatchObject({ spec: "claude:sonnet", effort: "max" });
 	expect(builder.getModel()).toBe("opus");
+});
+
+test("only the planner's default model gets the fallback chain; an explicit or picked model gets none", async () => {
+	const { session, builder, planner, created } = setup();
+	expect(planner.getModel()).toBe("claude-mythos-5-2");
+	expect(planner.opts?.fallbackModels).toEqual(["claude-fable-5-2", "claude-opus-5-5"]);
+	expect(builder.opts?.fallbackModels).toBeUndefined();
+	await session.setModel("planner", "agy:gemini");
+	await session.setModel("planner", "claude:claude-mythos-5-2");
+	expect(created.at(-1)!.opts?.fallbackModels).toBeUndefined();
+
+	const explicit: FakeBackend[] = [];
+	const other = new Session({
+		create: (kind, o) => {
+			const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+			explicit.push(b);
+			return b;
+		},
+		parseSpec,
+		cwd: "/tmp/x",
+		builder: { spec: "claude:opus" },
+		simplifier: { spec: "agy:gemini" },
+		planner: { spec: "claude:claude-mythos-5-2", explicit: true },
+		rounds: 2,
+	});
+	expect(explicit[2]!.opts?.fallbackModels).toBeUndefined();
+	await other.close();
 });
