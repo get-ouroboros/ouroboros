@@ -243,11 +243,17 @@ export function createPanes(renderState: () => void) {
 			ev.preventDefault();
 			if (shouldOfferNotify()) for (const x of document.querySelectorAll<HTMLElement>('[data-q="notifyAsk"]')) x.hidden = false;
 			const text = p.input.value.trim();
+			// Sending anything jumps to the latest message and pins the chat there again.
+			const pin = () => {
+				p.stick = true;
+				p.log.scrollTop = p.log.scrollHeight;
+			};
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
 			if (btw) {
 				if (!isOnline()) return;
 				p.input.value = "";
+				pin();
 				return askBtw(role, btw[1]?.trim() ?? "");
 			}
 			if ((!text && !p.attachments.count()) || p.send.disabled) return;
@@ -260,6 +266,7 @@ export function createPanes(renderState: () => void) {
 				return flash(e instanceof Error ? e.message : String(e));
 			}
 			const extra = images.length ? { images } : {};
+			pin();
 			if (store.state?.roles[role].turn != null) send({ type: "steer", role, text, ...extra });
 			else if (role === "builder" && planMode) send({ type: "plan", text, ...extra });
 			else send(role === "builder" && loopMode ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
