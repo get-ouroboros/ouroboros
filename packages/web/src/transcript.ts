@@ -596,7 +596,14 @@ function thumb(src: string, alt: string): HTMLButtonElement {
 	im.src = src;
 	im.alt = alt;
 	im.decoding = "async";
-	im.addEventListener("load", touched, { once: true });
+	im.addEventListener("load", () => {
+		// Size the frame from the image's own aspect ratio so the border hugs the picture.
+		if (im.naturalWidth && im.naturalHeight) {
+			im.style.setProperty("--ar", String(im.naturalWidth / im.naturalHeight));
+			button.classList.add(css.sized);
+		}
+		touched();
+	}, { once: true });
 	button.addEventListener("click", () => void import("./lightbox.ts").then((m) => m.openImage(src, alt)));
 	return button;
 }
