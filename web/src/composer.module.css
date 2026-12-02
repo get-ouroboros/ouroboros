@@ -95,6 +95,17 @@
 .loopSwitch { accent-color: var(--clay); width: 16px; height: 16px; }
 .rounds { width: 3.6em; border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 2px 2px 2px 7px; font-variant-numeric: tabular-nums; }
 .finish { font-size: 13px; color: var(--text-soft); }
+.loopLabel { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.help { position: relative; display: inline-flex; flex: none; }
+.helpBtn { width: 18px; height: 18px; padding: 0; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--muted); border-color: var(--line); line-height: 1; }
+.helpBtn:hover, .helpBtn:focus-visible, .helpBtn[aria-expanded="true"] { color: var(--text); border-color: var(--line-strong); }
+.tip {
+	position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 7;
+	width: max-content; max-width: min(16rem, calc(100vw - 48px)); padding: 6px 9px;
+	background: var(--text); color: var(--raised); font-size: 12px; line-height: 1.4; border-radius: 8px; box-shadow: var(--shadow);
+	opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.12s var(--ease), visibility 0.12s;
+}
+.help:hover .tip, .helpBtn:focus-visible + .tip, .helpBtn[aria-expanded="true"] + .tip { opacity: 1; visibility: visible; }
 .rounds:disabled, .finish:disabled { opacity: 0.5; }
 
 :global(body.offline) .bar button { pointer-events: none; opacity: 0.45; }

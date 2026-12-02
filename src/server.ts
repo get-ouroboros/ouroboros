@@ -126,6 +126,8 @@ async function handle(session: Session, raw: string, reply: (msg: unknown) => vo
 			return session.setRounds(Number(m.rounds));
 		case "setFinish":
 			return session.setFinish(m.finish);
+		case "setMultiCommit":
+			return session.setMultiCommit(m.on === true);
 		case "reset":
 			return session.reset(m.role);
 		case "listModels":

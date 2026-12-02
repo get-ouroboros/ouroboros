@@ -184,6 +184,7 @@ export type ClientMessage =
 	| { type: "setEffort"; role: Role; effort: Effort }
 	| { type: "setRounds"; rounds: number }
 	| { type: "setFinish"; finish: Finish }
+	| { type: "setMultiCommit"; on: boolean }
 	| { type: "reset"; role?: Role }
 	| { type: "listModels" }
 	| { type: "permission"; id: string; allow: boolean }

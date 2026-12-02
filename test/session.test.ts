@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FINISH_PROMPTS, Session, type SessionEvent } from "../src/session.ts";
+import { FINISH_PROMPTS, MULTI_COMMIT_NOTE, Session, type SessionEvent } from "../src/session.ts";
 import type { BackendKind } from "../src/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -140,6 +140,15 @@ test("custom finish hands the builder the task, which says how to deliver", asyn
 	expect(builder.prompts[1]).toContain(FINISH_PROMPTS.custom);
 	expect(builder.prompts[1]).toContain("open a draft PR");
 	expect(events).toContainEqual({ type: "phase", text: "Delivering the changes" });
+});
+
+test("multi-commit mode asks the finish turn for separate atomic commits", async () => {
+	const { session, builder, simplifier, events } = setup();
+	session.setMultiCommit(true);
+	expect(events).toContainEqual(expect.objectContaining({ type: "state", state: expect.objectContaining({ multiCommit: true }) }));
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.startLoop("add a parser");
+	expect(builder.prompts[1]).toBe(`${FINISH_PROMPTS.commit}\n\n${MULTI_COMMIT_NOTE}`);
 });
 
 test("a stopped loop skips the finish turn", async () => {

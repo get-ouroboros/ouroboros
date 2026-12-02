@@ -77,6 +77,8 @@ export interface Pane {
 	loopToggle: HTMLButtonElement;
 	loopPop: HTMLElement;
 	loopSwitch: HTMLInputElement;
+	multiCommit: HTMLInputElement;
+	multiHelp: HTMLButtonElement;
 	attachments: Attachments;
 	stick: boolean;
 	turns: Map<number, Turn>;
@@ -121,6 +123,13 @@ const paneHtml = () => `
 					<label class="${c.loopRow}"><span>Loop</span><input type="checkbox" class="${c.loopSwitch}" data-q="loopSwitch" role="switch"></label>
 					<label class="${c.loopRow}" title="Review rounds after the build"><span>Review rounds</span><input type="number" class="${c.rounds}" min="0" max="20" data-q="rounds"></label>
 					<label class="${c.loopRow}" title="How a finished loop delivers its changes"><span>When finished</span><select class="${c.finish}" data-q="finish"><option value="commit">Commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select></label>
+					<div class="${c.loopRow}">
+						<label class="${c.loopLabel}"><input type="checkbox" class="${c.loopSwitch}" data-q="multiCommit"><span>Multi-commit</span></label>
+						<span class="${c.help}">
+							<button type="button" class="${c.helpBtn}" data-q="multiHelp" aria-label="About multi-commit" aria-describedby="multi-commit-tip" aria-expanded="false">?</button>
+							<span class="${c.tip}" id="multi-commit-tip" role="tooltip">Make a series of independent, atomic commits, each with a clearly separated concern.</span>
+						</span>
+					</div>
 				</div>
 			</span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
@@ -134,6 +143,10 @@ export function createPanes(renderState: () => void) {
 		const root = el("section", s.pane);
 		root.innerHTML = paneHtml();
 		root.dataset.role = role;
+		for (const n of root.querySelectorAll("[aria-describedby='multi-commit-tip'], #multi-commit-tip")) {
+			if (n.id) n.id = `${role}-multi-commit-tip`;
+			else n.setAttribute("aria-describedby", `${role}-multi-commit-tip`);
+		}
 		$("panes").append(root);
 		const q = <T extends Element>(name: string) => root.querySelector(`[data-q="${name}"]`) as T;
 		const form = q<HTMLFormElement>("form");
@@ -159,6 +172,8 @@ export function createPanes(renderState: () => void) {
 			loopToggle: q("loopToggle"),
 			loopPop: q("loopPop"),
 			loopSwitch: q("loopSwitch"),
+			multiCommit: q("multiCommit"),
+			multiHelp: q("multiHelp"),
 			attachments: initAttachments(form, input, q("bar"), q("spacer")),
 			stick: true,
 			turns: new Map(),
@@ -251,6 +266,11 @@ export function createPanes(renderState: () => void) {
 	const continueLoop = b.continueLoop;
 	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
 	b.rounds.addEventListener("change", () => send({ type: "setRounds", rounds: Number(b.rounds.value) }));
+	b.multiCommit.addEventListener("change", () => send({ type: "setMultiCommit", on: b.multiCommit.checked }));
+	// The tooltip shows on hover and focus (CSS); a click pins it open, for touch.
+	const setTip = (open: boolean) => b.multiHelp.setAttribute("aria-expanded", String(open));
+	b.multiHelp.addEventListener("click", () => setTip(b.multiHelp.getAttribute("aria-expanded") !== "true"));
+	b.multiHelp.addEventListener("blur", () => setTip(false));
 	b.finish.addEventListener("change", () => send({ type: "setFinish", finish: b.finish.value as Finish }));
 }
 
@@ -317,13 +337,14 @@ export function renderPanes() {
 	const b = panes.builder;
 	b.loopToggle.setAttribute("aria-pressed", String(loopMode));
 	b.loopSwitch.checked = loopMode;
-	b.rounds.disabled = b.finish.disabled = !loopMode;
+	b.rounds.disabled = b.finish.disabled = b.multiCommit.disabled = !loopMode;
 	if (!state) {
 		for (const role of ROLES) panes[role].input.placeholder = placeholder(role, false);
 		return;
 	}
 	if (document.activeElement !== b.rounds) b.rounds.value = String(state.rounds);
 	b.finish.value = state.finish;
+	b.multiCommit.checked = state.multiCommit;
 	b.review.disabled = !online || state.busy;
 	const continueLoop = b.continueLoop;
 	continueLoop.hidden = !state.canContinueLoop;
