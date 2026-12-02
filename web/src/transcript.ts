@@ -286,7 +286,7 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 	let sub = p.subagents.get(e.id);
 	if (!sub) {
 		const card = agentCard(role, turn);
-		const li = card.list.appendChild(el("li"));
+		const li = card.list.appendChild(enter(el("li"), css.spawn));
 		const item = li.appendChild(el("button", css.agentItem));
 		item.type = "button";
 		item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus));
@@ -527,8 +527,8 @@ function userMessage(e: UserEvent): HTMLElement {
 	if (e.text) wrap.append(el("div", css.user, e.text));
 	if (e.source !== "steer") return wrap;
 	wrap.id = `steer-${e.role}-${e.id}`;
-	const meta = wrap.appendChild(el("div", css.steerMeta));
 	if (e.queued) {
+		const meta = wrap.appendChild(el("div", css.steerMeta));
 		wrap.classList.add(css.queued);
 		meta.append(el("span", null, "Queued for when this turn ends"));
 		const now = meta.appendChild(el("button", css.sendNow, "Send now"));
@@ -538,7 +538,7 @@ function userMessage(e: UserEvent): HTMLElement {
 			now.disabled = true;
 			send({ type: "sendNow", role: e.role });
 		};
-	} else meta.append(el("span", null, "Sent mid-turn"));
+	}
 	return wrap;
 }
 
