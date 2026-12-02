@@ -1,10 +1,16 @@
 import type { SessionEvent } from "../../src/session.ts";
 import { cap } from "./dom.ts";
-import { store } from "./store.ts";
+import { pref, store } from "./store.ts";
 
-/** Ask for notification permission; browsers only allow this from a user gesture, so call it from one. */
-export function requestNotifyPermission() {
-	if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
+const asked = pref("ouroboros.notifyAsked", "no", ["no", "yes"] as const);
+
+/** Whether to offer desktop notifications: supported, undecided, and not already declined in the app. */
+export const shouldOfferNotify = () => "Notification" in window && Notification.permission === "default" && asked.get() === "no";
+
+/** Answer the in-app notification question. "Yes" must run from a click: browsers only allow the prompt from a user gesture. */
+export function answerNotify(yes: boolean) {
+	asked.set("yes");
+	if (yes && "Notification" in window && Notification.permission === "default") void Notification.requestPermission();
 }
 
 function show(title: string, body: string) {

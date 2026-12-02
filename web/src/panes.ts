@@ -9,7 +9,7 @@ import { $, cap, el, icon, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
 import { EFFORTS, KIND_LABEL, pref, ROLES, store } from "./store.ts";
-import { requestNotifyPermission } from "./notify.ts";
+import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 
@@ -121,6 +121,7 @@ const paneHtml = () => `
 		<div class="${s.log}" role="log" data-q="log"></div>
 		<div class="${s.dock}" data-q="dock"></div>
 	</div>
+	<div class="${s.notifyAsk}" data-q="notifyAsk" role="group" aria-label="Notifications" hidden><span>Notify you when work finishes or needs you?</span><button type="button" class="${ui.primary}" data-q="notifyYes">Notify me</button><button type="button" class="${ui.ghost}" data-q="notifyNo">Not now</button></div>
 	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
 	<form class="${c.composer}" data-q="form">
 		<div class="${c.escHint}" data-q="escHint" role="status" hidden>Press Esc again to stop</div>
@@ -193,6 +194,11 @@ export function createPanes(renderState: () => void) {
 		};
 		panes[role] = p;
 		q("name").textContent = cap(role);
+		for (const yes of [true, false])
+			q(yes ? "notifyYes" : "notifyNo").addEventListener("click", () => {
+				answerNotify(yes);
+				for (const x of document.querySelectorAll<HTMLElement>('[data-q="notifyAsk"]')) x.hidden = true;
+			});
 		p.input.title = "Enter to send, Shift+Enter or Option+Enter for a new line";
 		p.log.dataset.empty = role === "builder" ? "What should we build?" : "Reviews the builder's work and suggests what to cut. It never edits files.";
 		p.send.append(icon("send"));
@@ -217,7 +223,7 @@ export function createPanes(renderState: () => void) {
 
 		p.form.addEventListener("submit", async (ev) => {
 			ev.preventDefault();
-			requestNotifyPermission();
+			if (shouldOfferNotify()) for (const x of document.querySelectorAll<HTMLElement>('[data-q="notifyAsk"]')) x.hidden = false;
 			const text = p.input.value.trim();
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
