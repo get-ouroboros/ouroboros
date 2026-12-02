@@ -1,6 +1,7 @@
 // Agent Client Protocol client driving Google Antigravity (via the antigravity-acp server,
 // or any ACP agent given by $OUROBOROS_ACP_CMD).
 
+import { answerInput } from "./claude.ts";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "./tool-detail.ts";
 import { compiled } from "../compiled.ts";
 import { fileURLToPath } from "node:url";
@@ -20,7 +21,8 @@ import {
 	type ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
-import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, AgentRole, TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, AgentRole, Question, QuestionAnswer, TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { OTHER_OPTION } from "@zolbooo/ouroboros-protocol/types";
 import { inputPath, parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
 import { parseAgyUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 
@@ -55,6 +57,9 @@ interface Turn {
 	batch: { id: string; kind?: string }[];
 	/** Plan documents agy wrote outside the project during this turn (plan mode does that). */
 	planFiles: Set<string>;
+	/** Questions agy asked with ask_question during this turn and the user's pending answers. agy runs headless
+	 *  and cannot wait for them, so they go back to it as the next prompt once the turn ends. */
+	questions: { questions: Question[]; answers: Promise<QuestionAnswer[] | undefined> }[];
 }
 
 /** Plan mode pushes agy to put its answer in a plan document; the reader of a read-only agent is the chat. */
@@ -134,7 +139,35 @@ export class AcpBackend implements Backend {
 		return this.canImage;
 	}
 
+	/** Cancels a wait for answers to agy's questions (interrupt). */
+	private stopWaiting?: () => void;
+
 	async send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult> {
+		let text = "";
+		for (;;) {
+			const { result, turn } = await this.sendOnce(prompt, onEvent, images);
+			text += (text && result.text ? "\n\n" : "") + result.text;
+			if (!turn.questions.length || turn.cancelled || result.stopReason === "cancelled") return { ...result, text };
+			// agy asked the user something: wait for the answers and hand them back as the next prompt.
+			const stop = Promise.withResolvers<"stopped">();
+			this.stopWaiting = () => stop.resolve("stopped");
+			const answered: string[] = [];
+			try {
+				for (const q of turn.questions) {
+					const answers = await Promise.race([q.answers, stop.promise]);
+					if (answers === "stopped") return { ...result, text, stopReason: "cancelled" };
+					if (answers) answered.push(answersPrompt(q.questions, answers));
+				}
+			} finally {
+				this.stopWaiting = undefined;
+			}
+			if (!answered.length) return { ...result, text };
+			prompt = answered.join("\n\n");
+			images = undefined;
+		}
+	}
+
+	private async sendOnce(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<{ result: TurnResult; turn: Turn }> {
 		// The turn exists from the start, so interrupt() works while it waits for the queue, the
 		// connection or the session (agy can take a while to start).
 		const ended = Promise.withResolvers<TurnResult>();
@@ -157,6 +190,7 @@ export class AcpBackend implements Backend {
 			tools: new Map(),
 			batch: [],
 			planFiles: new Set(),
+			questions: [],
 		};
 		this.turn = turn;
 		// antigravity-acp finds a turn's output by watching for new agy conversation files, so
@@ -196,7 +230,7 @@ export class AcpBackend implements Backend {
 			() => {},
 			() => {},
 		);
-		return Promise.race([work, ended.promise]);
+		return { result: await Promise.race([work, ended.promise]), turn };
 	}
 
 	private async runTurn(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
@@ -236,6 +270,11 @@ export class AcpBackend implements Backend {
 	}
 
 	async interrupt(): Promise<void> {
+		const wait = this.stopWaiting;
+		if (wait) {
+			this.stopWaiting = undefined;
+			wait();
+		}
 		const turn = this.turn;
 		if (!turn || turn.cancelled) return;
 		turn.cancelled = true;
@@ -482,6 +521,8 @@ export class AcpBackend implements Backend {
 			turn.tools.set(id, tool);
 			turn.batch.push({ id, kind: u.kind ?? undefined });
 			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: toolInput(u.rawInput) });
+			const questions = agyQuestions(u);
+			if (questions && this.opts.askQuestion) turn.questions.push({ questions, answers: this.opts.askQuestion(questions) });
 		} else if (u.title && !agyToolJson(u.rawInput) && toolSummary(u) !== tool.summary) {
 			// agy refines a call's title as it learns more (e.g. once the path is known): show the latest one.
 			tool.summary = toolSummary(u);
@@ -564,6 +605,35 @@ async function killTree(pid: number, withRoot: boolean): Promise<void> {
 /** The values of a select option (flattening groups); none for other option types. */
 function choices(opt: SessionConfigOption): SessionConfigSelectOption[] {
 	return opt.type === "select" ? opt.options.flatMap((o) => ("group" in o ? o.options : [o])) : [];
+}
+
+/** The questions of agy's ask_question tool call (each with OTHER_OPTION appended), or undefined for other calls.
+ *  agy sends them as rawInput { questions: [{ question, options: string[], is_multi_select }] }. */
+export function agyQuestions(u: ToolCallUpdate): Question[] | undefined {
+	const input = agyToolJson(u.rawInput) ?? (u.rawInput && typeof u.rawInput === "object" ? (u.rawInput as Record<string, unknown>) : undefined);
+	const raw = input?.questions ?? input?.Questions;
+	const named = /ask_?question/i.test(`${u.title ?? ""} ${(u as { name?: string }).name ?? ""}`);
+	if (!Array.isArray(raw) || (!named && u.kind !== "other" && u.kind != null)) return undefined;
+	const out: Question[] = [];
+	for (const q of raw as Record<string, unknown>[]) {
+		const question = str(q?.question ?? q?.Question).trim();
+		if (!question) continue;
+		const opts = Array.isArray(q.options ?? q.Options) ? ((q.options ?? q.Options) as unknown[]) : [];
+		const options = opts
+			.map((o) => (typeof o === "string" ? { label: o, description: "" } : { label: str((o as Record<string, unknown>)?.label), description: str((o as Record<string, unknown>)?.description) }))
+			.filter((o) => o.label);
+		options.push({ label: OTHER_OPTION, description: "" });
+		out.push({ question, header: str(q.header), multiSelect: q.is_multi_select === true || q.multiSelect === true, options });
+	}
+	return out.length ? out : undefined;
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+/** The user's answers to agy's questions as a follow-up prompt. */
+export function answersPrompt(questions: Question[], answers: QuestionAnswer[]): string {
+	const filled = answerInput({}, questions, answers).answers as Record<string, string>;
+	return ["The user answered your questions:", ...Object.entries(filled).map(([q, a]) => `- ${q}\n  Answer: ${a}`)].join("\n");
 }
 
 function toolName(u: ToolCallUpdate): string {

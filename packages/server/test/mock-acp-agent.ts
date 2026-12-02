@@ -116,6 +116,13 @@ const conn = agent({ name: "mock" })
 			await new Promise<void>((resolve) => (s.cancel = resolve));
 			return { stopReason: "cancelled" };
 		}
+		if (text.includes("ASK")) {
+			// agy's ask_question: shown as a tool call; agy runs headless, so the turn just ends.
+			const rawInput = { questions: [{ question: "Which color?", options: ["red", "blue"], is_multi_select: false }], toolSummary: "Color choice" };
+			await update({ sessionUpdate: "tool_call", toolCallId: "q1", title: "Which color?", kind: "other", status: "completed", rawInput });
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "asked" } });
+			return { stopReason: "end_turn" };
+		}
 		if (text.includes("TOOLS")) {
 			const calls = [
 				{ toolCallId: "a", title: "read_file", kind: "read" as const, locations: [{ path: "/x/a.ts" }] },

@@ -778,15 +778,21 @@ export class Session {
 		this.emitState();
 	}
 
-	/** Models for each backend kind currently in use, cached per kind. A kind whose listing fails is left out. */
+	/** Models for each backend kind, cached per kind. A kind whose listing fails is left out. */
 	async listModels(): Promise<Partial<Record<BackendKind, ModelInfo[]>>> {
-		for (const role of AGENT_ROLES) {
-			const b = this.backends[role];
-			if (this.modelCache[b.kind]) continue;
+		// Kinds no role runs yet are probed too, so any role (the builder included) can switch to them.
+		for (const kind of ["claude", "agy"] as const) {
+			if (this.modelCache[kind]) continue;
+			const role = AGENT_ROLES.find((r) => this.backends[r].kind === kind);
+			const model = kind === "agy" ? DEFAULTS.simplifier.model : DEFAULTS.builder.model;
+			const probe = role ? undefined : this.o.create(kind, { role: "builder", model, side: true });
 			try {
-				this.modelCache[b.kind] = await b.listModels();
+				this.modelCache[kind] = await (role ? this.backends[role] : probe!).listModels();
 			} catch (e) {
-				this.emit({ type: "error", role: paneOf(role), message: `Could not list ${b.kind} models: ${errorText(e)}` });
+				// A probed kind that fails (not installed or not signed in) is simply not offered.
+				if (role) this.emit({ type: "error", role: paneOf(role), message: `Could not list ${kind} models: ${errorText(e)}` });
+			} finally {
+				await probe?.close().catch(() => {});
 			}
 		}
 		return { ...this.modelCache };

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { AcpBackend, acpTimings, batchSummary, toolSummary } from "../src/backends/acp.ts";
+import { AcpBackend, acpTimings, agyQuestions, batchSummary, toolSummary } from "../src/backends/acp.ts";
 import { type AgentEvent, type BackendOptions, parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
 
 process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
@@ -243,4 +243,32 @@ test("a turn waiting behind another agy turn says so", async () => {
 	await a.interrupt();
 	await ta;
 	expect((await tb).text).toContain("echo: hello");
+});
+
+test("agy's ask_question reaches askQuestion and the answers go back as the next prompt", async () => {
+	const asked: unknown[] = [];
+	const b = make({ askQuestion: async (qs) => (asked.push(qs), [{ selected: ["blue"] }]) });
+	const r = await b.send("ASK me", () => {});
+	expect(asked).toEqual([[{ question: "Which color?", header: "", multiSelect: false, options: [{ label: "red", description: "" }, { label: "blue", description: "" }, { label: "Other", description: "" }] }]]);
+	expect(r.stopReason).toBe("end_turn");
+	expect(r.text).toContain("asked");
+	expect(r.text).toContain("Answer: blue");
+});
+
+test("a dismissed agy question ends the turn without a follow-up", async () => {
+	const b = make({ askQuestion: async () => undefined });
+	const r = await b.send("ASK me", () => {});
+	expect(r.text).toBe("asked");
+});
+
+test("interrupt while waiting for answers cancels the turn", async () => {
+	const b = make({ askQuestion: () => new Promise(() => {}) });
+	const p = b.send("ASK me", () => {});
+	await Bun.sleep(300);
+	await b.interrupt();
+	expect((await p).stopReason).toBe("cancelled");
+});
+
+test("agyQuestions ignores ordinary tool calls", () => {
+	expect(agyQuestions({ toolCallId: "x", title: "Read a", kind: "read", rawInput: { path: "a" } })).toBeUndefined();
 });

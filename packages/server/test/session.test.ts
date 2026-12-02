@@ -620,3 +620,13 @@ test("only the planner's default model gets the fallback chain; an explicit or p
 	expect(explicit[2]!.opts?.fallbackModels).toBeUndefined();
 	await other.close();
 });
+
+test("listModels offers agy even when no role runs it, so the builder can switch to it", async () => {
+	const { session, created } = setup();
+	await session.setModel("simplifier", "claude:sonnet");
+	created.length = 0;
+	expect(Object.keys(await session.listModels()).toSorted()).toEqual(["agy", "claude"]);
+	expect(created.map((b) => [b.kind, b.closed])).toEqual([["agy", true]]);
+	await session.setModel("builder", "agy:gemini-4-neon-high");
+	expect(session.snapshot().roles.builder.spec).toBe("agy:gemini-4-neon-high");
+});
