@@ -22,6 +22,15 @@ export function toolInput(v: unknown, depth = 0): unknown {
 	return undefined;
 }
 
+/** A tool call's input for the UI: bounded like toolInput, except the text that is a message between agents (a
+ *  subagent's task prompt, a hand-back's report), which the UI shows in full. */
+export function callInput(name: string, args: Record<string, unknown>): unknown {
+	const out = toolInput(args) as Record<string, unknown>;
+	if (/^(Agent|Task)$/.test(name) && typeof args.prompt === "string") out.prompt = args.prompt;
+	if (name === "SubagentHandback" && typeof args.message === "string") out.message = args.message;
+	return out;
+}
+
 /**
  * The human description a tool call carries in its input (e.g. Bash's or Agent's `description`), on one line.
  * Undefined when there is none or it only repeats the row's summary.

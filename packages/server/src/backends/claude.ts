@@ -9,7 +9,7 @@ import {
 	type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../compiled.ts";
-import { toolDescription, toolInput, toolOutput, toolText } from "./tool-detail.ts";
+import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.ts";
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@zolbooo/ouroboros-protocol/context";
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
@@ -264,9 +264,7 @@ export class ClaudeBackend implements Backend {
 							const tool = { name: toolName(block.name, args), summary, ...(description && { description }), parentId: msg.parent_tool_use_id ?? undefined };
 							tools.set(block.id, tool);
 							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof args.message === "string") handbacks.set(msg.parent_tool_use_id, args.message);
-							// A hand-back is the subagent's report: keep its message whole.
-							const detail = block.name === "SubagentHandback" && typeof args.message === "string" ? { ...(toolInput(args) as object), message: args.message } : toolInput(args);
-							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: detail });
+							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: callInput(block.name, args) });
 						} else if (block.type === "text" && !top) {
 							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
 							if (block.text.trim()) onEvent({ type: "text", text: block.text, parentId: msg.parent_tool_use_id ?? undefined });
