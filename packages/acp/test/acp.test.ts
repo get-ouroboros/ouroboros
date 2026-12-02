@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { AcpBackend, acpTimings, agyQuestions, batchSummary, toolSummary } from "../src/backends/acp.ts";
+import { AcpBackend, acpTimings, agyQuestions, batchSummary, toolSummary } from "../src/backend.ts";
+import { createBackend } from "@zolbooo/ouroboros-server";
+import { ACP_BACKENDS } from "../src/index.ts";
 import { type AgentEvent, type BackendOptions, parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
 
 process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
@@ -182,7 +184,7 @@ test("batchSummary skips lone calls and counts unknown kinds as other", () => {
 });
 
 test("agy tool JSON: toolSummary is extracted and the rest rendered readably", async () => {
-	const { agyToolJson, agyToolOutput } = await import("../src/backends/tool-detail.ts");
+	const { agyToolJson, agyToolOutput } = await import("@zolbooo/ouroboros-server/backends/tool-detail");
 	const json = JSON.stringify({ toolSummary: "List src files", output: "a.ts\nb.ts", exitCode: 0 });
 	const o = agyToolJson([{ type: "content", content: { type: "text", text: json } }]);
 	expect(o?.toolSummary).toBe("List src files");
@@ -284,4 +286,42 @@ test("interrupt while waiting for answers cancels the turn", async () => {
 
 test("agyQuestions ignores ordinary tool calls", () => {
 	expect(agyQuestions({ toolCallId: "x", title: "Read a", kind: "read", rawInput: { path: "a" } })).toBeUndefined();
+});
+
+test("agy backend from createBackend is an AcpBackend that answers sync getters without connecting", async () => {
+	const b = createBackend("agy", { role: "simplifier", cwd: import.meta.dir, model: "gemini-4-neon-medium", readOnly: true }, ACP_BACKENDS);
+	expect(b).toBeInstanceOf(AcpBackend);
+	expect(b.kind).toBe("agy");
+	expect(b.getModel()).toBe("gemini-4-neon-medium");
+	expect(b.getEffort()).toBe("medium");
+	expect("steer" in b).toBe(false);
+	await b.close();
+});
+
+test("interrupt before the session is up cancels the turn, and the session stays usable", async () => {
+	const b = make();
+	const turn = b.send("SLOW", () => {});
+	await b.interrupt(); // still connecting
+	expect(await turn).toMatchObject({ stopReason: "cancelled" });
+
+	const slow = b.send("SLOW", () => {});
+	await Bun.sleep(300);
+	await b.interrupt();
+	expect(await slow).toMatchObject({ stopReason: "cancelled" });
+	const after = await b.send("again", () => {});
+	expect(after.text).toContain("echo: again");
+});
+
+test("interrupt returns at once, without waiting for the agent to acknowledge", async () => {
+	const b = make();
+	await b.send("warm up", () => {});
+	const slow = b.send("SLOW", () => {});
+	await Bun.sleep(300);
+	const t0 = Date.now();
+	void b.interrupt();
+	expect(await slow).toMatchObject({ stopReason: "cancelled" });
+	expect(Date.now() - t0).toBeLessThan(100);
+	const after = await b.send("again", () => {});
+	expect(after.text).toContain("echo: again");
+	expect(after.text).toContain("session=mock-1");
 });

@@ -1,0 +1,35 @@
+{
+  "name": "@zolbooo/ouroboros-acp",
+  "version": "0.1.1",
+  "description": "Ouroboros agent backend for Google Antigravity (agy) over the Agent Client Protocol",
+  "license": "ISC",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zolbooo/ouroboros.git",
+    "directory": "packages/acp"
+  },
+  "homepage": "https://github.com/zolbooo/ouroboros#readme",
+  "bugs": {
+    "url": "https://github.com/zolbooo/ouroboros/issues"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/server.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "bun": ">=1.3"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.12.0",
+    "@zolbooo/ouroboros-protocol": "workspace:*",
+    "@zolbooo/ouroboros-server": "workspace:*",
+    "antigravity-acp": "^1.2.0"
+  }
+}

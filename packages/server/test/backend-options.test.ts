@@ -3,7 +3,6 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeBackend, type ClaudeBackendOptions } from "../src/backends/claude.ts";
-import { AcpBackend } from "../src/backends/acp.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
 
@@ -35,14 +34,11 @@ test("configure rewrites the turn options with idle: false; side reflects the si
 	]);
 });
 
-test("agy backend from createBackend is an AcpBackend that answers sync getters without connecting", async () => {
-	const b = createBackend("agy", { role: "simplifier", cwd: import.meta.dir, model: "gemini-4-neon-medium", readOnly: true });
-	expect(b).toBeInstanceOf(AcpBackend);
-	expect(b.kind).toBe("agy");
-	expect(b.getModel()).toBe("gemini-4-neon-medium");
-	expect(b.getEffort()).toBe("medium");
-	expect("steer" in b).toBe(false);
-	await b.close();
+test("createBackend uses a registered backend for its kind and rejects unregistered non-Claude kinds", () => {
+	const fake = new Probe(base);
+	expect(createBackend("agy", base, { agy: () => fake })).toBe(fake);
+	expect(createBackend("claude", base)).toBeInstanceOf(ClaudeBackend);
+	expect(() => createBackend("agy", base)).toThrow(/no backend registered/);
 });
 
 test("compileEntrySource embeds web files with paths relative to the out file", () => {
@@ -55,10 +51,11 @@ test("compileEntrySource embeds web files with paths relative to the out file", 
 		expect(files).toEqual(["assets/a.js", "index.html"]);
 		expect(source).toContain('import web0 from "../web/assets/a.js" with { type: "file" };');
 		expect(source).toContain('await import("../src/main.ts");');
-		expect(source).toContain("antigravity-acp");
-		const noAcp = compileEntrySource({ entry: `${dir}/src/main.ts`, webDir: `${dir}/web`, outFile: `${dir}/build/entry.ts`, acp: false }).source;
-		expect(noAcp).not.toContain("antigravity-acp");
-		expect(noAcp).toContain('await import("../src/main.ts");');
+		expect(source).not.toContain("process.env");
+		const withServer = compileEntrySource({ entry: `${dir}/src/main.ts`, webDir: `${dir}/web`, outFile: `${dir}/build/entry.ts`, servers: { MY_SERVER: "my-server" } }).source;
+		expect(withServer).toContain('if (process.env["MY_SERVER"] === "1") {');
+		expect(withServer).toContain('await import("my-server");');
+		expect(withServer).toContain('} else {\n\tawait import("../src/main.ts");\n}');
 		expect(() => compileEntrySource({ entry: "x", webDir: `${dir}/src`, outFile: "y" })).toThrow();
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

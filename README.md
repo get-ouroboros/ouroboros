@@ -131,16 +131,17 @@ or the Bun equivalent in `bunfig.toml`:
 
 The token needs the `read:packages` scope. Locally, `GITHUB_TOKEN=$(gh auth token) bun install` works once `gh` has that scope (`gh auth refresh -s read:packages`). In GitHub Actions, the workflow's `GITHUB_TOKEN` can read the packages only if the fork's repository is given access in each package's "Manage Actions access" setting; otherwise use a personal access token with `read:packages` stored as a secret.
 
-Then `bun add @zolbooo/ouroboros-server @zolbooo/ouroboros-web` and start a server:
+Then `bun add @zolbooo/ouroboros-server @zolbooo/ouroboros-web` (plus `@zolbooo/ouroboros-acp` for `agy:` models) and start a server:
 
 ```ts
 import { createBackend, newSessionId, parseModelSpec, Session, SessionManager, startServer } from "@zolbooo/ouroboros-server";
 import { webDir } from "@zolbooo/ouroboros-web";
+import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
 
 const sessions = new SessionManager((_id, peers) =>
 	new Session({
 		// Side chats (/btw) and the simplifier and planner run read-only.
-		create: (kind, { side, ...opts }) => createBackend(kind, { ...opts, cwd: process.cwd(), readOnly: side || opts.role !== "builder" }),
+		create: (kind, { side, ...opts }) => createBackend(kind, { ...opts, cwd: process.cwd(), readOnly: side || opts.role !== "builder" }, ACP_BACKENDS),
 		parseSpec: parseModelSpec,
 		cwd: process.cwd(),
 		builder: { spec: "claude:opus" },
@@ -154,11 +155,13 @@ const server = startServer({ sessions, port: 4390, webDir });
 console.log(server.url);
 ```
 
+`createBackend` builds Claude backends itself; other kinds come from the registry passed as its third argument (`ACP_BACKENDS` registers `agy`). A Claude-only app can leave out `@zolbooo/ouroboros-acp` and pass `kinds: ["claude"]` to `Session`. For a single-file executable, pass `servers: ACP_SERVERS` to `writeCompileEntry` (from `@zolbooo/ouroboros-server/compile-entry`) to embed the ACP server, as `scripts/compile-entry.ts` does.
+
 See `src/index.ts` for the full setup (saved sessions, settings, the wake lock and titles). Without `webDir` the server still runs its WebSocket API, but `/` answers that the web UI is not built.
 
 To build a custom UI, depend on `@zolbooo/ouroboros-web` and `vite`, and import the modules you want from `@zolbooo/ouroboros-web/src/*` (for example `@zolbooo/ouroboros-web/src/main.ts`). Copy `@zolbooo/ouroboros-web/index.html` as a starting point: the modules look up the elements with the ids `top`, `modes`, `flash`, `conn`, `cwd`, `sessions` and `panes`. Each UI module wires itself to the page when first imported, so import it once per page. Build with Vite and pass the output directory as `webDir`. The types the page and server exchange are in `@zolbooo/ouroboros-protocol`.
 
-`@zolbooo/ouroboros-server` depends on `antigravity-acp`, whose package ships a `bin/agy` that can shadow the real `agy` CLI in `node_modules/.bin`. Remove it after install, as this repository does with `"postinstall": "rm -f node_modules/antigravity-acp/bin/agy"`.
+`@zolbooo/ouroboros-acp` depends on `antigravity-acp`, whose package ships a `bin/agy` that can shadow the real `agy` CLI in `node_modules/.bin`. Remove it after install, as this repository does with `"postinstall": "rm -f node_modules/antigravity-acp/bin/agy"`.
 
 ## Notes
 

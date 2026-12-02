@@ -1,12 +1,9 @@
 // Stop: interrupts turns (also with a permission prompt open or mid-loop) and leaves the session usable.
-import { afterEach, expect, test } from "bun:test";
-import { AcpBackend } from "../src/backends/acp.ts";
+import { expect, test } from "bun:test";
 import { CONTINUE_NOTE, HANDOVER_NOTE } from "../src/loop.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
 import type { BackendKind, TurnResult } from "@zolbooo/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
-
-process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
 
 function setup() {
 	const created: FakeBackend[] = [];
@@ -141,39 +138,4 @@ test("hand over with nothing written yet ends the reviews and finishes", async (
 test("hand over is rejected when the simplifier isn't reviewing in a loop", async () => {
 	const { session } = setup();
 	await expect(session.handOver()).rejects.toThrow(/isn't reviewing/);
-});
-
-const acps: AcpBackend[] = [];
-afterEach(async () => {
-	await Promise.all(acps.splice(0).map((b) => b.close()));
-});
-
-test("ACP: interrupt before the session is up cancels the turn, and the session stays usable", async () => {
-	const b = new AcpBackend({ role: "simplifier", cwd: import.meta.dir, model: "fake-large", readOnly: false });
-	acps.push(b);
-	const turn = b.send("SLOW", () => {});
-	await b.interrupt(); // still connecting
-	expect(await turn).toMatchObject({ stopReason: "cancelled" });
-
-	const slow = b.send("SLOW", () => {});
-	await Bun.sleep(300);
-	await b.interrupt();
-	expect(await slow).toMatchObject({ stopReason: "cancelled" });
-	const after = await b.send("again", () => {});
-	expect(after.text).toContain("echo: again");
-});
-
-test("ACP: interrupt returns at once, without waiting for the agent to acknowledge", async () => {
-	const b = new AcpBackend({ role: "simplifier", cwd: import.meta.dir, model: "fake-large", readOnly: false });
-	acps.push(b);
-	await b.send("warm up", () => {});
-	const slow = b.send("SLOW", () => {});
-	await Bun.sleep(300);
-	const t0 = Date.now();
-	void b.interrupt();
-	expect(await slow).toMatchObject({ stopReason: "cancelled" });
-	expect(Date.now() - t0).toBeLessThan(100);
-	const after = await b.send("again", () => {});
-	expect(after.text).toContain("echo: again");
-	expect(after.text).toContain("session=mock-1");
 });

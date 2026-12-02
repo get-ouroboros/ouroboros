@@ -20,6 +20,7 @@ import {
 	WakeLock,
 } from "@zolbooo/ouroboros-server";
 import { webDir } from "@zolbooo/ouroboros-web";
+import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
 import { printBanner } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
 
@@ -79,7 +80,7 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 	});
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
-			if (side) return createBackend(kind, { ...o, cwd, readOnly: true, side, onNotice });
+			if (side) return createBackend(kind, { ...o, cwd, readOnly: true, side, onNotice }, ACP_BACKENDS);
 			// Only the first backend made for a role continues the saved session.
 			const resumeSessionId = resume[o.role];
 			delete resume[o.role];
@@ -91,7 +92,7 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 				resumeSessionId,
 				onSessionId: (sid) => safeSave(() => store.setSessionId(o.role, sid)),
 				onNotice,
-			});
+			}, ACP_BACKENDS);
 		},
 		parseSpec: parseModelSpec,
 		cwd,

@@ -1,12 +1,12 @@
 // Generates the entry point of a single-file executable (`bun build --compile`). The entry embeds a built web UI
-// and the Claude Code CLI, then runs either the app's own entry or, when re-executed with OUROBOROS_ACP_SERVER=1,
-// the antigravity-acp server on stdio.
+// and the Claude Code CLI, then runs either the app's own entry or, when re-executed with one of `servers`' env
+// vars set to 1, that server's module (e.g. the ACP server from @zolbooo/ouroboros-acp).
 
 import { Glob } from "bun";
 import { dirname, relative, resolve } from "node:path";
 
 export interface CompileEntryOptions {
-	/** The app's entry module, imported when not running as the ACP server. */
+	/** The app's entry module, imported when not running as one of `servers`. */
 	entry: string;
 	/** Built web UI directory (must contain index.html); every file in it is embedded. */
 	webDir: string;
@@ -15,9 +15,9 @@ export interface CompileEntryOptions {
 	/** Target platform/arch of the embedded Claude Code CLI; defaults to the current process's. */
 	platform?: string;
 	arch?: string;
-	/** Embed the antigravity-acp server for agy models (default true). False leaves it out, for Claude-only apps
-	 *  that don't install the optional antigravity-acp peer. */
-	acp?: boolean;
+	/** Modules embedded as subprocess servers, by env var: re-executed with `VAR=1`, the executable imports that
+	 *  module instead of `entry`. E.g. `ACP_SERVERS` from @zolbooo/ouroboros-acp. Default: none. */
+	servers?: Record<string, string>;
 }
 
 /** An import specifier for `path` from the directory of `fromFile`. */
@@ -41,16 +41,12 @@ export function compileEntrySource(o: CompileEntryOptions): { source: string; fi
 		"\tclaudeBin: () => extractFromBunfs(claudeBin),",
 		"};",
 		"",
-		...(o.acp === false
-			? [`await import(${spec(o.outFile, o.entry)});`]
-			: [
-					'if (process.env.OUROBOROS_ACP_SERVER === "1") {',
-					"\tdelete process.env.OUROBOROS_ACP_SERVER;",
-					'\tawait import("antigravity-acp/index.ts");',
-					"} else {",
-					`\tawait import(${spec(o.outFile, o.entry)});`,
-					"}",
-				]),
+		...Object.entries(o.servers ?? {}).flatMap(([env, mod], i) => [
+			`${i ? "} else if" : "if"} (process.env[${JSON.stringify(env)}] === "1") {`,
+			`\tdelete process.env[${JSON.stringify(env)}];`,
+			`\tawait import(${JSON.stringify(mod)});`,
+		]),
+		...(Object.keys(o.servers ?? {}).length ? ["} else {", `\tawait import(${spec(o.outFile, o.entry)});`, "}"] : [`await import(${spec(o.outFile, o.entry)});`]),
 		"",
 	];
 	return { source: lines.join("\n"), files };

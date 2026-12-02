@@ -5,16 +5,25 @@
     "": {
       "name": "builder",
       "dependencies": {
-        "@agentclientprotocol/sdk": "^2.12.0",
         "@anthropic-ai/claude-agent-sdk": "^0.3.334",
+        "@zolbooo/ouroboros-acp": "workspace:*",
         "@zolbooo/ouroboros-server": "workspace:*",
         "@zolbooo/ouroboros-web": "workspace:*",
-        "antigravity-acp": "^1.2.0",
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",
         "oxlint": "^1.96.0",
         "typescript": "^7.0.2",
+      },
+    },
+    "packages/acp": {
+      "name": "@zolbooo/ouroboros-acp",
+      "version": "0.1.1",
+      "dependencies": {
+        "@agentclientprotocol/sdk": "^2.12.0",
+        "@zolbooo/ouroboros-protocol": "workspace:*",
+        "@zolbooo/ouroboros-server": "workspace:*",
+        "antigravity-acp": "^1.2.0",
       },
     },
     "packages/protocol": {
@@ -28,18 +37,6 @@
         "@anthropic-ai/claude-agent-sdk": "^0.3.334",
         "@zolbooo/ouroboros-protocol": "workspace:*",
       },
-      "devDependencies": {
-        "@agentclientprotocol/sdk": "^2.12.0",
-        "antigravity-acp": "^1.2.0",
-      },
-      "peerDependencies": {
-        "@agentclientprotocol/sdk": "^2.12.0",
-        "antigravity-acp": "^1.2.0",
-      },
-      "optionalPeers": [
-        "@agentclientprotocol/sdk",
-        "antigravity-acp",
-      ],
     },
     "packages/web": {
       "name": "@zolbooo/ouroboros-web",
@@ -204,6 +201,8 @@
     "@typescript/typescript-win32-arm64": ["@typescript/typescript-win32-arm64@7.0.2", "", { "os": "win32", "cpu": "arm64" }, "sha512-Gyl1Vy6OsWesLzmq+EP0Fb7b4Nid5232AvcA2SFcdYreldpNtYFFofPjnt62y9hQy7VTaZp65ICJjuAQRaVcIQ=="],
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
+
+    "@zolbooo/ouroboros-acp": ["@zolbooo/ouroboros-acp@workspace:packages/acp"],
 
     "@zolbooo/ouroboros-protocol": ["@zolbooo/ouroboros-protocol@workspace:packages/protocol"],
 

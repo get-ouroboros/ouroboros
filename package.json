@@ -26,11 +26,10 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@zolbooo/ouroboros-acp": "workspace:*",
     "@zolbooo/ouroboros-server": "workspace:*",
     "@zolbooo/ouroboros-web": "workspace:*",
-    "@agentclientprotocol/sdk": "^2.12.0",
-    "@anthropic-ai/claude-agent-sdk": "^0.3.334",
-    "antigravity-acp": "^1.2.0"
+    "@anthropic-ai/claude-agent-sdk": "^0.3.334"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

@@ -30,21 +30,5 @@
   "dependencies": {
     "@zolbooo/ouroboros-protocol": "workspace:*",
     "@anthropic-ai/claude-agent-sdk": "^0.3.334"
-  },
-  "peerDependencies": {
-    "@agentclientprotocol/sdk": "^2.12.0",
-    "antigravity-acp": "^1.2.0"
-  },
-  "peerDependenciesMeta": {
-    "@agentclientprotocol/sdk": {
-      "optional": true
-    },
-    "antigravity-acp": {
-      "optional": true
-    }
-  },
-  "devDependencies": {
-    "@agentclientprotocol/sdk": "^2.12.0",
-    "antigravity-acp": "^1.2.0"
   }
 }

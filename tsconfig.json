@@ -16,6 +16,8 @@
     "test",
     "packages/protocol/src",
     "packages/server/src",
+    "packages/acp/src",
+    "packages/acp/test",
     "packages/server/test",
     "packages/web/index.ts"
   ]
