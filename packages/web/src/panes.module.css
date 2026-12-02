@@ -3,12 +3,15 @@
 .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; flex: 1 1 0; transition: flex-grow 0.5s var(--ease); }
 .pane[data-role="simplifier"] { --accent: var(--simplifier); }
 .pane[data-role="simplifier"] :global(.builder-only) { display: none; }
+.pane[data-role="builder"] [data-hide-pane], :global(body:not([data-mode="split"])) [data-hide-pane] { display: none; }
 :global(body[data-mode="builder"]) .pane[data-role="simplifier"], :global(body[data-mode="simplifier"]) .pane[data-role="builder"] { display: none; }
 :global(body:not([data-mode="split"])) .head .roleDot, :global(body:not([data-mode="split"])) .head h2 { display: none; }
 :global(body[data-mode="split"]) .pane + .pane { border-left: 1px solid var(--line); }
 :global(body[data-mode="split"]) .panes[data-focus="builder"] .pane[data-role="builder"] { flex-grow: 2.33; }
 /* when the simplifier takes over, the builder collapses (animated via flex-grow) */
-:global(body[data-mode="split"]) .panes[data-focus="simplifier"] .pane[data-role="builder"] { flex-grow: 0; }
+:global(body[data-mode="split"]:not([data-hiding])) .panes[data-focus="simplifier"] .pane[data-role="builder"] { flex-grow: 0; }
+/* the Hide button slides the simplifier shut before switching to builder-only view */
+:global(body[data-mode="split"][data-hiding]) .pane[data-role="simplifier"] { flex-grow: 0; border: 0; }
 @media (max-width: 899.98px) {
 	:global(body[data-mode="split"]) .panes { flex-direction: column; }
 	:global(body[data-mode="split"]) .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }

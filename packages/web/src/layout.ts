@@ -9,6 +9,7 @@ type Mode = (typeof MODES)[number];
 const modePref = pref<Mode>("viewMode", "split", MODES);
 
 function setMode(mode: Mode) {
+	delete document.body.dataset.hiding;
 	modePref.set(mode);
 	document.body.dataset.mode = mode;
 	for (const b of document.querySelectorAll<HTMLButtonElement>("#modes button")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
@@ -23,6 +24,16 @@ export function initLayout() {
 	$("cwd").className = `${ui.mono} ${s.cwd}`;
 	for (const b of document.querySelectorAll<HTMLButtonElement>("#modes button")) b.addEventListener("click", () => setMode(b.dataset.mode as Mode));
 	setMode(modePref.get());
+	// Hide (simplifier pane, split view): collapse it with the flex-grow transition, then drop to builder view.
+	const hide = document.querySelector<HTMLButtonElement>('[data-role="simplifier"] [data-hide-pane]')!;
+	const pane = hide.closest<HTMLElement>("[data-role]")!;
+	const finishHide = () => document.body.dataset.hiding != null && setMode("builder");
+	pane.addEventListener("transitionend", (e) => e.target === pane && e.propertyName === "flex-grow" && finishHide());
+	hide.addEventListener("click", () => {
+		if (document.body.dataset.hiding != null) return;
+		document.body.dataset.hiding = "";
+		setTimeout(finishHide, 700);
+	});
 }
 
 /** Split mode gives a working agent the larger share; mode buttons get an activity dot. */
