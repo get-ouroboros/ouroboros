@@ -16,14 +16,15 @@ import { initSidebar, renderSessions } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
-function renderState() {
+/** `animateTitle` is false for the state that follows a session's history, so its title appears without typing. */
+function renderState(animateTitle = true) {
 	const state = store.state;
 	const online = isOnline() && !!state;
 	document.body.classList.toggle("offline", !online);
 	renderPanes();
 	renderLayout();
 	if (!state) return;
-	if (state.title) showTitle(state.title);
+	if (state.title) showTitle(state.title, animateTitle);
 	$("cwd").textContent = state.cwd;
 	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
 }
@@ -39,7 +40,7 @@ let currentTitle: string | undefined;
 
 /**
  * Sets the tab title right away and types the heading over to `title` (erase the differing tail, then type).
- * Undefined restores the base title. Only `animate` (a new task titled live) types it; switching sessions or
+ * Undefined restores the base title. Only `animate` (a title set live, by the user or an agent) types it; switching sessions or
  * replaying history swaps it at once.
  */
 function showTitle(title?: string, animate = false) {
@@ -100,7 +101,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			const events = pendingReplay;
 			pendingReplay = undefined;
 			if (events) replay(events);
-			renderState();
+			renderState(!events);
 			if (!focused && primaryPane()) {
 				focused = true;
 				primaryPane()!.input.focus();
