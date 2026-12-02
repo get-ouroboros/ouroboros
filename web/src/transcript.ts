@@ -152,14 +152,7 @@ function handbackCard(role: Role, turn: number, e: ToolEvent) {
 		const who = sub?.name ?? (e.parentId ? "Subagent" : cap(role));
 		const d = reportCard(id, css.handback, "Report", who, sub?.summary, `Report from ${who}${e.parentId ? ` (${e.parentId})` : ""}`, message || "(empty report)");
 		card = d;
-		if (sub) {
-			sub.log.append(d);
-			sub.block = null;
-		} else {
-			const t = turnBox(role, turn);
-			t.box.append(enter(d));
-			t.kind = "handback";
-		}
+		placeCard(role, turn, sub, d);
 	}
 	setStatus(card, e.status === "started" ? "completed" : e.status);
 	touched();
@@ -333,10 +326,7 @@ function subagentReport(role: Role, turn: number, id: string, sub: Subagent, out
 	if (document.getElementById(cardId)) return;
 	const d = reportCard(cardId, `${css.handback} ${css.subagentReport}`, "Subagent report", sub.name, sub.summary, `Report from the ${sub.name} subagent`, output);
 	setStatus(d, "completed");
-	const t = turnBox(role, turn);
-	t.box.append(enter(d));
-	t.kind = "handback";
-	touched();
+	placeCard(role, turn, undefined, d);
 }
 
 /** A message between agents: an open card with the body as markdown and the other party as a label. */
