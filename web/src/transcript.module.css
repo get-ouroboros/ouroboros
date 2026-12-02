@@ -17,6 +17,8 @@
 .turn > * + * { margin-top: 8px; }
 .text { font: 400 16px/1.65 var(--serif); color: var(--text); overflow-wrap: anywhere; }
 .text > * { margin: 0; }
+.turn, .turn > *, .agentLog, .agentLog > * { min-width: 0; }
+.turn > *, .agentLog > * { max-width: 100%; }
 .text > * + * { margin-top: 0.75em; }
 .text h3, .text h4, .text h5, .text h6 { font-weight: 600; line-height: 1.3; text-wrap: balance; }
 .text h3 { font-size: 1.2em; }
@@ -39,28 +41,33 @@
 	overflow-x: auto;
 	line-height: 1.55;
 	white-space: pre;
+	max-width: 100%;
+	overflow-wrap: normal;
 }
 
 .thinking { color: var(--muted); font-size: 13.5px; }
-.thinking .body { white-space: pre-wrap; padding: 2px 0 2px 14px; border-left: 1px solid var(--line); font-family: var(--serif); font-size: 14.5px; line-height: 1.55; }
+.thinking .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0 2px 14px; border-left: 1px solid var(--line); font-family: var(--serif); font-size: 14.5px; line-height: 1.55; }
 
 details.thinking > summary .preview { min-width: 0; opacity: 0.8; }
 details.thinking > summary .label { flex: none; }
 details.thinking[open] > summary .preview { display: none; }
 details.thinking > .body { margin-top: 4px; }
 
-details:is(.tool, .toolGroup) > summary { color: var(--muted); white-space: nowrap; font-size: 13px; }
-details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margin-left: 2px; opacity: 0.6; }
+details:is(.tool, .toolGroup) > summary { color: var(--muted); font-size: 13px; align-items: flex-start; }
+details:is(.tool, .toolGroup, .toolSummary) > summary > * { line-height: 20px; }
+details:is(.tool, .toolGroup, .toolSummary) > summary .mark { height: 20px; }
+details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margin-left: 2px; margin-top: 6px; opacity: 0.6; }
 .turn > :is(.tool, .toolGroup, .subtools) + :is(.tool, .toolGroup, .subtools), .subtools > .tool + .tool { margin-top: 3px; }
 :is(.tool, .toolGroup, .toolSummary, .handback) > summary .mark, .agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
 :is(.tool, .toolGroup, .toolSummary, .handback) > summary .mark svg, .agentItem .mark svg { width: 14px; height: 14px; }
 :is(.tool, .toolGroup) > summary .name { flex: none; color: var(--text-soft); font-weight: 500; }
-:is(.tool, .toolGroup, .toolSummary) > summary .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+:is(.tool, .toolGroup, .toolSummary) > summary .spin, .agentItem .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
 :is(.tool, .toolGroup, .toolSummary)[data-status="completed"] > summary .mark { color: var(--ok); }
 :is(.tool, .toolGroup)[data-status="failed"] > summary, :is(.tool, .toolGroup)[data-status="failed"] > summary .name { color: var(--danger); }
-.tool .summary { overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12px; }
+.tool > summary .summary { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }
+.toolSummary > summary .name, .toolGroup > summary .name { white-space: normal; overflow-wrap: anywhere; }
 .toolGroup .count, .toolSummary > summary .count { font-size: 11.5px; padding: 0 7px; border-radius: 999px; background: var(--sunken); font-variant-numeric: tabular-nums; }
-.toolBody { margin: 6px 0 8px 24px; display: grid; gap: 8px; }
+.toolBody { margin: 6px 0 8px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .toolGroupList, .subtools { margin-left: 7px; padding-left: 14px; border-left: 1px solid var(--line); }
 .toolGroupList { margin-block: 4px 2px; display: grid; gap: 3px; }
 @keyframes spin { to { transform: rotate(1turn); } }
@@ -111,36 +118,43 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .toolSummary > summary .count { flex: none; color: var(--muted); }
 .turn > * + .toolSummary, .turn > .toolSummary + * { margin-top: 6px; }
 
-/* subagent card: a switcher between the main transcript and each subagent's transcript */
+/* subagent card: a quiet switcher between the main transcript and each subagent's transcript */
 .agents {
 	display: flex; flex-direction: column; min-height: 0; max-height: 100%;
-	border: 1px solid var(--line); border-radius: 12px; background: var(--raised); box-shadow: var(--shadow); padding: 6px 8px;
+	border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 4px;
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .agentsHead {
-	display: flex; align-items: baseline; gap: 8px; width: 100%; font-size: 12.5px; color: var(--muted);
-	padding: 2px 4px 4px; border: 0; background: transparent; text-align: left; cursor: pointer;
+	display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; font-size: 12px; color: var(--muted);
+	padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; text-align: left; cursor: pointer;
 }
-.agentsTitle { font-weight: 600; color: var(--text-soft); }
-.agentsChevron { margin-left: auto; align-self: center; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform 0.2s var(--ease); }
+.agentsHead:active:not(:disabled) { transform: none; }
+.agentsTitle { font-weight: 500; color: var(--text-soft); }
+.agentsHead > :nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agentsChevron { margin-left: auto; flex: none; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg); transition: transform 0.2s var(--ease); opacity: 0.7; }
 .agents.collapsed .agentsChevron { transform: rotate(-45deg); }
 .agents.collapsed > :not(.agentsHead) { display: none !important; }
-.agents.collapsed .agentsHead { padding-bottom: 2px; }
-.agentsList { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.agentsList { list-style: none; margin: 2px 0 0; padding: 2px 0 0; border-top: 1px solid var(--line); display: grid; gap: 1px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .agentItem, .agentsDetailTitle {
 	display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left;
-	border: 0; background: transparent; border-radius: 8px; padding: 5px 6px; font-size: 13.5px; cursor: pointer;
+	border: 0; background: transparent; border-radius: 6px; padding: 4px 6px; font-size: 13px; line-height: 1.4; cursor: pointer;
 }
+.agentItem:active:not(:disabled) { transform: none; }
+.agentItem .mark { color: var(--muted); }
 .agentItem[data-status="completed"] .mark { color: var(--ok); }
 .agentItem:hover { background: var(--sunken); }
-.agentItem[aria-pressed="true"] { background: var(--sunken); box-shadow: inset 2px 0 0 var(--accent); }
-.agentMain .name { color: var(--text-soft); }
-.agentItem .name, .agentsDetailTitle .name { flex: none; font-weight: 500; }
-.agentItem .summary, .agentsDetailTitle .summary { flex: 1; min-width: 0; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agentStatus { flex: none; font-size: 12px; color: var(--muted); }
+.agentItem[aria-pressed="true"] { background: var(--sunken); }
+.agentItem[aria-pressed="true"] .name { color: var(--text); }
+.agentItem .name, .agentsDetailTitle .name { flex: none; font-weight: 500; color: var(--text-soft); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agentItem .summary, .agentsDetailTitle .summary { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agentStatus { flex: none; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.agentItem[data-status="started"] .agentStatus { color: var(--accent); }
 .agentItem[data-status="failed"] .agentStatus, .agentItem[data-status="failed"] .mark { color: var(--danger); }
-.agentsDetailBar { display: flex; align-items: center; gap: 8px; min-width: 0; position: sticky; top: -8px; z-index: 1; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 12px; }
-.agentsBack { flex: none; font-size: 12.5px; padding: 3px 9px; border-radius: 999px; }
+.agentsDetailBar { display: flex; align-items: center; gap: 10px; min-width: 0; position: sticky; top: -8px; z-index: 1; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.agentsBack { flex: none; font-size: 12px; padding: 2px 10px; border-radius: 6px; color: var(--muted); }
+.agentsBack:hover { color: var(--text); }
 .agentsDetailTitle { cursor: default; padding-inline: 0; }
+.agentsDetailTitle .name { max-width: 50%; }
 /* a subagent's transcript shown in the pane log in place of the main one */
 [data-view="subagent"] > :not(.agentView) { display: none !important; }
 .agentLog > * + * { margin-top: 8px; }
@@ -150,8 +164,9 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 /* images: attached to a user message (right-aligned, above the bubble) or returned by an agent or tool */
 .userImages { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 85%; }
 .images { display: flex; flex-wrap: wrap; gap: 8px; }
-.image { padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--sunken); cursor: zoom-in; line-height: 0; }
-.image img { display: block; max-width: 240px; max-height: 180px; object-fit: contain; }
+.image { padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--sunken); cursor: zoom-in; line-height: 0; max-width: 100%; }
+.images, .userImages { min-width: 0; }
+.image img { display: block; max-width: min(240px, 100%); max-height: 180px; object-fit: contain; }
 .toolPreview { margin: 4px 0 6px 24px; }
 .userImages .image img { max-width: 160px; max-height: 120px; }
 
@@ -164,7 +179,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .single > .toolGroupList > .tool > .toolBody { margin-left: 0; }
 
 /* a subagent's final report (SubagentHandback) */
-.handback { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--raised); padding: 8px 12px; }
+.handback { border: 1px solid var(--line); border-radius: 10px; min-width: 0; background: var(--raised); padding: 8px 12px; }
 .handback > summary { font-size: 13px; color: var(--muted); }
 .handback > summary::before { order: 99; margin-left: auto; opacity: 0.6; }
 .handback > summary .mark { color: var(--ok); }
@@ -173,4 +188,4 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .handback > summary .name { flex: none; font-weight: 500; color: var(--text); }
 .handback > summary .summary { min-width: 0; }
 .subagentReport > summary .handbackTitle { color: var(--accent); }
-.handbackBody { margin-top: 8px; font-size: 15px; }
+.handbackBody { margin-top: 8px; font-size: 15px; min-width: 0; }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { answerInput, InputStream, parseQuestions, resultImages } from "../src/backends/claude.ts";
+import { answerInput, InputStream, parseAgentResult, parseHandback, parseQuestions, resultImages } from "../src/backends/claude.ts";
 
 test("a turn is over only when every sent message is answered", () => {
 	const input = new InputStream();
@@ -85,4 +85,32 @@ test("plain picks, empty Other and unanswered questions", () => {
 		"Which extras?": "[No preference]",
 	});
 	expect(answerInput(askInput, qs, [{ selected: [], other: "MySQL" }]).answers).toEqual({ "Which db?": "MySQL", "Which extras?": "[No preference]" });
+});
+
+const PLACEHOLDER = `This agent's report was delivered to you as a message from "a8b23ae2a25fdf42e" (its SubagentHandback call). Read it there; it is not repeated here.
+
+agentId: a8b23ae2a25fdf42e (use SendMessage with to: '...', summary: '...' to continue this agent)
+<usage>subagent_tokens: 34559
+tool_uses: 4
+duration_ms: 38205</usage>`;
+
+test("an Agent result that points at a hand-back has no report of its own", () => {
+	expect(parseAgentResult(PLACEHOLDER)).toEqual({ report: "", agentId: "a8b23ae2a25fdf42e", delivered: true });
+});
+
+test("an Agent result with an inline report drops the footer", () => {
+	const r = parseAgentResult("Done: changed foo.ts\n\nagentId: abc (use SendMessage ...)\n<usage>total_tokens: 1</usage>");
+	expect(r).toEqual({ report: "Done: changed foo.ts", agentId: "abc", delivered: false });
+});
+
+test("an injected hand-back yields the de-indented report", () => {
+	const msg = `<agent-message from="a8b23ae2a25fdf42e">
+[Subagent hand-back] The implementer subagent finished. The report follows:
+
+    ## Changes
+    - edited src/a.ts
+      - nested
+</agent-message>`;
+	expect(parseHandback(msg)).toEqual({ agentId: "a8b23ae2a25fdf42e", report: "## Changes\n- edited src/a.ts\n  - nested" });
+	expect(parseHandback("<system-reminder>unrelated</system-reminder>")).toBeUndefined();
 });

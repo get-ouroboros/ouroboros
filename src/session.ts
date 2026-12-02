@@ -43,9 +43,11 @@ export type SessionEvent =
 	| { type: "state"; state: SessionState }
 	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[] }
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
-	 *  for the role's next prompt (see steer-delivered). */
-	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; images?: ImageAttachment[] }
-	| { type: "steer-delivered"; role: Role; ids: string[] }
+	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
+	 *  places it among that turn's output at this point rather than after the whole turn. */
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[] }
+	/** Queued steers handed to the backend; turn is the turn that carries them (they move there in the transcript). */
+	| { type: "steer-delivered"; role: Role; ids: string[]; turn?: number }
 	| { type: "turn-start"; role: Role; turn: number }
 	| { type: "agent"; role: Role; turn: number; event: AgentEvent }
 	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number }
@@ -60,7 +62,16 @@ export type SessionEvent =
 	| { type: "info"; role?: Role; text: string }
 	| { type: "error"; role?: Role; message: string };
 
+const COMMIT_PROMPT =
+	"The work is done and all changes are staged for commit. Write a concise git commit message for them " +
+	"(run `git diff --cached` if you need to see them): an imperative summary line of at most 72 characters, " +
+	"optionally followed by a blank line and a short body. Do not run git commit or change any files. " +
+	"Reply with only the commit message, no code fences or commentary.";
+
 export interface SessionOptions {
+	/** Commits the loop's changes when it finishes; returns a note to show, if any. */
+	/** write asks the builder (implementer) for a commit message; called only when there are changes to commit. */
+	commit?: (cwd: string, task: string | undefined, write: () => Promise<string | undefined>) => Promise<string | undefined>;
 	create: BackendFactory;
 	parseSpec: (spec: string) => { kind: BackendKind; model: string };
 	cwd: string;
@@ -284,7 +295,7 @@ export class Session {
 	private withNotes(role: Role, prompt: string, images?: ImageAttachment[]): { prompt: string; images?: ImageAttachment[] } {
 		const notes = this.steerQueue[role].splice(0);
 		if (!notes.length) return { prompt, images };
-		this.emit({ type: "steer-delivered", role, ids: notes.map((n) => n.id) });
+		this.emit({ type: "steer-delivered", role, ids: notes.map((n) => n.id), ...this.turnOf(role) });
 		const head = notes
 			.map((n) => `Note from the user, sent while you were working:\n${n.text || "(images only)"}${n.images ? ` [${n.images.length} image${n.images.length === 1 ? "" : "s"} attached]` : ""}`)
 			.join("\n\n");
@@ -303,13 +314,19 @@ export class Session {
 		const b = this.backends[role];
 		const extra = images && { images };
 		if (b.steer && (await b.steer(text, images).catch(() => false))) {
-			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...extra });
+			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra });
 			return;
 		}
 		this.steerQueue[role].push({ id, text, ...extra });
-		this.emit({ type: "user", role, text, source: "steer", id, queued: true, ...extra });
+		this.emit({ type: "user", role, text, source: "steer", id, queued: true, ...this.turnOf(role), ...extra });
 		// The turn may have ended while we waited on the backend: start the follow-up now.
 		if (!this.loopCtl && this.running[role] === undefined) await this.chatTurn(role, "");
+	}
+
+	/** { turn } for the role's running turn, or nothing when it is idle. */
+	private turnOf(role: Role): { turn?: number } {
+		const turn = this.running[role];
+		return turn === undefined ? {} : { turn };
 	}
 
 	/** Deliver the role's queued steers now: interrupt its running chat turn and start one with them. */
@@ -332,6 +349,22 @@ export class Session {
 			},
 			interrupt: () => b.interrupt(),
 		};
+	}
+
+	/** One more builder turn asking for a commit message for the staged changes; undefined if it fails or is stopped. */
+	private async writeCommitMessage(signal: AbortSignal): Promise<string | undefined> {
+		if (signal.aborted) return undefined;
+		this.emit({ type: "phase", text: "Writing the commit message" });
+		this.beginTurn("builder");
+		try {
+			const result = await this.backends.builder.send(COMMIT_PROMPT, (e) => this.onAgentEvent("builder", e));
+			this.endTurn("builder", result);
+			return result.stopReason === "cancelled" || signal.aborted ? undefined : result.text;
+		} catch (e) {
+			this.endTurn("builder", { text: "", stopReason: "error" });
+			this.emit({ type: "error", role: "builder", message: errorText(e) });
+			return undefined;
+		}
 	}
 
 	/** Without a task: review+apply rounds on the work the builder has already done. */
@@ -380,6 +413,10 @@ export class Session {
 			});
 			const { resume, ...rest } = summary;
 			if (resume) this.interrupted = { task: o.task, resume };
+			if (rest.stopped === "no-suggestions" || rest.stopped === "max-rounds") {
+				const note = await this.o.commit?.(this.o.cwd, o.task, () => this.writeCommitMessage(ctl.signal));
+				if (note) this.emit({ type: "info", role: "builder", text: note });
+			}
 			this.emit({ type: "loop-end", ...rest });
 		} catch (e) {
 			for (const role of ROLES) this.endTurn(role, { text: "", stopReason: "error" });

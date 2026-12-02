@@ -186,7 +186,7 @@ test("steer is injected into the running turn", async () => {
 	const running = session.chat("builder", "build");
 	await session.steer("builder", "also add tests");
 	expect(builder.steered).toEqual(["also add tests"]);
-	expect(events).toContainEqual({ type: "user", role: "builder", text: "also add tests", source: "steer", id: "s1", queued: false });
+	expect(events).toContainEqual({ type: "user", role: "builder", text: "also add tests", source: "steer", id: "s1", queued: false, turn: 1 });
 	await session.stop();
 	await running;
 	expect(builder.prompts).toEqual(["build"]);
@@ -199,11 +199,11 @@ test("steer the backend can't take is queued and sent as a follow-up turn", asyn
 	simplifier.replies = [() => new Promise((r) => (finish = () => r({ text: "first", stopReason: "end_turn" }))), "second"];
 	const running = session.chat("simplifier", "review");
 	await session.steer("simplifier", "focus on src/");
-	expect(events).toContainEqual({ type: "user", role: "simplifier", text: "focus on src/", source: "steer", id: "s1", queued: true });
+	expect(events).toContainEqual({ type: "user", role: "simplifier", text: "focus on src/", source: "steer", id: "s1", queued: true, turn: 1 });
 	expect(events.some((e) => e.type === "info")).toBe(false);
 	finish();
 	await running;
-	expect(events).toContainEqual({ type: "steer-delivered", role: "simplifier", ids: ["s1"] });
+	expect(events).toContainEqual({ type: "steer-delivered", role: "simplifier", ids: ["s1"], turn: 2 });
 	expect(simplifier.prompts).toEqual(["review", "Note from the user, sent while you were working:\nfocus on src/"]);
 	expect(events.filter((e) => e.type === "turn-end")).toHaveLength(2);
 	expect(session.snapshot().busy).toBe(false);
@@ -236,6 +236,42 @@ test("queued steer is prepended to the next loop prompt, and cleared on reset", 
 	await session.reset("builder");
 	await session.chat("builder", "fresh");
 	expect(builder.prompts.at(-1)).toBe("fresh");
+});
+
+test("a steer sits between the turn's output before and after it, in events and history", async () => {
+	const { session, builder, events } = setup();
+	let resume!: () => void;
+	builder.replies = [
+		async (_p, onEvent) => {
+			onEvent({ type: "text", text: "before" });
+			await new Promise<void>((r) => (resume = r));
+			onEvent({ type: "text", text: "after" });
+			return { text: "before after", stopReason: "end_turn" };
+		},
+	];
+	const running = session.chat("builder", "build");
+	await Bun.sleep(0);
+	await session.steer("builder", "also add tests");
+	resume();
+	await running;
+	const order = (list: SessionEvent[]) =>
+		list.flatMap((e) => (e.type === "agent" && e.event.type === "text" ? [e.event.text] : e.type === "user" && e.source === "steer" ? [`steer@${e.turn}`] : []));
+	expect(order(events)).toEqual(["before", "steer@1", "after"]);
+	// Replay on reload: the text deltas on either side of the steer are not merged across it.
+	expect(order(session.history())).toEqual(["before", "steer@1", "after"]);
+});
+
+test("a queued steer is delivered with the turn that carries it", async () => {
+	const { session, simplifier, events } = setup();
+	simplifier.canSteer = false;
+	let finish!: () => void;
+	simplifier.replies = [() => new Promise((r) => (finish = () => r({ text: "first", stopReason: "end_turn" }))), "second"];
+	const running = session.chat("simplifier", "review");
+	await session.steer("simplifier", "focus");
+	finish();
+	await running;
+	const seq = events.filter((e) => e.type !== "state").map((e) => (e.type === "agent" ? `agent@${e.turn}` : "turn" in e && e.turn !== undefined ? `${e.type}@${e.turn}` : e.type));
+	expect(seq).toEqual(["user", "turn-start@1", "user@1", "turn-end@1", "turn-start@2", "steer-delivered@2", "agent@2", "turn-end@2"]);
 });
 
 test("steer when idle is rejected", async () => {

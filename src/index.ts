@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { commitAll } from "./git.ts";
 // Entry point: parse flags, create the session, serve the web UI on 127.0.0.1.
 
 import { createBackend, parseModelSpec } from "./backends/index.ts";
@@ -59,6 +60,7 @@ const printResumeHint = () => {
 
 const resumed = ROLES.filter((r) => resumeIds[r]);
 const session = new Session({
+	commit: commitAll,
 	create: (kind, o) => {
 		// Only the first backend made for a role continues the saved session.
 		const resumeSessionId = resumeIds[o.role];

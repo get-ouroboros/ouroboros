@@ -27,14 +27,18 @@
 /* progress indicator above the composer while the agent works */
 .progress { flex: none; display: flex; flex-direction: column; gap: 5px; padding: 0 20px 6px; max-width: 44rem; width: 100%; margin-inline: auto; box-sizing: border-box; }
 .progressBar { position: relative; height: 2px; border-radius: 2px; overflow: hidden; background: var(--line); }
-.progressBar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: sweep 1.6s var(--ease) infinite; }
-.progressLabel { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
-@media (prefers-reduced-motion: reduce) { .progressBar::after { animation: none; width: 100%; opacity: 0.5; } }
+.progressSeg { position: absolute; inset: 0 auto 0 0; width: 20%; border-radius: inherit; background: linear-gradient(90deg, transparent, var(--accent) 30%, var(--accent) 70%, transparent); will-change: transform, width; }
+/* labels stack in one grid cell so the outgoing one can slide out while the new one slides in */
+.progressLabels { display: grid; min-width: 0; overflow: hidden; }
+.progressLabel { grid-area: 1 / 1; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: labelIn 0.32s var(--ease) both; }
+.progressLabel.leaving { animation: labelOut 0.24s var(--ease) both; }
+@keyframes labelIn { from { opacity: 0; transform: translateY(60%); } }
+@keyframes labelOut { to { opacity: 0; transform: translateY(-60%); } }
+@media (prefers-reduced-motion: reduce) { .progressSeg { width: 100%; opacity: 0.5; } }
 
 /* the log is the only scrolling region; it ends above the composer, which never shrinks or overlaps it */
-.log { flex: 1 1 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 20px 28px; min-height: 0; scroll-padding-bottom: 28px; }
-.log > * { max-width: 44rem; margin-inline: auto; }
+.log { flex: 1 1 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 20px 28px; min-height: 0; scroll-padding-bottom: 28px; overflow-x: hidden; }
+.log > * { max-width: 44rem; margin-inline: auto; min-width: 0; }
 .log > * + * { margin-top: 14px; }
 .log:empty::before {
 	content: attr(data-empty);

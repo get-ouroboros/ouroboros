@@ -4,7 +4,7 @@ import type { SessionEvent } from "../../src/session.ts";
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Role } from "../../src/types.ts";
 import { send, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { type AgentCard, type Pane, panes, type Subagent, type Turn } from "./panes.ts";
+import { type AgentCard, type Pane, panes, setBusyLabel, type Subagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -86,9 +86,11 @@ function streamInto(role: Role, turn: number, kind: "text" | "thinking", text: s
 	}
 	if (kind === "thinking") {
 		const body = t.block;
-		body.textContent += text;
+		// Keep the raw stream aside and show it trimmed, so no blank line trails (or leads) the trace.
+		const all = (body.dataset.raw ?? "") + text;
+		body.dataset.raw = all;
+		body.textContent = all.trim();
 		const wrap = body.parentElement!;
-		const all = body.textContent ?? "";
 		if (wrap.tagName === "DIV" && (all.length > THINKING_COLLAPSE_CHARS || all.split("\n").length > THINKING_COLLAPSE_LINES)) {
 			const d = el("details", css.thinking);
 			const summary = d.appendChild(el("summary"));
@@ -234,14 +236,14 @@ function agentCard(role: Role, turn: number): AgentCard {
 		head.setAttribute("aria-expanded", String(!collapsed));
 	});
 	const list = root.appendChild(el("ul", css.agentsList));
-	const main = list.appendChild(el("li")).appendChild(el("button", `${css.agentItem} ${css.agentMain}`));
+	const main = list.appendChild(el("li")).appendChild(el("button", css.agentItem));
 	main.type = "button";
 	main.setAttribute("aria-pressed", "true");
-	main.append(el("span", css.name, "Main transcript"));
+	main.append(el("span", css.name, "Main agent"));
 	// The subagent view shown in the pane log in place of the main transcript.
 	const view = el("div", css.agentView);
 	const bar = view.appendChild(el("div", css.agentsDetailBar));
-	const back = bar.appendChild(el("button", `${ui.ghost} ${css.agentsBack}`, "\u2190 Main transcript"));
+	const back = bar.appendChild(el("button", `${ui.ghost} ${css.agentsBack}`, "\u2190 Main agent"));
 	back.type = "button";
 	const title = bar.appendChild(el("span", css.agentsDetailTitle));
 	const card: AgentCard = { list, count, main, view, title };
@@ -304,7 +306,7 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 	sub.name = e.name.replace(/^(Agent|Task)\((.*)\)$/, "$2");
 	sub.status = e.status === "started" ? "running" : e.status === "failed" ? "failed" : "done";
 	if (e.status === "failed" && e.output) sub.log.append(el("div", css.error, e.output));
-	if (e.status === "completed" && e.output) subagentReport(role, turn, e.id, sub, e.output);
+	if (e.status === "completed" && e.output?.trim()) subagentReport(role, turn, e.id, sub, e.output);
 	const item = sub.item;
 	item.querySelector(`.${css.name}`)!.textContent = sub.name;
 	item.querySelector(`.${css.summary}`)!.textContent = sub.summary;
@@ -507,10 +509,24 @@ function userMessage(e: UserEvent): HTMLElement {
 	return wrap;
 }
 
-function steerDelivered(role: Role, ids: string[]) {
+/** Put a steer where it happened: inside its turn, after the output so far (later output starts new blocks
+ *  below it), or at the end of the log when it has no known turn. */
+function placeSteer(role: Role, turn: number | undefined, node: HTMLElement) {
+	const t = turn === undefined ? undefined : panes[role].turns.get(turn);
+	if (t) {
+		t.box.append(node);
+		t.block = null;
+		t.kind = "steer";
+	} else panes[role].log.append(node);
+	touched();
+}
+
+function steerDelivered(role: Role, ids: string[], turn: number | undefined) {
 	for (const id of ids) {
 		const wrap = document.getElementById(`steer-${role}-${id}`);
 		if (!wrap) continue;
+		// A queued steer goes with a later turn: move it to the point it was actually sent.
+		placeSteer(role, turn, wrap);
 		wrap.classList.remove(css.queued);
 		wrap.querySelector(`.${css.steerMeta}`)!.replaceChildren(el("span", null, "Sent"));
 	}
@@ -598,18 +614,18 @@ function progress(role: Role, a: AgentEvent) {
 		else if (running) label = `Waiting on ${running} subagent${running === 1 ? "" : "s"}`;
 		else label = "Working";
 	}
-	const p = panes[role];
-	if (label && p.busyLabel.textContent !== label) p.busyLabel.textContent = label;
+	if (label) setBusyLabel(panes[role].busy, label);
 }
 
 /** Render one transcript event; other events are ignored. */
 export function renderEvent(e: SessionEvent): void {
 	switch (e.type) {
 		case "user":
-			append(e.role, userMessage(e));
+			if (e.source === "steer") placeSteer(e.role, e.turn, enter(userMessage(e)));
+			else append(e.role, userMessage(e));
 			break;
 		case "steer-delivered":
-			steerDelivered(e.role, e.ids);
+			steerDelivered(e.role, e.ids, e.turn);
 			break;
 		case "turn-start":
 			turnBox(e.role, e.turn);

@@ -28,7 +28,7 @@ export interface Turn {
 export interface AgentCard {
 	list: HTMLElement;
 	count: HTMLElement;
-	/** The "Main transcript" entry. */
+	/** The "Main agent" entry. */
 	main: HTMLButtonElement;
 	/** The pane log's subagent view: a back bar and the selected subagent's log. */
 	view: HTMLElement;
@@ -65,7 +65,6 @@ export interface Pane {
 	continueLoop: HTMLButtonElement;
 	/** Progress indicator above the composer, shown while the agent works. */
 	busy: HTMLElement;
-	busyLabel: HTMLElement;
 	/** Pinned to the log's top-right corner: the latest turn's subagent card. */
 	dock: HTMLElement;
 	rounds: HTMLInputElement;
@@ -96,7 +95,7 @@ const paneHtml = () => `
 		<div class="${s.log}" role="log" data-q="log"></div>
 		<div class="${s.dock}" data-q="dock"></div>
 	</div>
-	<div class="${s.progress}" data-q="busy" role="status" hidden><span class="${s.progressBar}" aria-hidden="true"></span><span class="${s.progressLabel}" data-q="busyLabel">Working</span></div>
+	<div class="${s.progress}" data-q="busy" role="status" hidden><span class="${s.progressBar}" aria-hidden="true"><span class="${s.progressSeg}"></span></span><span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
 	<form class="${c.composer}" data-q="form">
 		<ul class="${c.cmdMenu}" role="listbox" aria-label="Commands" data-q="menu" hidden></ul>
 		<textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea>
@@ -138,7 +137,6 @@ export function createPanes(renderState: () => void) {
 			review: q("review"),
 			continueLoop: q("continueLoop"),
 			busy: q("busy"),
-			busyLabel: q("busyLabel"),
 			dock: q("dock"),
 			rounds: q("rounds"),
 			loopToggle: q("loopToggle"),
@@ -297,8 +295,9 @@ export function renderPanes() {
 		const p = panes[role];
 		const r = state.roles[role];
 		const busy = r.turn != null;
-		if (p.busy.hidden && busy) p.busyLabel.textContent = "Working";
+		if (p.busy.hidden && busy) setBusyLabel(p.busy, "Working", true);
 		p.busy.hidden = !busy;
+		if (busy) wander(p.busy);
 		p.root.classList.toggle(s.isBusy, busy);
 		// During a loop either pane can stop it, even between turns.
 		p.root.classList.toggle("can-stop", busy || state.loop);
@@ -333,4 +332,58 @@ function fillModels(p: Pane, current: string) {
 	extra.push(new Option("Custom spec…", CUSTOM));
 	p.model.replaceChildren(...groups, ...extra);
 	p.model.value = current;
+}
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+/** Swap the progress label: the old one slides up and fades out while the new one comes in from below. */
+export function setBusyLabel(busy: HTMLElement, text: string, instant = false) {
+	const box = busy.querySelector<HTMLElement>(`.${s.progressLabels}`)!;
+	const cur = box.querySelector<HTMLElement>(`.${s.progressLabel}:not(.${s.leaving})`)!;
+	if (cur.textContent === text) return;
+	if (instant || busy.hidden || reducedMotion.matches) {
+		for (const x of box.querySelectorAll(`.${s.leaving}`)) x.remove();
+		cur.textContent = text;
+		return;
+	}
+	const next = el("span", s.progressLabel, text);
+	cur.classList.add(s.leaving);
+	cur.addEventListener("animationend", () => cur.remove(), { once: true });
+	box.append(next);
+}
+
+const wandering = new WeakSet<HTMLElement>();
+
+/** Drift the progress segment smoothly toward randomly picked positions and widths while the bar is shown. */
+function wander(busy: HTMLElement) {
+	if (wandering.has(busy)) return;
+	const seg = busy.querySelector<HTMLElement>(`.${s.progressSeg}`);
+	if (!seg) return;
+	wandering.add(busy);
+	let x = 0, w = 0.2, tx = 0.4, tw = 0.3, retarget = 0, last = performance.now();
+	const frame = (now: number) => {
+		if (busy.hidden || !busy.isConnected) {
+			wandering.delete(busy);
+			return;
+		}
+		const dt = Math.min(now - last, 100);
+		last = now;
+		if (reducedMotion.matches) {
+			seg.style.transform = "";
+			seg.style.width = "";
+		} else {
+			if (now >= retarget) {
+				tw = 0.12 + Math.random() * 0.33;
+				tx = Math.random() * (1 - tw);
+				retarget = now + 700 + Math.random() * 1500;
+			}
+			const k = 1 - Math.exp(-dt / 450);
+			x += (tx - x) * k;
+			w += (tw - w) * k;
+			seg.style.width = `${(w * 100).toFixed(2)}%`;
+			seg.style.transform = `translateX(${((x / w) * 100).toFixed(2)}%)`;
+		}
+		requestAnimationFrame(frame);
+	};
+	requestAnimationFrame(frame);
 }

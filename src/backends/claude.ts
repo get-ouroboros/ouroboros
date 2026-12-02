@@ -98,6 +98,8 @@ export class ClaudeBackend implements Backend {
 		let costUsd = 0;
 
 		const tools = new Map<string, { name: string; summary: string }>();
+		const handbacks = new Map<string, string>(); // Agent tool id -> its subagent's SubagentHandback message
+		const awaitingReport = new Map<string, string>(); // agentId -> Agent tool id whose result pointed elsewhere
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
@@ -132,6 +134,7 @@ export class ClaudeBackend implements Backend {
 							const input = (block.input ?? {}) as Record<string, unknown>;
 							const tool = { name: toolName(block.name, input), summary: summarize(block.name, input), parentId: msg.parent_tool_use_id ?? undefined };
 							tools.set(block.id, tool);
+							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof input.message === "string") handbacks.set(msg.parent_tool_use_id, input.message);
 							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: toolInput(input) });
 						} else if (block.type === "text" && !top) {
 							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
@@ -144,12 +147,27 @@ export class ClaudeBackend implements Backend {
 					}
 				} else if (msg.type === "user") {
 					const content = msg.message.content;
+					// A subagent's hand-back may arrive later as an injected message: attach it to its Agent call.
+					for (const t of typeof content === "string" ? [content] : content.flatMap((b) => (b.type === "text" ? [b.text] : []))) {
+						const hb = parseHandback(t);
+						const id = hb && awaitingReport.get(hb.agentId);
+						if (!hb || !id || !hb.report) continue;
+						awaitingReport.delete(hb.agentId);
+						onEvent({ type: "tool", id, ...(tools.get(id) ?? { name: "tool", summary: "" }), status: "completed", output: toolOutput(hb.report) });
+					}
 					if (typeof content === "string") continue;
 					for (const block of content) {
 						if (block.type !== "tool_result") continue;
 						const tool = tools.get(block.tool_use_id) ?? { name: "tool", summary: "" };
 						const status = block.is_error ? "failed" : "completed";
-						onEvent({ type: "tool", id: block.tool_use_id, ...tool, status, output: toolOutput(block.content) });
+						let output = toolOutput(block.content);
+						if (output !== undefined && tool.name.startsWith("Agent(") && !block.is_error) {
+							const r = parseAgentResult(output);
+							const report = r.report || (r.delivered ? (handbacks.get(block.tool_use_id) ?? "").trim() : "");
+							if (!report && r.delivered && r.agentId) awaitingReport.set(r.agentId, block.tool_use_id);
+							output = report ? toolOutput(report) : undefined;
+						}
+						onEvent({ type: "tool", id: block.tool_use_id, ...tool, status, output });
 						for (const img of resultImages(block.content)) onEvent({ type: "image", ...img, parentId: block.tool_use_id });
 					}
 				} else if (msg.type === "tool_use_summary") {
@@ -410,4 +428,33 @@ export function resultImages(content: unknown): { mimeType: string; data: string
 		const src = b?.type === "image" ? b.source : undefined;
 		return src?.type === "base64" && typeof src.data === "string" ? [{ mimeType: String(src.media_type), data: src.data }] : [];
 	});
+}
+
+/** An Agent/Task tool result, split into the report proper and its footer. delivered: the report itself
+ *  was handed back separately (SubagentHandback) and this result only points at it. */
+export function parseAgentResult(text: string): { report: string; agentId?: string; delivered: boolean } {
+	const agentId = /^agentId: (\S+)/m.exec(text)?.[1];
+	let body = text.replace(/<usage>[\s\S]*?<\/usage>/g, "").replace(/^agentId: .*$/m, "");
+	const delivered = /report was delivered to you as a message from/.test(body);
+	if (delivered) body = body.replace(/^.*report was delivered to you as a message from.*$/m, "");
+	return { report: body.trim(), agentId, delivered };
+}
+
+/** A subagent hand-back injected into the parent's stream ("[Subagent hand-back] ... The report follows:"
+ *  then the indented report), from the agent named in its from="..." attribute. */
+export function parseHandback(text: string): { agentId: string; report: string } | undefined {
+	if (!text.includes("[Subagent hand-back]")) return undefined;
+	const agentId = /from="([^"]+)"/.exec(text)?.[1];
+	const at = text.indexOf("The report follows:");
+	if (!agentId || at < 0) return undefined;
+	let rest = text.slice(at + "The report follows:".length).replace(/^[^\n]*\n/, "");
+	rest = rest.replace(/(?:\s*<\/[\w-]+>)+\s*$/, ""); // closing wrapper tag(s)
+	return { agentId, report: dedent(rest).trim() };
+}
+
+function dedent(text: string): string {
+	const lines = text.split("\n");
+	const indents = lines.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)![0].length);
+	const n = indents.length ? Math.min(...indents) : 0;
+	return lines.map((l) => l.slice(Math.min(n, /^[ \t]*/.exec(l)![0].length))).join("\n");
 }
