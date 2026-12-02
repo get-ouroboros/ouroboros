@@ -215,8 +215,9 @@ export const FINISHES: Finish[] = ["commit", "multi", "pr", "custom"];
 
 /** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
  *  client: { type: "replay", events: SessionEvent[] } and { type: "state" } of that session on connect, then every
- *  SessionEvent of it live; { type: "models" } and { type: "rejected", message, id? } go only to the sender. Any client
- *  message may carry a string `id`; a rejection of it echoes that id (for messages whose `id` names a target, such as
+ *  SessionEvent of it live; { type: "models", id? } and { type: "rejected", message, id? } go only to the sender. Any client
+ *  message may carry a string `id` (a non-string `id` is rejected); every direct reply to it (models, rejected,
+ *  sessionCreated excepted: its `id` is the new session's) echoes that id (for messages whose `id` names a target, such as
  *  closeSession or permission, that is the id echoed). */
 /** A subagent a steer is addressed to. id: its Agent tool call id; agentId: the id SendMessage addresses it by,
  *  once known; name: its display name. */

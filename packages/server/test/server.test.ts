@@ -107,6 +107,12 @@ test("a connected client gets replay + state, live events, and rejections", asyn
 	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/agy model id/);
 	sock.send(JSON.stringify({ type: "listModels" }));
 	expect((await waitFor((m) => m.type === "models")).models.claude).toBeArray();
+	sock.send(JSON.stringify({ type: "listModels", id: "req-1" }));
+	expect((await waitFor((m) => m.type === "models" && m.id === "req-1")).models.claude).toBeArray();
+	sock.send(JSON.stringify({ type: "listModels", id: 7 }));
+	const bad = await waitFor((m) => m.type === "rejected" && /must be a string/.test(m.message));
+	expect(bad.message).toMatch(/must be a string/);
+	expect(bad.id).toBeUndefined();
 	sock.close();
 });
 

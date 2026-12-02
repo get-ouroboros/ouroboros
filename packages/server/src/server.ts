@@ -152,8 +152,14 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 					send(rejected(e));
 					return;
 				}
-				const reqId = requestId(m);
-				handle(sessions, ws.data.id, settings, onMessage, m, send, reqId).catch((e) => send(rejected(e, reqId)));
+				const reqId = m && typeof m === "object" ? (m as { id?: unknown }).id : undefined;
+				if (reqId !== undefined && typeof reqId !== "string") {
+					send(rejected(new Error("A message's `id` must be a string.")));
+					return;
+				}
+				// Every direct reply echoes the request id, unless it carries an `id` of its own.
+				const reply = (msg: unknown) => send(withId(msg, reqId));
+				handle(sessions, ws.data.id, settings, onMessage, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -204,11 +210,9 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	};
 }
 
-/** The client-supplied request id of a message: its `id` when that is a string. */
-const requestId = (m: unknown): string | undefined => {
-	const id = m && typeof m === "object" ? (m as { id?: unknown }).id : undefined;
-	return typeof id === "string" ? id : undefined;
-};
+/** msg with the request id added, when there is one and msg is an object without its own `id`. */
+const withId = (msg: unknown, id: string | undefined) =>
+	id !== undefined && msg && typeof msg === "object" && !Array.isArray(msg) && !("id" in msg) ? { ...msg, id } : msg;
 
 /** A `rejected` message for an error, echoing the request id when there is one. */
 const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e instanceof Error ? e.message : String(e), ...(id !== undefined && { id }) });
@@ -274,7 +278,7 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 						sessionId: id,
 						session,
 						id: reqId,
-						reply: (msg) => reply(reqId !== undefined && msg && typeof msg === "object" && !Array.isArray(msg) && !("id" in msg) ? { ...msg, id: reqId } : msg),
+						reply,
 					}))) return;
 			throw new Error(`Unknown message type "${String(type)}".`);
 		}
