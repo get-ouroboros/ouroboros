@@ -112,3 +112,33 @@ summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
 }
+
+/* customizable select: a styled popover instead of the OS menu (falls back to native where unsupported) */
+@supports (appearance: base-select) {
+	select, ::picker(select) { appearance: base-select; }
+	select { display: inline-flex; align-items: center; gap: 4px; }
+	select::picker-icon { color: var(--muted); font-size: 0.8em; transition: rotate 0.15s var(--ease); }
+	select:open::picker-icon { rotate: 180deg; }
+	::picker(select) {
+		margin-block: 6px;
+		padding: 4px;
+		min-width: 12rem;
+		max-height: min(24rem, 60vh);
+		background: var(--raised);
+		color: var(--text);
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		box-shadow: var(--shadow-focus);
+		opacity: 0;
+		translate: 0 4px;
+		transition: opacity 0.12s, translate 0.12s var(--ease), overlay 0.12s allow-discrete, display 0.12s allow-discrete;
+	}
+	select:open::picker(select) { opacity: 1; translate: 0; }
+	@starting-style { select:open::picker(select) { opacity: 0; translate: 0 4px; } }
+	optgroup { font-weight: 500; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 10px 2px; }
+	optgroup + optgroup, optgroup + option { margin-top: 4px; border-top: 1px solid var(--line); }
+	option { font-size: 13.5px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--text); padding: 6px 10px; border-radius: 8px; cursor: pointer; gap: 8px; }
+	option:hover, option:focus-visible { background: var(--sunken); outline: none; }
+	option:checked { color: var(--clay); font-weight: 500; }
+	option::checkmark { order: 1; margin-left: auto; }
+}

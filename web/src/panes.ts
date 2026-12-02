@@ -326,6 +326,13 @@ export function renderPanes() {
 	}
 }
 
+/** "claude-opus-5-5" -> "Opus 5.5": how the SDK names a model it lists under an alias. */
+function prettyModel(id: string): string {
+	const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/.exec(id);
+	if (!m) return id;
+	return `${cap(m[1]!)} ${m[2]}${m[3] ? `.${m[3]}` : ""}${m[4] ? " (1M)" : ""}`;
+}
+
 function fillModels(p: Pane, current: string) {
 	const groups: HTMLOptGroupElement[] = [];
 	let found = false;
@@ -335,15 +342,20 @@ function fillModels(p: Pane, current: string) {
 		for (const m of list ?? []) {
 			const spec = `${kind}:${m.id}`;
 			found ||= spec === current;
-			g.append(new Option(m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id, spec));
+			g.append(new Option(m.name || m.id, spec));
 		}
 		groups.push(g);
 	}
 	const extra: HTMLOptionElement[] = [];
-	if (!found) extra.push(new Option(current, current));
+	if (!found) {
+		// The SDK lists aliases ("opus") while the session may hold a full id: label it by name, not the raw spec.
+		const label = current.startsWith("claude:") ? prettyModel(current.slice(7)) : current;
+		extra.push(new Option(label, current));
+	}
 	extra.push(new Option("Custom spec…", CUSTOM));
 	p.model.replaceChildren(...groups, ...extra);
 	p.model.value = current;
+	p.model.title = current;
 }
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
