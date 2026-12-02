@@ -1,0 +1,44 @@
+name: Packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run test
+      - run: bun run build
+
+      - name: Check the tag matches every package version
+        if: github.ref_type == 'tag'
+        run: |
+          for f in packages/*/package.json; do
+            v="v$(bun -e "console.log((await Bun.file('$f').json()).version)")"
+            if [[ "$v" != "$GITHUB_REF_NAME" ]]; then
+              echo "::error::$f is $v, but the tag is $GITHUB_REF_NAME"
+              exit 1
+            fi
+          done
+
+      - name: Configure the registry token
+        run: echo '//npm.pkg.github.com/:_authToken=${NPM_CONFIG_TOKEN}' > ~/.npmrc
+
+      - name: Publish
+        run: bun run publish:packages
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.GITHUB_TOKEN }}
