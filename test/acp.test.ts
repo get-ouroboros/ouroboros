@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { AcpBackend, batchSummary, toolSummary } from "../src/backends/acp.ts";
 import { type AgentEvent, type BackendOptions, parseAgyEffort } from "../src/types.ts";
 
-process.env.BUILDER_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
+process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
 
 const backends: AcpBackend[] = [];
 function make(opts: Partial<BackendOptions> = {}): AcpBackend {

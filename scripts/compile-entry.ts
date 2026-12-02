@@ -1,6 +1,6 @@
 // Generates build/entry.ts, the entry point of the single-file executable (`bun run compile`).
 // It embeds web/dist and the Claude Code CLI, then runs either the CLI or, when re-executed with
-// BUILDER_ACP_SERVER=1, the antigravity-acp server on stdio.
+// OUROBOROS_ACP_SERVER=1, the antigravity-acp server on stdio.
 
 import { Glob } from "bun";
 
@@ -14,13 +14,13 @@ const lines = [
 	`import { extractFromBunfs } from "@anthropic-ai/claude-agent-sdk/extract";`,
 	...files.map((f, i) => `import web${i} from ${JSON.stringify(`../web/dist/${f}`)} with { type: "file" };`),
 	"",
-	"(globalThis as { builderCompiled?: unknown }).builderCompiled = {",
+	"(globalThis as { ouroborosCompiled?: unknown }).ouroborosCompiled = {",
 	`\tweb: { ${files.map((f, i) => `${JSON.stringify(f)}: web${i}`).join(", ")} },`,
 	"\tclaudeBin: () => extractFromBunfs(claudeBin),",
 	"};",
 	"",
-	'if (process.env.BUILDER_ACP_SERVER === "1") {',
-	"\tdelete process.env.BUILDER_ACP_SERVER;",
+	'if (process.env.OUROBOROS_ACP_SERVER === "1") {',
+	"\tdelete process.env.OUROBOROS_ACP_SERVER;",
 	'\tawait import("antigravity-acp/index.ts");',
 	"} else {",
 	'\tawait import("../src/index.ts");',

@@ -1,4 +1,4 @@
-# builder
+# Ouroboros
 
 A small coding-agent harness with a local web UI. Its main feature is the builder loop: a builder agent writes the code, a simplifier agent reviews the result and suggests simplifications without editing anything, and the builder then implements the suggestions it agrees with. You can also chat with either agent directly, and the output of both is streamed live, one at a time or side by side.
 
@@ -16,9 +16,9 @@ Install dependencies with `bun install`, then build the web UI with `bun run bui
 bun src/index.ts [options] [task...]
 ```
 
-or run `bun link` once and then use `builder`. The server listens on `127.0.0.1` only and prints a URL such as `http://127.0.0.1:4317/?token=…` (another free port if 4317 is taken), which it opens in your browser (macOS). If a task is given as arguments, the loop starts with it as soon as the page connects. Press Ctrl+C in the terminal to quit; both agents are shut down.
+or run `bun link` once and then use `ouroboros`. The server listens on `127.0.0.1` only and prints a URL such as `http://127.0.0.1:4317/?token=…` (another free port if 4317 is taken), which it opens in your browser (macOS). If a task is given as arguments, the loop starts with it as soon as the page connects. Press Ctrl+C in the terminal to quit; both agents are shut down.
 
-Once either agent has started a conversation, builder saves each agent's backend session id, model and effort to `~/.builder/sessions/<id>.json` (`BUILDER_SESSIONS_DIR` overrides the directory), and on exit, including crashes, prints `To resume this session: builder --resume <id>`. Resuming continues the Claude conversation through the Agent SDK's `resume` option and the Antigravity one through ACP `session/resume` or `session/load`; if the ACP agent supports neither, that agent starts a new conversation with a warning. The web transcript is not restored.
+Once either agent has started a conversation, ouroboros saves each agent's backend session id, model and effort to `~/.ouroboros/sessions/<id>.json` (`OUROBOROS_SESSIONS_DIR` overrides the directory), and on exit, including crashes, prints `To resume this session: ouroboros --resume <id>`. Resuming continues the Claude conversation through the Agent SDK's `resume` option and the Antigravity one through ACP `session/resume` or `session/load`; if the ACP agent supports neither, that agent starts a new conversation with a warning. The web transcript is not restored.
 
 Options:
 
@@ -79,9 +79,9 @@ The transcript is kept in memory (bounded), so reloading the page or opening a s
 
 ## Environment variables
 
-- `BUILDER_ACP_CMD`: the command that starts the ACP server, instead of the bundled `antigravity-acp`; for example `agy acp`.
-- `BUILDER_SESSIONS_DIR`: where saved sessions for `--resume` go, instead of `~/.builder/sessions`.
-- `BUILDER_DEBUG`: set to show backend debug output, including the ACP server's stderr.
+- `OUROBOROS_ACP_CMD`: the command that starts the ACP server, instead of the bundled `antigravity-acp`; for example `agy acp`.
+- `OUROBOROS_SESSIONS_DIR`: where saved sessions for `--resume` go, instead of `~/.ouroboros/sessions`.
+- `OUROBOROS_DEBUG`: set to show backend debug output, including the ACP server's stderr.
 
 ## Notes
 

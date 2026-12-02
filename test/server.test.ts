@@ -49,7 +49,7 @@ test.if(built)("serves the built page and its assets for 127.0.0.1 and localhost
 	expect(ok.status).toBe(200);
 	expect(ok.headers.get("content-security-policy")).toContain("default-src 'self'");
 	const html = await ok.text();
-	expect(html).toContain("<title>Builder loop</title>");
+	expect(html).toContain("<title>Ouroboros</title>");
 	const asset = /src="(\/assets\/[^"]+\.js)"/.exec(html)![1]!;
 	expect((await fetch(`${base}${asset}`, { headers: { Host: `localhost:${server.port}` } })).status).toBe(200);
 	expect((await fetch(`${base}/assets/missing.js`)).status).toBe(404);

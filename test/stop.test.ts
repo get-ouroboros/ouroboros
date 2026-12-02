@@ -6,7 +6,7 @@ import { Session, type SessionEvent } from "../src/session.ts";
 import type { BackendKind, TurnResult } from "../src/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
 
-process.env.BUILDER_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
+process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
 
 function setup() {
 	const created: FakeBackend[] = [];

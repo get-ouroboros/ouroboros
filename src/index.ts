@@ -10,7 +10,7 @@ import { generateTitle } from "./title.ts";
 import type { Role } from "./types.ts";
 
 function fail(msg: string): never {
-	console.error(`builder: ${msg}`);
+	console.error(`ouroboros: ${msg}`);
 	process.exit(2);
 }
 
@@ -33,9 +33,9 @@ if (cfg.resume) {
 	for (const role of ROLES) {
 		const saved = cfg.resume.roles[role];
 		if (!saved.sessionId) continue;
-		if (cfg.resume.cwd !== cwd) console.warn(`builder: --cwd differs from the saved session's; the ${role} starts a new conversation.`);
+		if (cfg.resume.cwd !== cwd) console.warn(`ouroboros: --cwd differs from the saved session's; the ${role} starts a new conversation.`);
 		else if (parseModelSpec(saved.spec).kind !== parseModelSpec(cfg[role].spec).kind)
-			console.warn(`builder: the ${role} now uses a different backend; it starts a new conversation.`);
+			console.warn(`ouroboros: the ${role} now uses a different backend; it starts a new conversation.`);
 		else resumeIds[role] = saved.sessionId;
 	}
 }
@@ -52,7 +52,7 @@ const safeSave = (fn: () => void) => {
 	try {
 		fn();
 	} catch (e) {
-		console.warn(`builder: could not save the session: ${(e as Error).message}`);
+		console.warn(`ouroboros: could not save the session: ${(e as Error).message}`);
 	}
 };
 const printResumeHint = () => {
@@ -72,7 +72,7 @@ const session = new Session({
 			readOnly: o.role === "simplifier",
 			resumeSessionId,
 			onSessionId: (id) => safeSave(() => store.setSessionId(o.role, id)),
-			onNotice: (text) => console.warn(`builder: ${text}`),
+			onNotice: (text) => console.warn(`ouroboros: ${text}`),
 		});
 	},
 	parseSpec: parseModelSpec,
@@ -96,7 +96,7 @@ let crashed = false;
 const crash = (e: unknown) => {
 	if (crashed) process.exit(1);
 	crashed = true;
-	console.error(`builder: crashed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+	console.error(`ouroboros: crashed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
 	printResumeHint();
 	process.exit(1);
 };
@@ -109,7 +109,7 @@ const serve = (p: number) =>
 		session,
 		port: p,
 		onFirstConnect: () => {
-			if (task) session.startLoop(task).catch((e) => console.error(`builder: ${(e as Error).message}`));
+			if (task) session.startLoop(task).catch((e) => console.error(`ouroboros: ${(e as Error).message}`));
 		},
 	});
 
@@ -128,7 +128,7 @@ try {
 	fail(isPortTaken(e) ? `port ${cfg.port} is already in use; pick another with --port` : (e as Error).message);
 }
 
-console.log(`builder is running in ${cwd}\nOpen ${server.url}\nPress Ctrl+C to quit.`);
+console.log(`ouroboros is running in ${cwd}\nOpen ${server.url}\nPress Ctrl+C to quit.`);
 if (cfg.open && process.platform === "darwin") Bun.spawn(["open", server.url], { stdout: "ignore", stderr: "ignore" });
 
 let quitting = false;

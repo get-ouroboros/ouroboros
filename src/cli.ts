@@ -9,7 +9,7 @@ import { DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, parseAgyEffort }
 
 export const DEFAULT_PORT = 4317;
 
-export const HELP = `Usage: builder [options] [task...]
+export const HELP = `Usage: ouroboros [options] [task...]
 
 Starts a local web UI for a builder agent and a simplifier agent. A task given
 as arguments starts the builder loop as soon as the page connects.
@@ -25,7 +25,7 @@ Options:
   --cwd <dir>                  working directory for both agents (default: current directory)
   --port <n>                   port on 127.0.0.1 (default ${DEFAULT_PORT}, or a free port if taken)
   -r, --resume <id>            resume a saved session (both agents' conversations, models and
-                               cwd); the id is printed when builder exits
+                               cwd); the id is printed when ouroboros exits
   --yolo                       skip permission prompts
   --no-open                    don't open the browser
   -h, --help                   show this help

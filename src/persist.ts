@@ -1,4 +1,4 @@
-// Saved sessions for --resume: each role's model, effort and backend session id, in ~/.builder/sessions/<id>.json.
+// Saved sessions for --resume: each role's model, effort and backend session id, in ~/.ouroboros/sessions/<id>.json.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -23,7 +23,7 @@ export interface SavedSession {
 	roles: Record<Role, SavedRole>;
 }
 
-export const sessionsDir = () => process.env.BUILDER_SESSIONS_DIR ?? join(homedir(), ".builder", "sessions");
+export const sessionsDir = () => process.env.OUROBOROS_SESSIONS_DIR ?? join(homedir(), ".ouroboros", "sessions");
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const isValidId = (id: string) => ID_RE.test(id);
@@ -96,4 +96,4 @@ export class SessionStore {
 	}
 }
 
-export const resumeHint = (id: string) => `To resume this session: builder --resume ${id}`;
+export const resumeHint = (id: string) => `To resume this session: ouroboros --resume ${id}`;

@@ -1,5 +1,5 @@
 // Agent Client Protocol client driving Google Antigravity (via the antigravity-acp server,
-// or any ACP agent given by $BUILDER_ACP_CMD).
+// or any ACP agent given by $OUROBOROS_ACP_CMD).
 
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "./tool-detail.ts";
 import { compiled } from "../compiled.ts";
@@ -212,15 +212,15 @@ export class AcpBackend implements Backend {
 			if (agy) env.AGY_BIN = agy;
 		}
 		// The compiled executable has no bun or node_modules: it re-executes itself as the ACP server.
-		if (compiled && !process.env.BUILDER_ACP_CMD) env.BUILDER_ACP_SERVER = "1";
-		const cmd = process.env.BUILDER_ACP_CMD?.trim().split(/\s+/) ??
+		if (compiled && !process.env.OUROBOROS_ACP_CMD) env.OUROBOROS_ACP_SERVER = "1";
+		const cmd = process.env.OUROBOROS_ACP_CMD?.trim().split(/\s+/) ??
 			(compiled ? [process.execPath] : ["bun", fileURLToPath(import.meta.resolve("antigravity-acp/index.ts"))]);
 		const proc = Bun.spawn(cmd, {
 			cwd: this.opts.cwd,
 			env,
 			stdin: "pipe",
 			stdout: "pipe",
-			stderr: process.env.BUILDER_DEBUG ? "inherit" : "ignore",
+			stderr: process.env.OUROBOROS_DEBUG ? "inherit" : "ignore",
 		});
 		this.proc = proc;
 		const toChild = new WritableStream<Uint8Array>({
@@ -232,7 +232,7 @@ export class AcpBackend implements Backend {
 				proc.stdin.end();
 			},
 		});
-		const conn = client({ name: "builder" })
+		const conn = client({ name: "ouroboros" })
 			.onNotification(methods.client.session.update, ({ params }) => this.onUpdate(params))
 			.onRequest(methods.client.session.requestPermission, ({ params }) => this.onPermission(params))
 			.connect(ndJsonStream(toChild, proc.stdout));
@@ -243,7 +243,7 @@ export class AcpBackend implements Backend {
 		const init = await conn.agent.request(methods.agent.initialize, {
 			protocolVersion: PROTOCOL_VERSION,
 			clientCapabilities: {},
-			clientInfo: { name: "builder", version: "1.0.0" },
+			clientInfo: { name: "ouroboros", version: "1.0.0" },
 		});
 		this.canResume = !!init.agentCapabilities?.sessionCapabilities?.resume;
 		this.canImage = !!init.agentCapabilities?.promptCapabilities?.image;

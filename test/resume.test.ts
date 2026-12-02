@@ -100,7 +100,7 @@ test("SessionStore: writes only once started, round-trips through loadSaved", ()
 	const t = JSON.parse(readFileSync(join(dir, "s1.json"), "utf8")) as SavedSession;
 	expect(t.roles.builder.sessionId).toBeUndefined();
 	expect(t.roles.simplifier.sessionId).toBe("a-9");
-	expect(resumeHint("s1")).toBe("To resume this session: builder --resume s1");
+	expect(resumeHint("s1")).toBe("To resume this session: ouroboros --resume s1");
 });
 
 test("session ids from the backends are persisted; state changes update the store", async () => {

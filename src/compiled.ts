@@ -7,7 +7,7 @@ export interface CompiledAssets {
 	claudeBin: () => string;
 }
 
-export const compiled = (globalThis as { builderCompiled?: CompiledAssets }).builderCompiled;
+export const compiled = (globalThis as { ouroborosCompiled?: CompiledAssets }).ouroborosCompiled;
 
 let claudePath: string | undefined;
 /** Path of the Claude Code CLI to spawn, when compiled; the SDK resolves it itself otherwise. */
