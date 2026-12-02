@@ -3,7 +3,7 @@
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type SessionEvent } from "@zolbooo/ouroboros-protocol";
 import { send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { type AgentCard, baseLabel, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
+import { type AgentCard, baseLabel, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
 import { setRoleAgents, setRunningAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
@@ -330,6 +330,7 @@ function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) 
 		prev.root.append(prev.box);
 	}
 	card.selected = sub;
+	viewSubagent(role, sub);
 	for (const b of card.list.querySelectorAll<HTMLElement>(`.${css.agentItem}`)) b.setAttribute("aria-pressed", String(b === (sub ? sub.item : card.main)));
 	if (sub) {
 		card.view.replaceChildren(card.view.firstElementChild!, sub.box);
@@ -789,6 +790,7 @@ export function clearPane(p: Pane) {
 	setRunningAgents(p.role, 0);
 	delete p.log.dataset.view;
 	p.stick = true;
+	if (p.viewing) viewSubagent(p.role, undefined);
 	setContext(p.role, undefined);
 }
 

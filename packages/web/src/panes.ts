@@ -64,6 +64,9 @@ export interface Subagent {
 	/** Its entry in the turn's sidebar subagent list (top-level subagents only). */
 	card?: AgentCard;
 	item?: HTMLButtonElement;
+	/** Its own context use and model, once a response of its reports them. */
+	ctx?: ContextUsage;
+	model?: string;
 }
 
 export interface Pane {
@@ -88,6 +91,10 @@ export interface Pane {
 	busy: HTMLElement;
 	/** Context budget meter in the composer bar; hidden while unknown. */
 	context: HTMLElement;
+	/** The main agent's context use, shown in the meter unless a subagent is being viewed. */
+	ctx?: ContextUsage;
+	/** The subagent whose transcript the log shows; the composer bar shows its model and context. */
+	viewing?: Subagent;
 	rounds: HTMLInputElement;
 	finish: HTMLSelectElement;
 	loopToggle: HTMLButtonElement;
@@ -551,11 +558,19 @@ export function renderPanes() {
 		p.input.placeholder = placeholder(role, busy);
 		p.send.disabled = !online || (!busy && state.loop);
 		const locked = !online || busy || state.loop;
-		p.picker.disabled = p.reset.disabled = locked;
-		if (locked) closePicker(p);
+		p.reset.disabled = locked;
+		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
+		p.picker.disabled = locked || !!p.viewing;
+		if (p.picker.disabled) closePicker(p);
 		const label = baseLabel(r.spec);
-		p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
-		p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}`;
+		const sub = p.viewing;
+		if (sub) {
+			p.picker.textContent = sub.model ? prettyModel(sub.model) : label;
+			p.picker.title = sub.model ? `Subagent model: ${sub.model}` : "Subagent model unknown";
+		} else {
+			p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
+			p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}`;
+		}
 		renderUsage(p.usage, r.usage, KIND_LABEL[r.kind] ?? r.kind);
 	}
 	// The planner shares the builder's turn slot: its picker locks with the builder's.
@@ -890,8 +905,32 @@ function slither(src: { x: number; y: number }, target: SVGSVGElement, dest: { x
 	raf = requestAnimationFrame(frame);
 }
 
-/** Show how much of the role's context window the conversation uses, or hide the meter (undefined: unknown). */
-export function setContext(role: Role, ctx: ContextUsage | undefined) {
+/** Point the composer bar's model and context at a viewed subagent, or (undefined) back at the main agent. */
+export function viewSubagent(role: Role, sub: Subagent | undefined) {
+	const p = panes[role];
+	p.viewing = sub;
+	showMeter(role, sub ? sub.ctx : p.ctx);
+	renderPanes();
+}
+
+/** Record a context event: a subagent's (parentId) goes to it, refreshing the bar if it is viewed; the main
+ *  agent's (undefined: unknown) is shown unless a subagent is being viewed. */
+export function setContext(role: Role, ctx: (ContextUsage & { parentId?: string; model?: string }) | undefined) {
+	const p = panes[role];
+	if (ctx?.parentId) {
+		const sub = p.subagents.get(ctx.parentId);
+		if (!sub) return;
+		sub.ctx = ctx;
+		if (ctx.model) sub.model = ctx.model;
+		if (p.viewing === sub) viewSubagent(role, sub);
+		return;
+	}
+	p.ctx = ctx;
+	if (!p.viewing) showMeter(role, ctx);
+}
+
+/** Show how much of a context window is used, or hide the meter (undefined: unknown). */
+function showMeter(role: Role, ctx: ContextUsage | undefined) {
 	const m = panes[role].context;
 	if (!ctx || !(ctx.size > 0)) {
 		m.hidden = true;

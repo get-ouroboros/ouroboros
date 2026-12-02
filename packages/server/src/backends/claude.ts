@@ -180,6 +180,7 @@ export class ClaudeBackend implements Backend {
 		const handbacks = new Map<string, string>(); // Agent tool id -> its subagent's SubagentHandback message
 		const agentTools = new Map<string, string>(); // agentId -> its Agent tool id, for reports after a resume
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
+		const subContext = new Map<string, number>(); // Agent tool id -> its subagent's last reported context
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
 		let tokens: ContextTokens | undefined; // the last main-agent response's counts
@@ -215,11 +216,16 @@ export class ClaudeBackend implements Backend {
 				} else if (msg.type === "assistant") {
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
 					// Only the main agent's requests fill this conversation's context; subagents have their own.
-					const used = top ? contextUsed(msg.message.usage) : undefined;
-					if (used && used !== this.contextUsed) {
-						tokens = contextTokens(msg.message.usage);
-						categories = undefined; // stale once the conversation grows
-						emitContext(used);
+					if (top) {
+						const used = contextUsed(msg.message.usage);
+						if (used && used !== this.contextUsed) {
+							tokens = contextTokens(msg.message.usage);
+							categories = undefined; // stale once the conversation grows
+							emitContext(used);
+						}
+					} else if (msg.parent_tool_use_id) {
+						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext);
+						if (ev) onEvent(ev);
 					}
 					for (const block of msg.message.content) {
 						if (block.type === "tool_use") {
@@ -591,6 +597,15 @@ function dedent(text: string): string {
 	const indents = lines.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)![0].length);
 	const n = indents.length ? Math.min(...indents) : 0;
 	return lines.map((l) => l.slice(Math.min(n, /^[ \t]*/.exec(l)![0].length))).join("\n");
+}
+
+/** A subagent's own context event (parentId: its Agent tool call), or undefined if unknown or unchanged since last. */
+export function subagentContext(parentId: string, model: string | undefined, usage: Parameters<typeof contextUsed>[0], last: Map<string, number>): Extract<AgentEvent, { type: "context" }> | undefined {
+	const used = contextUsed(usage);
+	if (!used || last.get(parentId) === used) return undefined;
+	last.set(parentId, used);
+	const tokens = contextTokens(usage);
+	return { type: "context", parentId, ...(model && { model }), used, size: contextWindow(model ?? ""), ...(tokens && { tokens }) };
 }
 
 /** What fills the context window by category, from the SDK's /context data (cheap "summary" detail); undefined if unavailable. */
