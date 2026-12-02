@@ -518,13 +518,20 @@ function agentImage(role: Role, turn: number, a: Extract<AgentEvent, { type: "im
 	touched();
 }
 
+/** The user's message bubble, rendered as markdown (DOM nodes only, so no HTML in it is ever interpreted). */
+function userBubble(text: string): HTMLElement {
+	const b = el("div", css.user);
+	renderRich(b, text);
+	return b;
+}
+
 function userMessage(e: UserEvent): HTMLElement {
 	const images = e.images?.length ? imageThumbs(e.images, css.userImages, "Attached image") : undefined;
-	if (e.source !== "steer" && !images) return el("div", css.user, e.text);
+	if (e.source !== "steer" && !images) return userBubble(e.text);
 	// Same bubble as any message, with the images above it and, for a steer, a quiet status line under it.
 	const wrap = el("div", css.userWrap);
 	if (images) wrap.append(images);
-	if (e.text) wrap.append(el("div", css.user, e.text));
+	if (e.text) wrap.append(userBubble(e.text));
 	if (e.source !== "steer") return wrap;
 	wrap.id = `steer-${e.role}-${e.id}`;
 	if (e.queued) {

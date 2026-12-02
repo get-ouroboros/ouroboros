@@ -1,15 +1,20 @@
-// A small markdown subset (fences, headings, lists, tables, bold, inline code, color swatches, links), built from DOM nodes only.
+// A small markdown subset (fences, headings, quotes, lists, tables, bold/italic/strike, inline code, color swatches, links), built from DOM nodes only.
 
 import { el } from "./dom.ts";
 import t from "./transcript.module.css";
 
 export function renderRich(target: HTMLElement, text: string) {
+	target.classList.add(t.rich);
 	target.replaceChildren();
-	const fence = /```[^\n]*\n?([\s\S]*?)(?:```|$)/g;
+	// Fences open and close at the start of a line (possibly indented, e.g. inside a list item); a ``` inside a
+	// sentence is not a fence. An unclosed fence (still streaming) runs to the end.
+	const fence = /^([ \t]*)```[^\n`]*(?:\n|$)([\s\S]*?)(?:^[ \t]*```[ \t]*$\n?|(?![\s\S]))/gm;
 	let last = 0;
 	for (const m of text.matchAll(fence)) {
 		blocks(target, text.slice(last, m.index));
-		target.append(el("pre", null, m[1]!.replace(/\n$/, "")));
+		const indent = m[1]!;
+		const code = m[2]!.replace(/\n$/, "");
+		target.append(el("pre", null, indent ? code.split("\n").map((l) => (l.startsWith(indent) ? l.slice(indent.length) : l.trimStart())).join("\n") : code));
 		last = m.index + m[0].length;
 	}
 	blocks(target, text.slice(last));
@@ -51,10 +56,19 @@ function blocks(target: HTMLElement, text: string) {
 			target.append(el("hr"));
 			continue;
 		}
-		const h = /^(#{1,4})\s+(.*)$/.exec(line);
+		const h = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 		if (h) {
 			para = list = null;
-			inline(target.appendChild(el(`h${h[1]!.length + 2}` as "h3")), h[2]!);
+			inline(target.appendChild(el(`h${Math.min(6, h[1]!.length + 2)}` as "h3")), h[2]!);
+			continue;
+		}
+		const q = /^\s*>\s?(.*)$/.exec(line);
+		if (q) {
+			// Consecutive quoted lines form one blockquote, rendered as markdown itself.
+			const quoted = [q[1]!];
+			while (i + 1 < lines.length && /^\s*>/.test(lines[i + 1]!)) quoted.push(lines[++i]!.replace(/^\s*>\s?/, ""));
+			para = list = null;
+			blocks(target.appendChild(el("blockquote")), quoted.join("\n"));
 			continue;
 		}
 		const li = /^\s*([-*•]|\d+[.)])\s+(.*)$/.exec(line);
@@ -107,10 +121,17 @@ function cells(line: string): string[] {
 
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
+const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/[^\s<>()`]*[^\s<>()`.,;:!?'"*_]|(?<![\w*])\*(?![\s*])[^*\n]+?(?<![\s*])\*(?![\w*])|(?<![\w_])_(?![\s_])[^_\n]+?(?<![\s_])_(?![\w_]))/;
+
 function inline(target: HTMLElement, text: string) {
-	for (const part of text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\))/)) {
+	// INLINE has a single capturing group, so split() puts plain text at even indices and matches at odd ones.
+	for (const [i, part] of text.split(INLINE).entries()) {
 		if (!part) continue;
-		const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
+		if (i % 2 === 0) {
+			target.append(document.createTextNode(part));
+			continue;
+		}
+		const link = /^\[([^\]]+)\]\((.+)\)$/.exec(part);
 		if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) {
 			const code = part.slice(1, -1);
 			const c = target.appendChild(el("code", null, code));
@@ -120,16 +141,21 @@ function inline(target: HTMLElement, text: string) {
 				sw.setAttribute("aria-hidden", "true");
 				c.prepend(sw);
 			}
-		}
-		else if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) inline(target.appendChild(el("strong")), part.slice(2, -2));
-		else if (link) {
-			// Only web links are clickable; file links from the agents are shown as text.
-			const href = link[2]!;
-			const web = /^https?:\/\//.test(href);
-			const a = target.appendChild(web ? el("a", t.link) : el("span", t.link));
-			if (a instanceof HTMLAnchorElement) Object.assign(a, { href, target: "_blank", rel: "noopener noreferrer" });
-			a.title = href;
-			inline(a, link[1]!);
-		} else target.append(document.createTextNode(part));
+		} else if (part.length > 4 && (/^\*\*.*\*\*$/.test(part) || /^__.*__$/.test(part))) inline(target.appendChild(el("strong")), part.slice(2, -2));
+		else if (part.length > 4 && /^~~.*~~$/.test(part)) inline(target.appendChild(el("del")), part.slice(2, -2));
+		else if (part.length > 2 && /^([*_]).*\1$/.test(part)) inline(target.appendChild(el("em")), part.slice(1, -1));
+		else if (link) webLink(target, link[2]!, link[1]!);
+		else if (/^https?:\/\/\S+$/.test(part)) webLink(target, part, part);
+		else target.append(document.createTextNode(part));
 	}
+}
+
+/** Only web links are clickable; file links from the agents are shown as text. */
+function webLink(target: HTMLElement, href: string, label: string) {
+	const web = /^https?:\/\//.test(href);
+	const a = target.appendChild(web ? el("a", t.link) : el("span", t.link));
+	if (a instanceof HTMLAnchorElement) Object.assign(a, { href, target: "_blank", rel: "noopener noreferrer" });
+	a.title = href;
+	if (label === href) a.append(document.createTextNode(label));
+	else inline(a, label);
 }
