@@ -76,13 +76,28 @@ function thinkingPreview(text: string): string {
 /** Where text streams: a turn, or a subagent's window. */
 type StreamTarget = { box: HTMLElement; block: HTMLElement | null; kind: string | null };
 
-function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
+/** Thinking blocks still streaming (animated), by where they stream; each ends when that target gets anything else. */
+const liveThinking = new Map<StreamTarget, { role: Role; body: HTMLElement }>();
+
+function endThinking(t: StreamTarget | undefined) {
+	const live = t && liveThinking.get(t);
+	if (!live) return;
+	delete live.body.parentElement!.dataset.live;
+	liveThinking.delete(t);
+}
+
+function streamInto(t: StreamTarget, role: Role, kind: "text" | "thinking", text: string) {
 	if (t.kind !== kind || !t.block) {
+		endThinking(t);
 		if (kind === "thinking") {
 			// Short thinking shows inline; it becomes a collapsed <details> once it grows long.
 			const d = el("div", css.thinking);
 			t.block = d.appendChild(el("div", css.body));
 			t.box.append(enter(d));
+			if (!replaying) {
+				d.dataset.live = "";
+				liveThinking.set(t, { role, body: t.block });
+			}
 		} else {
 			// Agent prose sits in a message wrapper that carries its hover actions (Copy).
 			const prose = el("div", css.text);
@@ -102,6 +117,7 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 		const wrap = body.parentElement!;
 		if (wrap.tagName === "DIV" && (all.length > THINKING_COLLAPSE_CHARS || all.split("\n").length > THINKING_COLLAPSE_LINES)) {
 			const d = el("details", css.thinking);
+			if (wrap.dataset.live != null) d.dataset.live = "";
 			const summary = d.appendChild(el("summary"));
 			summary.append(el("span", css.label, "Thinking"), el("span", css.preview));
 			wrap.replaceWith(d);
@@ -733,6 +749,7 @@ export function clearPane(p: Pane) {
 	p.turns.clear();
 	p.tools.clear();
 	p.subagents.clear();
+	for (const [t, live] of liveThinking) if (live.role === p.role) liveThinking.delete(t);
 	p.dock.replaceChildren();
 	delete p.log.dataset.view;
 	p.stick = true;
@@ -769,11 +786,13 @@ export function renderEvent(e: SessionEvent): void {
 		case "agent": {
 			const a = e.event;
 			progress(e.role, a);
+			// Anything else arriving where a thinking block streams means that thinking has finished.
+			if (a.type !== "thinking" && a.type !== "context") endThinking("parentId" in a && a.parentId ? panes[e.role].subagents.get(a.parentId) : panes[e.role].turns.get(e.turn));
 			if (a.type === "text" || a.type === "thinking") {
 				if (!a.text) break;
 				// Subagent output we cannot place (no known subagent) is dropped, as before.
 				const target = a.parentId ? panes[e.role].subagents.get(a.parentId) : turnBox(e.role, e.turn);
-				if (target) streamInto(target, a.type, a.text);
+				if (target) streamInto(target, e.role, a.type, a.text);
 			} else if (a.type === "tool") toolRow(e.role, e.turn, a);
 			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
@@ -788,6 +807,7 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		}
 		case "turn-end": {
+			for (const [t, live] of liveThinking) if (live.role === e.role) endThinking(t);
 			const bits: string[] = [];
 			if (e.stopReason === "cancelled") bits.push("interrupted");
 			else if (e.stopReason !== "end_turn" && e.stopReason !== "success") bits.push(`stopped: ${e.stopReason}`);

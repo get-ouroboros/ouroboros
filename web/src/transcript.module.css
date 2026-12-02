@@ -53,6 +53,18 @@ details.thinking > summary .preview { min-width: 0; opacity: 0.8; }
 details.thinking > summary .label { flex: none; }
 details.thinking[open] > summary .preview { display: none; }
 details.thinking > .body { margin-top: 4px; }
+/* while thinking streams: a light sweeps across the "Thinking" label, and the inline trace's rule breathes */
+.thinking[data-live] > summary .label {
+	color: transparent; background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--text) 50%, var(--muted) 65%, var(--muted) 100%) 0 0 / 250% 100%;
+	-webkit-background-clip: text; background-clip: text; animation: thinkShimmer 2s linear infinite;
+}
+div.thinking[data-live] > .body { animation: thinkRule 1.6s ease-in-out infinite; }
+@keyframes thinkShimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes thinkRule { 50% { border-left-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) {
+	.thinking[data-live] > summary .label { animation: none; color: var(--text-soft); background: none; }
+	div.thinking[data-live] > .body { animation: none; border-left-color: var(--accent); }
+}
 
 details:is(.tool, .toolGroup) > summary { color: var(--muted); font-size: 13px; align-items: flex-start; }
 details:is(.tool, .toolGroup, .toolSummary) > summary > * { line-height: 20px; }
