@@ -4,12 +4,12 @@ import type { SessionEvent } from "../../src/session.ts";
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Role } from "../../src/types.ts";
 import { send, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
+import { editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
 import { renderRich } from "./markdown.ts";
-import { onStreamFrame, streamText } from "./stream.ts";
+import { onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
 
@@ -84,7 +84,12 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 			t.block = d.appendChild(el("div", css.body));
 			t.box.append(enter(d));
 		} else {
-			t.block = t.box.appendChild(enter(el("div", css.text)));
+			// Agent prose sits in a message wrapper that carries its hover actions (Copy).
+			const prose = el("div", css.text);
+			const node = el("div", css.msg);
+			node.append(prose, msgActions(() => streamedText(prose) ?? prose.textContent ?? ""));
+			t.box.append(enter(node));
+			t.block = prose;
 		}
 		t.kind = kind;
 	}
@@ -131,14 +136,13 @@ const HANDBACK = "SubagentHandback";
 /** Reports longer than this start collapsed. */
 const HANDBACK_COLLAPSE_CHARS = 900;
 
-/** A collapsible report card: "<title> <who> <summary>" heading over the rendered markdown body. */
-function reportCard(id: string, cls: string, title: string, who: string, summary: string | undefined, tooltip: string, body: string): HTMLDetailsElement {
+/** A collapsible report card: "<title> <who>" heading over the rendered markdown body. */
+function reportCard(id: string, cls: string, title: string, who: string, tooltip: string, body: string): HTMLDetailsElement {
 	const d = el("details", cls);
 	d.id = id;
 	d.open = body.length <= HANDBACK_COLLAPSE_CHARS;
 	const head = d.appendChild(el("summary"));
 	head.append(el("span", css.mark), el("span", css.handbackTitle, title), el("span", css.name, who));
-	if (summary) head.append(el("span", css.summary, summary));
 	head.title = tooltip;
 	renderRich(d.appendChild(el("div", `${css.text} ${css.handbackBody}`)), body);
 	return d;
@@ -153,12 +157,18 @@ function handbackCard(role: Role, turn: number, e: ToolEvent) {
 		const input = e.input && typeof e.input === "object" ? (e.input as Record<string, unknown>) : {};
 		const message = typeof input.message === "string" ? input.message : typeof e.input === "string" ? e.input : "";
 		const sub = e.parentId ? p.subagents.get(e.parentId) : undefined;
-		const who = sub?.name ?? (e.parentId ? "Subagent" : cap(role));
-		const d = reportCard(id, css.handback, "Report", who, sub?.summary, `Report from ${who}${e.parentId ? ` (${e.parentId})` : ""}`, message || "(empty report)");
-		card = d;
-		placeCard(role, turn, sub, d);
+		// In the subagent's own window its report reads as its final reply; elsewhere it is a card.
+		if (sub) {
+			card = replyMessage(id, message || "(empty report)");
+			placeIn(sub, card);
+			setReportPreview(sub, message);
+		} else {
+			const who = e.parentId ? "Subagent" : cap(role);
+			card = reportCard(id, css.handback, "Report", who, `Report from ${who}${e.parentId ? ` (${e.parentId})` : ""}`, message || "(empty report)");
+			placeCard(role, turn, undefined, card);
+		}
 	}
-	setStatus(card, e.status === "started" ? "completed" : e.status);
+	if (card.tagName === "DETAILS") setStatus(card, e.status === "started" ? "completed" : e.status);
 	touched();
 }
 
@@ -277,10 +287,49 @@ function subagentReport(role: Role, id: string, sub: Subagent, output: string) {
 	setReportPreview(sub, output);
 	const cardId = `subreport-${role}-${id}`;
 	if (document.getElementById(cardId) || sub.box.querySelector(`[id^="handback-${role}-"]`)) return;
-	const d = reportCard(cardId, `${css.handback} ${css.subagentReport}`, "Report", sub.name, undefined, `Report from the ${sub.name} subagent`, output);
-	d.open = true;
-	setStatus(d, "completed");
-	placeIn(sub, d);
+	placeIn(sub, replyMessage(cardId, output));
+}
+
+/** A subagent's final report, as its last reply in its own window: agent prose with Copy, like any reply. */
+function replyMessage(id: string, text: string): HTMLElement {
+	const node = el("div", `${css.msg} ${css.reply}`);
+	node.id = id;
+	const body = node.appendChild(el("div", css.text));
+	renderRich(body, text);
+	node.append(msgActions(() => text));
+	return enter(node);
+}
+
+/** Hover actions under a message: Copy (its raw markdown) and, for the user's messages, Edit (back into the composer). */
+function msgActions(text: () => string, role?: Role): HTMLElement {
+	const bar = el("div", css.msgActions);
+	const copy = bar.appendChild(el("button", css.msgAction));
+	copy.type = "button";
+	copy.title = "Copy";
+	copy.setAttribute("aria-label", "Copy message");
+	copy.append(icon("copy"));
+	copy.addEventListener("click", () => {
+		void navigator.clipboard.writeText(text()).then(
+			() => {
+				copy.replaceChildren(icon("check"));
+				copy.title = "Copied";
+				setTimeout(() => {
+					copy.replaceChildren(icon("copy"));
+					copy.title = "Copy";
+				}, 1200);
+			},
+			() => {},
+		);
+	});
+	if (role) {
+		const edit = bar.appendChild(el("button", css.msgAction));
+		edit.type = "button";
+		edit.title = "Edit and resend";
+		edit.setAttribute("aria-label", "Edit message");
+		edit.append(icon("edit"));
+		edit.addEventListener("click", () => editInComposer(role, text()));
+	}
+	return bar;
 }
 
 /** Put something in a subagent's window, ending the text block being streamed there. */
@@ -292,7 +341,7 @@ function placeIn(sub: Subagent, node: Element) {
 
 /** A message between agents: an open card with the body as markdown and the other party as a label. */
 function messageCard(id: string, title: string, who: string, tooltip: string, body: string): HTMLDetailsElement {
-	const d = reportCard(id, `${css.handback} ${css.message}`, title, who, undefined, tooltip, body || "(empty message)");
+	const d = reportCard(id, `${css.handback} ${css.message}`, title, who, tooltip, body || "(empty message)");
 	d.querySelector(`:scope > summary .${css.mark}`)!.replaceChildren(icon("send"));
 	return d;
 }
@@ -473,11 +522,10 @@ function userBubble(text: string): HTMLElement {
 
 function userMessage(e: UserEvent): HTMLElement {
 	const images = e.images?.length ? imageThumbs(e.images, css.userImages, "Attached image") : undefined;
-	if (e.source !== "steer" && !images) return userBubble(e.text);
-	// Same bubble as any message, with the images above it and, for a steer, a quiet status line under it.
-	const wrap = el("div", css.userWrap);
+	// The bubble, with images above it, Copy/Edit actions under it and, for a steer, a quiet status line.
+	const wrap = el("div", `${css.userWrap} ${css.msg}`);
 	if (images) wrap.append(images);
-	if (e.text) wrap.append(userBubble(e.text));
+	if (e.text) wrap.append(userBubble(e.text), msgActions(() => e.text, e.role));
 	if (e.source !== "steer") return wrap;
 	wrap.id = `steer-${e.role}-${e.id}`;
 	if (e.queued) {

@@ -747,3 +747,13 @@ export function setContext(role: Role, ctx: ContextUsage | undefined) {
 	m.setAttribute("aria-label", `Context: ${contextTitle(ctx)}`);
 	(m.querySelector('[data-q="contextPct"]') as HTMLElement).textContent = `${pct}%`;
 }
+
+/** Put text into a role's composer for editing and resending: replaces the draft, focuses it, caret at the end. */
+export function editInComposer(role: Role, text: string) {
+	const input = panes[role]?.input;
+	if (!input) return;
+	input.value = text;
+	input.dispatchEvent(new Event("input", { bubbles: true }));
+	input.focus();
+	input.setSelectionRange(text.length, text.length);
+}

@@ -24,6 +24,11 @@ let frame = 0;
 let lastTime = 0;
 let onFrame: () => void = () => {};
 
+/** The full raw (markdown) text streamed into a block so far, if it is a streamed block. */
+export function streamedText(block: HTMLElement): string | undefined {
+	return streams.get(block)?.text;
+}
+
 /** Called after each frame that changed something (the transcript uses it to keep the log scrolled). */
 export function onStreamFrame(fn: () => void) {
 	onFrame = fn;
