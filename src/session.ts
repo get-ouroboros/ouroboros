@@ -81,6 +81,8 @@ export type SessionEvent =
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
 	/** Queued steers handed to the backend; turn is the turn that carries them (they move there in the transcript). */
 	| { type: "steer-delivered"; role: Role; ids: string[]; turn?: number }
+	/** A queued steer the user withdrew before it was delivered. */
+	| { type: "steer-cancelled"; role: Role; id: string }
 	/** agent/model: set when the planner runs this builder-pane turn (plan mode). */
 	| { type: "turn-start"; role: Role; turn: number; agent?: "planner"; model?: string }
 	| { type: "agent"; role: Role; turn: number; event: AgentEvent }
@@ -561,6 +563,16 @@ export class Session {
 	private turnOf(role: Role): { turn?: number } {
 		const turn = this.running[role];
 		return turn === undefined ? {} : { turn };
+	}
+
+	/** Withdraw a queued steer that has not been delivered yet. Steers the backend took mid-turn are already
+	 *  in the agent's input and can't be withdrawn. */
+	cancelSteer(role: Role, id: string): void {
+		const queue = this.steerQueue[role];
+		const i = queue.findIndex((n) => n.id === id);
+		if (i < 0) throw new Error("That message was already sent.");
+		queue.splice(i, 1);
+		this.emit({ type: "steer-cancelled", role, id });
 	}
 
 	/** Deliver the role's queued steers now: interrupt its running chat turn and start one with them. */

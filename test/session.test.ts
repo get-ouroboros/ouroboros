@@ -368,6 +368,22 @@ test("send now interrupts the chat turn and sends the queued steers at once", as
 	await expect(session.sendNow("simplifier")).rejects.toThrow("Nothing is waiting to be sent.");
 });
 
+test("a queued steer can be cancelled before it is delivered", async () => {
+	const { session, simplifier, events } = setup();
+	simplifier.canSteer = false;
+	simplifier.replies = ["hang", "noted"];
+	const running = session.chat("simplifier", "review");
+	await session.steer("simplifier", "first");
+	await session.steer("simplifier", "second");
+	session.cancelSteer("simplifier", "s1");
+	expect(events).toContainEqual({ type: "steer-cancelled", role: "simplifier", id: "s1" });
+	expect(() => session.cancelSteer("simplifier", "s1")).toThrow("already sent");
+	await session.sendNow("simplifier");
+	await running;
+	expect(simplifier.prompts).toEqual(["review", "Note from the user, sent while you were working:\nsecond"]);
+	expect(() => session.cancelSteer("simplifier", "s2")).toThrow("already sent");
+});
+
 test("send now on a stopped turn's queued steers starts a turn with them", async () => {
 	const { session, builder } = setup();
 	builder.canSteer = false;

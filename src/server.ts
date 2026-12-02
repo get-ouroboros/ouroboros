@@ -176,6 +176,8 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.steer(m.role, String(m.text ?? ""), m.images);
 		case "sendNow":
 			return session.sendNow(m.role);
+		case "cancelSteer":
+			return session.cancelSteer(m.role, String(m.id ?? ""));
 		case "loop":
 			return session.startLoop(m.task, m.images);
 		case "plan":

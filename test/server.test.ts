@@ -134,6 +134,15 @@ test("btw streams side-chat events live without adding them to the replay", asyn
 	sock.close();
 });
 
+test("cancelSteer is validated and rejects a steer that is not queued", async () => {
+	const { sock, waitFor } = await connect();
+	sock.send(JSON.stringify({ type: "cancelSteer", role: "planner", id: "s1" }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/Unknown role "planner"/);
+	sock.send(JSON.stringify({ type: "cancelSteer", role: "builder", id: "s99" }));
+	expect((await waitFor((m) => m.type === "rejected" && /already sent/.test(m.message))).message).toMatch(/already sent/);
+	sock.close();
+});
+
 test("plan messages reach the planner; only setModel/setEffort may address it by role", async () => {
 	const { sock, waitFor } = await connect();
 	sock.send(JSON.stringify({ type: "chat", role: "planner", text: "x" }));

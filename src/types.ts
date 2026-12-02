@@ -200,6 +200,8 @@ export type ClientMessage =
 	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[] }
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
 	| { type: "sendNow"; role: Role }
+	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
+	| { type: "cancelSteer"; role: Role; id: string }
 	| { type: "loop"; task?: string; images?: ImageAttachment[] }
 	/** Plan mode: send a message to the planner (its turns show in the builder pane). */
 	| { type: "plan"; text: string; images?: ImageAttachment[] }

@@ -680,6 +680,14 @@ function userMessage(e: UserEvent): HTMLElement {
 			now.disabled = true;
 			send({ type: "sendNow", role: e.role });
 		};
+		const cancel = meta.appendChild(el("button", css.cancelSteer, "\u00d7"));
+		cancel.type = "button";
+		cancel.title = "Cancel this message";
+		cancel.setAttribute("aria-label", "Cancel this message");
+		cancel.onclick = () => {
+			cancel.disabled = true;
+			send({ type: "cancelSteer", role: e.role, id: e.id });
+		};
 	}
 	return wrap;
 }
@@ -705,6 +713,13 @@ function steerDelivered(role: Role, ids: string[], turn: number | undefined) {
 		wrap.classList.remove(css.queued);
 		wrap.querySelector(`.${css.steerMeta}`)!.replaceChildren(el("span", null, "Sent"));
 	}
+}
+
+function steerCancelled(role: Role, id: string) {
+	const wrap = document.getElementById(`steer-${role}-${id}`);
+	if (!wrap) return;
+	wrap.classList.add(css.cancelled);
+	wrap.querySelector(`.${css.steerMeta}`)?.replaceChildren(el("span", null, "Cancelled"));
 }
 
 function permissionCard(e: Extract<SessionEvent, { type: "permission" }>) {
@@ -814,6 +829,9 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		case "steer-delivered":
 			steerDelivered(e.role, e.ids, e.turn);
+			break;
+		case "steer-cancelled":
+			steerCancelled(e.role, e.id);
 			break;
 		case "turn-start": {
 			const t = turnBox(e.role, e.turn);
