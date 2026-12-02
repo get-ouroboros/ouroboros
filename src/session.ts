@@ -7,6 +7,9 @@ import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, D
 
 export { EFFORTS, ROLES };
 
+/** /new and its alias /clear reset both agents. */
+const isResetCommand = (text: string) => ["/new", "/clear"].includes(text.trim());
+
 /** Absolute, normalised path (`..` and `.` collapsed) of `path` relative to `cwd`. Kept free of node:path: the web build type-checks this file. */
 const resolvePath = (cwd: string, path: string) => decodeURIComponent(new URL(path.replace(/[%#?]/g, encodeURIComponent), `file://${cwd.replace(/[%#?]/g, encodeURIComponent).replace(/\/?$/, "/")}`).pathname);
 
@@ -398,7 +401,7 @@ export class Session {
 	async chat(role: Role, text: string, rawImages?: unknown): Promise<void> {
 		const images = parseImages(rawImages);
 		if (!text.trim() && !images) throw new Error("Empty message.");
-		if (text.trim() === "/new" && !images) return this.reset();
+		if (isResetCommand(text) && !images) return this.reset();
 		this.assertIdle(role);
 		if (images) {
 			await this.checkImages(role, images);
@@ -523,7 +526,7 @@ export class Session {
 	/** Without a task: review+apply rounds on the work the builder has already done. */
 	async startLoop(task?: string, rawImages?: unknown): Promise<void> {
 		const images = parseImages(rawImages);
-		if (task?.trim() === "/new" && !images) return this.reset();
+		if (task && isResetCommand(task) && !images) return this.reset();
 		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		const typed = task?.trim() ?? "";
 		task = typed || (images ? "See the attached image" + (images.length > 1 ? "s." : ".") : undefined);

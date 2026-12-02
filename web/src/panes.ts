@@ -16,6 +16,7 @@ import { askBtw } from "./btw.ts";
 /** REPL commands offered by the composer's autocomplete. */
 const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/new", hint: "Reset both agents" },
+	{ name: "/clear", hint: "Reset both agents (same as /new)" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 ];
 const loopPref = pref("loopMode", "on", ["on", "off"]);
