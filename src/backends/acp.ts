@@ -165,7 +165,7 @@ export class AcpBackend implements Backend {
 			if (turn.cancelled) return stopped();
 			// A closed connection usually means the server died; report its exit code instead.
 			const code = conn.signal.aborted && proc ? await Promise.race([proc.exited, Bun.sleep(500)]) : undefined;
-			throw new Error(typeof code === "number" ? `agy: ACP server exited with code ${code}` : `agy: ${errorText(e)}`);
+			throw new Error(typeof code === "number" ? `agy: ACP server exited with code ${code}` : `agy: ${errorText(e)}`, { cause: e });
 		} finally {
 			turn.prompting = undefined;
 		}
