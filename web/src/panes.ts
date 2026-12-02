@@ -9,6 +9,7 @@ import { $, cap, el, icon, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
 import { EFFORTS, KIND_LABEL, pref, ROLES, store } from "./store.ts";
+import { requestNotifyPermission } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 
 /** REPL commands offered by the composer's autocomplete. */
@@ -198,10 +199,21 @@ export function createPanes(renderState: () => void) {
 		p.log.addEventListener("scroll", () => {
 			p.stick = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight < 40;
 		});
+		// Follow any growth while pinned to the bottom (images loading, details opening, the log shrinking
+		// as the composer grows), not just appends and stream frames.
+		const resized = new ResizeObserver(() => {
+			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
+		});
+		resized.observe(p.log);
+		// Each child resizes when anything inside it grows, so watching direct children covers nested changes.
+		new MutationObserver((records) => {
+			for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) resized.observe(n);
+		}).observe(p.log, { childList: true });
 		initSubagentReturn(p);
 
 		p.form.addEventListener("submit", async (ev) => {
 			ev.preventDefault();
+			requestNotifyPermission();
 			const text = p.input.value.trim();
 			if ((!text && !p.attachments.count()) || p.send.disabled) return;
 			p.input.value = "";

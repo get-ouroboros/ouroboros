@@ -9,6 +9,7 @@ import { ROLES } from "./store.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
 import { renderRich } from "./markdown.ts";
+import { notifyEvent } from "./notify.ts";
 import { onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
@@ -38,9 +39,8 @@ function touched() {
 	requestAnimationFrame(() => {
 		scrollQueued = false;
 		for (const p of Object.values(panes)) {
-			// Open subagent windows follow their output unless the user scrolled up in them.
+			// The main log pins itself (see panes.ts); open subagent windows follow their output unless the user scrolled up in them.
 			for (const sub of p.subagents.values()) if (sub.stick && sub.root.open && sub.box.parentElement === sub.root) sub.box.scrollTop = sub.box.scrollHeight;
-			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
 		}
 	});
 }
@@ -760,6 +760,7 @@ function progress(role: Role, a: AgentEvent) {
 
 /** Render one transcript event; other events are ignored. */
 export function renderEvent(e: SessionEvent): void {
+	if (!replaying) notifyEvent(e);
 	switch (e.type) {
 		case "user":
 			if (e.source === "steer") placeSteer(e.role, e.turn, enter(userMessage(e)));
