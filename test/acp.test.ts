@@ -159,3 +159,15 @@ test("batchSummary skips lone calls and counts unknown kinds as other", () => {
 	expect(batchSummary(["read"])).toBeUndefined();
 	expect(batchSummary(["other", undefined, "fetch"])).toBe("Made 2 other calls, fetched 1 URL");
 });
+
+test("agy tool JSON: toolSummary is extracted and the rest rendered readably", async () => {
+	const { agyToolJson, agyToolOutput } = await import("../src/backends/tool-detail.ts");
+	const json = JSON.stringify({ toolSummary: "List src files", output: "a.ts\nb.ts", exitCode: 0 });
+	const o = agyToolJson([{ type: "content", content: { type: "text", text: json } }]);
+	expect(o?.toolSummary).toBe("List src files");
+	expect(agyToolOutput(o!)).toBe("output:\na.ts\nb.ts\nexitCode: 0");
+	expect(agyToolOutput({ toolSummary: "x", output: "hi" })).toBe("hi");
+	expect(agyToolJson("ls -la")).toBeUndefined();
+	expect(agyToolJson("{not json")).toBeUndefined();
+	expect(agyToolJson({ foo: 1 })).toBeUndefined();
+});

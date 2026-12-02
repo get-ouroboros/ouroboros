@@ -46,3 +46,47 @@ function flatten(v: unknown): string {
 		return String(v);
 	}
 }
+
+/**
+ * agy reports some tool results as a JSON object (as rawOutput/rawInput, or as the text of a content block)
+ * carrying a human `toolSummary`. Returns that object, or undefined when there is none.
+ */
+export function agyToolJson(v: unknown, depth = 0): Record<string, unknown> | undefined {
+	if (v === undefined || v === null || depth > 4) return undefined;
+	if (typeof v === "string") {
+		const s = v.trim();
+		if (!s.startsWith("{")) return undefined;
+		try {
+			return agyToolJson(JSON.parse(s), depth + 1);
+		} catch {
+			return undefined;
+		}
+	}
+	if (Array.isArray(v)) {
+		for (const x of v) {
+			const o = agyToolJson(x, depth + 1);
+			if (o) return o;
+		}
+		return undefined;
+	}
+	if (typeof v === "object") {
+		const o = v as Record<string, unknown>;
+		if (typeof o.toolSummary === "string" && o.toolSummary.trim()) return o;
+		if (typeof o.text === "string") return agyToolJson(o.text, depth + 1);
+		if (o.type === "content" && o.content) return agyToolJson(o.content, depth + 1);
+		for (const k of ["output", "result"]) if (k in o) return agyToolJson(o[k], depth + 1);
+	}
+	return undefined;
+}
+
+/** The rest of an agy tool JSON (without `toolSummary`) as readable "key: value" text. */
+export function agyToolOutput(o: Record<string, unknown>): string | undefined {
+	const rest = Object.entries(o).filter(([k, v]) => k !== "toolSummary" && v !== undefined && v !== null && v !== "");
+	if (!rest.length) return undefined;
+	if (rest.length === 1 && typeof rest[0]![1] === "string") return toolOutput(rest[0]![1]);
+	const lines = rest.map(([k, v]) => {
+		const s = typeof v === "string" ? v : flatten(v);
+		return s.includes("\n") ? `${k}:\n${s}` : `${k}: ${s}`;
+	});
+	return toolOutput(lines.join("\n"));
+}

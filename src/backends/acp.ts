@@ -1,7 +1,7 @@
 // Agent Client Protocol client driving Google Antigravity (via the antigravity-acp server,
 // or any ACP agent given by $BUILDER_ACP_CMD).
 
-import { toolInput, toolOutput } from "./tool-detail.ts";
+import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "./tool-detail.ts";
 import { fileURLToPath } from "node:url";
 import {
 	client,
@@ -356,11 +356,12 @@ export class AcpBackend implements Backend {
 		let tool = turn.tools.get(id);
 		for (const loc of u.locations ?? []) if (PLAN_FILE.test(loc.path)) turn.planFiles.add(loc.path);
 		if (!tool) {
-			tool = { name: toolName(u), summary: toolSummary(u), done: false };
+			const json = agyToolJson(u.rawInput);
+			tool = { name: toolName(u), summary: json ? toolSummary({ toolCallId: id, title: String(json.toolSummary) }) : toolSummary(u), done: false };
 			turn.tools.set(id, tool);
 			turn.batch.push({ id, kind: u.kind ?? undefined });
 			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: toolInput(u.rawInput) });
-		} else if (u.title && toolSummary(u) !== tool.summary) {
+		} else if (u.title && !agyToolJson(u.rawInput) && toolSummary(u) !== tool.summary) {
 			// agy refines a call's title as it learns more (e.g. once the path is known): show the latest one.
 			tool.summary = toolSummary(u);
 			if (!tool.done && u.status !== "completed" && u.status !== "failed") {
@@ -369,7 +370,12 @@ export class AcpBackend implements Backend {
 		}
 		if ((u.status === "completed" || u.status === "failed") && !tool.done) {
 			tool.done = true;
-			const output = toolOutput(u.rawOutput ?? (u.content?.length ? u.content : undefined));
+			const raw = u.rawOutput ?? (u.content?.length ? u.content : undefined);
+			// agy's results may be JSON with a `toolSummary`: show that instead of the raw command.
+			const outJson = agyToolJson(raw);
+			const json = outJson ?? agyToolJson(u.rawInput);
+			if (json) tool.summary = toolSummary({ toolCallId: id, title: String(json.toolSummary) });
+			const output = (outJson && agyToolOutput(outJson)) ?? toolOutput(raw);
 			for (const c of u.content ?? []) {
 				if (c.type === "content" && c.content.type === "image") turn.onEvent({ type: "image", mimeType: c.content.mimeType, data: c.content.data, parentId: id });
 			}
