@@ -319,7 +319,9 @@ function createPane(role: Role) {
 
 		p.form.addEventListener("submit", async (ev) => {
 			ev.preventDefault();
-			if (shouldOfferNotify()) for (const x of document.querySelectorAll<HTMLElement>('[data-q="notifyAsk"]')) x.hidden = false;
+			// Ask once, in the main agent's pane only, not in every pane at the same time.
+			const ask = shouldOfferNotify() && primaryPane()?.root.querySelector<HTMLElement>('[data-q="notifyAsk"]');
+			if (ask) ask.hidden = false;
 			const text = p.input.value.trim();
 			// Sending anything jumps to the latest message and pins the chat there again.
 			const pin = () => {
