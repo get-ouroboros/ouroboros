@@ -65,15 +65,6 @@ function turnBox(role: Role, turn: number): Turn {
 	return t;
 }
 
-/** Thinking longer than this collapses behind a "Thinking" summary; shorter thinking shows inline. */
-const THINKING_COLLAPSE_CHARS = 600;
-const THINKING_COLLAPSE_LINES = 8;
-
-function thinkingPreview(text: string): string {
-	const s = text.replace(/\s+/g, " ").trim();
-	return s.length > 90 ? `${s.slice(0, 89)}…` : s;
-}
-
 /** Where text streams: a turn, or a subagent's window. */
 type StreamTarget = { box: HTMLElement; block: HTMLElement | null; kind: string | null };
 
@@ -86,7 +77,7 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 	if (t.kind !== kind || !t.block) {
 		endThinking(t);
 		if (kind === "thinking") {
-			// Short thinking shows inline; it becomes a collapsed <details> once it grows long.
+			// Thinking always shows expanded, however long it grows.
 			const d = el("div", css.thinking);
 			t.block = d.appendChild(el("div", css.body));
 			t.box.append(enter(d));
@@ -107,17 +98,6 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 		const all = (body.dataset.raw ?? "") + text;
 		body.dataset.raw = all;
 		body.textContent = all.trim();
-		const wrap = body.parentElement!;
-		if (wrap.tagName === "DIV" && (all.length > THINKING_COLLAPSE_CHARS || all.split("\n").length > THINKING_COLLAPSE_LINES)) {
-			const d = el("details", css.thinking);
-			if (wrap.dataset.live != null) d.dataset.live = "";
-			const summary = d.appendChild(el("summary"));
-			summary.append(el("span", css.label, "Thinking"), el("span", css.preview));
-			wrap.replaceWith(d);
-			d.append(body);
-		}
-		const preview = body.parentElement!.querySelector<HTMLElement>(`:scope > summary .${css.preview}`);
-		if (preview) preview.textContent = thinkingPreview(all);
 	} else streamText(t.block, text, replaying);
 	touched();
 }
