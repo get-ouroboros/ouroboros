@@ -1,0 +1,26 @@
+/* side chat (/btw): a drawer over the pane's log, separate from the main conversation */
+.drawer {
+	position: absolute;
+	inset: 8px 12px 8px auto;
+	z-index: 3;
+	width: min(30rem, calc(100% - 24px));
+	display: flex;
+	flex-direction: column;
+	background: var(--raised);
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	box-shadow: var(--shadow);
+	animation: drawerIn 0.22s var(--ease) both;
+}
+@keyframes drawerIn { from { opacity: 0; transform: translateX(12px); } }
+@media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }
+.head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 16px; border-bottom: 1px solid var(--line); }
+.title { margin: 0; font-size: 14px; font-weight: 600; }
+.note { color: var(--muted); font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.log > :global(*) { min-width: 0; }
+.user { align-self: flex-end; }
+.working { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px 6px; color: var(--muted); font-size: 12px; }
+.form { flex: none; display: flex; align-items: flex-end; gap: 8px; margin: 0 10px 10px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.form:focus-within { border-color: var(--line-strong); }
+.form textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; resize: none; padding: 4px 0; font-size: 14px; line-height: 1.5; field-sizing: content; min-height: 1.5em; max-height: 20vh; }

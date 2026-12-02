@@ -11,9 +11,13 @@ import type { ToolData } from "./transcript.ts";
 import { EFFORTS, KIND_LABEL, pref, ROLES, store } from "./store.ts";
 import { requestNotifyPermission } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
+import { askBtw } from "./btw.ts";
 
 /** REPL commands offered by the composer's autocomplete. */
-const COMMANDS = [{ name: "/new", hint: "Reset both agents" }];
+const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
+	{ name: "/new", hint: "Reset both agents" },
+	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
+];
 const loopPref = pref("loopMode", "on", ["on", "off"]);
 
 export interface Turn {
@@ -215,6 +219,13 @@ export function createPanes(renderState: () => void) {
 			ev.preventDefault();
 			requestNotifyPermission();
 			const text = p.input.value.trim();
+			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
+			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
+			if (btw) {
+				if (!isOnline()) return;
+				p.input.value = "";
+				return askBtw(role, btw[1]?.trim() ?? "");
+			}
 			if ((!text && !p.attachments.count()) || p.send.disabled) return;
 			p.input.value = "";
 			let images;
@@ -356,7 +367,9 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		matches = [];
 	};
 	const pick = (i: number) => {
-		p.input.value = matches[i]!.name;
+		const cmd = matches[i]!;
+		// Commands that take an argument leave a space after the name, ready for it.
+		p.input.value = cmd.arg ? `${cmd.name} ` : cmd.name;
 		close();
 		p.input.focus();
 	};

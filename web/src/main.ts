@@ -4,6 +4,7 @@
 import "./global.css";
 import { guardPageDrops } from "./attachments.ts";
 import { connect, flash, isOnline, send, token } from "./connection.ts";
+import { renderBtw } from "./btw.ts";
 import { $ } from "./dom.ts";
 import { initLayout, renderLayout } from "./layout.ts";
 import { createPanes, panes, renderPanes } from "./panes.ts";
@@ -87,6 +88,9 @@ function handle(m: ServerMessage) {
 		case "rejected":
 			flash(m.message);
 			renderState();
+			break;
+		case "btw":
+			renderBtw(m);
 			break;
 		default:
 			if (m.type === "cleared" && m.role === "builder") showTitle(undefined);
