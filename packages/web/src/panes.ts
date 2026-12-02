@@ -69,6 +69,7 @@ export interface Subagent {
 	/** Its own context use and model, once a response of its reports them. */
 	ctx?: ContextUsage;
 	model?: string;
+	effort?: Effort;
 	/** The pane log's scroll state while this subagent was last shown in place of the main transcript. */
 	viewScroll?: { top: number; stick: boolean };
 }
@@ -655,8 +656,9 @@ export function renderPanes() {
 		const label = baseLabel(r.spec);
 		const sub = p.viewing;
 		if (sub) {
-			p.picker.textContent = sub.model ? prettyModel(sub.model) : label;
-			p.picker.title = sub.model ? `Subagent model: ${sub.model}` : "Subagent model unknown";
+			const name = sub.model && prettyModel(sub.model);
+			p.picker.textContent = name ? (sub.effort ? `${name} \u00b7 ${sub.effort}` : name) : label;
+			p.picker.title = sub.model ? `Subagent model: ${sub.model}${sub.effort ? `, ${sub.effort} effort` : ""}` : "Subagent model unknown";
 		} else {
 			p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
 			p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}`;
@@ -1007,13 +1009,14 @@ export function viewSubagent(role: Role, sub: Subagent | undefined) {
 
 /** Record a context event: a subagent's (parentId) goes to it, refreshing the bar if it is viewed; the main
  *  agent's (undefined: unknown) is shown unless a subagent is being viewed. */
-export function setContext(role: Role, ctx: (ContextUsage & { parentId?: string; model?: string }) | undefined) {
+export function setContext(role: Role, ctx: (ContextUsage & { parentId?: string; model?: string; effort?: Effort }) | undefined) {
 	const p = panes[role];
 	if (ctx?.parentId) {
 		const sub = p.subagents.get(ctx.parentId);
 		if (!sub) return;
 		sub.ctx = ctx;
 		if (ctx.model) sub.model = ctx.model;
+		if (ctx.effort) sub.effort = ctx.effort;
 		if (p.viewing === sub) viewSubagent(role, sub);
 		return;
 	}

@@ -100,7 +100,7 @@ export type AgentEvent =
 	/** How much of the main agent's context window the conversation now uses (tokens). used 0 after a compaction
 	 *  until the next response reports a count. With parentId: a subagent's own context (parentId: its tool call),
 	 *  and model: the model it runs on. */
-	| ({ type: "context"; parentId?: string; model?: string } & ContextUsage);
+	| ({ type: "context"; parentId?: string; model?: string; effort?: Effort } & ContextUsage);
 
 export interface TurnResult {
 	/** Full assistant text of the turn (what the other agent gets to read). */

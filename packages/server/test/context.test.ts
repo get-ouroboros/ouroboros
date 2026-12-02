@@ -71,5 +71,6 @@ describe("subagentContext", () => {
 		expect(subagentContext("t2", "claude-haiku-5-5", usage, last)?.parentId).toBe("t2");
 		expect(subagentContext("t1", "claude-haiku-5-5", { ...usage, output_tokens: 100 }, last)?.used).toBe(5110);
 		expect(subagentContext("t3", undefined, {}, last)).toBeUndefined();
+		expect(subagentContext("t4", "claude-opus-5-5", usage, last, "high")?.effort).toBe("high");
 	});
 });
