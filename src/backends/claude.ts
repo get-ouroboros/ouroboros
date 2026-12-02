@@ -9,7 +9,7 @@ import {
 	type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../compiled.ts";
-import { toolDescription, toolInput, toolOutput } from "./tool-detail.ts";
+import { toolDescription, toolInput, toolOutput, toolText } from "./tool-detail.ts";
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "../context.ts";
 import { parseClaudeUsage, type Usage } from "../usage.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type TurnResult } from "../types.ts";
@@ -148,7 +148,7 @@ export class ClaudeBackend implements Backend {
 		const tools = new Map<string, { name: string; summary: string }>();
 		const messages = new Set<string>(); // SendMessage tool ids, shown as agent-message events rather than tool rows
 		const handbacks = new Map<string, string>(); // Agent tool id -> its subagent's SubagentHandback message
-		const awaitingReport = new Map<string, string>(); // agentId -> Agent tool id whose result pointed elsewhere
+		const agentTools = new Map<string, string>(); // agentId -> its Agent tool id, for reports after a resume
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
@@ -205,7 +205,9 @@ export class ClaudeBackend implements Backend {
 							const tool = { name: toolName(block.name, args), summary, ...(description && { description }), parentId: msg.parent_tool_use_id ?? undefined };
 							tools.set(block.id, tool);
 							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof args.message === "string") handbacks.set(msg.parent_tool_use_id, args.message);
-							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: toolInput(args) });
+							// A hand-back is the subagent's report: keep its message whole.
+							const detail = block.name === "SubagentHandback" && typeof args.message === "string" ? { ...(toolInput(args) as object), message: args.message } : toolInput(args);
+							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: detail });
 						} else if (block.type === "text" && !top) {
 							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
 							if (block.text.trim()) onEvent({ type: "text", text: block.text, parentId: msg.parent_tool_use_id ?? undefined });
@@ -220,10 +222,10 @@ export class ClaudeBackend implements Backend {
 					// A subagent's hand-back may arrive later as an injected message: attach it to its Agent call.
 					for (const t of typeof content === "string" ? [content] : content.flatMap((b) => (b.type === "text" ? [b.text] : []))) {
 						const hb = parseHandback(t);
-						const id = hb && awaitingReport.get(hb.agentId);
+						// Awaited after the Agent call's result, or (a resumed subagent) after a later run.
+						const id = hb && agentTools.get(hb.agentId);
 						if (!hb || !id || !hb.report) continue;
-						awaitingReport.delete(hb.agentId);
-						onEvent({ type: "tool", id, ...(tools.get(id) ?? { name: "tool", summary: "" }), status: "completed", output: toolOutput(hb.report) });
+						onEvent({ type: "tool", id, ...(tools.get(id) ?? { name: "tool", summary: "" }), status: "completed", output: hb.report });
 					}
 					if (typeof content === "string") continue;
 					for (const block of content) {
@@ -234,15 +236,16 @@ export class ClaudeBackend implements Backend {
 						}
 						const tool = tools.get(block.tool_use_id) ?? { name: "tool", summary: "" };
 						const status = block.is_error ? "failed" : "completed";
-						let output = toolOutput(block.content);
+						let output: string | undefined;
 						let agentId: string | undefined;
-						if (output !== undefined && tool.name.startsWith("Agent(") && !block.is_error) {
-							const r = parseAgentResult(output);
+						const agentText = tool.name.startsWith("Agent(") && !block.is_error ? toolText(block.content) : undefined;
+						if (agentText !== undefined) {
+							const r = parseAgentResult(agentText);
 							agentId = r.agentId;
+							if (agentId) agentTools.set(agentId, block.tool_use_id);
 							const report = r.report || (r.delivered ? (handbacks.get(block.tool_use_id) ?? "").trim() : "");
-							if (!report && r.delivered && r.agentId) awaitingReport.set(r.agentId, block.tool_use_id);
-							output = report ? toolOutput(report) : undefined;
-						}
+							output = report || undefined; // the report in full: it is shown as the subagent's reply
+						} else output = toolOutput(block.content);
 						onEvent({ type: "tool", id: block.tool_use_id, ...tool, status, output, ...(agentId && { agentId }) });
 						for (const img of resultImages(block.content)) onEvent({ type: "image", ...img, parentId: block.tool_use_id });
 					}

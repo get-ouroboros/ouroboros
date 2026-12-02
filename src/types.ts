@@ -59,7 +59,7 @@ export type AgentEvent =
 			status: "started" | "completed" | "failed";
 			/** Full input, on "started" (long strings truncated). */
 			input?: unknown;
-			/** Result text, on "completed"/"failed" (truncated). */
+			/** Result text, on "completed"/"failed" (truncated, except a subagent's report). */
 			output?: string;
 			/** Id of the tool call (e.g. a subagent) this one ran under. */
 			parentId?: string;

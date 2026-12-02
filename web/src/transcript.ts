@@ -375,33 +375,44 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 		sub.box.prepend(d);
 	}
 	sub.name = e.name.replace(/^(Agent|Task)\((.*)\)$/, "$2");
-	sub.status = e.status === "started" ? "running" : e.status === "failed" ? "failed" : "completed";
 	if (e.status === "failed" && e.output) placeIn(sub, el("div", css.error, e.output));
 	if (e.status === "completed" && e.output?.trim()) subagentReport(role, e.id, sub, e.output);
+	setSubagentStatus(role, sub, e.status);
+}
+
+/** Show a subagent's status ("started" reads as running) in its block heading and dock row. */
+function setSubagentStatus(role: Role, sub: Subagent, status: "started" | "completed" | "failed") {
+	sub.status = status === "started" ? "running" : status;
 	const head = sub.root.querySelector(":scope > summary")! as HTMLElement;
 	head.querySelector(`.${css.name}`)!.textContent = sub.name;
 	head.querySelector(`.${css.summary}`)!.textContent = sub.summary;
 	head.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
 	head.title = `${sub.name}: ${sub.summary}`;
-	setStatus(sub.root, e.status);
-	syncDockItem(role, sub, e.status);
+	setStatus(sub.root, status);
+	syncDockItem(role, sub, status);
 	touched();
+}
+
+/** A finished subagent that works again (messaged, or continued) is running until it reports again. */
+function resumeSubagent(role: Role, sub: Subagent | undefined) {
+	if (sub && sub.status !== "running") setSubagentStatus(role, sub, "started");
 }
 
 /** A subagent's final result (its Agent/Task call's output), at the bottom of its window unless it already handed back a report. */
 function subagentReport(role: Role, id: string, sub: Subagent, output: string) {
 	setReportPreview(sub, output);
-	const cardId = `subreport-${role}-${id}`;
-	if (document.getElementById(cardId) || sub.box.querySelector(`[id^="handback-${role}-"]`)) return;
-	placeIn(sub, replyMessage(cardId, output));
+	// Skip a report already shown (its hand-back, or this same result replayed); a resumed subagent's later reports are new.
+	const shown = [...sub.box.querySelectorAll<HTMLElement>(`[id^="handback-${role}-"] > .${css.text}, [id^="subreport-${role}-${id}"] > .${css.text}`)];
+	if (shown.some((b) => (streamedText(b) ?? b.textContent ?? "").trim() === output.trim())) return;
+	placeIn(sub, replyMessage(`subreport-${role}-${id}-${shown.length}`, output));
 }
 
 /** A subagent's final report, as its last reply in its own window: agent prose with Copy, like any reply. */
 function replyMessage(id: string, text: string): HTMLElement {
 	const node = el("div", `${css.msg} ${css.reply}`);
 	node.id = id;
-	const body = node.appendChild(el("div", css.text));
-	renderRich(body, text);
+	// Revealed like the main agent's streamed replies (shown at once when replaying history).
+	streamText(node.appendChild(el("div", css.text)), text, replaying);
 	node.append(msgActions(() => text));
 	return enter(node);
 }
@@ -473,6 +484,7 @@ function agentMessage(role: Role, turn: number, e: Extract<AgentEvent, { type: "
 	// A subagent writing to someone we can't place is writing to its parent, the main agent.
 	const toMain = !target && !!e.parentId;
 	const toName = target?.name ?? (toMain ? cap(role) : e.to);
+	resumeSubagent(role, target);
 	placeCard(role, turn, from, messageCard(`msg-out-${role}-${e.id}`, "Message", `to ${toName}`, `Message from ${fromName} to ${e.to}`, e.text));
 	if (target || toMain) placeCard(role, turn, target, messageCard(`msg-in-${role}-${e.id}`, "Message", `from ${fromName}`, `Message from ${fromName}`, e.text));
 }
@@ -777,6 +789,8 @@ export function renderEvent(e: SessionEvent): void {
 			progress(e.role, a);
 			// Anything else arriving where a thinking block streams means that thinking has finished.
 			if (a.type !== "thinking" && a.type !== "context") endThinking("parentId" in a && a.parentId ? panes[e.role].subagents.get(a.parentId) : panes[e.role].turns.get(e.turn));
+			// New work under a finished subagent means it was resumed (its final hand-back excepted).
+			if ((a.type === "text" || a.type === "thinking" || (a.type === "tool" && a.status === "started" && a.name !== HANDBACK)) && a.parentId) resumeSubagent(e.role, panes[e.role].subagents.get(a.parentId));
 			if (a.type === "text" || a.type === "thinking") {
 				if (!a.text) break;
 				// Subagent output we cannot place (no known subagent) is dropped, as before.

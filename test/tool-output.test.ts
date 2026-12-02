@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { agyToolOutput, toolOutput } from "../src/backends/tool-detail.ts";
+import { agyToolOutput, toolOutput, toolText } from "../src/backends/tool-detail.ts";
 
 describe("toolOutput with JSON strings", () => {
 	test("unwraps a JSON string carrying text", () => {
@@ -23,5 +23,14 @@ describe("toolOutput with JSON strings", () => {
 
 	test("agyToolOutput renders JSON-valued fields readably", () => {
 		expect(agyToolOutput({ toolSummary: "x", output: '{"text":"ok"}' })).toBe("ok");
+	});
+});
+
+describe("toolText", () => {
+	test("keeps a long result whole, where toolOutput truncates it", () => {
+		const report = "x".repeat(20000);
+		expect(toolText([{ type: "text", text: report }])).toBe(report);
+		expect(toolOutput(report)!.length).toBeLessThan(report.length);
+		expect(toolText("")).toBeUndefined();
 	});
 });

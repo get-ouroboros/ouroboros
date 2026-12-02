@@ -41,6 +41,11 @@ export function toolOutput(v: unknown): string | undefined {
 	return text ? cut(text, OUTPUT_MAX) : undefined;
 }
 
+/** Tool result as text, in full: for results the UI shows as prose (a subagent's report), not as a detail. */
+export function toolText(v: unknown): string | undefined {
+	return flatten(v) || undefined;
+}
+
 function flatten(v: unknown): string {
 	if (v === undefined || v === null) return "";
 	if (typeof v === "string") return jsonString(v) ?? v;
