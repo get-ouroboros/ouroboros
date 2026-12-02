@@ -1,19 +1,17 @@
 // UI-free session state: the two agents, the loop, permissions, and an event stream with history.
 
+import { resolve as resolvePath } from "node:path";
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
 import { AGENT_ROLES, type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
-export { EFFORTS, ROLES };
 export type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState };
 
 /** /new and its alias /clear reset both agents. */
 const isResetCommand = (text: string) => ["/new", "/clear"].includes(text.trim());
 
-/** Absolute, normalised path (`..` and `.` collapsed) of `path` relative to `cwd`. Kept free of node:path so it runs anywhere a URL does. */
-const resolvePath = (cwd: string, path: string) => decodeURIComponent(new URL(path.replace(/[%#?]/g, encodeURIComponent), `file://${cwd.replace(/[%#?]/g, encodeURIComponent).replace(/\/?$/, "/")}`).pathname);
 
 export type BackendFactory = (
 	kind: BackendKind,
