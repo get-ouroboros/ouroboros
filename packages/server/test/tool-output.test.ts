@@ -41,3 +41,10 @@ test("agy single-key JSON output shows just the value", () => {
 	expect(toolOutput('{"a":1,"b":2}')).toBe('{\n  "a": 1,\n  "b": 2\n}');
 	expect(agyToolOutput({ toolSummary: "x", count: 3 })).toBe("3");
 });
+
+test("an already-parsed agy result object shows its output value", () => {
+	expect(toolOutput({ output: "Command exited with code 0.\n\nCommand output:\nok" })).toBe("Command exited with code 0.\n\nCommand output:\nok");
+	expect(toolOutput({ result: { a: 1 } })).toBe('{\n  "a": 1\n}');
+	expect(toolOutput({ files: ["a"], count: 1 })).toBe(JSON.stringify({ files: ["a"], count: 1 }, null, 2));
+	expect(toolOutput({ type: "content" })).toBe(JSON.stringify({ type: "content" }, null, 2));
+});

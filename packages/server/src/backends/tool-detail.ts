@@ -66,6 +66,8 @@ function flatten(v: unknown): string {
 		if (o.type === "diff" && typeof o.path === "string") return `diff ${o.path}\n${typeof o.newText === "string" ? o.newText : ""}`;
 		if (o.type === "image") return "[image]";
 		if (o.type === "terminal") return `[terminal ${String(o.terminalId ?? "")}]`;
+		const r = readableObject(o, 0);
+		if (r !== undefined) return r;
 	}
 	try {
 		return JSON.stringify(v, null, 2) ?? "";
@@ -90,19 +92,26 @@ function jsonString(v: string, depth = 0): string | undefined {
 		return undefined;
 	}
 	if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-		const o = parsed as Record<string, unknown>;
-		const keys = Object.keys(o);
-		const k = TEXT_KEYS.find((k) => typeof o[k] === "string" && (o[k] as string).trim());
-		// Only unwrap when the text field is the substance, not one field among many.
-		if (k && keys.every((x) => TEXT_KEYS.includes(x) || ["type", "status", "success", "isError", "exitCode"].includes(x))) {
-			const inner = o[k] as string;
-			return jsonString(inner, depth + 1) ?? inner;
-		}
-		if (o.type === "content" || Array.isArray(o.content)) return flatten(o) || undefined;
-		// agy often wraps a result in a single-key object ({"output": …}): show just the value.
-		if (keys.length === 1) return unwrapValue(o[keys[0]!], depth);
+		const r = readableObject(parsed as Record<string, unknown>, depth);
+		if (r !== undefined) return r;
 	}
 	return JSON.stringify(parsed, null, 2);
+}
+
+/** An object's readable text when it is a wrapper around one (text fields, content blocks, a single key). */
+function readableObject(o: Record<string, unknown>, depth: number): string | undefined {
+	const keys = Object.keys(o);
+	const k = TEXT_KEYS.find((k) => typeof o[k] === "string" && (o[k] as string).trim());
+	// Only unwrap when the text field is the substance, not one field among many.
+	if (k && keys.every((x) => TEXT_KEYS.includes(x) || ["type", "status", "success", "isError", "exitCode"].includes(x))) {
+		const inner = o[k] as string;
+		return jsonString(inner, depth + 1) ?? inner;
+	}
+	if (o.type === "content") return o.content ? flatten(o.content) || undefined : undefined;
+	if (Array.isArray(o.content)) return undefined;
+	// agy often wraps a result in a single-key object ({"output": …}): show just the value.
+	if (keys.length === 1) return unwrapValue(o[keys[0]!], depth);
+	return undefined;
 }
 
 /** A lone JSON value made readable: strings as themselves (or their own JSON, unwrapped), others pretty-printed. */
