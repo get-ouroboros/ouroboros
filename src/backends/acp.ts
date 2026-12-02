@@ -380,6 +380,9 @@ export class AcpBackend implements Backend {
 			case "tool_call_update":
 				this.onTool(turn, u);
 				break;
+			case "usage_update":
+				if (u.size > 0 && u.used >= 0) turn.onEvent({ type: "context", used: u.used, size: u.size });
+				break;
 		}
 	}
 

@@ -9,6 +9,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../compiled.ts";
 import { toolDescription, toolInput, toolOutput } from "./tool-detail.ts";
+import { contextUsed, contextWindow } from "../context.ts";
 import { parseClaudeUsage, type Usage } from "../usage.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type TurnResult } from "../types.ts";
 
@@ -45,6 +46,8 @@ export class ClaudeBackend implements Backend {
 	private model: string;
 	private effort: Effort | undefined;
 	private sessionId: string | undefined;
+	private window?: number; // context window the SDK reported for the current model
+	private contextUsed?: number; // last context count emitted
 	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
 	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> }; onCancel: () => void } | undefined;
 
@@ -93,6 +96,7 @@ export class ClaudeBackend implements Backend {
 
 	async setModel(id: string): Promise<void> {
 		this.model = id;
+		this.window = undefined;
 	}
 
 	getEffort(): Effort | undefined {
@@ -143,6 +147,10 @@ export class ClaudeBackend implements Backend {
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
+		const emitContext = (used: number) => {
+			this.contextUsed = used;
+			onEvent({ type: "context", used, size: this.window ?? contextWindow(this.model) });
+		};
 		const emitText = (t: string) => {
 			if (newBlock && text) t = `\n\n${t}`;
 			newBlock = false;
@@ -169,6 +177,9 @@ export class ClaudeBackend implements Backend {
 					}
 				} else if (msg.type === "assistant") {
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
+					// Only the main agent's requests fill this conversation's context; subagents have their own.
+					const used = top ? contextUsed(msg.message.usage) : undefined;
+					if (used && used !== this.contextUsed) emitContext(used);
 					for (const block of msg.message.content) {
 						if (block.type === "tool_use") {
 							const args = (block.input ?? {}) as Record<string, unknown>;
@@ -227,12 +238,18 @@ export class ClaudeBackend implements Backend {
 				} else if (msg.type === "tool_use_summary") {
 					if (msg.summary.trim()) onEvent({ type: "tool-summary", summary: msg.summary.trim(), toolIds: msg.preceding_tool_use_ids });
 				} else if (msg.type === "system") {
+					if (msg.subtype === "compact_boundary") emitContext(msg.compact_metadata.post_tokens ?? 0);
 					const notice = noticeFor(msg);
 					if (notice) onEvent({ type: "notice", text: notice });
 				} else if (msg.type === "result") {
 					if (run.cancelled) break;
 					costUsd += msg.total_cost_usd >= this.sessionCost ? msg.total_cost_usd - this.sessionCost : msg.total_cost_usd;
 					this.sessionCost = msg.total_cost_usd;
+					const window = contextWindow(this.model, msg.modelUsage);
+					if (window !== this.window) {
+						this.window = window;
+						if (this.contextUsed !== undefined) emitContext(this.contextUsed);
+					}
 					// A steer either folds into the running turn or, if it arrived too late, runs as its own
 					// turn with its own result. Keep reading until every message we sent has been answered.
 					const uuids = msg.user_message_uuids ?? (msg.user_message_uuid ? [msg.user_message_uuid] : undefined);
@@ -288,6 +305,7 @@ export class ClaudeBackend implements Backend {
 		this.sessionId = undefined;
 		this.opts.onSessionId?.(undefined);
 		this.sessionCost = 0;
+		this.contextUsed = undefined;
 	}
 
 	async close(): Promise<void> {

@@ -1,5 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
+import { type ContextUsage, contextLevel, contextPercent, contextTitle } from "../../src/context.ts";
 import { type Effort, type Finish, parseAgyEffort, type Role } from "../../src/types.ts";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
@@ -60,6 +61,8 @@ export interface Pane {
 	usage: HTMLElement;
 	/** Progress indicator above the composer, shown while the agent works. */
 	busy: HTMLElement;
+	/** Context budget meter in the composer bar; hidden while unknown. */
+	context: HTMLElement;
 	rounds: HTMLInputElement;
 	finish: HTMLSelectElement;
 	loopToggle: HTMLButtonElement;
@@ -108,6 +111,7 @@ const paneHtml = () => `
 					<label class="${c.loopRow}" title="Review rounds after the build"><span>Review rounds</span><input type="number" class="${c.rounds}" min="0" max="20" data-q="rounds"></label>
 				</div>
 			</span>
+			<span class="${c.context}" data-q="context" role="meter" aria-valuemin="0" aria-valuemax="100" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="${c.contextTrack}" cx="8" cy="8" r="6.5" pathLength="100"/><circle class="${c.contextFill}" cx="8" cy="8" r="6.5" pathLength="100"/></svg><span data-q="contextPct"></span></span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
 			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop"></button>
 		</div>
@@ -145,6 +149,7 @@ export function createPanes(renderState: () => void) {
 			handOver: q("handOver"),
 			usage: q("usage"),
 			busy: q("busy"),
+			context: q("context"),
 			rounds: q("rounds"),
 			finish: q("finish"),
 			loopToggle: q("loopToggle"),
@@ -653,3 +658,19 @@ function slither(src: { x: number; y: number }, target: SVGSVGElement, dest: { x
 	raf = requestAnimationFrame(frame);
 }
 
+/** Show how much of the role's context window the conversation uses, or hide the meter (undefined: unknown). */
+export function setContext(role: Role, ctx: ContextUsage | undefined) {
+	const m = panes[role].context;
+	if (!ctx || !(ctx.size > 0)) {
+		m.hidden = true;
+		return;
+	}
+	const pct = contextPercent(ctx);
+	m.hidden = false;
+	m.dataset.level = contextLevel(ctx);
+	m.style.setProperty("--pct", String(pct));
+	m.title = contextTitle(ctx);
+	m.setAttribute("aria-valuenow", String(pct));
+	m.setAttribute("aria-label", `Context: ${contextTitle(ctx)}`);
+	(m.querySelector('[data-q="contextPct"]') as HTMLElement).textContent = `${pct}%`;
+}

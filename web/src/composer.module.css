@@ -115,3 +115,22 @@
 	.picker { max-width: 12em; }
 	.pickerPop { max-width: calc(100vw - 24px); }
 }
+
+/* context budget: a small ring plus the percentage of the context window used; colour shifts as it fills */
+.context {
+	--pct: 0;
+	--meter: var(--muted);
+	display: inline-flex; align-items: center; gap: 4px; flex: none;
+	padding: 2px 4px; font-size: 12px; color: var(--muted);
+	font-variant-numeric: tabular-nums; cursor: default;
+}
+.context[data-level="warn"] { --meter: var(--clay); color: var(--clay); }
+.context[data-level="danger"] { --meter: var(--danger); color: var(--danger); }
+.context svg { width: 14px; height: 14px; rotate: -90deg; }
+.context circle { fill: none; stroke-width: 2.5; }
+.contextTrack { stroke: var(--line); }
+.contextFill {
+	stroke: var(--meter); stroke-linecap: round;
+	stroke-dasharray: var(--pct) 100;
+	transition: stroke-dasharray 0.4s var(--ease), stroke 0.25s;
+}

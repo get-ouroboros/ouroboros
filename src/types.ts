@@ -72,7 +72,10 @@ export type AgentEvent =
 	| { type: "tool-summary"; summary: string; toolIds: string[] }
 	/** An image the agent or a tool returned. parentId: the tool call it came from, if any. */
 	| { type: "image"; mimeType: string; data: string; parentId?: string }
-	| { type: "notice"; text: string }; // retries, model fallbacks, etc.
+	| { type: "notice"; text: string } // retries, model fallbacks, etc.
+	/** How much of the main agent's context window the conversation now uses (tokens). used 0 after a compaction
+	 *  until the next response reports a count. */
+	| { type: "context"; used: number; size: number };
 
 export interface TurnResult {
 	/** Full assistant text of the turn (what the other agent gets to read). */

@@ -4,7 +4,7 @@ import type { SessionEvent } from "../../src/session.ts";
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Role } from "../../src/types.ts";
 import { send, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { type Pane, panes, setBusyLabel, type Subagent, type Turn } from "./panes.ts";
+import { type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -584,6 +584,7 @@ export function clearPane(p: Pane) {
 	p.tools.clear();
 	p.subagents.clear();
 	p.stick = true;
+	setContext(p.role, undefined);
 }
 
 /** The status line of the progress indicator above the composer. */
@@ -625,6 +626,7 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
+			else if (a.type === "context") setContext(e.role, a);
 			else if (a.type === "notice") {
 				const t = turnBox(e.role, e.turn);
 				t.box.append(enter(el("div", css.notice, a.text)));
