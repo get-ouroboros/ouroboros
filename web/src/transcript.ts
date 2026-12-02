@@ -884,9 +884,20 @@ export function renderEvent(e: SessionEvent): void {
 			}
 			break;
 		}
-		case "question":
-			append(e.role, questionCard(e));
+		case "question": {
+			// The question is asked mid-turn: put it in that turn's box, so the turn's later output (and the
+			// Build this plan button panes.ts appends to the plan turn's box) follows it rather than sitting above it.
+			const t = [...panes[e.role].turns.values()].at(-1);
+			if (t) {
+				t.box.append(enter(questionCard(e)));
+				// Later text starts a new block after the card instead of growing the one above it.
+				endThinking(t);
+				t.block = null;
+				t.kind = null;
+				touched();
+			} else append(e.role, questionCard(e));
 			break;
+		}
 		case "question-resolved": {
 			const card = document.getElementById(`question-${e.id}`);
 			if (card) {
