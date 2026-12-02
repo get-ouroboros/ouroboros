@@ -5,6 +5,45 @@
 export interface ContextUsage {
 	used: number;
 	size: number;
+	/** How the last response's count splits up (Claude only). */
+	tokens?: ContextTokens;
+	/** What fills the window by category ("System prompt", "System tools", "Messages", ...), from the SDK's
+	 *  /context data at the end of a turn (Claude only). */
+	categories?: ContextCategory[];
+}
+
+/** The last response's token counts: fresh input, cache-written input, cache-read input and output. */
+export interface ContextTokens {
+	input: number;
+	cacheWrite: number;
+	cacheRead: number;
+	output: number;
+}
+
+export interface ContextCategory {
+	name: string;
+	tokens: number;
+}
+
+const count = (v: number | null | undefined) => (typeof v === "number" && v > 0 ? v : 0);
+
+/** The parts contextUsed() adds up, with absent counts as 0. */
+export function contextTokens(u: MessageTokens | null | undefined): ContextTokens | undefined {
+	if (contextUsed(u) === undefined) return undefined;
+	return { input: count(u!.input_tokens), cacheWrite: count(u!.cache_creation_input_tokens), cacheRead: count(u!.cache_read_input_tokens), output: count(u!.output_tokens) };
+}
+
+/** The rows of a context breakdown, largest share first: categories when known, else the last response's tokens. */
+export function contextBreakdown(c: ContextUsage): ContextCategory[] {
+	if (c.categories?.length) return c.categories.filter((x) => x.tokens > 0);
+	const t = c.tokens;
+	if (!t) return [];
+	return [
+		{ name: "Cached input (read)", tokens: t.cacheRead },
+		{ name: "Cached input (written)", tokens: t.cacheWrite },
+		{ name: "Uncached input", tokens: t.input },
+		{ name: "Output", tokens: t.output },
+	].filter((x) => x.tokens > 0);
 }
 
 export const DEFAULT_CONTEXT_WINDOW = 200_000;

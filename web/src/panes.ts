@@ -1,6 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { type ContextUsage, contextLevel, contextPercent, contextTitle } from "../../src/context.ts";
+import { type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, formatTokens } from "../../src/context.ts";
 import { type Effort, type Finish, parseAgyEffort, type Role } from "../../src/types.ts";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
@@ -136,7 +136,7 @@ const paneHtml = () => `
 					<label class="${c.loopRow}" title="Review rounds after the build"><span>Review rounds</span><input type="number" class="${c.rounds}" min="0" max="20" data-q="rounds"></label>
 				</div>
 			</span>
-			<span class="${c.context}" data-q="context" role="meter" aria-valuemin="0" aria-valuemax="100" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="${c.contextTrack}" cx="8" cy="8" r="6.5" pathLength="100"/><circle class="${c.contextFill}" cx="8" cy="8" r="6.5" pathLength="100"/></svg><span data-q="contextPct"></span></span>
+			<span class="${c.context}" data-q="context" role="meter" tabindex="0" aria-valuemin="0" aria-valuemax="100" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="${c.contextTrack}" cx="8" cy="8" r="6.5" pathLength="100"/><circle class="${c.contextFill}" cx="8" cy="8" r="6.5" pathLength="100"/></svg><span data-q="contextPct"></span><span class="${c.contextPop}" data-q="contextPop" role="tooltip"></span></span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
 			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop"></button>
 		</div>
@@ -770,10 +770,26 @@ export function setContext(role: Role, ctx: ContextUsage | undefined) {
 	m.hidden = false;
 	m.dataset.level = contextLevel(ctx);
 	m.style.setProperty("--pct", String(pct));
-	m.title = contextTitle(ctx);
 	m.setAttribute("aria-valuenow", String(pct));
 	m.setAttribute("aria-label", `Context: ${contextTitle(ctx)}`);
 	(m.querySelector('[data-q="contextPct"]') as HTMLElement).textContent = `${pct}%`;
+	renderContextPop(m.querySelector('[data-q="contextPop"]') as HTMLElement, ctx);
+}
+
+/** The breakdown shown on hovering or focusing the context meter. */
+function renderContextPop(pop: HTMLElement, ctx: ContextUsage) {
+	const rows = contextBreakdown(ctx);
+	const head = el("div", c.contextPopHead);
+	head.append(el("span", null, "Context"), el("span", null, `${formatTokens(ctx.used)} / ${formatTokens(ctx.size)}`));
+	const list = el("dl", c.contextRows);
+	for (const r of rows) {
+		const share = ctx.size > 0 ? (r.tokens / ctx.size) * 100 : 0;
+		list.append(el("dt", null, r.name), el("dd", null, `${formatTokens(r.tokens)}${share >= 0.5 ? ` \u00b7 ${Math.round(share)}%` : ""}`));
+	}
+	const free = Math.max(0, ctx.size - ctx.used);
+	list.append(el("dt", c.contextFree, "Free"), el("dd", c.contextFree, formatTokens(free)));
+	const note = ctx.categories?.length ? "As of the end of the last turn" : rows.length ? "From the last response's token counts" : "";
+	pop.replaceChildren(head, list, ...(note ? [el("div", c.contextNote, note)] : []));
 }
 
 /** Put text into a role's composer for editing and resending: replaces the draft, focuses it, caret at the end. */

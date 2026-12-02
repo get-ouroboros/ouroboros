@@ -9,7 +9,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../compiled.ts";
 import { toolDescription, toolInput, toolOutput } from "./tool-detail.ts";
-import { contextUsed, contextWindow } from "../context.ts";
+import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "../context.ts";
 import { parseClaudeUsage, type Usage } from "../usage.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type TurnResult } from "../types.ts";
 
@@ -147,9 +147,11 @@ export class ClaudeBackend implements Backend {
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
+		let tokens: ContextTokens | undefined; // the last main-agent response's counts
+		let categories: ContextCategory[] | undefined; // the SDK's /context categories, as of the last turn end
 		const emitContext = (used: number) => {
 			this.contextUsed = used;
-			onEvent({ type: "context", used, size: this.window ?? contextWindow(this.model) });
+			onEvent({ type: "context", used, size: this.window ?? contextWindow(this.model), ...(tokens && { tokens }), ...(categories && { categories }) });
 		};
 		const emitText = (t: string) => {
 			if (newBlock && text) t = `\n\n${t}`;
@@ -179,7 +181,11 @@ export class ClaudeBackend implements Backend {
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
 					// Only the main agent's requests fill this conversation's context; subagents have their own.
 					const used = top ? contextUsed(msg.message.usage) : undefined;
-					if (used && used !== this.contextUsed) emitContext(used);
+					if (used && used !== this.contextUsed) {
+						tokens = contextTokens(msg.message.usage);
+						categories = undefined; // stale once the conversation grows
+						emitContext(used);
+					}
 					for (const block of msg.message.content) {
 						if (block.type === "tool_use") {
 							const args = (block.input ?? {}) as Record<string, unknown>;
@@ -238,7 +244,10 @@ export class ClaudeBackend implements Backend {
 				} else if (msg.type === "tool_use_summary") {
 					if (msg.summary.trim()) onEvent({ type: "tool-summary", summary: msg.summary.trim(), toolIds: msg.preceding_tool_use_ids });
 				} else if (msg.type === "system") {
-					if (msg.subtype === "compact_boundary") emitContext(msg.compact_metadata.post_tokens ?? 0);
+					if (msg.subtype === "compact_boundary") {
+						tokens = categories = undefined;
+						emitContext(msg.compact_metadata.post_tokens ?? 0);
+					}
 					const notice = noticeFor(msg);
 					if (notice) onEvent({ type: "notice", text: notice });
 				} else if (msg.type === "result") {
@@ -246,7 +255,9 @@ export class ClaudeBackend implements Backend {
 					costUsd += msg.total_cost_usd >= this.sessionCost ? msg.total_cost_usd - this.sessionCost : msg.total_cost_usd;
 					this.sessionCost = msg.total_cost_usd;
 					const window = contextWindow(this.model, msg.modelUsage);
-					if (window !== this.window) {
+					const fresh = this.contextUsed !== undefined ? await contextCategories(q) : undefined;
+					if (fresh) categories = fresh;
+					if (window !== this.window || fresh) {
 						this.window = window;
 						if (this.contextUsed !== undefined) emitContext(this.contextUsed);
 					}
@@ -538,4 +549,18 @@ function dedent(text: string): string {
 	const indents = lines.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)![0].length);
 	const n = indents.length ? Math.min(...indents) : 0;
 	return lines.map((l) => l.slice(Math.min(n, /^[ \t]*/.exec(l)![0].length))).join("\n");
+}
+
+/** What fills the context window by category, from the SDK's /context data (cheap "summary" detail); undefined if unavailable. */
+async function contextCategories(q: { getContextUsage?: (opts?: { detail?: "summary" | "full" }) => Promise<{ categories?: { name: string; tokens: number; kind: string }[] }> }): Promise<ContextCategory[] | undefined> {
+	try {
+		const pending = q.getContextUsage?.({ detail: "summary" });
+		// Never hold up the turn's end on it.
+		pending?.catch(() => {});
+		const r = pending && (await Promise.race([pending, Bun.sleep(2000).then(() => undefined)]));
+		const rows = r?.categories?.filter((c) => c.kind === "used" && c.tokens > 0).map(({ name, tokens }) => ({ name, tokens }));
+		return rows?.length ? rows : undefined;
+	} catch {
+		return undefined;
+	}
 }

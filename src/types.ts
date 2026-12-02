@@ -1,6 +1,7 @@
 // Shared contract between the CLI/loop and the two agent backends.
 
 import type { Usage } from "./usage.ts";
+import type { ContextUsage } from "./context.ts";
 
 export type Role = "builder" | "simplifier";
 export type BackendKind = "claude" | "agy";
@@ -75,7 +76,7 @@ export type AgentEvent =
 	| { type: "notice"; text: string } // retries, model fallbacks, etc.
 	/** How much of the main agent's context window the conversation now uses (tokens). used 0 after a compaction
 	 *  until the next response reports a count. */
-	| { type: "context"; used: number; size: number };
+	| ({ type: "context" } & ContextUsage);
 
 export interface TurnResult {
 	/** Full assistant text of the turn (what the other agent gets to read). */

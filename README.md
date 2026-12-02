@@ -85,7 +85,7 @@ The transcript is kept in memory (bounded), so reloading the page or opening a s
 
 ## Notes
 
-- Each chat box shows how much of the agent's context window the conversation uses (hover for the token counts); it turns clay at 70% and red at 90%. Claude reports it from the main agent's last response (subagents excluded) against the window the SDK reports for the model (1M for `[1m]` models); ACP agents show it only if they send `usage_update`. It resets on New chat and drops after a compaction.
+- Each chat box shows how much of the agent's context window the conversation uses (hover or focus it for a breakdown: for Claude, what fills the window by category, such as system prompt, tools and messages, as of the end of the last turn, else the last response's cached, uncached and output tokens); it turns clay at 70% and red at 90%. Claude reports it from the main agent's last response (subagents excluded) against the window the SDK reports for the model (1M for `[1m]` models); ACP agents show it only if they send `usage_update`. It resets on New chat and drops after a compaction.
 - The Claude builder delegates implementation work to Opus `implementer` subagents and reviews what they report.
 - antigravity-acp always runs `agy` with its permission prompts skipped. If you choose an agy model as the builder, its tool calls are not gated by this harness's permission prompts. As the simplifier it runs in agy's read-only plan mode.
 - The agents can run shell commands, so the page is protected from other websites: the server binds to `127.0.0.1`, refuses requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, refuses WebSocket connections from other origins, and requires the random token generated at each launch (it is part of the printed URL).
