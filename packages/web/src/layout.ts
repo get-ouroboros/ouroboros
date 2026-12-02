@@ -6,7 +6,7 @@ import { pref, ROLES, store } from "./store.ts";
 
 const MODES = ["builder", "simplifier", "split"] as const;
 type Mode = (typeof MODES)[number];
-const modePref = pref<Mode>("viewMode", "builder", MODES);
+const modePref = pref<Mode>("viewMode", "split", MODES);
 
 function setMode(mode: Mode) {
 	modePref.set(mode);
