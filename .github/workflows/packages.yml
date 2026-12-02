@@ -24,16 +24,9 @@ jobs:
       - run: bun run test
       - run: bun run build
 
-      - name: Check the tag matches every package version
+      - name: Set package versions from the tag
         if: github.ref_type == 'tag'
-        run: |
-          for f in packages/*/package.json; do
-            v="v$(bun -e "console.log((await Bun.file('$f').json()).version)")"
-            if [[ "$v" != "$GITHUB_REF_NAME" ]]; then
-              echo "::error::$f is $v, but the tag is $GITHUB_REF_NAME"
-              exit 1
-            fi
-          done
+        run: bun run version:set "${GITHUB_REF_NAME#v}"
 
       - name: Configure the registry token
         run: echo '//npm.pkg.github.com/:_authToken=${NPM_CONFIG_TOKEN}' > ~/.npmrc
