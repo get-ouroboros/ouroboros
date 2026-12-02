@@ -21,6 +21,22 @@ export interface Turn {
 	kind: string | null;
 	/** The latest top-level tool run, for grouping consecutive same-name calls. */
 	group?: { name: string; first: HTMLDetailsElement; list?: HTMLElement };
+	/** The dock card listing this turn's subagents, created on the first subagent call. */
+	agents?: AgentCard;
+}
+
+/** Lists a turn's subagents; selecting one shows its transcript in the pane log in place of the main one. */
+export interface AgentCard {
+	list: HTMLElement;
+	count: HTMLElement;
+	/** The "Main agent" entry. */
+	main: HTMLButtonElement;
+	/** The pane log's subagent view: a back bar, then the selected subagent's window. */
+	view: HTMLElement;
+	title: HTMLElement;
+	selected?: Subagent;
+	/** The main transcript's scroll state, restored when going back to it. */
+	mainScroll?: { top: number; stick: boolean };
 }
 
 /** One subagent call: an inline, collapsible block in the transcript holding the subagent's own transcript. */
@@ -39,6 +55,9 @@ export interface Subagent {
 	kind: string | null;
 	/** Whether the window follows new output (false once the user scrolls up in it). */
 	stick: boolean;
+	/** Its entry in the turn's subagent dock card (top-level subagents only). */
+	card?: AgentCard;
+	item?: HTMLButtonElement;
 }
 
 export interface Pane {
@@ -61,6 +80,8 @@ export interface Pane {
 	usage: HTMLElement;
 	/** Progress indicator above the composer, shown while the agent works. */
 	busy: HTMLElement;
+	/** Pinned to the log's top-right corner: the latest turn's subagent card. */
+	dock: HTMLElement;
 	/** Context budget meter in the composer bar; hidden while unknown. */
 	context: HTMLElement;
 	rounds: HTMLInputElement;
@@ -91,7 +112,10 @@ const paneHtml = () => `
 		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
 		<button class="${ui.ghost}" data-q="reset" title="Start a fresh conversation">New chat</button>
 	</div>
-	<div class="${s.log}" role="log" data-q="log"></div>
+	<div class="${s.logWrap}">
+		<div class="${s.log}" role="log" data-q="log"></div>
+		<div class="${s.dock}" data-q="dock"></div>
+	</div>
 	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
 	<form class="${c.composer}" data-q="form">
 		<div class="${c.escHint}" data-q="escHint" role="status" hidden>Press Esc again to stop</div>
@@ -150,6 +174,7 @@ export function createPanes(renderState: () => void) {
 			handOver: q("handOver"),
 			usage: q("usage"),
 			busy: q("busy"),
+			dock: q("dock"),
 			context: q("context"),
 			rounds: q("rounds"),
 			finish: q("finish"),

@@ -4,7 +4,7 @@ import type { SessionEvent } from "../../src/session.ts";
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Role } from "../../src/types.ts";
 import { send, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
+import { type AgentCard, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -39,7 +39,7 @@ function touched() {
 		scrollQueued = false;
 		for (const p of Object.values(panes)) {
 			// Open subagent windows follow their output unless the user scrolled up in them.
-			for (const sub of p.subagents.values()) if (sub.stick && sub.root.open) sub.box.scrollTop = sub.box.scrollHeight;
+			for (const sub of p.subagents.values()) if (sub.stick && sub.root.open && sub.box.parentElement === sub.root) sub.box.scrollTop = sub.box.scrollHeight;
 			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
 		}
 	});
@@ -248,9 +248,109 @@ function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 		t.box.append(enter(root));
 		t.block = null;
 		t.kind = "subagent";
+		dockItem(role, turn, sub);
 	}
 	p.subagents.set(e.id, sub);
 	return sub;
+}
+
+function agentCard(role: Role, turn: number): AgentCard {
+	const t = turnBox(role, turn);
+	if (t.agents) return t.agents;
+	const p = panes[role];
+	// A newer turn's card replaces the previous one; leave any subagent view it had open.
+	for (const o of p.turns.values()) if (o.agents?.selected) selectSubagent(role, o.agents, undefined);
+	const root = el("section", css.agents);
+	const head = root.appendChild(el("button", css.agentsHead));
+	head.type = "button";
+	head.title = "Show or hide subagents";
+	head.setAttribute("aria-expanded", "true");
+	head.append(el("span", css.agentsTitle, "Subagents"));
+	const count = head.appendChild(el("span", null));
+	head.append(el("span", css.agentsChevron));
+	head.addEventListener("click", () => {
+		const collapsed = root.classList.toggle(css.collapsed);
+		head.setAttribute("aria-expanded", String(!collapsed));
+	});
+	const list = root.appendChild(el("ul", css.agentsList));
+	const main = list.appendChild(el("li")).appendChild(el("button", css.agentItem));
+	main.type = "button";
+	main.setAttribute("aria-pressed", "true");
+	main.append(el("span", css.name, "Main agent"));
+	const view = el("div", css.agentView);
+	const bar = view.appendChild(el("div", css.agentsDetailBar));
+	const back = bar.appendChild(el("button", `${ui.ghost} ${css.agentsBack}`, "\u2190 Main agent"));
+	back.type = "button";
+	const title = bar.appendChild(el("span", css.agentsDetailTitle));
+	const card: AgentCard = { list, count, main, view, title };
+	main.addEventListener("click", () => selectSubagent(role, card, undefined));
+	back.addEventListener("click", () => selectSubagent(role, card, undefined));
+	p.dock.replaceChildren(enter(root));
+	t.agents = card;
+	return card;
+}
+
+/** A top-level subagent's row in its turn's dock card. */
+function dockItem(role: Role, turn: number, sub: Subagent) {
+	const card = agentCard(role, turn);
+	const item = card.list.appendChild(enter(el("li"), css.spawn)).appendChild(el("button", css.agentItem));
+	item.type = "button";
+	item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus));
+	item.addEventListener("click", () => selectSubagent(role, card, sub));
+	sub.card = card;
+	sub.item = item;
+}
+
+/** Show one subagent's window in the pane log in place of the main transcript, or (undefined) go back to it. */
+function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) {
+	const p = panes[role];
+	const prev = card.selected;
+	if (prev === sub) return;
+	if (!prev) card.mainScroll = { top: p.log.scrollTop, stick: p.stick };
+	else {
+		// The window goes back into its inline block.
+		prev.root.append(prev.box);
+		prev.root.classList.remove(css.movedOut);
+	}
+	card.selected = sub;
+	for (const b of card.list.querySelectorAll<HTMLElement>(`.${css.agentItem}`)) b.setAttribute("aria-pressed", String(b === (sub ? sub.item : card.main)));
+	if (sub) {
+		sub.root.classList.add(css.movedOut);
+		card.view.replaceChildren(card.view.firstElementChild!, sub.box);
+		syncSubagentTitle(sub);
+		p.log.append(card.view);
+		p.log.dataset.view = "subagent";
+		p.log.scrollTop = 0;
+		p.stick = true;
+	} else {
+		card.view.remove();
+		delete p.log.dataset.view;
+		const m = card.mainScroll;
+		p.stick = m?.stick ?? true;
+		p.log.scrollTop = p.stick ? p.log.scrollHeight : (m?.top ?? 0);
+	}
+	touched();
+}
+
+function syncSubagentTitle(sub: Subagent) {
+	if (sub.card?.selected !== sub) return;
+	sub.card.title.replaceChildren(el("span", css.name, sub.name), el("span", css.summary, sub.summary));
+}
+
+/** Refresh a subagent's dock row and its card's count. */
+function syncDockItem(role: Role, sub: Subagent, status: string) {
+	const { item, card } = sub;
+	if (!item || !card) return;
+	item.querySelector(`.${css.name}`)!.textContent = sub.name;
+	item.querySelector(`.${css.summary}`)!.textContent = sub.summary;
+	item.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
+	item.title = `${sub.name}: ${sub.summary}`;
+	item.dataset.status = status;
+	item.querySelector(`.${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : el("span", css.spin));
+	syncSubagentTitle(sub);
+	const subs = [...panes[role].subagents.values()].filter((x) => x.card === card);
+	const running = subs.filter((x) => x.status === "running").length;
+	card.count.textContent = `${subs.length} \u00b7 ${running ? `${running} running` : "all finished"}`;
 }
 
 function setReportPreview(sub: Subagent, text: string) {
@@ -279,6 +379,7 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 	head.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
 	head.title = `${sub.name}: ${sub.summary}`;
 	setStatus(sub.root, e.status);
+	syncDockItem(role, sub, e.status);
 	touched();
 }
 
@@ -632,6 +733,8 @@ export function clearPane(p: Pane) {
 	p.turns.clear();
 	p.tools.clear();
 	p.subagents.clear();
+	p.dock.replaceChildren();
+	delete p.log.dataset.view;
 	p.stick = true;
 	setContext(p.role, undefined);
 }
