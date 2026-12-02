@@ -34,3 +34,10 @@ describe("toolText", () => {
 		expect(toolText("")).toBeUndefined();
 	});
 });
+
+test("agy single-key JSON output shows just the value", () => {
+	expect(toolOutput('{"output":"a.ts\\nb.ts"}')).toBe("a.ts\nb.ts");
+	expect(toolOutput('{"files":["a","b"]}')).toBe('[\n  "a",\n  "b"\n]');
+	expect(toolOutput('{"a":1,"b":2}')).toBe('{\n  "a": 1,\n  "b": 2\n}');
+	expect(agyToolOutput({ toolSummary: "x", count: 3 })).toBe("3");
+});

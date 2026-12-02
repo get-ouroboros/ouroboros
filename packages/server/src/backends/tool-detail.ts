@@ -90,8 +90,15 @@ function jsonString(v: string, depth = 0): string | undefined {
 			return jsonString(inner, depth + 1) ?? inner;
 		}
 		if (o.type === "content" || Array.isArray(o.content)) return flatten(o) || undefined;
+		// agy often wraps a result in a single-key object ({"output": …}): show just the value.
+		if (keys.length === 1) return unwrapValue(o[keys[0]!], depth);
 	}
 	return JSON.stringify(parsed, null, 2);
+}
+
+/** A lone JSON value made readable: strings as themselves (or their own JSON, unwrapped), others pretty-printed. */
+function unwrapValue(v: unknown, depth: number): string {
+	return typeof v === "string" ? (jsonString(v, depth + 1) ?? v) : JSON.stringify(v, null, 2);
 }
 
 /**
@@ -130,7 +137,7 @@ export function agyToolJson(v: unknown, depth = 0): Record<string, unknown> | un
 export function agyToolOutput(o: Record<string, unknown>): string | undefined {
 	const rest = Object.entries(o).filter(([k, v]) => k !== "toolSummary" && v !== undefined && v !== null && v !== "");
 	if (!rest.length) return undefined;
-	if (rest.length === 1 && typeof rest[0]![1] === "string") return toolOutput(rest[0]![1]);
+	if (rest.length === 1) return cut(unwrapValue(rest[0]![1], 0), OUTPUT_MAX) || undefined;
 	const lines = rest.map(([k, v]) => {
 		const s = typeof v === "string" ? v : flatten(v);
 		return s.includes("\n") ? `${k}:\n${s}` : `${k}: ${s}`;
