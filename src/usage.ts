@@ -88,23 +88,19 @@ function agyBuckets(buckets: unknown): UsageWindow[] {
 export function parseClaudeUsage(r: unknown, model?: string): Usage | undefined {
 	const o = r as { rate_limits?: Record<string, { utilization?: number | null; resets_at?: string | null } | null> | null };
 	const windows: UsageWindow[] = [];
+	const extra = new Map<string, UsageWindow[]>();
 	for (const [key, v] of Object.entries(o?.rate_limits ?? {})) {
-		const window = asWindow(key);
+		const m = /^(five_hour|seven_day)(?:_(\w+))?$/.exec(key);
+		const window = m ? asWindow(m[1]) : asWindow(key);
 		if (!window || typeof v?.utilization !== "number") continue;
-		windows.push({ window, usedFraction: clamp01(v.utilization / 100), resetsAt: resetMs(v.resets_at) });
+		const w: UsageWindow = { window, usedFraction: clamp01(v.utilization / 100), resetsAt: resetMs(v.resets_at) };
+		const suffix = m?.[2];
+		if (!suffix) windows.push(w);
+		else extra.set(suffix, [...(extra.get(suffix) ?? []), w]);
 	}
 	if (!windows.length) return undefined;
 	const sorted = sortWindows(windows);
 	const groups: UsageGroup[] = [{ name: "All models", windows: sorted, current: true }];
-	const extra = new Map<string, UsageWindow[]>();
-	for (const [key, v] of Object.entries(o?.rate_limits ?? {})) {
-		const m = /^(five_hour|seven_day)_(\w+)$/.exec(key);
-		const window = m && asWindow(m[1]);
-		if (!m || !window || typeof v?.utilization !== "number") continue;
-		const list = extra.get(m[2]!) ?? [];
-		list.push({ window, usedFraction: clamp01(v.utilization / 100), resetsAt: resetMs(v.resets_at) });
-		extra.set(m[2]!, list);
-	}
 	const id = (model ?? "").toLowerCase();
 	for (const [suffix, ws] of extra) {
 		const words = suffix.replace(/_/g, " ");

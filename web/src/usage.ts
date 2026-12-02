@@ -5,7 +5,7 @@ import { resetIn, trajectory, type Usage, type UsageGroup, type UsageWindow, usa
 import { el } from "./dom.ts";
 import s from "./usage.module.css";
 
-const last = new WeakMap<HTMLElement, { u: Usage; provider: string; pop: HTMLElement }>();
+const last = new WeakMap<HTMLElement, { u?: Usage; provider: string; pop: HTMLElement }>();
 let seq = 0;
 
 export function renderUsage(box: HTMLElement, u: Usage | undefined, provider: string) {
@@ -13,34 +13,38 @@ export function renderUsage(box: HTMLElement, u: Usage | undefined, provider: st
 	const text = u ? usageText(u) : "";
 	box.hidden = !text;
 	if (!u || !text) {
-		last.delete(box);
+		const l = last.get(box);
+		if (l) l.u = undefined;
 		box.removeAttribute("tabindex");
 		box.removeAttribute("aria-describedby");
 		return box.replaceChildren();
 	}
-	if (!box.dataset.usageBound) {
-		box.dataset.usageBound = "1";
+	let entry = last.get(box);
+	if (!entry) {
+		const pop = el("div", s.pop);
+		pop.setAttribute("role", "tooltip");
+		pop.id = `usage-pop-${++seq}`;
+		entry = { pop, provider };
+		last.set(box, entry);
 		// Keep "resets in" times fresh: re-render only the popover when it is about to show.
 		const refresh = () => {
 			const l = last.get(box);
-			if (l) renderPopover(l.pop, l.u, l.provider);
+			if (l?.u) renderPopover(l.pop, l.u, l.provider);
 		};
 		box.addEventListener("pointerenter", refresh);
 		box.addEventListener("focusin", refresh);
 	}
 	box.tabIndex = 0;
-	box.removeAttribute("title");
 	const now = Date.now();
 	const summary = el("span", s.summary);
 	summary.append(el("span", s.used, text));
 	const t = trajectory(u, now);
 	if (t) summary.append(el("span", `${s.pace} ${s[t.level]}`, t.text));
-	const pop = el("div", s.pop);
-	pop.setAttribute("role", "tooltip");
-	pop.id = `usage-pop-${++seq}`;
+	const { pop } = entry;
 	box.setAttribute("aria-describedby", pop.id);
 	renderPopover(pop, u, provider, now);
-	last.set(box, { u, provider, pop });
+	entry.u = u;
+	entry.provider = provider;
 	box.replaceChildren(summary, pop);
 }
 

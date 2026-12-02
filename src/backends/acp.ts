@@ -186,6 +186,7 @@ export class AcpBackend implements Backend {
 				}
 			} finally {
 				turn.settled = true;
+				turn.ended = true;
 				if (this.turn === turn) this.turn = undefined;
 			}
 		})();
@@ -195,18 +196,7 @@ export class AcpBackend implements Backend {
 			() => {},
 			() => {},
 		);
-		// Mark the turn ended when the work wins too, so late events are dropped.
-		const done = work.then(
-			(r) => {
-				turn.ended = true;
-				return r;
-			},
-			(e) => {
-				turn.ended = true;
-				throw e;
-			},
-		);
-		return Promise.race([done, ended.promise]);
+		return Promise.race([work, ended.promise]);
 	}
 
 	private async runTurn(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
