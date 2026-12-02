@@ -9,10 +9,8 @@
 :global(body:not([data-mode="split"])) .head .roleDot, :global(body:not([data-mode="split"])) .head h2 { display: none; }
 :global(body[data-mode="split"]) .pane + .pane { border-left: 1px solid var(--line); }
 :global(body[data-mode="split"]) .panes[data-focus="primary"] .pane[data-primary] { flex-grow: 2.33; }
-/* when another agent takes over, the primary collapses (animated via flex-grow) */
-:global(body[data-mode="split"]:not([data-hiding])) .panes[data-focus="other"] .pane[data-primary] { flex-grow: 0; }
 /* the Hide button slides its pane shut before switching to the primary's view */
-:global(body[data-mode="split"][data-hiding]) .pane[data-hiding] { flex-grow: 0; border: 0; }
+:global(body[data-mode="split"]) .pane[data-hiding] { flex-grow: 0; border: 0; }
 @media (max-width: 899.98px) {
 	:global(body[data-mode="split"]) .panes { flex-direction: column; }
 	:global(body[data-mode="split"]) .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }

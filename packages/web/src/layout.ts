@@ -12,9 +12,11 @@ const modePref = () => pref<Mode>("viewMode", "split", ["split", ...paneRoles()]
 /** The roles the mode buttons were built for, joined; rebuilt when they change. */
 let builtFor: string | undefined;
 const hideWired = new WeakSet<HTMLElement>();
+/** A Hide is sliding its pane shut; the mode switches when it finishes. */
+let hiding = false;
 
 function setMode(mode: Mode, save = true) {
-	delete document.body.dataset.hiding;
+	hiding = false;
 	for (const p of Object.values(panes)) delete p.root.dataset.hiding;
 	if (save) modePref().set(mode);
 	document.body.dataset.mode = mode;
@@ -54,7 +56,7 @@ function buildModes(roles: Role[]) {
 
 function finishHide() {
 	const primary = primaryRole();
-	if (document.body.dataset.hiding != null && primary) setMode(primary);
+	if (hiding && primary) setMode(primary);
 }
 
 /** Hide (a non-primary pane, split view): collapse it with the flex-grow transition, then drop to the primary's view. */
@@ -65,8 +67,8 @@ function wireHide(pane: HTMLElement) {
 	if (!hide) return;
 	pane.addEventListener("transitionend", (e) => e.target === pane && e.propertyName === "flex-grow" && finishHide());
 	hide.addEventListener("click", () => {
-		if (document.body.dataset.hiding != null) return;
-		document.body.dataset.hiding = "";
+		if (hiding) return;
+		hiding = true;
 		pane.dataset.hiding = "";
 		setTimeout(finishHide, 700);
 	});
@@ -83,7 +85,7 @@ export function renderLayout() {
 	}
 	const state = store.state?.roles;
 	const working = roles.filter((r) => state?.[r]?.turn != null);
-	$("panes").dataset.focus = working.length === 1 ? (working[0] === roles[0] ? "primary" : "other") : "";
+	$("panes").dataset.focus = working.length === 1 && working[0] === roles[0] ? "primary" : "";
 	for (const b of document.querySelectorAll<HTMLButtonElement>("#modes [data-role]")) {
 		const r = b.dataset.role!;
 		b.classList.toggle(s.busy, working.includes(r));
@@ -100,7 +102,7 @@ function renderModes(roles: Role[]) {
 	if (!roles.length) return;
 	if (single) {
 		if (document.body.dataset.mode !== roles[0]) setMode(roles[0]!, false);
-	} else if (document.body.dataset.hiding == null) {
+	} else if (!hiding) {
 		const mode = modePref().get();
 		if (document.body.dataset.mode !== mode || Object.values(panes).some((p) => p.root.hasAttribute("data-shown") !== (mode === "split" || p.role === mode))) setMode(mode, false);
 	}

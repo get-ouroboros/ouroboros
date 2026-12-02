@@ -144,7 +144,7 @@ const paneHtml = () => `
 		<button class="${ui.ghost} builder-only" data-q="review" title="Run review rounds on what the builder has already done">Review existing work</button>
 		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
 		<button class="${ui.ghost}" data-q="reset" title="Start a fresh conversation">New chat</button>
-		<button class="${ui.ghost}" data-hide-pane title="Hide the simplifier pane (Split shows it again)">Hide</button>
+		<button class="${ui.ghost}" data-hide-pane aria-label="Hide pane" title="Hide the simplifier pane (Split shows it again)"></button>
 	</div>
 	<div class="${s.logWrap}">
 		<div class="${s.log}" role="log" data-q="log"></div>
@@ -288,6 +288,7 @@ function createPane(role: Role) {
 		p.input.title = "Enter to send, Shift+Enter or Option+Enter for a new line";
 		if (EMPTY_TEXT[role]) p.log.dataset.empty = EMPTY_TEXT[role];
 		p.send.append(icon("send"));
+		p.root.querySelector("[data-hide-pane]")?.append(icon("cross"));
 		const stopTurn = q<HTMLButtonElement>("stopTurn");
 		stopTurn.append(icon("stop"));
 		stopTurn.addEventListener("click", () => send({ type: "stop" }));
