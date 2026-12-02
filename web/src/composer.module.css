@@ -87,7 +87,9 @@
 .loopRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 6px; font-size: 13px; color: var(--text-soft); }
 .loopSwitch { width: 16px; height: 16px; }
 .rounds { width: 3.6em; border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 2px 2px 2px 7px; font-variant-numeric: tabular-nums; }
-.finish { font-size: 13px; color: var(--text-soft); }
+.finish { border: 0; border-radius: 6px; padding: 4px 6px; background: transparent; font-size: 13px; color: var(--text-soft); min-width: 0; max-width: 10em; cursor: pointer; }
+.finish:hover:not(:disabled) { background: var(--sunken); color: var(--text); }
+.finish:disabled { opacity: 0.45; cursor: default; }
 
 :global(body.offline) .bar button { pointer-events: none; opacity: 0.45; }
 
