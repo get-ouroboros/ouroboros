@@ -8,7 +8,7 @@ A small coding-agent harness with a local web UI. Its main feature is the builde
 - For Claude models (the Claude Agent SDK): a Claude Code login, or `ANTHROPIC_API_KEY` set
 - For Antigravity models: `agy` installed and signed in
 
-Install dependencies with `bun install`, then build the web UI with `bun run build` (`bun run start` builds first; `bun run dev:web` rebuilds on change). The UI is a Vite + TypeScript project in `web/`; the server serves its build output from `web/dist`. Styles are CSS Modules (`*.module.css`) next to the component that uses them; `web/src/global.css` holds only the theme tokens, the reset and bare-element defaults.
+Install dependencies with `bun install`, then build the web UI with `bun run build` (`bun run start` builds first; `bun run dev:web` rebuilds on change). The UI is a Vite + TypeScript project in `packages/web/`; the server serves its build output from `packages/web/dist`. Styles are CSS Modules (`*.module.css`) next to the component that uses them; `packages/web/src/global.css` holds only the theme tokens, the reset and bare-element defaults.
 
 ## Running
 
@@ -94,6 +94,69 @@ The transcript is kept in memory (bounded), so reloading the page or opening a s
 - `OUROBOROS_ACP_CMD`: the command that starts the ACP server, instead of the bundled `antigravity-acp`; for example `agy acp`.
 - `OUROBOROS_SESSIONS_DIR`: where saved sessions for `--resume` go, instead of `~/.ouroboros/sessions`.
 - `OUROBOROS_DEBUG`: set to show backend debug output, including the ACP server's stderr.
+
+## Packages
+
+The code is split into three Bun workspace packages, published to GitHub Packages. They ship TypeScript source and run on Bun with no compile step.
+
+| Package | Directory | Contents |
+| --- | --- | --- |
+| `@zolbooo/ouroboros-protocol` | `packages/protocol` | Types, session events and pure helpers shared by the server and the page. No Bun, node or DOM imports. |
+| `@zolbooo/ouroboros-server` | `packages/server` | Sessions, the builder/simplifier loop, the Claude and ACP backends, persistence, settings and the HTTP/WebSocket server (`startServer`). Needs Bun 1.3 or later. Re-exports the protocol. |
+| `@zolbooo/ouroboros-web` | `packages/web` | The browser UI: its Vite source (`src/`, `index.html`) and the built `dist/`. `webDir` is the path of `dist`. |
+
+The root package (`src/`) is the `ouroboros` CLI; it is not published. Server tests live in `packages/server/test`; `bun run test` runs every test in the repository.
+
+### Releasing
+
+Run `bun run version:set x.y.z` to set the version of the root and every package, commit, then tag `vx.y.z` and push the tag. The Packages workflow checks that the tag matches every package version, then publishes protocol, server and web in that order, skipping any version already published; the Release workflow builds the executable. `bun run publish:packages --dry-run` shows what would be published.
+
+## Using the packages in a fork
+
+The packages are in GitHub Packages, which needs a token even to read them. Point the `@zolbooo` scope at it with an `.npmrc` in your project (keep the token itself out of the file):
+
+```ini
+@zolbooo:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
+or the Bun equivalent in `bunfig.toml`:
+
+```toml
+[install.scopes]
+"@zolbooo" = { url = "https://npm.pkg.github.com", token = "$GITHUB_TOKEN" }
+```
+
+The token needs the `read:packages` scope. Locally, `GITHUB_TOKEN=$(gh auth token) bun install` works once `gh` has that scope (`gh auth refresh -s read:packages`). In GitHub Actions, the workflow's `GITHUB_TOKEN` can read the packages only if the fork's repository is given access in each package's "Manage Actions access" setting; otherwise use a personal access token with `read:packages` stored as a secret.
+
+Then `bun add @zolbooo/ouroboros-server @zolbooo/ouroboros-web` and start a server:
+
+```ts
+import { createBackend, newSessionId, parseModelSpec, Session, SessionManager, startServer } from "@zolbooo/ouroboros-server";
+import { webDir } from "@zolbooo/ouroboros-web";
+
+const sessions = new SessionManager((_id, peers) =>
+	new Session({
+		// Side chats (/btw) and the simplifier and planner run read-only.
+		create: (kind, { side, ...opts }) => createBackend(kind, { ...opts, cwd: process.cwd(), readOnly: side || opts.role !== "builder" }),
+		parseSpec: parseModelSpec,
+		cwd: process.cwd(),
+		builder: { spec: "claude:opus" },
+		simplifier: { spec: "agy:gemini-4-neon-medium" },
+		rounds: 3,
+		peers,
+	}),
+);
+sessions.add(newSessionId());
+const server = startServer({ sessions, port: 4390, webDir });
+console.log(server.url);
+```
+
+See `src/index.ts` for the full setup (saved sessions, settings, the wake lock and titles). Without `webDir` the server still runs its WebSocket API, but `/` answers that the web UI is not built.
+
+To build a custom UI, depend on `@zolbooo/ouroboros-web` and `vite`, and import the modules you want from `@zolbooo/ouroboros-web/src/*` (for example `@zolbooo/ouroboros-web/src/main.ts`). Copy `@zolbooo/ouroboros-web/index.html` as a starting point: the modules look up the elements with the ids `top`, `modes`, `flash`, `conn`, `cwd`, `sessions` and `panes`. Each UI module wires itself to the page when first imported, so import it once per page. Build with Vite and pass the output directory as `webDir`. The types the page and server exchange are in `@zolbooo/ouroboros-protocol`.
+
+`@zolbooo/ouroboros-server` depends on `antigravity-acp`, whose package ships a `bin/agy` that can shadow the real `agy` CLI in `node_modules/.bin`. Remove it after install, as this repository does with `"postinstall": "rm -f node_modules/antigravity-acp/bin/agy"`.
 
 ## Notes
 
