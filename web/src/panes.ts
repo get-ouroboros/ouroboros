@@ -94,6 +94,7 @@ const paneHtml = () => `
 	<div class="${s.log}" role="log" data-q="log"></div>
 	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
 	<form class="${c.composer}" data-q="form">
+		<div class="${c.escHint}" data-q="escHint" role="status" hidden>Press Esc again to stop</div>
 		<ul class="${c.cmdMenu}" role="listbox" aria-label="Commands" data-q="menu" hidden></ul>
 		<textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea>
 		<div class="${c.bar}" data-q="bar">
@@ -205,6 +206,7 @@ export function createPanes(renderState: () => void) {
 				p.custom.value = "";
 				p.custom.hidden = true;
 			} else if (ev.key === "Escape") {
+				ev.preventDefault();
 				p.custom.hidden = true;
 				renderState();
 			}
@@ -212,6 +214,7 @@ export function createPanes(renderState: () => void) {
 		p.reset.addEventListener("click", () => send({ type: "reset", role }));
 	}
 
+	initEscapeStop();
 	const b = panes.builder;
 	b.loopToggle.append(icon("loop"), el("span", null, "Loop"));
 	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
@@ -269,6 +272,40 @@ function initSubagentReturn(p: Pane) {
 }
 
 const ESC_WINDOW_MS = 2000;
+
+/**
+ * Escape twice to stop: with an agent working, a first Escape (focus in its pane, or nowhere in particular)
+ * shows a hint by the composer and a second one within two seconds stops it. Escapes already handled by a
+ * dialog, popover or menu are left alone.
+ */
+function initEscapeStop() {
+	let armed: { pane: Pane; hint: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined;
+	const disarm = () => {
+		if (!armed) return;
+		clearTimeout(armed.timer);
+		armed.hint.hidden = true;
+		armed = undefined;
+	};
+	document.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+		const focused = document.activeElement;
+		let pane = ROLES.map((r) => panes[r]).find((x) => x.root.contains(focused));
+		if (!pane && (!focused || focused === document.body)) {
+			const stoppable = ROLES.map((r) => panes[r]).filter((x) => x.root.classList.contains("can-stop") && x.root.offsetParent);
+			pane = stoppable.length === 1 ? stoppable[0] : undefined;
+		}
+		if (!pane?.root.classList.contains("can-stop")) return disarm();
+		if (armed?.pane === pane) {
+			disarm();
+			send({ type: "stop" });
+			return;
+		}
+		disarm();
+		const hint = pane.root.querySelector<HTMLElement>('[data-q="escHint"]')!;
+		hint.hidden = false;
+		armed = { pane, hint, timer: setTimeout(disarm, ESC_WINDOW_MS) };
+	});
+}
 
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
 function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) => boolean {
