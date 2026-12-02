@@ -99,6 +99,7 @@ guardPageDrops();
 initLayout();
 initSettings();
 renderState();
+panes.builder.input.focus();
 
 if (token) {
 	connect({
