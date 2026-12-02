@@ -13,7 +13,7 @@
 
 /* what an agent said: serif prose, no bubble */
 .turn:empty { display: none; }
-.turn > * + * { margin-top: 8px; }
+.turn > * + *, .agentLog > * + * { margin-top: 8px; }
 .text { font: 400 16px/1.65 var(--serif); color: var(--text); overflow-wrap: anywhere; }
 .rich > * { margin: 0; }
 .turn, .turn > *, .agentLog, .agentLog > * { min-width: 0; }
@@ -61,11 +61,11 @@ details:is(.tool, .toolGroup, .toolSummary) > summary > * { line-height: 20px; }
 details:is(.tool, .toolGroup, .toolSummary) > summary .mark { height: 20px; }
 details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margin-left: 2px; margin-top: 6px; opacity: 0.6; }
 .turn > :is(.tool, .toolGroup, .subtools) + :is(.tool, .toolGroup, .subtools), .subtools > .tool + .tool { margin-top: 3px; }
-:is(.tool, .toolGroup, .toolSummary, .handback) > summary .mark, .agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
-:is(.tool, .toolGroup, .toolSummary, .handback) > summary .mark svg, .agentItem .mark svg { width: 14px; height: 14px; }
+:is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+:is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark svg { width: 14px; height: 14px; }
 :is(.tool, .toolGroup) > summary .name { flex: none; color: var(--text-soft); font-weight: 500; }
-:is(.tool, .toolGroup, .toolSummary) > summary .spin, .agentItem .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
-:is(.tool, .toolGroup, .toolSummary)[data-status="completed"] > summary .mark { color: var(--ok); }
+:is(.tool, .toolGroup, .toolSummary, .subagent) > summary .spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+:is(.tool, .toolGroup, .toolSummary, .subagent)[data-status="completed"] > summary .mark { color: var(--ok); }
 :is(.tool, .toolGroup)[data-status="failed"] > summary, :is(.tool, .toolGroup)[data-status="failed"] > summary .name { color: var(--danger); }
 .tool > summary .desc { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; color: var(--text-soft); }
 .tool > summary .desc:empty { display: none; }
@@ -123,46 +123,22 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .toolSummary > summary .count { flex: none; color: var(--muted); }
 .turn > * + .toolSummary, .turn > .toolSummary + * { margin-top: 6px; }
 
-/* subagent card: a quiet switcher between the main transcript and each subagent's transcript */
-.agents {
-	display: flex; flex-direction: column; min-height: 0; max-height: 100%;
-	border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 4px;
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+/* a subagent: an inline block, collapsed to its header, that opens onto a scrolling window of its own transcript */
+.subagent { border: 1px solid var(--line); border-radius: 10px; background: var(--raised); min-width: 0; }
+.subagent > summary { flex-wrap: wrap; column-gap: 8px; row-gap: 2px; padding: 7px 12px; font-size: 13px; color: var(--muted); }
+.subagent > summary::before { order: 1; margin-left: 2px; opacity: 0.6; }
+.subagent > summary .name { flex: none; font-weight: 600; color: var(--text-soft); max-width: 40%; }
+.subagent > summary .summary { flex: 1 1 0; min-width: 0; }
+.agentStatus { flex: none; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.subagent[data-status="started"] .agentStatus { color: var(--accent); animation: breathe 1.6s ease-in-out infinite; }
+.subagent[data-status="failed"] > summary .mark, .subagent[data-status="failed"] .agentStatus { color: var(--danger); }
+.reportPreview { order: 2; flex: 1 0 100%; padding-left: 24px; color: var(--text-soft); }
+.reportPreview:empty, .subagent[open] > summary .reportPreview { display: none; }
+@keyframes breathe { 50% { opacity: 0.45; } }
+.agentLog {
+	max-height: min(28rem, 60vh); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+	border-top: 1px solid var(--line); padding: 10px 12px; background: var(--bg); border-radius: 0 0 10px 10px;
 }
-.agentsHead {
-	display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; font-size: 12px; color: var(--muted);
-	padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; text-align: left; cursor: pointer;
-}
-.agentsHead:active:not(:disabled) { transform: none; }
-.agentsTitle { font-weight: 500; color: var(--text-soft); }
-.agentsHead > :nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.agentsChevron { margin-left: auto; flex: none; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg); transition: transform 0.2s var(--ease); opacity: 0.7; }
-.agents.collapsed .agentsChevron { transform: rotate(-45deg); }
-.agents.collapsed > :not(.agentsHead) { display: none !important; }
-.agentsList { list-style: none; margin: 2px 0 0; padding: 2px 0 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1px; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
-.agentItem, .agentsDetailTitle {
-	display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left;
-	border: 0; background: transparent; border-radius: 6px; padding: 4px 6px; font-size: 13px; line-height: 1.4; cursor: pointer;
-}
-.agentItem:active:not(:disabled) { transform: none; }
-.agentItem .mark { color: var(--muted); }
-.agentItem[data-status="completed"] .mark { color: var(--ok); }
-.agentItem:hover { background: var(--sunken); }
-.agentItem[aria-pressed="true"] { background: var(--sunken); }
-.agentItem[aria-pressed="true"] .name { color: var(--text); }
-.agentItem .name, .agentsDetailTitle .name { flex: none; font-weight: 500; color: var(--text-soft); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agentItem .summary, .agentsDetailTitle .summary { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agentStatus { flex: none; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.agentItem[data-status="started"] .agentStatus { color: var(--accent); }
-.agentItem[data-status="failed"] .agentStatus, .agentItem[data-status="failed"] .mark { color: var(--danger); }
-.agentsDetailBar { display: flex; align-items: center; gap: 10px; min-width: 0; position: sticky; top: -8px; z-index: 1; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 14px; }
-.agentsBack { flex: none; font-size: 12px; padding: 2px 10px; border-radius: 6px; color: var(--muted); }
-.agentsBack:hover { color: var(--text); }
-.agentsDetailTitle { cursor: default; padding-inline: 0; }
-.agentsDetailTitle .name { max-width: 50%; }
-/* a subagent's transcript shown in the pane log in place of the main one */
-[data-view="subagent"] > :not(.agentView) { display: none !important; }
-.agentLog > * + * { margin-top: 8px; }
 .agentLog > .tool + .tool, .agentLog > .tool + .subtools, .agentLog > .subtools + .tool { margin-top: 3px; }
 .agentLog:empty::before { content: attr(data-empty); color: var(--muted); font-size: 12.5px; }
 
@@ -202,9 +178,3 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .rich th, .rich td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; vertical-align: top; overflow-wrap: normal; }
 .rich th { font-weight: 600; background: var(--sunken); }
 .swatch { display: inline-block; width: 0.8em; height: 0.8em; margin-right: 4px; vertical-align: -0.05em; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.4); }
-
-/* A newly spawned subagent grows into the list and flashes its row. */
-.spawn { display: grid; animation: spawnIn 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.spawn > .agentItem { animation: spawnFlash 900ms ease-out; }
-@keyframes spawnIn { from { grid-template-rows: 0fr; opacity: 0; transform: translateX(-8px); } to { grid-template-rows: 1fr; opacity: 1; transform: none; } }
-@keyframes spawnFlash { 0% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }

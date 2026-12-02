@@ -4,7 +4,7 @@ import type { SessionEvent } from "../../src/session.ts";
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Role } from "../../src/types.ts";
 import { send, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { type AgentCard, type Pane, panes, setBusyLabel, type Subagent, type Turn } from "./panes.ts";
+import { type Pane, panes, setBusyLabel, type Subagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -38,6 +38,8 @@ function touched() {
 	requestAnimationFrame(() => {
 		scrollQueued = false;
 		for (const p of Object.values(panes)) {
+			// Open subagent windows follow their output unless the user scrolled up in them.
+			for (const sub of p.subagents.values()) if (sub.stick && sub.root.open) sub.box.scrollTop = sub.box.scrollHeight;
 			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
 		}
 	});
@@ -71,8 +73,10 @@ function thinkingPreview(text: string): string {
 	return s.length > 90 ? `${s.slice(0, 89)}…` : s;
 }
 
-function streamInto(role: Role, turn: number, kind: "text" | "thinking", text: string) {
-	const t = turnBox(role, turn);
+/** Where text streams: a turn, or a subagent's window. */
+type StreamTarget = { box: HTMLElement; block: HTMLElement | null; kind: string | null };
+
+function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 	if (t.kind !== kind || !t.block) {
 		if (kind === "thinking") {
 			// Short thinking shows inline; it becomes a collapsed <details> once it grows long.
@@ -160,8 +164,8 @@ function handbackCard(role: Role, turn: number, e: ToolEvent) {
 
 function toolRow(role: Role, turn: number, e: ToolEvent) {
 	const p = panes[role];
-	// Top-level subagent calls go to the turn's subagent card, not into the transcript.
-	if (p.subagents.has(e.id) || (!e.parentId && isSubagentCall(e) && !p.tools.has(e.id))) return subagentCall(role, turn, e);
+	// Subagent calls (top-level, or made by a subagent) become inline subagent blocks.
+	if (p.subagents.has(e.id) || (isSubagentCall(e) && !p.tools.has(e.id) && (!e.parentId || p.subagents.has(e.parentId)))) return subagentCall(role, turn, e);
 	if (e.name === HANDBACK) return handbackCard(role, turn, e);
 	let d = p.tools.get(e.id);
 	if (!d) {
@@ -174,10 +178,8 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 		p.tools.set(e.id, d);
 		const pd = e.parentId ? p.tools.get(e.parentId) : undefined;
 		const sub = e.parentId ? p.subagents.get(e.parentId) : undefined;
-		if (sub) {
-			sub.log.append(row);
-			sub.block = null;
-		} else if (pd) {
+		if (sub) placeIn(sub, row);
+		else if (pd) {
 			if (!pd.children) {
 				pd.children = el("div", css.subtools);
 				pd.row.after(pd.children);
@@ -211,123 +213,81 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 	if (outer) syncGroup(outer);
 }
 
-function agentCard(role: Role, turn: number): AgentCard {
-	const t = turnBox(role, turn);
-	if (t.agents) return t.agents;
+const REPORT_PREVIEW_CHARS = 140;
+
+/** A subagent's inline block: a header (status, name, task, report preview) over a scrollable window of its transcript. */
+function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 	const p = panes[role];
-	// A newer turn's card replaces the previous one; leave any subagent view it had open.
-	for (const o of p.turns.values()) if (o.agents?.selected) selectSubagent(role, o.agents, undefined);
-	const root = el("section", css.agents);
-	const head = root.appendChild(el("button", css.agentsHead));
-	head.type = "button";
-	head.title = "Show or hide subagents";
-	head.setAttribute("aria-expanded", "true");
-	head.append(el("span", css.agentsTitle, "Subagents"));
-	const count = head.appendChild(el("span", null));
-	head.append(el("span", css.agentsChevron));
-	head.addEventListener("click", () => {
-		const collapsed = root.classList.toggle(css.collapsed);
-		head.setAttribute("aria-expanded", String(!collapsed));
+	const root = el("details", css.subagent);
+	const head = root.appendChild(el("summary"));
+	head.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus), el("span", css.reportPreview));
+	const box = root.appendChild(el("div", css.agentLog));
+	box.dataset.empty = "No output yet";
+	const sub: Subagent = { root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true };
+	box.addEventListener("scroll", () => {
+		sub.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
 	});
-	const list = root.appendChild(el("ul", css.agentsList));
-	const main = list.appendChild(el("li")).appendChild(el("button", css.agentItem));
-	main.type = "button";
-	main.setAttribute("aria-pressed", "true");
-	main.append(el("span", css.name, "Main agent"));
-	// The subagent view shown in the pane log in place of the main transcript.
-	const view = el("div", css.agentView);
-	const bar = view.appendChild(el("div", css.agentsDetailBar));
-	const back = bar.appendChild(el("button", `${ui.ghost} ${css.agentsBack}`, "\u2190 Main agent"));
-	back.type = "button";
-	const title = bar.appendChild(el("span", css.agentsDetailTitle));
-	const card: AgentCard = { list, count, main, view, title };
-	main.addEventListener("click", () => selectSubagent(role, card, undefined));
-	back.addEventListener("click", () => selectSubagent(role, card, undefined));
-	p.dock.replaceChildren(enter(root));
-	t.agents = card;
-	return card;
-}
-
-/** Show one subagent's transcript in the pane log, or (undefined) go back to the main transcript. */
-function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) {
-	const p = panes[role];
-	const prev = card.selected;
-	if (prev === sub) return;
-	if (!prev) card.mainScroll = { top: p.log.scrollTop, stick: p.stick };
-	card.selected = sub;
-	for (const b of card.list.querySelectorAll<HTMLElement>(`.${css.agentItem}`)) {
-		const on = b === (sub ? sub.item : card.main);
-		b.setAttribute("aria-pressed", String(on));
-	}
-	if (sub) {
-		card.view.replaceChildren(card.view.firstElementChild!, sub.log);
-		syncSubagentTitle(sub);
-		p.log.append(card.view);
-		p.log.dataset.view = "subagent";
-		p.log.scrollTop = 0;
-		p.stick = true;
+	root.addEventListener("toggle", () => {
+		if (root.open && sub.stick) box.scrollTop = box.scrollHeight;
 		touched();
-	} else {
-		card.view.remove();
-		delete p.log.dataset.view;
-		const m = card.mainScroll;
-		p.stick = m?.stick ?? true;
-		p.log.scrollTop = p.stick ? p.log.scrollHeight : (m?.top ?? 0);
+	});
+	const parent = e.parentId ? p.subagents.get(e.parentId) : undefined;
+	if (parent) placeIn(parent, root);
+	else {
+		const t = turnBox(role, turn);
+		t.box.append(enter(root));
+		t.block = null;
+		t.kind = "subagent";
 	}
+	p.subagents.set(e.id, sub);
+	return sub;
 }
 
-function syncSubagentTitle(sub: Subagent) {
-	if (sub.card.selected !== sub) return;
-	sub.card.title.replaceChildren(el("span", css.name, sub.name), el("span", css.summary, sub.summary));
+function setReportPreview(sub: Subagent, text: string) {
+	const s = text.replace(/[#*_`>]+/g, "").replace(/\s+/g, " ").trim();
+	sub.root.querySelector(`:scope > summary .${css.reportPreview}`)!.textContent = s.length > REPORT_PREVIEW_CHARS ? `${s.slice(0, REPORT_PREVIEW_CHARS - 1)}\u2026` : s;
 }
 
 function subagentCall(role: Role, turn: number, e: ToolEvent) {
-	const p = panes[role];
-	let sub = p.subagents.get(e.id);
-	if (!sub) {
-		const card = agentCard(role, turn);
-		const li = card.list.appendChild(enter(el("li"), css.spawn));
-		const item = li.appendChild(el("button", css.agentItem));
-		item.type = "button";
-		item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus));
-		const log = el("div", css.agentLog);
-		log.dataset.empty = "No output yet";
-		const s: Subagent = (sub = { card, item, name: e.name, summary: e.summary, status: "running", log, block: null });
-		item.addEventListener("click", () => selectSubagent(role, card, s));
-		p.subagents.set(e.id, sub);
-	}
+	const sub = panes[role].subagents.get(e.id) ?? subagentBlock(role, turn, e);
 	if (e.summary) sub.summary = e.summary;
 	if (e.agentId) sub.agentId = e.agentId;
 	const prompt = e.input && typeof e.input === "object" ? (e.input as Record<string, unknown>).prompt : undefined;
-	if (typeof prompt === "string" && prompt.trim() && !sub.log.querySelector(`[id="task-${role}-${e.id}"]`)) {
+	if (typeof prompt === "string" && prompt.trim() && !sub.box.querySelector(`[id="task-${role}-${e.id}"]`)) {
 		// The task the parent gave it: the subagent's first message, from its parent rather than the user.
 		const d = messageCard(`task-${role}-${e.id}`, "Task", `from ${cap(role)}`, `Task ${cap(role)} gave this subagent`, prompt);
-		sub.log.prepend(d);
+		d.open = false;
+		sub.box.prepend(d);
 	}
 	sub.name = e.name.replace(/^(Agent|Task)\((.*)\)$/, "$2");
-	sub.status = e.status === "started" ? "running" : e.status === "failed" ? "failed" : "done";
-	if (e.status === "failed" && e.output) sub.log.append(el("div", css.error, e.output));
-	if (e.status === "completed" && e.output?.trim()) subagentReport(role, turn, e.id, sub, e.output);
-	const item = sub.item;
-	item.querySelector(`.${css.name}`)!.textContent = sub.name;
-	item.querySelector(`.${css.summary}`)!.textContent = sub.summary;
-	item.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
-	item.title = `${sub.name}: ${sub.summary}`;
-	setStatus(item, e.status);
-	syncSubagentTitle(sub);
-	const subs = [...p.subagents.values()].filter((x) => x.card === sub.card);
-	const running = subs.filter((x) => x.status === "running").length;
-	sub.card.count.textContent = `${subs.length} \u00b7 ${running ? `${running} running` : "all finished"}`;
+	sub.status = e.status === "started" ? "running" : e.status === "failed" ? "failed" : "completed";
+	if (e.status === "failed" && e.output) placeIn(sub, el("div", css.error, e.output));
+	if (e.status === "completed" && e.output?.trim()) subagentReport(role, e.id, sub, e.output);
+	const head = sub.root.querySelector(":scope > summary")! as HTMLElement;
+	head.querySelector(`.${css.name}`)!.textContent = sub.name;
+	head.querySelector(`.${css.summary}`)!.textContent = sub.summary;
+	head.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
+	head.title = `${sub.name}: ${sub.summary}`;
+	setStatus(sub.root, e.status);
 	touched();
 }
 
-/** A subagent's final result (its Agent/Task call's output), shown in the main transcript as a markdown card. */
-function subagentReport(role: Role, turn: number, id: string, sub: Subagent, output: string) {
+/** A subagent's final result (its Agent/Task call's output), at the bottom of its window unless it already handed back a report. */
+function subagentReport(role: Role, id: string, sub: Subagent, output: string) {
+	setReportPreview(sub, output);
 	const cardId = `subreport-${role}-${id}`;
-	if (document.getElementById(cardId)) return;
-	const d = reportCard(cardId, `${css.handback} ${css.subagentReport}`, "Subagent report", sub.name, sub.summary, `Report from the ${sub.name} subagent`, output);
+	if (document.getElementById(cardId) || sub.box.querySelector(`[id^="handback-${role}-"]`)) return;
+	const d = reportCard(cardId, `${css.handback} ${css.subagentReport}`, "Report", sub.name, undefined, `Report from the ${sub.name} subagent`, output);
+	d.open = true;
 	setStatus(d, "completed");
-	placeCard(role, turn, undefined, d);
+	placeIn(sub, d);
+}
+
+/** Put something in a subagent's window, ending the text block being streamed there. */
+function placeIn(sub: Subagent, node: Element) {
+	sub.box.append(node);
+	sub.block = null;
+	touched();
 }
 
 /** A message between agents: an open card with the body as markdown and the other party as a label. */
@@ -339,11 +299,8 @@ function messageCard(id: string, title: string, who: string, tooltip: string, bo
 
 /** Where a message goes: a subagent's log, or the pane's turn (main agent). */
 function placeCard(role: Role, turn: number, sub: Subagent | undefined, d: HTMLElement) {
-	if (sub) {
-		sub.log.append(d);
-		sub.block = null;
-		if (sub.card.selected === sub) touched();
-	} else {
+	if (sub) placeIn(sub, d);
+	else {
 		const t = turnBox(role, turn);
 		t.box.append(enter(d));
 		t.kind = "handback";
@@ -363,15 +320,6 @@ function agentMessage(role: Role, turn: number, e: Extract<AgentEvent, { type: "
 	const toName = target?.name ?? (toMain ? cap(role) : e.to);
 	placeCard(role, turn, from, messageCard(`msg-out-${role}-${e.id}`, "Message", `to ${toName}`, `Message from ${fromName} to ${e.to}`, e.text));
 	if (target || toMain) placeCard(role, turn, target, messageCard(`msg-in-${role}-${e.id}`, "Message", `from ${fromName}`, `Message from ${fromName}`, e.text));
-}
-
-/** Text from a subagent goes to its own transcript. */
-function subagentText(role: Role, parentId: string, text: string) {
-	const sub = panes[role].subagents.get(parentId);
-	if (!sub) return;
-	if (!sub.block) sub.block = sub.log.appendChild(el("div", css.text));
-	streamText(sub.block, text, replaying);
-	if (sub.card.selected === sub) touched();
 }
 
 /** Claude's one-line summary of some tool calls: they collapse under it. */
@@ -455,7 +403,7 @@ function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 /** Set a tool row's or group's status and its check, cross or spinner mark. */
 function setStatus(row: HTMLElement, status: string) {
 	row.dataset.status = status;
-	row.querySelector(`:scope > summary .${css.mark}, :scope > .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : el("span", css.spin));
+	row.querySelector(`:scope > summary .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : el("span", css.spin));
 }
 
 const SHOWN_TYPES = new Set<string>(IMAGE_TYPES);
@@ -506,11 +454,8 @@ function agentImage(role: Role, turn: number, a: Extract<AgentEvent, { type: "im
 	if (tool) return toolPreview(tool, `data:${a.mimeType};base64,${a.data}`, `Image from ${tool.name}`);
 	const box = imageThumbs([a], css.images, "Image from the agent");
 	const sub = a.parentId ? p.subagents.get(a.parentId) : undefined;
-	const subLog = sub?.log;
-	if (subLog) {
-		subLog.append(box);
-		if (sub) sub.block = null;
-	} else {
+	if (sub) placeIn(sub, box);
+	else {
 		const t = turnBox(role, turn);
 		t.box.append(enter(box));
 		t.kind = "image";
@@ -638,8 +583,6 @@ export function clearPane(p: Pane) {
 	p.turns.clear();
 	p.tools.clear();
 	p.subagents.clear();
-	p.dock.replaceChildren();
-	delete p.log.dataset.view;
 	p.stick = true;
 }
 
@@ -676,10 +619,8 @@ export function renderEvent(e: SessionEvent): void {
 			if (a.type === "text" || a.type === "thinking") {
 				if (!a.text) break;
 				// Subagent output we cannot place (no known subagent) is dropped, as before.
-				if (a.parentId) {
-					if (a.type === "text") subagentText(e.role, a.parentId, a.text); // subagent thinking is not shown
-				}
-				else streamInto(e.role, e.turn, a.type, a.text);
+				const target = a.parentId ? panes[e.role].subagents.get(a.parentId) : turnBox(e.role, e.turn);
+				if (target) streamInto(target, a.type, a.text);
 			} else if (a.type === "tool") toolRow(e.role, e.turn, a);
 			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
