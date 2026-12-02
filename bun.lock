@@ -5,6 +5,7 @@
     "": {
       "name": "builder",
       "dependencies": {
+        "@agentclientprotocol/sdk": "^2.12.0",
         "@anthropic-ai/claude-agent-sdk": "^0.3.334",
         "@zolbooo/ouroboros-server": "workspace:*",
         "@zolbooo/ouroboros-web": "workspace:*",
@@ -18,21 +19,31 @@
     },
     "packages/protocol": {
       "name": "@zolbooo/ouroboros-protocol",
-      "version": "1.0.0",
+      "version": "0.1.1",
     },
     "packages/server": {
       "name": "@zolbooo/ouroboros-server",
-      "version": "1.0.0",
+      "version": "0.1.1",
       "dependencies": {
-        "@agentclientprotocol/sdk": "^2.12.0",
         "@anthropic-ai/claude-agent-sdk": "^0.3.334",
         "@zolbooo/ouroboros-protocol": "workspace:*",
+      },
+      "devDependencies": {
+        "@agentclientprotocol/sdk": "^2.12.0",
         "antigravity-acp": "^1.2.0",
       },
+      "peerDependencies": {
+        "@agentclientprotocol/sdk": "^2.12.0",
+        "antigravity-acp": "^1.2.0",
+      },
+      "optionalPeers": [
+        "@agentclientprotocol/sdk",
+        "antigravity-acp",
+      ],
     },
     "packages/web": {
       "name": "@zolbooo/ouroboros-web",
-      "version": "1.0.0",
+      "version": "0.1.1",
       "dependencies": {
         "@zolbooo/ouroboros-protocol": "workspace:*",
       },

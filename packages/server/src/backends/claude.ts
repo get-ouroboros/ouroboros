@@ -47,6 +47,16 @@ const PLANNER_APPEND =
 	"files. Ask the user clarifying questions with AskUserQuestion when the request is ambiguous. " +
 	"Always print your full plan in the chat reply; never save it to a file.";
 
+/** Options for {@link ClaudeBackend}: the shared {@link BackendOptions} plus Claude-specific hooks. */
+export interface ClaudeBackendOptions extends BackendOptions {
+	/**
+	 * Adjust the Claude Agent SDK options before each query starts. Called with `side: false` for every turn's
+	 * query (after the default options are built) and with `side: true` for the side queries that never run a
+	 * turn (model listing and usage lookups). Return the options to use; the default is to use them unchanged.
+	 */
+	configure?: (options: Options, ctx: { side: boolean }) => Options;
+}
+
 export class ClaudeBackend implements Backend {
 	readonly kind = "claude" as const;
 	readonly role: AgentRole;
@@ -60,7 +70,7 @@ export class ClaudeBackend implements Backend {
 	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
 	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> }; onCancel: () => void } | undefined;
 
-	constructor(private opts: BackendOptions) {
+	constructor(protected opts: ClaudeBackendOptions) {
 		this.role = opts.role;
 		this.model = opts.model;
 		this.fallbacks = [...(opts.fallbackModels ?? [])];
@@ -86,8 +96,9 @@ export class ClaudeBackend implements Backend {
 	}
 
 	/** A session whose input stream never sends a message: no paid turn runs. */
-	private idleQuery() {
-		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: { cwd: this.opts.cwd, pathToClaudeCodeExecutable: claudeExecutable() } });
+	protected idleQuery() {
+		const options: Options = { cwd: this.opts.cwd, pathToClaudeCodeExecutable: claudeExecutable() };
+		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: this.opts.configure?.(options, { side: true }) ?? options });
 	}
 
 	async usage(): Promise<Usage | undefined> {
@@ -367,7 +378,7 @@ export class ClaudeBackend implements Backend {
 		await this.interrupt();
 	}
 
-	private buildOptions(abort: AbortController): Options {
+	protected buildOptions(abort: AbortController): Options {
 		const { readOnly, yolo, cwd, askPermission, askQuestion } = this.opts;
 		const options: Options = {
 			cwd,
@@ -418,7 +429,7 @@ export class ClaudeBackend implements Backend {
 			};
 			options.canUseTool = canUseTool;
 		}
-		return options;
+		return this.opts.configure?.(options, { side: false }) ?? options;
 	}
 }
 

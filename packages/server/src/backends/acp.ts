@@ -5,26 +5,39 @@ import { answerInput } from "./claude.ts";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "./tool-detail.ts";
 import { compiled } from "../compiled.ts";
 import { fileURLToPath } from "node:url";
-import {
-	client,
-	methods,
-	ndJsonStream,
-	PROTOCOL_VERSION,
-	RequestError,
-	type ClientConnection,
-	type ContentBlock,
-	type RequestPermissionRequest,
-	type RequestPermissionResponse,
-	type SessionConfigOption,
-	type SessionConfigSelectOption,
-	type SessionNotification,
-	type ToolCallUpdate,
+import type {
+	ClientConnection,
+	ContentBlock,
+	RequestPermissionRequest,
+	RequestPermissionResponse,
+	SessionConfigOption,
+	SessionConfigSelectOption,
+	SessionNotification,
+	ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
 import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, AgentRole, Question, QuestionAnswer, TurnResult } from "@zolbooo/ouroboros-protocol/types";
 import { OTHER_OPTION } from "@zolbooo/ouroboros-protocol/types";
 import { inputPath, parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
 import { parseAgyUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
+
+type Sdk = typeof import("@agentclientprotocol/sdk");
+/** The optional peer dependency, loaded on first connect so importing this module never needs it. */
+let sdk: Sdk | undefined;
+let sdkLoading: Promise<Sdk> | undefined;
+
+function loadSdk(): Promise<Sdk> {
+	return (sdkLoading ??= import("@agentclientprotocol/sdk").then(
+		(m) => (sdk = m),
+		(err) => {
+			sdkLoading = undefined;
+			throw new Error(
+				"agy: models need the optional packages @agentclientprotocol/sdk and antigravity-acp; install them alongside @zolbooo/ouroboros-server",
+				{ cause: err },
+			);
+		},
+	));
+}
 
 /** How long to wait for a model list the server discovers after session/new. */
 const MODEL_WAIT_MS = 5000;
@@ -251,7 +264,7 @@ export class AcpBackend implements Backend {
 			turn.lastActivity = Date.now();
 			this.live = turn;
 			if (this.opts.readOnly) watchdog = setInterval(() => this.checkIdle(turn), acpTimings.watchdogMs);
-			const res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
+			const res = await conn.agent.request(sdk!.methods.agent.session.prompt, { sessionId, prompt: blocks });
 			if (!turn.ended) {
 				this.flushToolSummary(turn);
 				await this.surfacePlanFiles(turn);
@@ -307,7 +320,7 @@ export class AcpBackend implements Backend {
 	private forceStop(turn: Turn): void {
 		const sessionId = turn.prompting;
 		if (!sessionId) return;
-		if (this.conn) void this.conn.then((c) => c.agent.notify(methods.agent.session.cancel, { sessionId })).catch(() => {});
+		if (this.conn) void this.conn.then((c) => c.agent.notify(sdk!.methods.agent.session.cancel, { sessionId })).catch(() => {});
 		const proc = this.proc;
 		if (!proc) return;
 		void (async () => {
@@ -341,7 +354,7 @@ export class AcpBackend implements Backend {
 	// --- connection & session ---------------------------------------------------
 
 	private connect(): Promise<ClientConnection> {
-		return (this.conn ??= this.start().catch((e) => {
+		return (this.conn ??= loadSdk().then(() => this.start()).catch((e) => {
 			this.proc?.kill();
 			this.dropConnection();
 			throw e;
@@ -375,15 +388,16 @@ export class AcpBackend implements Backend {
 				proc.stdin.end();
 			},
 		});
+		const { client, ndJsonStream, PROTOCOL_VERSION } = sdk!;
 		const conn = client({ name: "ouroboros" })
-			.onNotification(methods.client.session.update, ({ params }) => this.onUpdate(params))
-			.onRequest(methods.client.session.requestPermission, ({ params }) => this.onPermission(params))
+			.onNotification(sdk!.methods.client.session.update, ({ params }) => this.onUpdate(params))
+			.onRequest(sdk!.methods.client.session.requestPermission, ({ params }) => this.onPermission(params))
 			.connect(ndJsonStream(toChild, proc.stdout));
 		proc.exited.then(() => {
 			conn.close();
 			if (this.proc === proc) this.dropConnection();
 		});
-		const init = await conn.agent.request(methods.agent.initialize, {
+		const init = await conn.agent.request(sdk!.methods.agent.initialize, {
 			protocolVersion: PROTOCOL_VERSION,
 			clientCapabilities: {},
 			clientInfo: { name: "ouroboros", version: "1.0.0" },
@@ -406,7 +420,7 @@ export class AcpBackend implements Backend {
 		return (this.session ??= (async () => {
 			const conn = await this.connect();
 			const resumed = await this.resumeSession(conn);
-			const res = resumed ?? (await conn.agent.request(methods.agent.session.new, { cwd: this.opts.cwd, mcpServers: [] }));
+			const res = resumed ?? (await conn.agent.request(sdk!.methods.agent.session.new, { cwd: this.opts.cwd, mcpServers: [] }));
 			this.sessionId = res.sessionId;
 			this.options = res.configOptions ?? [];
 			this.opts.onSessionId?.(res.sessionId);
@@ -426,7 +440,7 @@ export class AcpBackend implements Backend {
 		const req = { sessionId, cwd: this.opts.cwd, mcpServers: [] };
 		try {
 			// sessionId is set only afterwards, so the history session/load replays is not shown as a new turn.
-			const method = this.canResume ? methods.agent.session.resume : this.canLoad ? methods.agent.session.load : undefined;
+			const method = this.canResume ? sdk!.methods.agent.session.resume : this.canLoad ? sdk!.methods.agent.session.load : undefined;
 			if (method) {
 				const res = (await conn.agent.request(method, req)) as { configOptions?: SessionConfigOption[] | null } | null;
 				return { sessionId, configOptions: res?.configOptions };
@@ -451,7 +465,7 @@ export class AcpBackend implements Backend {
 			return;
 		}
 		const conn = await this.connect();
-		const res = await conn.agent.request(methods.agent.session.setConfigOption, { sessionId, configId: opt.id, value });
+		const res = await conn.agent.request(sdk!.methods.agent.session.setConfigOption, { sessionId, configId: opt.id, value });
 		if (this.sessionId === sessionId) this.options = res.configOptions;
 	}
 
@@ -678,7 +692,7 @@ export function batchSummary(kinds: (string | undefined)[]): string | undefined 
 }
 
 function errorText(e: unknown): string {
-	if (e instanceof RequestError) {
+	if (sdk && e instanceof sdk.RequestError) {
 		const details = (e.data as { details?: unknown } | undefined)?.details;
 		const msg = e.message.replace(/^Internal error: /, "");
 		return msg === "Internal error" && details ? String(details) : msg;
