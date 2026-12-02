@@ -188,7 +188,7 @@ export function createPanes(renderState: () => void) {
 		};
 		panes[role] = p;
 		q("name").textContent = cap(role);
-		p.input.title = "Enter to send, Shift+Enter for a new line";
+		p.input.title = "Enter to send, Shift+Enter or Option+Enter for a new line";
 		p.log.dataset.empty = role === "builder" ? "What should we build?" : "Reviews the builder's work and suggests what to cut. It never edits files.";
 		p.send.append(icon("send"));
 		const stopTurn = q<HTMLButtonElement>("stopTurn");
@@ -219,10 +219,13 @@ export function createPanes(renderState: () => void) {
 		const menu = initCommandMenu(p, q("menu"));
 		p.input.addEventListener("keydown", (ev) => {
 			if (menu(ev)) return;
-			if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
-				ev.preventDefault();
-				p.form.requestSubmit();
-			}
+			if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
+			ev.preventDefault();
+			if (ev.altKey) {
+				// Option/Alt+Enter: a new line (browsers don't insert one for it themselves).
+				p.input.setRangeText("\n", p.input.selectionStart, p.input.selectionEnd, "end");
+				p.input.dispatchEvent(new Event("input", { bubbles: true }));
+			} else p.form.requestSubmit();
 		});
 		initPicker(p);
 		p.custom.addEventListener("keydown", (ev) => {
@@ -374,7 +377,7 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
 			active = (active + (ev.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
 			render();
-		} else if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey)) pick(active);
+		} else if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey && !ev.altKey)) pick(active);
 		else if (ev.key === "Escape") close();
 		else return false;
 		ev.preventDefault();
