@@ -24,10 +24,10 @@ export function setReplaying(on: boolean) {
 }
 
 /** Fade/slide a new transcript item in (once; moving it later must not replay the animation). */
-function enter<T extends Element>(node: T): T {
+function enter<T extends Element>(node: T, cls = css.enter): T {
 	if (replaying) return node;
-	node.classList.add(css.enter);
-	node.addEventListener("animationend", () => node.classList.remove(css.enter), { once: true });
+	node.classList.add(cls);
+	node.addEventListener("animationend", () => node.classList.remove(cls), { once: true });
 	return node;
 }
 
@@ -191,10 +191,12 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 	const sum = row.querySelector<HTMLElement>(`:scope > summary .${css.summary}`)!;
 	// A read shows the file it read, not the bare tool name some backends title it with.
 	const text = (isReadTool(e.name) ? inputPath(d.input) : undefined) ?? e.summary;
-	if (text && sum.textContent !== text) {
-		sum.textContent = text;
-		sum.parentElement!.title = `${e.name} ${text}`;
-	}
+	// The call's own description (e.g. Bash's), when the backend reports one, labels the row ahead of its command.
+	const desc = row.querySelector<HTMLElement>(`:scope > summary .${css.desc}`)!;
+	if (e.description && desc.textContent !== e.description) desc.textContent = e.description;
+	if (text && sum.textContent !== text) sum.textContent = text;
+	const label = desc.textContent ? `${desc.textContent}\n${e.name} ${sum.textContent ?? ""}` : `${e.name} ${sum.textContent ?? ""}`;
+	if (sum.parentElement!.title !== label) sum.parentElement!.title = label;
 	if (e.output !== undefined) d.output = e.output;
 	d.failed = e.status === "failed";
 	setStatus(row, e.status);
