@@ -1,6 +1,6 @@
 {
   "name": "@zolbooo/ouroboros-server",
-  "version": "1.0.0",
+  "version": "0.1.1",
   "description": "Ouroboros sessions, builder/simplifier loop, agent backends and local HTTP/WebSocket server (Bun)",
   "license": "ISC",
   "type": "module",
