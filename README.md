@@ -92,7 +92,9 @@ The transcript is kept in memory (bounded), so reloading the page or opening a s
 ## Environment variables
 
 - `OUROBOROS_ACP_CMD`: the command that starts the ACP server, instead of the bundled `antigravity-acp`; for example `agy acp`.
-- `OUROBOROS_SESSIONS_DIR`: where saved sessions for `--resume` go, instead of `~/.ouroboros/sessions`.
+- `OUROBOROS_HOME`: the base directory for saved sessions and settings, instead of `~/.ouroboros`. Embedders get the same `<APP>_HOME` convention from `appHome(appName)`.
+- `OUROBOROS_SESSIONS_DIR`: where saved sessions for `--resume` go, instead of `<home>/sessions`.
+- `OUROBOROS_SETTINGS_FILE`: the global settings file, instead of `<home>/settings.json`.
 - `OUROBOROS_DEBUG`: set to show backend debug output, including the ACP server's stderr.
 
 ## Packages

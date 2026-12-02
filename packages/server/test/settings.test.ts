@@ -2,7 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, SettingsStore } from "../src/settings.ts";
+import { DEFAULT_SETTINGS, SettingsStore, settingsPath } from "../src/settings.ts";
+import { appHome, sessionsDir } from "../src/persist.ts";
+import { homedir } from "node:os";
 
 const dirs: string[] = [];
 const tmpFile = () => {
@@ -32,4 +34,23 @@ test("update saves known keys, ignores others, and survives a reload", () => {
 	expect(seen).toEqual([{ preventSleep: true, allowClosedDisplaySleep: false }]);
 	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: true, allowClosedDisplaySleep: false });
 	expect(new SettingsStore(path).get()).toEqual({ preventSleep: true, allowClosedDisplaySleep: false });
+});
+
+test("appHome: $<APP>_HOME, else ~/.<app>; sessionsDir and settingsPath default under it", () => {
+	const keys = ["MY_APP_HOME", "MY_APP_SESSIONS_DIR", "MY_APP_SETTINGS_FILE"];
+	const saved = keys.map((k) => process.env[k]);
+	try {
+		for (const k of keys) delete process.env[k];
+		expect(appHome("my-app")).toBe(join(homedir(), ".my-app"));
+		process.env.MY_APP_HOME = "/tmp/myhome";
+		expect(appHome("my-app")).toBe("/tmp/myhome");
+		expect(sessionsDir("my-app")).toBe(join("/tmp/myhome", "sessions"));
+		expect(settingsPath("my-app")).toBe(join("/tmp/myhome", "settings.json"));
+		process.env.MY_APP_SESSIONS_DIR = "/tmp/s";
+		process.env.MY_APP_SETTINGS_FILE = "/tmp/x.json";
+		expect(sessionsDir("my-app")).toBe("/tmp/s");
+		expect(settingsPath("my-app")).toBe("/tmp/x.json");
+	} finally {
+		keys.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])));
+	}
 });

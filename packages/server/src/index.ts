@@ -28,6 +28,7 @@ export {
 	resumeHint,
 	isValidId,
 	sessionsDir,
+	appHome,
 	envPrefix,
 	type SavedHistory,
 	type SavedRole,

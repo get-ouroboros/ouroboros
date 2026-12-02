@@ -42,9 +42,12 @@ export interface SavedHistory {
 /** The environment variable prefix for an app name: "sec-ouroboros" -> "SEC_OUROBOROS". */
 export const envPrefix = (appName: string) => appName.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
 
-/** Saved sessions' directory: $<APP>_SESSIONS_DIR, else ~/.<appName>/sessions (default app: OUROBOROS_SESSIONS_DIR,
+/** The app's home directory: $<APP>_HOME, else ~/.<appName> (default app: OUROBOROS_HOME, ~/.ouroboros). */
+export const appHome = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_HOME`] || join(homedir(), `.${appName}`);
+
+/** Saved sessions' directory: $<APP>_SESSIONS_DIR, else <appHome>/sessions (default app: OUROBOROS_SESSIONS_DIR,
  *  ~/.ouroboros/sessions). */
-export const sessionsDir = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_SESSIONS_DIR`] ?? join(homedir(), `.${appName}`, "sessions");
+export const sessionsDir = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_SESSIONS_DIR`] ?? join(appHome(appName), "sessions");
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const isValidId = (id: string) => ID_RE.test(id);
