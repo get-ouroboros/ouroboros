@@ -24,17 +24,18 @@ export interface Turn {
 	agents?: AgentCard;
 }
 
-/** Lists a turn's subagents; selecting one shows its own transcript in the card's detail view. */
+/** Lists a turn's subagents; selecting one shows its transcript in the pane log in place of the main one. */
 export interface AgentCard {
-	root: HTMLElement;
 	list: HTMLElement;
 	count: HTMLElement;
-	detail: HTMLElement;
+	/** The "Main transcript" entry. */
+	main: HTMLButtonElement;
+	/** The pane log's subagent view: a back bar and the selected subagent's log. */
+	view: HTMLElement;
 	title: HTMLElement;
-	body: HTMLElement;
 	selected?: Subagent;
-	/** Keep the detail view scrolled to the newest output. */
-	stick: boolean;
+	/** The main transcript's scroll state, restored when going back to it. */
+	mainScroll?: { top: number; stick: boolean };
 }
 
 /** One subagent call: its card row and its own transcript, kept out of the main one. */

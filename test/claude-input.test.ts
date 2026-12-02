@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { InputStream, resultImages } from "../src/backends/claude.ts";
+import { answerInput, InputStream, parseQuestions, resultImages } from "../src/backends/claude.ts";
 
 test("a turn is over only when every sent message is answered", () => {
 	const input = new InputStream();
@@ -52,4 +52,37 @@ test("images in tool results are extracted", () => {
 	const content = [{ type: "text", text: "shot" }, { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "/9j/" } }];
 	expect(resultImages(content)).toEqual([{ mimeType: "image/jpeg", data: "/9j/" }]);
 	expect(resultImages("text")).toEqual([]);
+});
+
+const askInput = {
+	questions: [
+		{ question: "Which db?", header: "DB", multiSelect: false, options: [{ label: "Postgres", description: "SQL" }, { label: "Redis", description: "KV" }] },
+		{ question: "Which extras?", header: "Extras", multiSelect: true, options: [{ label: "Auth", description: "" }, { label: "Other", description: "dup" }] },
+	],
+};
+
+test("AskUserQuestion options get one Other entry for a free-text description", () => {
+	const qs = parseQuestions(askInput);
+	expect(qs[0]!.options.map((o) => o.label)).toEqual(["Postgres", "Redis", "Other"]);
+	expect(qs[1]!.options.map((o) => o.label)).toEqual(["Auth", "Other"]);
+	expect(qs[1]!.multiSelect).toBe(true);
+});
+
+test("choosing Other sends the typed description as the answer", () => {
+	const qs = parseQuestions(askInput);
+	const out = answerInput(askInput, qs, [
+		{ selected: ["Other"], other: "  SQLite, embedded  " },
+		{ selected: ["Auth", "Other"], other: "rate limiting" },
+	]);
+	expect(out.answers).toEqual({ "Which db?": "SQLite, embedded", "Which extras?": "Auth, rate limiting" });
+	expect(out.questions).toBe(askInput.questions);
+});
+
+test("plain picks, empty Other and unanswered questions", () => {
+	const qs = parseQuestions(askInput);
+	expect(answerInput(askInput, qs, [{ selected: ["Redis"] }, { selected: ["Other"], other: " " }]).answers).toEqual({
+		"Which db?": "Redis",
+		"Which extras?": "[No preference]",
+	});
+	expect(answerInput(askInput, qs, [{ selected: [], other: "MySQL" }]).answers).toEqual({ "Which db?": "MySQL", "Which extras?": "[No preference]" });
 });

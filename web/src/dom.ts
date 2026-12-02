@@ -2,7 +2,7 @@
 
 import ui from "./controls.module.css";
 
-/** Shared control classes: ghost, primary, round, toggle, mono, spacer. */
+/** Shared control classes: ghost, primary, round, mono, spacer. */
 export { ui };
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

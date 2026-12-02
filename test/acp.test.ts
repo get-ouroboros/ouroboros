@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { AcpBackend, toolSummary } from "../src/backends/acp.ts";
+import { AcpBackend, batchSummary, toolSummary } from "../src/backends/acp.ts";
 import type { AgentEvent, BackendOptions } from "../src/types.ts";
 
 process.env.BUILDER_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
@@ -140,4 +140,22 @@ test("images are refused with a clear error when the agent cannot take them", as
 	const b = make();
 	expect(await b.supportsImages()).toBe(false);
 	await expect(b.send("look", () => {}, [PNG])).rejects.toThrow(/does not accept images/);
+});
+
+test("runs of tool calls get a tool-summary when text resumes and at the end of the turn", async () => {
+	const b = make();
+	const events: AgentEvent[] = [];
+	await b.send("TOOLS", (e) => events.push(e));
+	const summaries = events.filter((e) => e.type === "tool-summary");
+	expect(summaries).toEqual([
+		{ type: "tool-summary", summary: "Read 2 files, ran 1 command", toolIds: ["a", "b", "c"] },
+		{ type: "tool-summary", summary: "Ran 1 command, edited 1 file", toolIds: ["d", "e"] },
+	]);
+	// The first summary comes before the text that follows the calls.
+	expect(events.findIndex((e) => e.type === "tool-summary")).toBeLessThan(events.findIndex((e) => e.type === "text"));
+});
+
+test("batchSummary skips lone calls and counts unknown kinds as other", () => {
+	expect(batchSummary(["read"])).toBeUndefined();
+	expect(batchSummary(["other", undefined, "fetch"])).toBe("Made 2 other calls, fetched 1 URL");
 });

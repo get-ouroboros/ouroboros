@@ -20,6 +20,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
 import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "../types.ts";
+import { inputPath } from "../types.ts";
 
 /** How long to wait for a model list the server discovers after session/new. */
 const MODEL_WAIT_MS = 5000;
@@ -33,6 +34,8 @@ interface Turn {
 	/** Session id while the session/prompt request is in flight. */
 	prompting?: string;
 	tools: Map<string, { name: string; summary: string; done: boolean }>;
+	/** Tool calls since the last text, summarised as one tool-summary event when text resumes or the turn ends. */
+	batch: { id: string; kind?: string }[];
 	/** Plan documents agy wrote outside the project during this turn (plan mode does that). */
 	planFiles: Set<string>;
 }
@@ -107,7 +110,7 @@ export class AcpBackend implements Backend {
 	async send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult> {
 		// The turn exists from the start, so interrupt() works while it waits for the queue, the
 		// connection or the session (agy can take a while to start).
-		const turn: Turn = { onEvent, text: "", afterTool: false, cancelled: false, tools: new Map(), planFiles: new Set() };
+		const turn: Turn = { onEvent, text: "", afterTool: false, cancelled: false, tools: new Map(), batch: [], planFiles: new Set() };
 		this.turn = turn;
 		// antigravity-acp finds a turn's output by watching for new agy conversation files, so
 		// two agy turns running at once (even in separate servers) get each other's output.
@@ -138,6 +141,7 @@ export class AcpBackend implements Backend {
 			blocks.push({ type: "text", text: this.opts.readOnly ? `${prompt}\n\n${CHAT_ONLY}` : prompt });
 			turn.prompting = sessionId;
 			const res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
+			this.flushToolSummary(turn);
 			await this.surfacePlanFiles(turn);
 			return { text: turn.text, stopReason: turn.cancelled ? "cancelled" : res.stopReason };
 		} catch (e) {
@@ -326,6 +330,7 @@ export class AcpBackend implements Backend {
 					// Chunks carry no message boundaries; text resuming after a tool call is a new message.
 					const text = turn.text && turn.afterTool ? `\n\n${u.content.text}` : u.content.text;
 					turn.afterTool = false;
+					this.flushToolSummary(turn);
 					turn.text += text;
 					turn.onEvent({ type: "text", text });
 				}
@@ -348,6 +353,7 @@ export class AcpBackend implements Backend {
 		if (!tool) {
 			tool = { name: toolName(u), summary: toolSummary(u), done: false };
 			turn.tools.set(id, tool);
+			turn.batch.push({ id, kind: u.kind ?? undefined });
 			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: toolInput(u.rawInput) });
 		} else if (u.title && toolSummary(u) !== tool.summary) {
 			// agy refines a call's title as it learns more (e.g. once the path is known): show the latest one.
@@ -364,6 +370,14 @@ export class AcpBackend implements Backend {
 			}
 			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: u.status, output });
 		}
+	}
+
+	/** agy has no tool_use_summary like Claude's: describe the run of calls since the last text ourselves. */
+	private flushToolSummary(turn: Turn): void {
+		const batch = turn.batch;
+		turn.batch = [];
+		const summary = batchSummary(batch.map((b) => b.kind));
+		if (summary) turn.onEvent({ type: "tool-summary", summary, toolIds: batch.map((b) => b.id) });
 	}
 
 	/** If agy still put its answer in a plan document instead of the chat, show the document in the chat. */
@@ -402,18 +416,37 @@ function toolName(u: ToolCallUpdate): string {
 export function toolSummary(u: ToolCallUpdate): string {
 	// agy titles file tools with the bare tool name ("read_file"); the path is more useful.
 	// A file read shows the path being read unless the title already names the file.
-	const path = u.locations?.[0]?.path || (u.kind === "read" ? pathFromInput(u.rawInput) : undefined);
+	const path = u.locations?.[0]?.path || (u.kind === "read" ? inputPath(u.rawInput) : undefined);
 	const title = u.title ?? "";
 	const usePath = !!path && (!title.includes(" ") || (u.kind === "read" && !title.includes(path.split(/[\\/]/).pop()!)));
 	const s = (usePath ? path : title).replace(/\s+/g, " ").trim();
 	return s.length > 100 ? `${s.slice(0, 99)}…` : s;
 }
 
-function pathFromInput(input: unknown): string | undefined {
-	if (typeof input !== "object" || input === null) return undefined;
-	const o = input as Record<string, unknown>;
-	const v = o.file_path ?? o.path ?? o.absolute_path ?? o.filePath;
-	return typeof v === "string" && v ? v : undefined;
+const KIND_VERBS: Record<string, [string, string, string]> = {
+	read: ["Read", "file", "files"],
+	edit: ["Edited", "file", "files"],
+	delete: ["Deleted", "file", "files"],
+	move: ["Moved", "file", "files"],
+	search: ["Ran", "search", "searches"],
+	execute: ["Ran", "command", "commands"],
+	fetch: ["Fetched", "URL", "URLs"],
+	think: ["Thought", "time", "times"],
+};
+
+/** "Read 3 files, ran 2 commands" for a run of ACP tool calls by kind; undefined for fewer than two calls. */
+export function batchSummary(kinds: (string | undefined)[]): string | undefined {
+	if (kinds.length < 2) return undefined;
+	const counts = new Map<string, number>();
+	for (const k of kinds) {
+		const key = k && KIND_VERBS[k] ? k : "other";
+		counts.set(key, (counts.get(key) ?? 0) + 1);
+	}
+	const parts = [...counts].map(([k, n]) => {
+		const v = KIND_VERBS[k];
+		return v ? `${v[0]} ${n} ${n === 1 ? v[1] : v[2]}` : `Made ${n} other call${n === 1 ? "" : "s"}`;
+	});
+	return parts.map((p, i) => (i ? p[0]!.toLowerCase() + p.slice(1) : p)).join(", ");
 }
 
 function errorText(e: unknown): string {

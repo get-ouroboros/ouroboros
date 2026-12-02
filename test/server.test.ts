@@ -4,8 +4,13 @@ import { Session } from "../src/session.ts";
 import type { BackendKind } from "../src/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
 
+let builder: FakeBackend | undefined;
 const session = new Session({
-	create: (kind, o) => new FakeBackend(kind, o.role, o.model, o.effort, [], o),
+	create: (kind, o) => {
+		const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+		if (o.role === "builder") builder = b;
+		return b;
+	},
 	parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
 	cwd: "/tmp",
 	builder: { spec: "claude:opus" },
@@ -23,6 +28,19 @@ const upgradeHeaders = (extra: Record<string, string>) => ({
 	"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
 	...extra,
 });
+
+/** An open, authorised client socket and a poller over the messages it has received. */
+async function connect() {
+	const sock = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=secret`, { headers: { Origin: base } } as unknown as string[]);
+	const msgs: any[] = [];
+	const waitFor = async (pred: (m: any) => boolean) => {
+		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);
+		return msgs.find(pred);
+	};
+	sock.onmessage = (m) => msgs.push(JSON.parse(String(m.data)));
+	await new Promise((r) => (sock.onopen = r));
+	return { sock, waitFor };
+}
 
 const built = await Bun.file(`${import.meta.dir}/../web/dist/index.html`).exists();
 
@@ -62,16 +80,7 @@ test("WebSocket upgrade needs a same-origin Origin, the right Host, and the toke
 
 test("a connected client gets replay + state, live events, and rejections", async () => {
 	await session.chat("builder", "before connect");
-	const sock = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=secret`, {
-		headers: { Origin: `http://127.0.0.1:${server.port}` },
-	} as unknown as string[]);
-	const msgs: any[] = [];
-	const waitFor = async (pred: (m: any) => boolean) => {
-		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);
-		return msgs.find(pred);
-	};
-	sock.onmessage = (m) => msgs.push(JSON.parse(String(m.data)));
-	await new Promise((r) => (sock.onopen = r));
+	const { sock, waitFor } = await connect();
 
 	const replay = await waitFor((m) => m.type === "replay");
 	expect(replay.events.some((e: any) => e.type === "user" && e.text === "before connect")).toBe(true);
@@ -83,5 +92,26 @@ test("a connected client gets replay + state, live events, and rejections", asyn
 	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/agy model id/);
 	sock.send(JSON.stringify({ type: "listModels" }));
 	expect((await waitFor((m) => m.type === "models")).models.claude).toBeArray();
+	sock.close();
+});
+
+test("question answers from a client reach the asking backend; malformed ones are rejected", async () => {
+	let answers: unknown;
+	builder!.replies = [
+		async () => {
+			answers = await builder!.opts!.askQuestion!([{ question: "Q?", header: "Q", multiSelect: true, options: [{ label: "A", description: "a" }] }]);
+			return { text: "", stopReason: "end_turn" };
+		},
+	];
+	const { sock, waitFor } = await connect();
+	const turn = session.chat("builder", "ask me");
+	const q = await waitFor((m) => m.type === "question");
+	expect(q.questions[0].question).toBe("Q?");
+	sock.send(JSON.stringify({ type: "question", id: q.id, answers: [{ selected: "A" }] }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/selected/);
+	sock.send(JSON.stringify({ type: "question", id: q.id, answers: [{ selected: ["A", "Other"], other: "mine" }] }));
+	await turn;
+	expect(answers).toEqual([{ selected: ["A", "Other"], other: "mine" }]);
+	expect(await waitFor((m) => m.type === "question-resolved")).toBeTruthy();
 	sock.close();
 });

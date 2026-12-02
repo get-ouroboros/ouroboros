@@ -104,6 +104,21 @@ const conn = agent({ name: "mock" })
 			await new Promise<void>((resolve) => (s.cancel = resolve));
 			return { stopReason: "cancelled" };
 		}
+		if (text.includes("TOOLS")) {
+			const calls = [
+				{ toolCallId: "a", title: "read_file", kind: "read" as const, locations: [{ path: "/x/a.ts" }] },
+				{ toolCallId: "b", title: "read_file", kind: "read" as const, locations: [{ path: "/x/b.ts" }] },
+				{ toolCallId: "c", title: "Run ls", kind: "execute" as const },
+			];
+			for (const c of calls) {
+				await update({ sessionUpdate: "tool_call", ...c, status: "in_progress" });
+				await update({ sessionUpdate: "tool_call_update", toolCallId: c.toolCallId, status: "completed" });
+			}
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } });
+			await update({ sessionUpdate: "tool_call", toolCallId: "d", title: "Run x", kind: "execute", status: "in_progress" });
+			await update({ sessionUpdate: "tool_call", toolCallId: "e", title: "Edit", kind: "edit", locations: [{ path: "/x/a.ts" }], status: "in_progress" });
+			return { stopReason: "end_turn" };
+		}
 		await update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "pondering" } });
 		const tool = { toolCallId: "t1", title: "Read notes.txt", kind: "read" as const, locations: [{ path: "/x/notes.txt" }] };
 		await update({ sessionUpdate: "tool_call", ...tool, status: "pending" });

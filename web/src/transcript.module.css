@@ -63,9 +63,6 @@ details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margi
 .toolBody { margin: 6px 0 8px 24px; display: grid; gap: 8px; }
 .toolGroupList, .subtools { margin-left: 7px; padding-left: 14px; border-left: 1px solid var(--line); }
 .toolGroupList { margin-block: 4px 2px; display: grid; gap: 3px; }
-:global(body.no-tool-details) .toolBody { display: none; }
-:global(body.no-tool-details) details.tool > summary { cursor: default; pointer-events: none; }
-:global(body.no-tool-details) details.tool > summary::before { display: none; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
 .notice, .info, .turnEnd { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
@@ -80,6 +77,16 @@ details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margi
 .permSummary { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 10px; }
 .permActions { display: flex; gap: 8px; }
 .perm.resolved { border-color: var(--line); box-shadow: none; }
+.question { display: flex; flex-direction: column; gap: 12px; }
+.qGroup { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.qHeader { padding: 0; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.qOption { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.qOption input { margin-top: 3px; }
+.qText { display: flex; flex-direction: column; min-width: 0; }
+.qLabel { font-weight: 500; }
+.qDesc { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.qOther { font: inherit; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: inherit; margin-left: 24px; }
+.question.resolved .qOption { cursor: default; }
 .allowed { color: var(--ok); }
 .denied { color: var(--danger); }
 
@@ -104,7 +111,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .toolSummary > summary .count { flex: none; color: var(--muted); }
 .turn > * + .toolSummary, .turn > .toolSummary + * { margin-top: 6px; }
 
-/* subagent card: a turn's subagents, each opening into its own transcript */
+/* subagent card: a switcher between the main transcript and each subagent's transcript */
 .agents {
 	display: flex; flex-direction: column; min-height: 0; max-height: 100%;
 	border: 1px solid var(--line); border-radius: 12px; background: var(--raised); box-shadow: var(--shadow); padding: 6px 8px;
@@ -118,23 +125,24 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .agents.collapsed .agentsChevron { transform: rotate(-45deg); }
 .agents.collapsed > :not(.agentsHead) { display: none !important; }
 .agents.collapsed .agentsHead { padding-bottom: 2px; }
-.agents > ul, .agents > div:not([hidden]) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.agents > div:not([hidden]) { display: flex; flex-direction: column; }
-.agentsList { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.agentsList { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .agentItem, .agentsDetailTitle {
 	display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left;
 	border: 0; background: transparent; border-radius: 8px; padding: 5px 6px; font-size: 13.5px; cursor: pointer;
 }
 .agentItem[data-status="completed"] .mark { color: var(--ok); }
 .agentItem:hover { background: var(--sunken); }
+.agentItem[aria-pressed="true"] { background: var(--sunken); box-shadow: inset 2px 0 0 var(--accent); }
+.agentMain .name { color: var(--text-soft); }
 .agentItem .name, .agentsDetailTitle .name { flex: none; font-weight: 500; }
 .agentItem .summary, .agentsDetailTitle .summary { flex: 1; min-width: 0; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agentStatus { flex: none; font-size: 12px; color: var(--muted); }
 .agentItem[data-status="failed"] .agentStatus, .agentItem[data-status="failed"] .mark { color: var(--danger); }
-.agentsDetailBar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.agentsDetailBar { display: flex; align-items: center; gap: 8px; min-width: 0; position: sticky; top: -8px; z-index: 1; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 12px; }
 .agentsBack { flex: none; font-size: 12.5px; padding: 3px 9px; border-radius: 999px; }
 .agentsDetailTitle { cursor: default; padding-inline: 0; }
-.agentsDetailBody { flex: 1 1 auto; min-height: 0; max-height: 55vh; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; padding: 4px 4px 4px 12px; border-left: 1px solid var(--line); }
+/* a subagent's transcript shown in the pane log in place of the main one */
+[data-view="subagent"] > :not(.agentView) { display: none !important; }
 .agentLog > * + * { margin-top: 8px; }
 .agentLog > .tool + .tool, .agentLog > .tool + .subtools, .agentLog > .subtools + .tool { margin-top: 3px; }
 .agentLog:empty::before { content: attr(data-empty); color: var(--muted); font-size: 12.5px; }
@@ -144,6 +152,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .images { display: flex; flex-wrap: wrap; gap: 8px; }
 .image { padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--sunken); cursor: zoom-in; line-height: 0; }
 .image img { display: block; max-width: 240px; max-height: 180px; object-fit: contain; }
+.toolPreview { margin: 4px 0 6px 24px; }
 .userImages .image img { max-width: 160px; max-height: 120px; }
 
 /* new transcript items ease in */
@@ -163,4 +172,5 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .handbackTitle { flex: none; font-weight: 600; color: var(--text-soft); }
 .handback > summary .name { flex: none; font-weight: 500; color: var(--text); }
 .handback > summary .summary { min-width: 0; }
+.subagentReport > summary .handbackTitle { color: var(--accent); }
 .handbackBody { margin-top: 8px; font-size: 15px; }

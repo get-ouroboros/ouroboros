@@ -13,6 +13,21 @@ export type ImageType = (typeof IMAGE_TYPES)[number];
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMAGES = 10;
 
+/** Read-file tools across backends (Claude's `Read`, ACP's `read_file`). */
+export const isReadTool = (name?: string) => !!name && /^read(_?file)?$/i.test(name);
+
+/** The file path in a tool's input, if any. */
+export function inputPath(input: unknown): string | undefined {
+	if (!input || typeof input !== "object") return undefined;
+	const o = input as Record<string, unknown>;
+	const v = o.file_path ?? o.path ?? o.Path ?? o.FilePath ?? o.filePath ?? o.absolute_path ?? o.AbsolutePath;
+	return typeof v === "string" && v ? v : undefined;
+}
+
+const IMAGE_EXTS: Record<string, ImageType> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+/** The MIME type of an image file, by extension; undefined for anything else. */
+export const imageMimeType = (path: string): ImageType | undefined => IMAGE_EXTS[/\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ""];
+
 /** An image attached to a user message (or returned by an agent): base64 data without a data: prefix. */
 export interface ImageAttachment {
 	mimeType: ImageType;
@@ -62,6 +77,24 @@ export interface PermissionRequest {
 	summary: string;
 }
 
+/** A multiple-choice question an agent asks the user (Claude's AskUserQuestion). */
+export interface Question {
+	question: string;
+	header: string;
+	multiSelect: boolean;
+	/** The agent's options followed by OTHER_OPTION, which takes a free-text description. */
+	options: { label: string; description: string }[];
+}
+
+/** The option that lets the user describe their own answer instead of picking one of the agent's. */
+export const OTHER_OPTION = "Other";
+
+/** The user's answer to one Question: chosen option labels, and the description typed for OTHER_OPTION. */
+export interface QuestionAnswer {
+	selected: string[];
+	other?: string;
+}
+
 export interface BackendOptions {
 	role: Role;
 	cwd: string;
@@ -74,6 +107,8 @@ export interface BackendOptions {
 	yolo?: boolean;
 	/** Asked before a tool that is not auto-approved runs. Resolve true to allow. */
 	askPermission?: (req: PermissionRequest) => Promise<boolean>;
+	/** Asked when the agent poses questions; one answer per question, or undefined if the user dismissed them. */
+	askQuestion?: (questions: Question[]) => Promise<QuestionAnswer[] | undefined>;
 	/** Backend session to continue (Claude: SDK resume; agy: ACP session/resume or session/load). */
 	resumeSessionId?: string;
 	/** Called when the backend's session id changes (undefined after reset), so it can be persisted. */
@@ -128,4 +163,6 @@ export type ClientMessage =
 	| { type: "setRounds"; rounds: number }
 	| { type: "reset"; role?: Role }
 	| { type: "listModels" }
-	| { type: "permission"; id: string; allow: boolean };
+	| { type: "permission"; id: string; allow: boolean }
+	/** Answers to a question request, one per question; omitted to dismiss it. */
+	| { type: "question"; id: string; answers?: QuestionAnswer[] };

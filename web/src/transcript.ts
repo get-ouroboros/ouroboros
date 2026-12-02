@@ -1,8 +1,8 @@
 // Renders session events into each pane's transcript.
 
 import type { SessionEvent } from "../../src/session.ts";
-import { type AgentEvent, IMAGE_TYPES, type Role } from "../../src/types.ts";
-import { send } from "./connection.ts";
+import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Role } from "../../src/types.ts";
+import { send, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, type Pane, panes, type Subagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
@@ -39,8 +39,6 @@ function touched() {
 		scrollQueued = false;
 		for (const p of Object.values(panes)) {
 			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
-			// An open subagent card follows its output like the pane log does.
-			for (const t of p.turns.values()) if (t.agents?.selected && t.agents.stick) t.agents.body.scrollTop = t.agents.body.scrollHeight;
 		}
 	});
 }
@@ -114,6 +112,8 @@ export interface ToolData {
 	name: string;
 	/** Container for subagent calls nested under this one. */
 	children?: HTMLElement;
+	/** Inline preview of an image the call read or returned, right after the row. */
+	preview?: HTMLElement;
 }
 
 function renderToolBody(d: ToolData) {
@@ -125,6 +125,19 @@ const HANDBACK = "SubagentHandback";
 /** Reports longer than this start collapsed. */
 const HANDBACK_COLLAPSE_CHARS = 900;
 
+/** A collapsible report card: "<title> <who> <summary>" heading over the rendered markdown body. */
+function reportCard(id: string, cls: string, title: string, who: string, summary: string | undefined, tooltip: string, body: string): HTMLDetailsElement {
+	const d = el("details", cls);
+	d.id = id;
+	d.open = body.length <= HANDBACK_COLLAPSE_CHARS;
+	const head = d.appendChild(el("summary"));
+	head.append(el("span", css.mark), el("span", css.handbackTitle, title), el("span", css.name, who));
+	if (summary) head.append(el("span", css.summary, summary));
+	head.title = tooltip;
+	renderRich(d.appendChild(el("div", `${css.text} ${css.handbackBody}`)), body);
+	return d;
+}
+
 /** A subagent's final report (Claude's SubagentHandback tool), shown as a card rather than a tool row. */
 function handbackCard(role: Role, turn: number, e: ToolEvent) {
 	const p = panes[role];
@@ -135,15 +148,7 @@ function handbackCard(role: Role, turn: number, e: ToolEvent) {
 		const message = typeof input.message === "string" ? input.message : typeof e.input === "string" ? e.input : "";
 		const sub = e.parentId ? p.subagents.get(e.parentId) : undefined;
 		const who = sub?.name ?? (e.parentId ? "Subagent" : cap(role));
-		const d = el("details", css.handback);
-		d.id = id;
-		d.open = message.length <= HANDBACK_COLLAPSE_CHARS;
-		const head = d.appendChild(el("summary"));
-		head.append(el("span", css.mark), el("span", css.handbackTitle, "Report"), el("span", css.name, who));
-		if (sub?.summary) head.append(el("span", css.summary, sub.summary));
-		head.title = `Report from ${who}${e.parentId ? ` (${e.parentId})` : ""}`;
-		const body = d.appendChild(el("div", `${css.text} ${css.handbackBody}`));
-		renderRich(body, message || "(empty report)");
+		const d = reportCard(id, css.handback, "Report", who, sub?.summary, `Report from ${who}${e.parentId ? ` (${e.parentId})` : ""}`, message || "(empty report)");
 		card = d;
 		if (sub) {
 			sub.log.append(d);
@@ -188,15 +193,21 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 		touched();
 	}
 	const row = d.row;
-	const sum = row.querySelector<HTMLElement>(`:scope > summary .${css.summary}`)!;
-	if (e.summary && sum.textContent !== e.summary) {
-		sum.textContent = e.summary;
-		sum.parentElement!.title = `${e.name} ${e.summary}`;
-	}
 	if (e.input !== undefined) d.input = e.input;
+	const sum = row.querySelector<HTMLElement>(`:scope > summary .${css.summary}`)!;
+	// A read shows the file it read, not the bare tool name some backends title it with.
+	const text = (isReadTool(e.name) ? inputPath(d.input) : undefined) ?? e.summary;
+	if (text && sum.textContent !== text) {
+		sum.textContent = text;
+		sum.parentElement!.title = `${e.name} ${text}`;
+	}
 	if (e.output !== undefined) d.output = e.output;
 	d.failed = e.status === "failed";
 	setStatus(row, e.status);
+	if (e.status === "completed" && !d.preview && isReadTool(e.name)) {
+		const path = inputPath(d.input);
+		if (path && imageMimeType(path)) toolPreview(d, `/read-image?token=${encodeURIComponent(token ?? "")}&path=${encodeURIComponent(path)}`, path);
+	}
 	renderToolBody(d);
 	const group = row.closest<HTMLElement>(`.${css.toolGroup}`);
 	if (group) syncGroup(group);
@@ -207,6 +218,9 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 function agentCard(role: Role, turn: number): AgentCard {
 	const t = turnBox(role, turn);
 	if (t.agents) return t.agents;
+	const p = panes[role];
+	// A newer turn's card replaces the previous one; leave any subagent view it had open.
+	for (const o of p.turns.values()) if (o.agents?.selected) selectSubagent(role, o.agents, undefined);
 	const root = el("section", css.agents);
 	const head = root.appendChild(el("button", css.agentsHead));
 	head.type = "button";
@@ -220,36 +234,49 @@ function agentCard(role: Role, turn: number): AgentCard {
 		head.setAttribute("aria-expanded", String(!collapsed));
 	});
 	const list = root.appendChild(el("ul", css.agentsList));
-	const detail = root.appendChild(el("div", null));
-	detail.hidden = true;
-	const bar = detail.appendChild(el("div", css.agentsDetailBar));
-	const back = bar.appendChild(el("button", `${ui.ghost} ${css.agentsBack}`, "\u2190 All subagents"));
+	const main = list.appendChild(el("li")).appendChild(el("button", `${css.agentItem} ${css.agentMain}`));
+	main.type = "button";
+	main.setAttribute("aria-pressed", "true");
+	main.append(el("span", css.name, "Main transcript"));
+	// The subagent view shown in the pane log in place of the main transcript.
+	const view = el("div", css.agentView);
+	const bar = view.appendChild(el("div", css.agentsDetailBar));
+	const back = bar.appendChild(el("button", `${ui.ghost} ${css.agentsBack}`, "\u2190 Main transcript"));
 	back.type = "button";
 	const title = bar.appendChild(el("span", css.agentsDetailTitle));
-	const body = detail.appendChild(el("div", css.agentsDetailBody));
-	const card: AgentCard = { root, list, count, detail, title, body, stick: true };
-	body.addEventListener("scroll", () => {
-		card.stick = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-	});
-	back.addEventListener("click", () => selectSubagent(card, undefined));
-	// Pinned to the pane's top-right corner; a newer turn's card replaces the previous one.
-	panes[role].dock.replaceChildren(enter(root));
+	const card: AgentCard = { list, count, main, view, title };
+	main.addEventListener("click", () => selectSubagent(role, card, undefined));
+	back.addEventListener("click", () => selectSubagent(role, card, undefined));
+	p.dock.replaceChildren(enter(root));
 	t.agents = card;
 	return card;
 }
 
-/** Show one subagent's transcript in its card, or (undefined) go back to the list. */
-function selectSubagent(card: AgentCard, sub: Subagent | undefined) {
+/** Show one subagent's transcript in the pane log, or (undefined) go back to the main transcript. */
+function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) {
+	const p = panes[role];
+	const prev = card.selected;
+	if (prev === sub) return;
+	if (!prev) card.mainScroll = { top: p.log.scrollTop, stick: p.stick };
 	card.selected = sub;
-	card.list.hidden = !!sub;
-	card.detail.hidden = !sub;
+	for (const b of card.list.querySelectorAll<HTMLElement>(`.${css.agentItem}`)) {
+		const on = b === (sub ? sub.item : card.main);
+		b.setAttribute("aria-pressed", String(on));
+	}
 	if (sub) {
-		card.body.replaceChildren(sub.log);
+		card.view.replaceChildren(card.view.firstElementChild!, sub.log);
 		syncSubagentTitle(sub);
-		card.stick = true;
+		p.log.append(card.view);
+		p.log.dataset.view = "subagent";
+		p.log.scrollTop = 0;
+		p.stick = true;
 		touched();
 	} else {
-		card.body.replaceChildren();
+		card.view.remove();
+		delete p.log.dataset.view;
+		const m = card.mainScroll;
+		p.stick = m?.stick ?? true;
+		p.log.scrollTop = p.stick ? p.log.scrollHeight : (m?.top ?? 0);
 	}
 }
 
@@ -270,13 +297,14 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 		const log = el("div", css.agentLog);
 		log.dataset.empty = "No output yet";
 		const s: Subagent = (sub = { card, item, name: e.name, summary: e.summary, status: "running", log, block: null });
-		item.addEventListener("click", () => selectSubagent(card, s));
+		item.addEventListener("click", () => selectSubagent(role, card, s));
 		p.subagents.set(e.id, sub);
 	}
 	if (e.summary) sub.summary = e.summary;
 	sub.name = e.name.replace(/^(Agent|Task)\((.*)\)$/, "$2");
 	sub.status = e.status === "started" ? "running" : e.status === "failed" ? "failed" : "done";
 	if (e.status === "failed" && e.output) sub.log.append(el("div", css.error, e.output));
+	if (e.status === "completed" && e.output) subagentReport(role, turn, e.id, sub, e.output);
 	const item = sub.item;
 	item.querySelector(`.${css.name}`)!.textContent = sub.name;
 	item.querySelector(`.${css.summary}`)!.textContent = sub.summary;
@@ -287,6 +315,18 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 	const subs = [...p.subagents.values()].filter((x) => x.card === sub.card);
 	const running = subs.filter((x) => x.status === "running").length;
 	sub.card.count.textContent = `${subs.length} \u00b7 ${running ? `${running} running` : "all finished"}`;
+	touched();
+}
+
+/** A subagent's final result (its Agent/Task call's output), shown in the main transcript as a markdown card. */
+function subagentReport(role: Role, turn: number, id: string, sub: Subagent, output: string) {
+	const cardId = `subreport-${role}-${id}`;
+	if (document.getElementById(cardId)) return;
+	const d = reportCard(cardId, `${css.handback} ${css.subagentReport}`, "Subagent report", sub.name, sub.summary, `Report from the ${sub.name} subagent`, output);
+	setStatus(d, "completed");
+	const t = turnBox(role, turn);
+	t.box.append(enter(d));
+	t.kind = "handback";
 	touched();
 }
 
@@ -312,8 +352,7 @@ function toolSummary(role: Role, turn: number, summary: string, ids: string[]) {
 		while (top.parentElement && top.parentElement !== t.box) top = top.parentElement;
 		if (top.parentElement !== t.box || top.classList.contains(css.toolSummary)) continue;
 		items.add(top);
-		const next = top.nextElementSibling;
-		if (top === row && next?.classList.contains(css.subtools)) items.add(next);
+		if (top === row) for (const x of trailing(row)) items.add(x);
 	}
 	if (!items.size) return;
 	const ordered = [...t.box.children].filter((c) => items.has(c));
@@ -335,14 +374,12 @@ function toolSummary(role: Role, turn: number, summary: string, ids: string[]) {
 function syncGroup(box: HTMLElement) {
 	const rows = [...box.querySelectorAll<HTMLElement>(`.${css.tool}`)].filter((r) => !r.parentElement?.classList.contains(css.subtools));
 	const status = rows.some((r) => r.dataset.status === "failed") ? "failed" : rows.every((r) => r.dataset.status === "completed") ? "completed" : "running";
-	box.querySelector(`:scope > summary .${css.count}`)!.textContent = `${rows.length} call${rows.length === 1 ? "" : "s"}`;
-	// A run of Read calls shows which files were read without having to expand it.
-	const span = box.querySelector<HTMLElement>(`:scope > summary > .${css.summary}`);
-	if (span) {
-		const paths = rows.map((r) => r.querySelector(`:scope > summary .${css.summary}`)?.textContent ?? "");
-		span.textContent = paths.map(baseName).filter(Boolean).join(", ");
-		span.parentElement!.title = paths.join("\n");
-	}
+	const count = box.querySelector(`:scope > summary .${css.count}`)!;
+	// A run of reads shows "Read 3 files"; the paths are on each row and in the tooltip.
+	if (box.dataset.read !== undefined) {
+		count.textContent = `${rows.length} file${rows.length === 1 ? "" : "s"}`;
+		count.parentElement!.title = rows.map((r) => r.querySelector(`:scope > summary .${css.summary}`)?.textContent ?? "").filter(Boolean).join("\n");
+	} else count.textContent = `${rows.length} call${rows.length === 1 ? "" : "s"}`;
 	// A lone call under a summary shows its details directly, without repeating its own row.
 	const single = rows.length === 1;
 	box.classList.toggle(css.single, single);
@@ -350,7 +387,12 @@ function syncGroup(box: HTMLElement) {
 	setStatus(box, status);
 }
 
-const baseName = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? p;
+/** The elements that travel with a tool row: its nested subagent calls and its image preview. */
+function trailing(row: Element): Element[] {
+	const out: Element[] = [];
+	for (let n = row.nextElementSibling; n && (n.classList.contains(css.subtools) || n.classList.contains(css.toolPreview)); n = n.nextElementSibling) out.push(n);
+	return out;
+}
 
 /** Consecutive top-level calls to the same tool collapse into one group row showing the call count. */
 function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
@@ -362,12 +404,12 @@ function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 		if (!g.list) {
 			const box = el("details", css.toolGroup);
 			const summary = box.appendChild(el("summary"));
-			summary.append(el("span", css.mark), el("span", css.name, name), ...(name === "Read" ? [el("span", css.summary)] : []), el("span", css.count));
+			summary.append(el("span", css.mark), el("span", css.name, isReadTool(name) ? "Read" : name), el("span", css.count));
+			if (isReadTool(name)) box.dataset.read = "";
 			g.list = box.appendChild(el("div", css.toolGroupList));
 			g.first.before(box);
-			const sub = g.first.nextElementSibling?.classList.contains(css.subtools) ? g.first.nextElementSibling : null;
-			g.list.append(g.first);
-			if (sub) g.list.append(sub);
+			const after = trailing(g.first);
+			g.list.append(g.first, ...after);
 		}
 		g.list.append(row);
 	}
@@ -383,32 +425,53 @@ function setStatus(row: HTMLElement, status: string) {
 
 const SHOWN_TYPES = new Set<string>(IMAGE_TYPES);
 
-/** Image thumbnails; clicking one opens it full size (the viewer is loaded on first use). */
+/** One thumbnail button; clicking it opens the image full size (the viewer is loaded on first use). */
+function thumb(src: string, alt: string): HTMLButtonElement {
+	const button = el("button", css.image);
+	button.type = "button";
+	button.title = "View full size";
+	const im = button.appendChild(el("img"));
+	im.src = src;
+	im.alt = alt;
+	im.decoding = "async";
+	im.addEventListener("load", touched, { once: true });
+	button.addEventListener("click", () => void import("./lightbox.ts").then((m) => m.openImage(src, alt)));
+	return button;
+}
+
+/** Image thumbnails from base64 data. */
 function imageThumbs(images: { mimeType: string; data: string }[], cls: string, label: string): HTMLElement {
 	const box = el("div", cls);
 	images.forEach((img, i) => {
 		if (!SHOWN_TYPES.has(img.mimeType)) return;
-		const src = `data:${img.mimeType};base64,${img.data}`;
-		const alt = images.length > 1 ? `${label} ${i + 1}` : label;
-		const button = box.appendChild(el("button", css.image));
-		button.type = "button";
-		button.title = "View full size";
-		const im = button.appendChild(el("img"));
-		im.src = src;
-		im.alt = alt;
-		im.decoding = "async";
-		im.addEventListener("load", touched, { once: true });
-		button.addEventListener("click", () => void import("./lightbox.ts").then((m) => m.openImage(src, alt)));
+		box.append(thumb(`data:${img.mimeType};base64,${img.data}`, images.length > 1 ? `${label} ${i + 1}` : label));
 	});
 	return box;
 }
 
-/** An image an agent or tool returned: under its subagent if it has one, else in the turn. */
+/** Show (or replace) a tool call's inline image preview, right after its row. A preview that fails to load is removed. */
+function toolPreview(d: ToolData, src: string, alt: string) {
+	const box = el("div", `${css.images} ${css.toolPreview}`);
+	const button = box.appendChild(thumb(src, alt));
+	button.querySelector("img")!.addEventListener("error", () => {
+		box.remove();
+		if (d.preview === box) d.preview = undefined;
+	}, { once: true });
+	if (d.preview) d.preview.replaceWith(box);
+	else d.row.after(box);
+	d.preview = box;
+	touched();
+}
+
+/** An image an agent or tool returned: under the tool row that returned it, else under its subagent, else in the turn. */
 function agentImage(role: Role, turn: number, a: Extract<AgentEvent, { type: "image" }>) {
 	const p = panes[role];
+	if (!SHOWN_TYPES.has(a.mimeType)) return;
+	const tool = a.parentId ? p.tools.get(a.parentId) : undefined;
+	if (tool) return toolPreview(tool, `data:${a.mimeType};base64,${a.data}`, `Image from ${tool.name}`);
 	const box = imageThumbs([a], css.images, "Image from the agent");
 	const sub = a.parentId ? p.subagents.get(a.parentId) : undefined;
-	const subLog = sub?.log ?? (a.parentId ? p.tools.get(a.parentId)?.row.closest<HTMLElement>(`.${css.agentLog}`) : null);
+	const subLog = sub?.log;
 	if (subLog) {
 		subLog.append(box);
 		if (sub) sub.block = null;
@@ -465,12 +528,62 @@ function permissionCard(e: Extract<SessionEvent, { type: "permission" }>) {
 	return card;
 }
 
+/** Questions an agent asks: a radio (or checkbox, for multiSelect) group per question with each option's
+ *  description; picking "Other" reveals a field for the user's own answer. */
+function questionCard(e: Extract<SessionEvent, { type: "question" }>) {
+	const card = el("div", `${css.perm} ${css.question}`);
+	card.id = `question-${e.id}`;
+	const groups = e.questions.map((q, qi) => {
+		const group = card.appendChild(el("fieldset", css.qGroup));
+		if (q.header) group.append(el("legend", css.qHeader, q.header));
+		group.append(el("div", css.permTitle, q.question));
+		const name = `q-${e.id}-${qi}`;
+		const inputs = q.options.map((o) => {
+			const label = group.appendChild(el("label", css.qOption));
+			const input = label.appendChild(el("input"));
+			input.type = q.multiSelect ? "checkbox" : "radio";
+			input.name = name;
+			input.value = o.label;
+			const text = label.appendChild(el("span", css.qText));
+			text.append(el("span", css.qLabel, o.label));
+			if (o.description) text.append(el("span", css.qDesc, o.description));
+			return input;
+		});
+		const other = group.appendChild(el("input", css.qOther));
+		other.type = "text";
+		other.placeholder = "Describe your answer";
+		other.hidden = true;
+		const otherInput = inputs.find((i) => i.value === OTHER_OPTION);
+		const sync = () => {
+			other.hidden = !otherInput?.checked;
+			if (!other.hidden) other.focus();
+		};
+		for (const i of inputs) i.onchange = sync;
+		return { inputs, other };
+	});
+	const actions = card.appendChild(el("div", css.permActions));
+	const submit = actions.appendChild(el("button", ui.primary, "Submit"));
+	const dismiss = actions.appendChild(el("button", null, "Dismiss"));
+	submit.onclick = () =>
+		send({
+			type: "question",
+			id: e.id,
+			answers: groups.map(({ inputs, other }) => {
+				const selected = inputs.filter((i) => i.checked).map((i) => i.value);
+				return selected.includes(OTHER_OPTION) ? { selected, other: other.value } : { selected };
+			}),
+		});
+	dismiss.onclick = () => send({ type: "question", id: e.id });
+	return card;
+}
+
 export function clearPane(p: Pane) {
 	p.log.replaceChildren();
 	p.turns.clear();
 	p.tools.clear();
 	p.subagents.clear();
 	p.dock.replaceChildren();
+	delete p.log.dataset.view;
 	p.stick = true;
 }
 
@@ -548,6 +661,18 @@ export function renderEvent(e: SessionEvent): void {
 			if (card) {
 				card.classList.add(css.resolved);
 				card.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", e.allow ? css.allowed : css.denied, e.allow ? "Allowed" : "Denied"));
+			}
+			break;
+		}
+		case "question":
+			append(e.role, questionCard(e));
+			break;
+		case "question-resolved": {
+			const card = document.getElementById(`question-${e.id}`);
+			if (card) {
+				card.classList.add(css.resolved);
+				for (const i of card.querySelectorAll("input")) i.disabled = true;
+				card.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", e.answers ? css.allowed : css.denied, e.answers ? "Answered" : "Dismissed"));
 			}
 			break;
 		}

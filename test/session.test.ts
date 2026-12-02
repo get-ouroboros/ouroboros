@@ -287,3 +287,33 @@ test("send now on a stopped turn's queued steers starts a turn with them", async
 	await session.sendNow("builder");
 	expect(builder.prompts).toEqual(["build", "Note from the user, sent while you were working:\nuse tabs"]);
 });
+
+test("questions are broadcast, answerable, dismissable, and dismissed on stop", async () => {
+	const { session, builder, events } = setup();
+	const got: unknown[] = [];
+	const questions = [{ question: "Which db?", header: "DB", multiSelect: false, options: [{ label: "Postgres", description: "" }, { label: "Other", description: "" }] }];
+	const ask = async () => {
+		got.push(await builder.opts!.askQuestion!(questions));
+		return { text: "", stopReason: "end_turn" };
+	};
+	builder.replies = [ask, ask, ask];
+
+	const first = session.chat("builder", "go");
+	const req = events.find((e) => e.type === "question") as { id: string };
+	expect(req).toMatchObject({ role: "builder", questions });
+	expect(() => session.answerQuestion(req.id, [])).toThrow(/Expected 1 answer/);
+	session.answerQuestion(req.id, [{ selected: ["Other"], other: "SQLite" }]);
+	await first;
+	expect(session.history().some((e) => e.type === "question-resolved" && e.id === req.id)).toBe(true);
+
+	const second = session.chat("builder", "again");
+	session.answerQuestion((events.filter((e) => e.type === "question").at(-1) as { id: string }).id, undefined);
+	await second;
+
+	const third = session.chat("builder", "once more");
+	await session.stop();
+	await third;
+	expect(got).toEqual([[{ selected: ["Other"], other: "SQLite" }], undefined, undefined]);
+	expect(events.filter((e) => e.type === "question-resolved").length).toBe(3);
+	expect(() => session.answerQuestion(req.id, undefined)).toThrow();
+});

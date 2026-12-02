@@ -2,12 +2,13 @@ import {
 	query,
 	type AgentDefinition,
 	type CanUseTool,
+	type HookCallback,
 	type Options,
 	type SDKMessage,
 	type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { toolInput, toolOutput } from "./tool-detail.ts";
-import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "../types.ts";
+import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type TurnResult } from "../types.ts";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
@@ -222,7 +223,7 @@ export class ClaudeBackend implements Backend {
 	}
 
 	private buildOptions(abort: AbortController): Options {
-		const { readOnly, yolo, cwd, askPermission } = this.opts;
+		const { readOnly, yolo, cwd, askPermission, askQuestion } = this.opts;
 		const options: Options = {
 			cwd,
 			model: this.model,
@@ -240,6 +241,21 @@ export class ClaudeBackend implements Backend {
 		if (readOnly) options.tools = ["Read", "Grep", "Glob"];
 		else options.agents = { implementer: IMPLEMENTER };
 
+		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
+		// canUseTool). The long timeout leaves the user time to answer.
+		if (askQuestion) {
+			const hook: HookCallback = async (h) => {
+				const input = (h as { tool_input?: Record<string, unknown> }).tool_input ?? {};
+				const questions = parseQuestions(input);
+				const answers = await askQuestion(questions);
+				return {
+					hookSpecificOutput: answers
+						? { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: answerInput(input, questions, answers) }
+						: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The user dismissed the question." },
+				};
+			};
+			options.hooks = { PreToolUse: [{ matcher: "AskUserQuestion", hooks: [hook], timeout: 7 * 24 * 3600 }] };
+		}
 		if (yolo) {
 			options.permissionMode = "bypassPermissions";
 			options.allowDangerouslySkipPermissions = true;
@@ -300,6 +316,35 @@ export class InputStream {
 			}
 		}
 	}
+}
+
+/** AskUserQuestion's questions, each with OTHER_OPTION appended (the tool expects the client to offer it). */
+export function parseQuestions(input: Record<string, unknown>): Question[] {
+	const raw = Array.isArray(input.questions) ? (input.questions as Record<string, unknown>[]) : [];
+	return raw.map((q) => {
+		const options = (Array.isArray(q.options) ? (q.options as Record<string, unknown>[]) : [])
+			.map((o) => ({ label: str(o.label), description: str(o.description) }))
+			.filter((o) => o.label && o.label !== OTHER_OPTION);
+		options.push({ label: OTHER_OPTION, description: "Describe your own answer" });
+		return { question: str(q.question), header: str(q.header), multiSelect: q.multiSelect === true, options };
+	});
+}
+
+/** AskUserQuestion's input with the user's answers filled in: question text -> comma-separated answer, where
+ *  choosing OTHER_OPTION contributes the description the user typed instead of the word "Other". */
+export function answerInput(input: Record<string, unknown>, questions: Question[], answers: QuestionAnswer[]): Record<string, unknown> {
+	const out: Record<string, string> = {};
+	questions.forEach((q, i) => {
+		const a = answers[i] ?? { selected: [] };
+		const other = a.other?.trim();
+		// Picking "Other" without typing anything leaves nothing to send for it.
+		const picked = a.selected.flatMap((l) => (l !== OTHER_OPTION ? [l] : other ? [other] : []));
+		// Text typed without picking anything still counts as the "Other" answer.
+		if (!picked.length && other) picked.push(other);
+		if (!q.multiSelect) picked.splice(1);
+		out[q.question] = picked.length ? picked.join(", ") : "[No preference]";
+	});
+	return { ...input, answers: out };
 }
 
 function toolName(name: string, input: Record<string, unknown>): string {

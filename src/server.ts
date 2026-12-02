@@ -1,7 +1,7 @@
 // Localhost-only HTTP + WebSocket server for the web UI.
 
 import { ROLES, type Session } from "./session.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type Role } from "./types.ts";
+import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, type Role } from "./types.ts";
 
 /** Largest WebSocket message: a full set of base64 images plus text. */
 export const MAX_MESSAGE_BYTES = Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 3) + 1024 * 1024;
@@ -37,6 +37,14 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 				if (req.headers.get("origin") !== sameOrigin(host)) return new Response("Forbidden: bad Origin\n", { status: 403 });
 				if (url.searchParams.get("token") !== token) return new Response("Unauthorized: bad token\n", { status: 401 });
 				return srv.upgrade(req) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
+			}
+			if (url.pathname === "/read-image") {
+				// Preview of an image file an agent read; only paths recorded from read tool calls are served.
+				if (url.searchParams.get("token") !== token || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
+				const img = session.readImage(url.searchParams.get("path") ?? "");
+				const f = img && Bun.file(img.path);
+				if (!img || !f || !(await f.exists())) return new Response("Not found\n", { status: 404 });
+				return new Response(f, { headers: { "Content-Type": img.mimeType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
 			}
 			const file = webFile(url.pathname);
 			if (!file || req.method !== "GET") return new Response("Not found\n", { status: 404 });
@@ -117,7 +125,21 @@ async function handle(session: Session, raw: string, reply: (msg: unknown) => vo
 			return reply({ type: "models", models: await session.listModels() });
 		case "permission":
 			return session.answerPermission(String(m.id), m.allow === true);
+		case "question":
+			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		default:
 			throw new Error(`Unknown message type "${(m as { type?: unknown }).type}".`);
 	}
+}
+
+/** Client-sent question answers, checked for shape; undefined (dismiss) when absent. */
+function parseAnswers(v: unknown): QuestionAnswer[] | undefined {
+	if (v === undefined || v === null) return undefined;
+	if (!Array.isArray(v)) throw new Error("Answers must be a list.");
+	return v.map((a) => {
+		const o = (a ?? {}) as Record<string, unknown>;
+		if (!Array.isArray(o.selected) || !o.selected.every((x) => typeof x === "string")) throw new Error("Each answer needs a list of selected options.");
+		if (o.other !== undefined && typeof o.other !== "string") throw new Error("An answer's description must be text.");
+		return { selected: o.selected as string[], ...(typeof o.other === "string" && { other: o.other }) };
+	});
 }

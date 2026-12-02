@@ -1,5 +1,6 @@
 // Readable rendering of a tool call's input and output for the expandable tool rows.
 
+import { isReadTool } from "../../src/types.ts";
 import { el } from "./dom.ts";
 import s from "./toolDetails.module.css";
 
@@ -16,7 +17,7 @@ function block(label: string, text: string, cls?: "del" | "add" | "err"): HTMLEl
 /** Bash command, Edit old/new strings and file paths are shown as such; everything else as pretty JSON. */
 export function renderInput(input: unknown, name?: string): HTMLElement[] {
 	// A Read row already shows its path, so only its output is worth expanding.
-	if (input == null || name === "Read") return [];
+	if (input == null || isReadTool(name)) return [];
 	if (!isObj(input)) return [block("Input", typeof input === "string" ? input : JSON.stringify(input, null, 2))];
 	const out: HTMLElement[] = [];
 	const rest: Obj = { ...input };

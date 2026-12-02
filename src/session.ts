@@ -2,13 +2,16 @@
 
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, type Effort, EFFORTS, type ImageAttachment, type ModelInfo, type Role, ROLES, type TurnResult } from "./types.ts";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, type Effort, EFFORTS, type ImageAttachment, type ModelInfo, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, imageMimeType, inputPath, isReadTool } from "./types.ts";
 
 export { EFFORTS, ROLES };
 
+/** Absolute, normalised path (`..` and `.` collapsed) of `path` relative to `cwd`. Kept free of node:path: the web build type-checks this file. */
+const resolvePath = (cwd: string, path: string) => decodeURIComponent(new URL(path.replace(/[%#?]/g, encodeURIComponent), `file://${cwd.replace(/[%#?]/g, encodeURIComponent).replace(/\/?$/, "/")}`).pathname);
+
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission">,
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion">,
 ) => Backend;
 
 export interface RoleState {
@@ -50,6 +53,9 @@ export type SessionEvent =
 	| { type: "loop-end"; rounds: number; stopped: string; costUsd?: number }
 	| { type: "permission"; id: string; role: Role; tool: string; summary: string }
 	| { type: "permission-resolved"; id: string; allow: boolean }
+	| { type: "question"; id: string; role: Role; questions: Question[] }
+	/** answers is undefined when the user dismissed the questions (or they were cancelled). */
+	| { type: "question-resolved"; id: string; answers?: QuestionAnswer[] }
 	| { type: "cleared"; role: Role }
 	| { type: "info"; role?: Role; text: string }
 	| { type: "error"; role?: Role; message: string };
@@ -78,6 +84,8 @@ export class Session {
 	private loopCtl?: AbortController;
 	private permissions = new Map<string, { role: Role; resolve: (allow: boolean) => void }>();
 	private permSeq = 0;
+	private questions = new Map<string, { role: Role; count: number; resolve: (answers: QuestionAnswer[] | undefined) => void }>();
+	private questionSeq = 0;
 	private modelCache: Partial<Record<BackendKind, ModelInfo[]>> = {};
 	private listeners = new Set<(e: SessionEvent) => void>();
 	private log: SessionEvent[] = [];
@@ -90,6 +98,8 @@ export class Session {
 	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes. */
 	private interrupted?: { task?: string; resume: LoopResume };
 	private historyLimit: number;
+	/** Absolute paths of image files an agent read this session: the only files the server serves as previews. */
+	private readImages = new Set<string>();
 	rounds: number;
 	lastTask?: string;
 	lastBuilderText?: string;
@@ -146,6 +156,12 @@ export class Session {
 		if (this.log.length > this.historyLimit) this.log.splice(0, this.log.length - this.historyLimit);
 	}
 
+	/** An image file an agent read (path as given in the tool input), with its MIME type; undefined for anything else. */
+	readImage(path: string): { path: string; mimeType: string } | undefined {
+		const abs = resolvePath(this.o.cwd, path);
+		return this.readImages.has(abs) ? { path: abs, mimeType: imageMimeType(abs)! } : undefined;
+	}
+
 	snapshot(): SessionState {
 		const roles = {} as Record<Role, RoleState>;
 		for (const role of ROLES) {
@@ -187,6 +203,7 @@ export class Session {
 			model,
 			effort: kind === "claude" ? effort : undefined,
 			askPermission: (req) => this.askPermission(role, req.tool, req.summary),
+			askQuestion: (questions) => this.askQuestion(role, questions),
 		});
 	}
 
@@ -209,6 +226,10 @@ export class Session {
 	}
 
 	private onAgentEvent(role: Role, event: AgentEvent) {
+		if (event.type === "tool" && isReadTool(event.name)) {
+			const path = inputPath(event.input);
+			if (path && imageMimeType(path)) this.readImages.add(resolvePath(this.o.cwd, path));
+		}
 		this.emit({ type: "agent", role, turn: this.running[role] ?? this.lastTurn[role], event });
 	}
 
@@ -377,6 +398,7 @@ export class Session {
 		this.loopCtl?.abort();
 		const interrupts = ROLES.filter((r) => this.running[r] !== undefined).map((r) => this.backends[r].interrupt());
 		for (const id of this.permissions.keys()) this.answerPermission(id, false);
+		for (const id of this.questions.keys()) this.answerQuestion(id, undefined);
 		await Promise.all(interrupts);
 	}
 
@@ -396,6 +418,26 @@ export class Session {
 		this.permissions.delete(id);
 		this.emit({ type: "permission-resolved", id, allow });
 		p.resolve(allow);
+	}
+
+	// --- questions ---
+
+	private askQuestion(role: Role, questions: Question[]): Promise<QuestionAnswer[] | undefined> {
+		const id = `q${++this.questionSeq}`;
+		return new Promise((resolve) => {
+			this.questions.set(id, { role, count: questions.length, resolve });
+			this.emit({ type: "question", id, role, questions });
+		});
+	}
+
+	/** Answer a pending question request: one answer per question, or undefined to dismiss it. */
+	answerQuestion(id: string, answers: QuestionAnswer[] | undefined) {
+		const q = this.questions.get(id);
+		if (!q) throw new Error("That question is no longer pending.");
+		if (answers && answers.length !== q.count) throw new Error(`Expected ${q.count} answer${q.count === 1 ? "" : "s"}.`);
+		this.questions.delete(id);
+		this.emit({ type: "question-resolved", id, answers });
+		q.resolve(answers);
 	}
 
 	// --- settings ---
