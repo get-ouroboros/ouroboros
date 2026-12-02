@@ -14,7 +14,7 @@ function addMissing(parent: HTMLElement, tag: string, id: string, attrs: Record<
 }
 
 /**
- * Creates the page shell an index.html may leave out: header#top (h1, nav#modes, #flash, #conn, #cwd),
+ * Creates the page shell an index.html may leave out: header#top (h1, #flash, #conn, #cwd),
  * nav#sessions and main#panes. Elements already present are kept; idempotent.
  */
 export function ensureShell() {
@@ -30,7 +30,6 @@ export function ensureShell() {
 		h1.textContent = document.title || "Ouroboros";
 		top.prepend(h1);
 	}
-	addMissing(top, "nav", "modes", { "aria-label": "View" });
 	addMissing(top, "span", "flash", { role: "status" });
 	addMissing(top, "span", "conn");
 	addMissing(top, "span", "cwd", { title: "Working directory" });
@@ -45,7 +44,6 @@ export function ensureShell() {
 		main.id = "panes";
 		document.getElementById("sessions")!.after(main);
 	}
-	body.dataset.mode ??= "split";
 }
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

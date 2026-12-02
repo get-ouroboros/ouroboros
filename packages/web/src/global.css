@@ -142,3 +142,13 @@ summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 	option:checked { color: var(--clay); font-weight: 500; }
 	option::checkmark { order: 1; margin-left: auto; }
 }
+
+/* header: title, status, working directory */
+#top { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--line); min-width: 0; }
+#top h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 19px/1.2 var(--serif); letter-spacing: -0.01em; flex: 0 1 auto; }
+#flash, #conn { color: var(--danger); font-size: 12.5px; }
+#cwd { font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@media (max-width: 640px) {
+	#top { padding-inline: 12px; gap: 10px; }
+	#top h1 { display: none; }
+}

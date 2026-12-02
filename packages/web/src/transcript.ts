@@ -291,18 +291,11 @@ function agentCard(role: Role, turn: number): AgentCard {
 	const card: AgentCard = { list, count, main, view, title };
 	main.addEventListener("click", () => {
 		selectSubagent(role, card, undefined);
-		showPane(role);
 	});
 	back.addEventListener("click", () => selectSubagent(role, card, undefined));
 	setRoleAgents(role, enter(root));
 	t.agents = card;
 	return card;
-}
-
-/** In single view, switch to the pane whose subagent list was used. */
-function showPane(role: Role) {
-	const mode = document.body.dataset.mode;
-	if (mode !== "split" && mode !== role) document.querySelector<HTMLButtonElement>(`#modes [data-mode="${role}"]`)?.click();
 }
 
 /** A top-level subagent's row in its turn's sidebar list. */
@@ -313,7 +306,6 @@ function dockItem(role: Role, turn: number, sub: Subagent) {
 	item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus));
 	item.addEventListener("click", () => {
 		selectSubagent(role, card, sub);
-		showPane(role);
 	});
 	sub.card = card;
 	sub.item = item;
@@ -513,7 +505,6 @@ function linkToSubagent(role: Role, d: HTMLDetailsElement, sub: Subagent) {
 		ev.preventDefault(); // don't toggle the card
 		if (!sub.card) return;
 		selectSubagent(role, sub.card, sub);
-		showPane(role);
 	});
 	name.replaceWith(link);
 }

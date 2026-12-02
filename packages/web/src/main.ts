@@ -8,7 +8,6 @@ import { renderBtw } from "./btw.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage } from "./extend.ts";
-import { initLayout, renderLayout } from "./layout.ts";
 import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { applyModelPrefs, expectNewSession, isFresh } from "./modelPrefs.ts";
 import { initSettings, renderSettings } from "./settings.ts";
@@ -22,7 +21,6 @@ function renderState(animateTitle = true) {
 	const online = isOnline() && !!state;
 	document.body.classList.toggle("offline", !online);
 	renderPanes();
-	renderLayout();
 	if (!state) return;
 	if (state.title) showTitle(state.title, animateTitle);
 	$("cwd").textContent = state.cwd;
@@ -146,7 +144,6 @@ function handle(m: ServerMessage, replaying = false): boolean {
 
 createPanes(renderState);
 guardPageDrops();
-initLayout();
 initSettings();
 initSidebar();
 renderState();

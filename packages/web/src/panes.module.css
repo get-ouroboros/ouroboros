@@ -1,19 +1,14 @@
-/* panes: one at a time, or split; in split a working agent gets the larger share */
+/* panes: side by side; a working primary agent gets the larger share */
 .panes { display: flex; min-height: 0; min-width: 0; }
 .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; flex: 1 1 0; transition: flex-grow 0.5s var(--ease); }
-/* data-primary: the primary role's pane (first; loop and plan controls). data-shown: on show in the view mode. */
+/* data-primary: the primary role's pane (first; loop and plan controls). */
 .pane:not([data-primary]) { --accent: var(--simplifier); }
 .pane:not([data-primary]) :global(.builder-only) { display: none; }
-.pane[data-primary] [data-hide-pane], :global(body:not([data-mode="split"])) [data-hide-pane] { display: none; }
-.pane:not([data-shown]) { display: none; }
-:global(body:not([data-mode="split"])) .head .roleDot, :global(body:not([data-mode="split"])) .head h2 { display: none; }
-:global(body[data-mode="split"]) .pane + .pane { border-left: 1px solid var(--line); }
-:global(body[data-mode="split"]) .panes[data-focus="primary"] .pane[data-primary] { flex-grow: 2.33; }
-/* the Hide button slides its pane shut before switching to the primary's view */
-:global(body[data-mode="split"]) .pane[data-hiding] { flex-grow: 0; border: 0; }
+.pane + .pane { border-left: 1px solid var(--line); }
+.panes[data-focus="primary"] .pane[data-primary] { flex-grow: 2.33; }
 @media (max-width: 899.98px) {
-	:global(body[data-mode="split"]) .panes { flex-direction: column; }
-	:global(body[data-mode="split"]) .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }
+	.panes { flex-direction: column; }
+	.pane + .pane { border-left: 0; border-top: 1px solid var(--line); }
 }
 .head { display: flex; flex-wrap: wrap; gap: 10px; row-gap: 4px; align-items: center; padding: 12px 20px 6px; min-width: 0; }
 .roleDot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }

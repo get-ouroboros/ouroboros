@@ -144,7 +144,6 @@ const paneHtml = () => `
 		<button class="${ui.ghost} builder-only" data-q="review" title="Run review rounds on what the builder has already done">Review existing work</button>
 		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
 		<button class="${ui.ghost}" data-q="reset" title="Start a fresh conversation">New chat</button>
-		<button class="${ui.ghost}" data-hide-pane aria-label="Hide pane" title="Hide the simplifier pane (Split shows it again)"></button>
 	</div>
 	<div class="${s.logWrap}">
 		<div class="${s.log}" role="log" data-q="log"></div>
@@ -212,7 +211,7 @@ export function createPanes(renderState: () => void) {
  * Makes a pane for each role in the session's agents that has none yet, orders them, and marks the primary.
  * Returns the roles whose panes were just made.
  */
-/** The role list syncPanes last arranged the panes for (as in layout.ts's builtFor). */
+/** The role list syncPanes last arranged the panes for. */
 let syncedFor: string | undefined;
 
 export function syncPanes(): Role[] {
@@ -288,27 +287,18 @@ function createPane(role: Role) {
 		p.input.title = "Enter to send, Shift+Enter or Option+Enter for a new line";
 		if (EMPTY_TEXT[role]) p.log.dataset.empty = EMPTY_TEXT[role];
 		p.send.append(icon("send"));
-		p.root.querySelector("[data-hide-pane]")?.append(icon("cross"));
 		const stopTurn = q<HTMLButtonElement>("stopTurn");
 		stopTurn.append(icon("stop"));
 		stopTurn.addEventListener("click", () => send({ type: "stop" }));
 		p.handOver.addEventListener("click", () => send({ type: "handOver" }));
-		// The last position seen while the log was visible: hiding the pane (another view mode) resets its
-		// scroll, so it's restored when the pane shows again.
-		let top = 0;
-		let hidden = false;
 		p.log.addEventListener("scroll", () => {
 			if (!p.log.clientHeight) return;
-			top = p.log.scrollTop;
 			p.stick = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight < 40;
 		});
 		// Follow any growth while pinned to the bottom (images loading, details opening, the log shrinking
 		// as the composer grows), not just appends and stream frames.
 		const resized = new ResizeObserver(() => {
-			if (!p.log.clientHeight) return void (hidden = true);
 			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
-			else if (hidden) p.log.scrollTop = top;
-			hidden = false;
 		});
 		resized.observe(p.log);
 		// Each child resizes when anything inside it grows, so watching direct children covers nested changes.
@@ -603,6 +593,10 @@ function placeholder(role: Role, steering: boolean): string {
 /** Sync controls with the session state. */
 export function renderPanes() {
 	const state = store.state;
+	// A working primary agent alone gets the larger share of the split.
+	const roles = paneRoles();
+	const working = roles.filter((r) => state?.roles[r]?.turn != null);
+	$("panes").dataset.focus = working.length === 1 && working[0] === roles[0] ? "primary" : "";
 	const b = primaryPane();
 	// No state means no primary pane (paneRoles() is empty).
 	if (!b || b !== controlsPane || !state) return;
