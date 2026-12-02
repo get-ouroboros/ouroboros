@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseModelSpec } from "../src/backends/index.ts";
 import { CliError, parseCli } from "../src/cli.ts";
-import { loadSaved, resumeHint, SessionStore, type SavedSession } from "../src/persist.ts";
-import { Session } from "../src/session.ts";
+import { loadHistory, loadSaved, resumeHint, SessionStore, type SavedSession } from "../src/persist.ts";
+import { Session, type SessionEvent } from "../src/session.ts";
 import type { BackendOptions } from "../src/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -138,4 +138,70 @@ test("session ids from the backends are persisted; state changes update the stor
 	expect(s.roles.builder).toEqual({ spec: "claude:m1", effort: "max", sessionId: "c-old" });
 	expect(s.roles.simplifier).toEqual({ spec: "agy:m1", sessionId: "simplifier-new" });
 	await session.close();
+});
+
+const fakeSession = (restore?: ConstructorParameters<typeof Session>[0]["restore"]) =>
+	new Session({
+		create: (kind, o) => new FakeBackend(kind, o.role, o.model, o.effort),
+		parseSpec: parseModelSpec,
+		cwd: "/w",
+		builder: { spec: "claude:m1" },
+		simplifier: { spec: "agy:m1" },
+		rounds: 2,
+		restore,
+	});
+
+test("SessionStore: transcript is written once started, debounced, and read back by loadHistory", async () => {
+	const dir = tmp();
+	const store = new SessionStore({ id: "h1", cwd: "/w", rounds: 2, roles: { builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" } } }, dir);
+	const events: SessionEvent[] = [{ type: "info", text: "x" }];
+	store.scheduleHistory(() => ({ title: "T", lastTask: "task", events }), 5);
+	store.flushHistory();
+	expect(loadHistory("h1", dir)).toBeUndefined(); // not started yet
+	store.setSessionId("builder", "c-1");
+	store.scheduleHistory(() => ({ title: "T", lastTask: "task", events }), 5);
+	await Bun.sleep(30);
+	expect(loadHistory("h1", dir)).toEqual({ title: "T", lastTask: "task", events });
+	expect(loadHistory("missing", dir)).toBeUndefined();
+	expect(loadHistory("../x", dir)).toBeUndefined();
+});
+
+test("a resumed session replays the saved transcript and continues after it", async () => {
+	const first = fakeSession();
+	await first.chat("builder", "hello");
+	first.title = "Greeting";
+	const saved = { title: first.title, lastTask: "the task", events: first.history() };
+	await first.close();
+	// Round-trip through JSON like the file does.
+	const restore = JSON.parse(JSON.stringify(saved)) as typeof saved;
+
+	const second = fakeSession(restore);
+	expect(second.history()).toEqual(saved.events);
+	expect(second.snapshot().title).toBe("Greeting");
+	expect(second.snapshot().lastTask).toBe("the task");
+	const oldTurns = saved.events.flatMap((e) => (e.type === "turn-start" ? [e.turn] : []));
+	expect(oldTurns.length).toBeGreaterThan(0);
+	await second.chat("builder", "again");
+	const newStart = second.history().filter((e) => e.type === "turn-start").at(-1) as Extract<SessionEvent, { type: "turn-start" }>;
+	expect(newStart.turn).toBeGreaterThan(Math.max(...oldTurns));
+	expect(second.history().slice(0, saved.events.length)).toEqual(saved.events);
+	await second.close();
+});
+
+test("restoring closes turns, permission prompts and questions left open by a crash", async () => {
+	const s = fakeSession({
+		events: [
+			{ type: "turn-start", role: "builder", turn: 7 },
+			{ type: "permission", id: "p3", role: "builder", tool: "Bash", summary: "ls" },
+			{ type: "question", id: "q2", role: "builder", questions: [] },
+			{ type: "user", role: "builder", text: "steer", source: "steer", id: "s4", queued: true, turn: 7 },
+		],
+	});
+	expect(s.history().slice(4)).toEqual([
+		{ type: "permission-resolved", id: "p3", allow: false },
+		{ type: "question-resolved", id: "q2" },
+		{ type: "turn-end", role: "builder", turn: 7, stopReason: "cancelled" },
+	]);
+	expect(s.snapshot().busy).toBe(false);
+	await s.close();
 });

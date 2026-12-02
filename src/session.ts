@@ -109,6 +109,8 @@ export interface SessionOptions {
 	historyLimit?: number;
 	/** Writes a short title for the task (see title.ts). Without it the session has no generated title. */
 	generateTitle?: (text: string, cwd: string) => Promise<string | undefined>;
+	/** Transcript of a resumed session: becomes history() so the page shows it as before the restart. */
+	restore?: { events: SessionEvent[]; title?: string; lastTask?: string };
 }
 
 /** Tool events in history that keep their input/output (each up to ~8 KB). */
@@ -160,6 +162,44 @@ export class Session {
 			const { kind, model } = o.parseSpec(o[role].spec);
 			this.backends[role] = this.make(role, kind, model, o[role].effort);
 		}
+		if (o.restore) this.restore(o.restore);
+	}
+
+	/** Loads a saved transcript. Whatever was still open when it was saved (turns, permission prompts, questions)
+	 *  is closed, and id counters continue past the saved ones so new turns and prompts don't collide. */
+	private restore(r: NonNullable<SessionOptions["restore"]>) {
+		this.title = r.title;
+		this.titleRequested = !!r.title;
+		this.lastTask = r.lastTask;
+		const open = new Map<number, Role>();
+		const pending = new Map<string, "permission" | "question">();
+		const seq = (id: string) => Number(id.slice(1)) || 0;
+		for (const e of r.events) {
+			if (e.type === "state") continue;
+			this.log.push(e);
+			if (e.type === "turn-start") {
+				open.set(e.turn, e.role);
+				this.turnSeq = Math.max(this.turnSeq, e.turn);
+				this.lastTurn[e.role] = e.turn;
+			} else if (e.type === "turn-end") open.delete(e.turn);
+			else if (e.type === "permission") {
+				pending.set(e.id, "permission");
+				this.permSeq = Math.max(this.permSeq, seq(e.id));
+			} else if (e.type === "question") {
+				pending.set(e.id, "question");
+				this.questionSeq = Math.max(this.questionSeq, seq(e.id));
+			} else if (e.type === "permission-resolved" || e.type === "question-resolved") pending.delete(e.id);
+			else if (e.type === "user" && e.source === "steer") this.steerSeq = Math.max(this.steerSeq, seq(e.id));
+			else if (e.type === "agent" && e.event.type === "tool") {
+				if (e.event.input !== undefined || e.event.output !== undefined) this.detailed.push(e);
+				const path = isReadTool(e.event.name) ? inputPath(e.event.input) : undefined;
+				if (path && imageMimeType(path)) this.readImages.add(resolvePath(this.o.cwd, path));
+			}
+		}
+		for (const [id, kind] of pending)
+			this.log.push(kind === "permission" ? { type: "permission-resolved", id, allow: false } : { type: "question-resolved", id });
+		for (const [turn, role] of open) this.log.push({ type: "turn-end", role, turn, stopReason: "cancelled" });
+		if (this.log.length > this.historyLimit) this.log.splice(0, this.log.length - this.historyLimit);
 	}
 
 	// --- events ---

@@ -1,8 +1,10 @@
-// Saved sessions for --resume: each role's model, effort and backend session id, in ~/.ouroboros/sessions/<id>.json.
+// Saved sessions for --resume: each role's model, effort and backend session id, in ~/.ouroboros/sessions/<id>.json,
+// and the transcript (event log, title, last task) the web UI replays, in <id>.history.json.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { SessionEvent } from "./session.ts";
 import type { Effort, Finish, Role } from "./types.ts";
 
 export interface SavedRole {
@@ -21,6 +23,13 @@ export interface SavedSession {
 	yolo?: boolean;
 	updatedAt: string;
 	roles: Record<Role, SavedRole>;
+}
+
+/** What the web UI shows of a session: replayed to clients on connect after a resume. */
+export interface SavedHistory {
+	title?: string;
+	lastTask?: string;
+	events: SessionEvent[];
 }
 
 export const sessionsDir = () => process.env.OUROBOROS_SESSIONS_DIR ?? join(homedir(), ".ouroboros", "sessions");
@@ -43,9 +52,27 @@ export function loadSaved(id: string, dir = sessionsDir()): SavedSession {
 	return s;
 }
 
+/** The saved transcript of a session; undefined when there is none or it can't be read. */
+export function loadHistory(id: string, dir = sessionsDir()): SavedHistory | undefined {
+	if (!isValidId(id)) return undefined;
+	try {
+		const h = JSON.parse(readFileSync(join(dir, `${id}.history.json`), "utf8")) as SavedHistory;
+		return Array.isArray(h?.events) ? h : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+const writeAtomic = (file: string, data: unknown, space?: string) => {
+	writeFileSync(`${file}.tmp`, JSON.stringify(data, null, space));
+	renameSync(`${file}.tmp`, file);
+};
+
 /** Writes the saved session on every change, once a backend session has started. */
 export class SessionStore {
 	private data: SavedSession;
+	private historyTimer?: ReturnType<typeof setTimeout>;
+	private historySource?: () => SavedHistory;
 
 	constructor(
 		init: Omit<SavedSession, "updatedAt">,
@@ -91,8 +118,26 @@ export class SessionStore {
 		this.data.updatedAt = new Date().toISOString();
 		mkdirSync(this.dir, { recursive: true });
 		const file = join(this.dir, `${this.data.id}.json`);
-		writeFileSync(`${file}.tmp`, JSON.stringify(this.data, null, "\t"));
-		renameSync(`${file}.tmp`, file);
+		writeAtomic(file, this.data, "\t");
+	}
+
+	/** Saves the transcript from get() within delayMs, coalescing bursts of events (text deltas). */
+	scheduleHistory(get: () => SavedHistory, delayMs = 1000) {
+		this.historySource = get;
+		if (this.historyTimer) return;
+		this.historyTimer = setTimeout(() => this.flushHistory(), delayMs);
+		(this.historyTimer as { unref?: () => void }).unref?.();
+	}
+
+	/** Writes a pending transcript now (on exit). Nothing is written before a backend session has started. */
+	flushHistory() {
+		clearTimeout(this.historyTimer);
+		this.historyTimer = undefined;
+		const get = this.historySource;
+		if (!get || !this.started) return;
+		this.historySource = undefined;
+		mkdirSync(this.dir, { recursive: true });
+		writeAtomic(join(this.dir, `${this.data.id}.history.json`), get());
 	}
 }
 

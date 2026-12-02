@@ -4,7 +4,7 @@
 import { createBackend, parseModelSpec } from "./backends/index.ts";
 import { printBanner } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
-import { loadSaved, newSessionId, resumeHint, SessionStore } from "./persist.ts";
+import { loadHistory, loadSaved, newSessionId, resumeHint, SessionStore } from "./persist.ts";
 import { startServer } from "./server.ts";
 import { ROLES, Session } from "./session.ts";
 import { generateTitle } from "./title.ts";
@@ -85,9 +85,13 @@ const session = new Session({
 	finish: cfg.finish,
 	yolo: cfg.yolo,
 	generateTitle,
+	restore: cfg.resume ? loadHistory(cfg.resume.id) : undefined,
 });
+const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
+const flushHistory = () => safeSave(() => store.flushHistory());
 session.subscribe((e) => {
 	if (e.type === "state") safeSave(() => store.update(e.state.roles, e.state.rounds, e.state.finish));
+	store.scheduleHistory(savedHistory);
 });
 if (cfg.resume) {
 	console.log(`Resuming session ${store.id}${resumed.length ? ` (${resumed.join(" and ")})` : ""}.`);
@@ -99,6 +103,7 @@ const crash = (e: unknown) => {
 	if (crashed) process.exit(1);
 	crashed = true;
 	console.error(`ouroboros: crashed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+	flushHistory();
 	printResumeHint();
 	process.exit(1);
 };
@@ -136,6 +141,7 @@ if (cfg.open && process.platform === "darwin") Bun.spawn(["open", server.url], {
 let quitting = false;
 async function quit() {
 	if (quitting) {
+		flushHistory();
 		printResumeHint();
 		process.exit(130);
 	}
@@ -143,6 +149,7 @@ async function quit() {
 	console.log("\nShutting down…");
 	server.stop();
 	await session.close();
+	flushHistory();
 	printResumeHint();
 	process.exit(0);
 }
