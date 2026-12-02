@@ -734,7 +734,7 @@ export class Session {
 				skipBuild: o.skipBuild,
 				resume: o.resume,
 				builderMessage: this.lastBuilderText,
-				rounds: this.rounds,
+				rounds: () => this.rounds,
 				builder: this.withSteers(this.primary, o.images),
 				simplifier: this.withSteers(SIMPLIFIER),
 				signal: ctl.signal,

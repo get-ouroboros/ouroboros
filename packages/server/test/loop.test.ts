@@ -55,6 +55,16 @@ describe("runLoop", () => {
 		expect(phases.at(-1)).toBe("done: simplifier had no suggestions");
 	});
 
+	test("picks up a rounds change while running", async () => {
+		const { phases, builder, simplifier, base } = setup();
+		builder.replies = ["Built.", "Applied 1.", "Applied 2."];
+		simplifier.replies = ["1. a", "2. b"];
+		let rounds = 1;
+		const summary = await runLoop({ ...base, task: "t", rounds: () => rounds, onPhase: (p) => { phases.push(p); if (p === "build") rounds = 2; } });
+		expect(phases).toEqual(["build", "review 1/2", "apply 1/2", "review 2/2", "apply 2/2", "done: ran 2 rounds"]);
+		expect(summary).toMatchObject({ rounds: 2, stopped: "max-rounds" });
+	});
+
 	test("respects the rounds limit", async () => {
 		const { log, simplifier, base } = setup();
 		simplifier.replies = ["1. x", "1. y", "1. z"];

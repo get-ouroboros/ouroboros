@@ -12,7 +12,8 @@ export interface LoopOptions {
 	skipBuild?: boolean;
 	/** With skipBuild: the builder's last message, shown to the simplifier. */
 	builderMessage?: string;
-	rounds: number;
+	/** Review rounds; a function is read before each round, so a running loop picks up changes. */
+	rounds: number | (() => number);
 	builder: Pick<Backend, "send" | "interrupt">;
 	simplifier: Pick<Backend, "send" | "interrupt">;
 	onEvent: (role: Role, e: AgentEvent) => void;
@@ -145,12 +146,15 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 			if (h) return finish(0, h, failed(h, "builder"), start);
 			builderMessage = r.text;
 		}
+		const maxRounds = () => (typeof o.rounds === "function" ? o.rounds() : o.rounds);
 		const first = start.phase === "build" ? 1 : start.round;
-		for (let round = first; round <= o.rounds || (round === first && start.phase === "apply"); round++) {
+		// The last round run (rounds may change while the loop runs, so count rather than read the setting).
+		let ran = first - 1;
+		for (let round = first; round <= maxRounds() || (round === first && start.phase === "apply"); round++) {
 			let suggestions: string;
 			if (round === first && start.phase === "apply") suggestions = start.suggestions;
 			else {
-				o.onPhase(`review ${round}/${o.rounds}`);
+				o.onPhase(`review ${round}/${maxRounds()}`);
 				const review = await turn("simplifier", reviewPrompt(round, o.task, builderMessage));
 				let hr = halt(review);
 				// Stopped with "hand over": pass on whatever the simplifier wrote so far instead of discarding it.
@@ -161,13 +165,14 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 				suggestions = handedOver ? `${HANDOVER_NOTE}\n\n${review.text.trim()}` : review.text.trim();
 			}
 
-			o.onPhase(`apply ${round}/${o.rounds}`);
+			o.onPhase(`apply ${round}/${maxRounds()}`);
 			const apply = await turn("builder", applyPrompt(suggestions));
 			const ha = halt(apply);
 			if (ha) return finish(round, ha, failed(ha, "builder"), { phase: "apply", round, suggestions });
 			builderMessage = apply.text;
+			ran = round;
 		}
-		return finish(o.rounds, "max-rounds", `done: ran ${o.rounds} round${o.rounds === 1 ? "" : "s"}`);
+		return finish(ran, "max-rounds", `done: ran ${ran} round${ran === 1 ? "" : "s"}`);
 	} finally {
 		o.signal?.removeEventListener("abort", onAbort);
 	}
