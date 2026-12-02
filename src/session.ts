@@ -3,7 +3,7 @@
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "./usage.ts";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, imageMimeType, inputPath, isReadTool } from "./types.ts";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, ROLES, type TurnResult, imageMimeType, inputPath, isReadTool } from "./types.ts";
 
 export { EFFORTS, ROLES };
 
@@ -68,6 +68,8 @@ export type SessionEvent =
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
 	 *  places it among that turn's output at this point rather than after the whole turn. */
 	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[] }
+	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
+	| { type: "user"; role: Role; text: string; source: "question"; id: string }
 	/** Queued steers handed to the backend; turn is the turn that carries them (they move there in the transcript). */
 	| { type: "steer-delivered"; role: Role; ids: string[]; turn?: number }
 	| { type: "turn-start"; role: Role; turn: number }
@@ -147,7 +149,7 @@ export class Session {
 	private handingOver = false;
 	private permissions = new Map<string, { role: Role; resolve: (allow: boolean) => void }>();
 	private permSeq = 0;
-	private questions = new Map<string, { role: Role; count: number; resolve: (answers: QuestionAnswer[] | undefined) => void }>();
+	private questions = new Map<string, { role: Role; questions: Question[]; resolve: (answers: QuestionAnswer[] | undefined) => void }>();
 	private questionSeq = 0;
 	private modelCache: Partial<Record<BackendKind, ModelInfo[]>> = {};
 	private listeners = new Set<(e: SessionEvent) => void>();
@@ -650,7 +652,7 @@ export class Session {
 	private askQuestion(role: Role, questions: Question[]): Promise<QuestionAnswer[] | undefined> {
 		const id = `q${++this.questionSeq}`;
 		return new Promise((resolve) => {
-			this.questions.set(id, { role, count: questions.length, resolve });
+			this.questions.set(id, { role, questions, resolve });
 			this.emit({ type: "question", id, role, questions });
 		});
 	}
@@ -659,9 +661,11 @@ export class Session {
 	answerQuestion(id: string, answers: QuestionAnswer[] | undefined) {
 		const q = this.questions.get(id);
 		if (!q) throw new Error("That question is no longer pending.");
-		if (answers && answers.length !== q.count) throw new Error(`Expected ${q.count} answer${q.count === 1 ? "" : "s"}.`);
+		const count = q.questions.length;
+		if (answers && answers.length !== count) throw new Error(`Expected ${count} answer${count === 1 ? "" : "s"}.`);
 		this.questions.delete(id);
 		this.emit({ type: "question-resolved", id, answers });
+		if (answers) this.emit({ type: "user", role: q.role, text: formatAnswers(q.questions, answers), source: "question", id });
 		q.resolve(answers);
 	}
 
@@ -802,4 +806,15 @@ export class Session {
 		await this.stop().catch(() => {});
 		await Promise.all(ROLES.map((r) => this.backends[r].close().catch(() => {})));
 	}
+}
+
+/** Answers as chat text, one line per question: "**header**: labels", with the typed text in place of OTHER_OPTION. */
+export function formatAnswers(questions: Question[], answers: QuestionAnswer[]): string {
+	return questions
+		.map((q, i) => {
+			const a = answers[i];
+			const picked = (a?.selected ?? []).map((l) => (l === OTHER_OPTION && a?.other?.trim() ? a.other.trim() : l));
+			return `**${q.header || q.question}**: ${picked.join(", ") || "(no answer)"}`;
+		})
+		.join("\n");
 }

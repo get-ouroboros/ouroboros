@@ -1,7 +1,7 @@
 // Renders session events into each pane's transcript.
 
 import type { SessionEvent } from "../../src/session.ts";
-import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Role } from "../../src/types.ts";
+import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type Role } from "../../src/types.ts";
 import { send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
@@ -185,6 +185,8 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 	// Subagent calls (top-level, or made by a subagent) become inline subagent blocks.
 	if (p.subagents.has(e.id) || (isSubagentCall(e) && !p.tools.has(e.id) && (!e.parentId || p.subagents.has(e.parentId)))) return subagentCall(role, turn, e);
 	if (e.name === HANDBACK) return handbackCard(role, turn, e);
+	// Its question card (from the question event) stands for it.
+	if (e.name === ASK_TOOL) return;
 	let d = p.tools.get(e.id);
 	if (!d) {
 		const row = el("details", css.tool);
@@ -229,6 +231,20 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 	if (group) syncGroup(group);
 	const outer = row.closest<HTMLElement>(`.${css.toolSummary}`);
 	if (outer) syncGroup(outer);
+}
+
+/** The agent's question tool. Its question card stands for it, so it gets no tool row of its own. */
+const ASK_TOOL = "AskUserQuestion";
+/** A compact read-only list of questions with their options. */
+function questionsView(questions: Question[], into: HTMLElement = el("div", `${css.perm} ${css.question} ${css.resolved}`)) {
+	for (const q of questions) {
+		const group = into.appendChild(el("div", css.qGroup));
+		if (q.header) group.append(el("div", css.qHeader, q.header));
+		group.append(el("div", css.permTitle, q.question));
+		const opts = (q.options ?? []).map((o) => o.label).filter((l) => l !== OTHER_OPTION);
+		if (opts.length) group.append(el("div", css.qDesc, opts.join(" · ")));
+	}
+	return into;
 }
 
 const REPORT_PREVIEW_CHARS = 140;
@@ -639,7 +655,8 @@ function userBubble(text: string): HTMLElement {
 }
 
 function userMessage(e: UserEvent): HTMLElement {
-	const images = e.images?.length ? imageThumbs(e.images, css.userImages, "Attached image") : undefined;
+	const shots = "images" in e ? e.images : undefined;
+	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
 	// The bubble, with images above it, Copy/Edit actions under it and, for a steer, a quiet status line.
 	const wrap = el("div", `${css.userWrap} ${css.msg}`);
 	if (images) wrap.append(images);
@@ -742,6 +759,7 @@ function questionCard(e: Extract<SessionEvent, { type: "question" }>) {
 			}),
 		});
 	dismiss.onclick = () => send({ type: "question", id: e.id });
+	(card as HTMLElement & { questions?: Question[] }).questions = e.questions;
 	return card;
 }
 
@@ -763,7 +781,8 @@ function progress(role: Role, a: AgentEvent) {
 	else if (a.type === "text" && !a.parentId) label = "Writing";
 	else if (a.type === "tool") {
 		const running = [...panes[role].subagents.values()].filter((x) => x.status === "running").length;
-		if (a.status === "started") label = isSubagentCall(a) && !a.parentId ? `Running ${a.name.replace(/^(Agent|Task)\((.*)\)$/, "$2")} subagent` : `Running ${a.name}${a.summary ? ` \u00b7 ${a.summary}` : ""}`;
+		if (a.status === "started" && a.name === ASK_TOOL) label = "Asking you a question";
+		else if (a.status === "started") label = isSubagentCall(a) && !a.parentId ? `Running ${a.name.replace(/^(Agent|Task)\((.*)\)$/, "$2")} subagent` : `Running ${a.name}${a.summary ? ` \u00b7 ${a.summary}` : ""}`;
 		else if (running) label = `Waiting on ${running} subagent${running === 1 ? "" : "s"}`;
 		else label = "Working";
 	}
@@ -776,7 +795,15 @@ export function renderEvent(e: SessionEvent): void {
 	switch (e.type) {
 		case "user":
 			if (e.source === "steer") placeSteer(e.role, e.turn, enter(userMessage(e)));
-			else append(e.role, userMessage(e));
+			else if (e.source === "question") {
+				// The answers go right after their question card (or at the end when the card is gone).
+				const card = document.getElementById(`question-${e.id}`);
+				const msg = userMessage(e);
+				if (card) {
+					card.after(enter(msg));
+					touched();
+				} else append(e.role, msg);
+			} else append(e.role, userMessage(e));
 			break;
 		case "steer-delivered":
 			steerDelivered(e.role, e.ids, e.turn);
@@ -845,9 +872,12 @@ export function renderEvent(e: SessionEvent): void {
 		case "question-resolved": {
 			const card = document.getElementById(`question-${e.id}`);
 			if (card) {
+				// Collapse to a read-only list of the questions; the answers follow as a user message.
+				const questions = (card as HTMLElement & { questions?: Question[] }).questions ?? [];
 				card.classList.add(css.resolved);
-				for (const i of card.querySelectorAll("input")) i.disabled = true;
-				card.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", e.answers ? css.allowed : css.denied, e.answers ? "Answered" : "Dismissed"));
+				card.replaceChildren();
+				questionsView(questions, card);
+				if (!e.answers) card.appendChild(el("div", css.permActions)).append(el("span", css.denied, "Dismissed"));
 			}
 			break;
 		}

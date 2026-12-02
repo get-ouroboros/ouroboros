@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FINISH_PROMPTS, Session, type SessionEvent, type BtwEvent } from "../src/session.ts";
+import { FINISH_PROMPTS, formatAnswers, Session, type SessionEvent, type BtwEvent } from "../src/session.ts";
 import type { BackendKind } from "../src/types.ts";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -397,6 +397,10 @@ test("questions are broadcast, answerable, dismissable, and dismissed on stop", 
 	session.answerQuestion(req.id, [{ selected: ["Other"], other: "SQLite" }]);
 	await first;
 	expect(session.history().some((e) => e.type === "question-resolved" && e.id === req.id)).toBe(true);
+	// The answers follow as a question-sourced user message (not a steer); a dismissal adds none.
+	const hist = session.history();
+	const at = hist.findIndex((e) => e.type === "question-resolved" && e.id === req.id);
+	expect(hist[at + 1]).toEqual({ type: "user", role: "builder", text: "**DB**: SQLite", source: "question", id: req.id });
 
 	const second = session.chat("builder", "again");
 	session.answerQuestion((events.filter((e) => e.type === "question").at(-1) as { id: string }).id, undefined);
@@ -407,6 +411,7 @@ test("questions are broadcast, answerable, dismissable, and dismissed on stop", 
 	await third;
 	expect(got).toEqual([[{ selected: ["Other"], other: "SQLite" }], undefined, undefined]);
 	expect(events.filter((e) => e.type === "question-resolved").length).toBe(3);
+	expect(events.filter((e) => e.type === "user" && e.source === "question").length).toBe(1);
 	expect(() => session.answerQuestion(req.id, undefined)).toThrow();
 });
 
@@ -477,4 +482,12 @@ test("btwClose disposes the side backend and drops its late output; reset and cl
 	await session.btw("builder", "b");
 	await session.close();
 	expect(created[4]!.closed).toBe(true);
+});
+
+test("formatAnswers writes one line per question, header first, with the Other text in place", () => {
+	const qs = [
+		{ question: "Which db?", header: "DB", multiSelect: false, options: [] },
+		{ question: "Which extras?", header: "", multiSelect: true, options: [] },
+	];
+	expect(formatAnswers(qs, [{ selected: ["Postgres"] }, { selected: ["Auth", "Other"], other: "billing" }])).toBe("**DB**: Postgres\n**Which extras?**: Auth, billing");
 });
