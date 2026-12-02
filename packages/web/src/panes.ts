@@ -825,20 +825,36 @@ function initPicker(p: PickerTarget): () => void {
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-/** Swap the progress label: the old one slides up and fades out while the new one comes in from below. */
+/** How long a progress label stays up before another may slide in; changes in between collapse into the latest. */
+const LABEL_HOLD_MS = 700;
+const labelTimers = new WeakMap<HTMLElement, { last: number; timer?: ReturnType<typeof setTimeout> }>();
+
+/**
+ * Swap the progress label: the old one slides up and fades out while the new one comes in from below.
+ * Swaps are debounced so a burst of events (e.g. many subagents) shows only the latest label.
+ */
 export function setBusyLabel(busy: HTMLElement, text: string, instant = false) {
-	const box = busy.querySelector<HTMLElement>(`.${s.progressLabels}`)!;
-	const cur = box.querySelector<HTMLElement>(`.${s.progressLabel}:not(.${s.leaving})`)!;
-	if (cur.textContent === text) return;
-	if (instant || busy.hidden || reducedMotion.matches) {
-		for (const x of box.querySelectorAll(`.${s.leaving}`)) x.remove();
-		cur.textContent = text;
-		return;
-	}
-	const next = el("span", s.progressLabel, text);
-	cur.classList.add(s.leaving);
-	cur.addEventListener("animationend", () => cur.remove(), { once: true });
-	box.append(next);
+	let t = labelTimers.get(busy);
+	if (!t) labelTimers.set(busy, (t = { last: 0 }));
+	clearTimeout(t.timer);
+	const swap = () => {
+		const box = busy.querySelector<HTMLElement>(`.${s.progressLabels}`)!;
+		const cur = box.querySelector<HTMLElement>(`.${s.progressLabel}:not(.${s.leaving})`)!;
+		if (cur.textContent === text) return;
+		t.last = performance.now();
+		if (instant || busy.hidden || reducedMotion.matches) {
+			for (const x of box.querySelectorAll(`.${s.leaving}`)) x.remove();
+			cur.textContent = text;
+			return;
+		}
+		const next = el("span", s.progressLabel, text);
+		cur.classList.add(s.leaving);
+		cur.addEventListener("animationend", () => cur.remove(), { once: true });
+		box.append(next);
+	};
+	const wait = t.last + LABEL_HOLD_MS - performance.now();
+	if (!instant && !busy.hidden && wait > 0) t.timer = setTimeout(swap, wait);
+	else swap();
 }
 
 const SNAKE_SEGS = 28;
