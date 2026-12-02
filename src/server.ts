@@ -1,5 +1,6 @@
 // Localhost-only HTTP + WebSocket server for the web UI.
 
+import { compiled } from "./compiled.ts";
 import { ROLES, type Session } from "./session.ts";
 import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, type Role } from "./types.ts";
 
@@ -48,13 +49,15 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 			}
 			const file = webFile(url.pathname);
 			if (!file || req.method !== "GET") return new Response("Not found\n", { status: 404 });
-			const body = Bun.file(`${WEB_DIR}/${file}`);
+			// The compiled executable serves its embedded copy; nothing else in it is reachable by name.
+			const path = compiled ? compiled.web[file] : `${WEB_DIR}/${file}`;
+			const body = path ? Bun.file(path) : undefined;
 			const headers = {
 				"Content-Security-Policy": `default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws://${host}; frame-ancestors 'none'`,
 				"Cache-Control": "no-store",
 				"X-Content-Type-Options": "nosniff",
 			};
-			if (!(await body.exists())) {
+			if (!body || !(await body.exists())) {
 				if (file !== "index.html") return new Response("Not found\n", { status: 404 });
 				return new Response("The web UI is not built. Run `bun run build`, then reload.\n", {
 					status: 500,

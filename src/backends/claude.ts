@@ -7,6 +7,7 @@ import {
 	type SDKMessage,
 	type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { claudeExecutable } from "../compiled.ts";
 import { toolInput, toolOutput } from "./tool-detail.ts";
 import { parseClaudeUsage, type Usage } from "../usage.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type TurnResult } from "../types.ts";
@@ -69,7 +70,7 @@ export class ClaudeBackend implements Backend {
 
 	/** A session whose input stream never sends a message: no paid turn runs. */
 	private idleQuery() {
-		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: { cwd: this.opts.cwd } });
+		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: { cwd: this.opts.cwd, pathToClaudeCodeExecutable: claudeExecutable() } });
 	}
 
 	async usage(): Promise<Usage | undefined> {
@@ -259,6 +260,7 @@ export class ClaudeBackend implements Backend {
 		const { readOnly, yolo, cwd, askPermission, askQuestion } = this.opts;
 		const options: Options = {
 			cwd,
+			pathToClaudeCodeExecutable: claudeExecutable(),
 			model: this.model,
 			effort: this.effort,
 			resume: this.sessionId,

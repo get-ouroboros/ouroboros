@@ -2,6 +2,7 @@
 // or any ACP agent given by $BUILDER_ACP_CMD).
 
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "./tool-detail.ts";
+import { compiled } from "../compiled.ts";
 import { fileURLToPath } from "node:url";
 import {
 	client,
@@ -199,10 +200,10 @@ export class AcpBackend implements Backend {
 			const agy = Bun.which("agy");
 			if (agy) env.AGY_BIN = agy;
 		}
-		const cmd = process.env.BUILDER_ACP_CMD?.trim().split(/\s+/) ?? [
-			"bun",
-			fileURLToPath(import.meta.resolve("antigravity-acp/index.ts")),
-		];
+		// The compiled executable has no bun or node_modules: it re-executes itself as the ACP server.
+		if (compiled && !process.env.BUILDER_ACP_CMD) env.BUILDER_ACP_SERVER = "1";
+		const cmd = process.env.BUILDER_ACP_CMD?.trim().split(/\s+/) ??
+			(compiled ? [process.execPath] : ["bun", fileURLToPath(import.meta.resolve("antigravity-acp/index.ts"))]);
 		const proc = Bun.spawn(cmd, {
 			cwd: this.opts.cwd,
 			env,

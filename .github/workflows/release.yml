@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest # arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run test
+
+      - name: Build and compile
+        run: bun run compile # vite build + bun build --compile --minify --target=bun-darwin-arm64
+
+      - name: Ad-hoc codesign
+        run: codesign --sign - --force dist/builder
+
+      - name: Smoke test (outside the repo, so node_modules is unreachable)
+        run: |
+          tmp="$(mktemp -d)"
+          cp dist/builder "$tmp/"
+          cd "$tmp"
+          ./builder --help
+          ./builder --no-open --port 4391 > server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:4391/ -o index.html && break; sleep 1; done
+          grep -q '<html' index.html
+          asset="$(grep -o '/assets/[^"]*\.js' index.html | head -1)"
+          curl -sf "http://127.0.0.1:4391$asset" -o /dev/null
+
+      - name: Package
+        id: pkg
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          [[ "$GITHUB_REF_TYPE" == "tag" ]] || tag="dev-${GITHUB_SHA::7}"
+          name="builder-${tag}-darwin-arm64.tar.gz"
+          tar -czf "$name" -C dist builder
+          shasum -a 256 "$name" > "$name.sha256"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: builder-darwin-arm64
+          path: |
+            ${{ steps.pkg.outputs.name }}
+            ${{ steps.pkg.outputs.name }}.sha256
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.pkg.outputs.name }}
+            ${{ steps.pkg.outputs.name }}.sha256
