@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { pace, parseAgyUsage, parseClaudeUsage, trajectory, type Usage, usageText, WINDOW_MS } from "../src/usage.ts";
+import { pace, parseAgyUsage, parseClaudeUsage, resetIn, trajectory, type Usage, usageText, WINDOW_MS } from "../src/usage.ts";
 
 const NOW = Date.parse("2026-12-02T10:00:00Z");
 const H = 3600_000;
@@ -44,6 +44,14 @@ describe("parseAgyUsage", () => {
 		expect(u.windows).toEqual([{ window: "5h", usedFraction: 0, resetsAt: undefined }]);
 	});
 
+	test("lists every group, the current one first", () => {
+		const g = parseAgyUsage(agy, "gemini-4-neon-medium")!.groups!;
+		expect(g.map((x) => [x.name, !!x.current])).toEqual([["Gemini Models", true], ["Claude and GPT models", false]]);
+		expect(g[0]!.windows.map((w) => w.window)).toEqual(["5h", "weekly"]);
+		const c = parseAgyUsage(agy, "claude-opus-5-5")!.groups!;
+		expect(c.map((x) => [x.name, !!x.current])).toEqual([["Claude and GPT models", true], ["Gemini Models", false]]);
+	});
+
 	test("falls back to the first group; rejects junk", () => {
 		expect(parseAgyUsage(agy, "mystery-model")!.label).toBe("Gemini Models");
 		expect(parseAgyUsage({ status: "ERROR" }, "x")).toBeUndefined();
@@ -58,6 +66,15 @@ describe("parseClaudeUsage", () => {
 			{ window: "5h", usedFraction: 0.54, resetsAt: Date.parse("2026-12-02T12:00:00Z") },
 			{ window: "weekly", usedFraction: 0.22, resetsAt: Date.parse("2026-12-08T00:00:00Z") },
 		]);
+	});
+
+	test("groups: all models first, then per-model weekly limits", () => {
+		const r = { rate_limits: { five_hour: { utilization: 54, resets_at: "2026-12-02T12:00:00Z" }, seven_day: { utilization: 22, resets_at: "2026-12-08T00:00:00Z" }, seven_day_opus: { utilization: 40, resets_at: "2026-12-07T00:00:00Z" }, seven_day_sonnet: null } };
+		const u = parseClaudeUsage(r, "claude-sonnet-5")!;
+		expect(u.windows.map((w) => w.window)).toEqual(["5h", "weekly"]);
+		expect(u.groups!.map((g) => [g.name, !!g.current])).toEqual([["All models", true], ["Opus", false]]);
+		expect(u.groups![1]!.windows).toEqual([{ window: "weekly", usedFraction: 0.4, resetsAt: Date.parse("2026-12-07T00:00:00Z") }]);
+		expect(parseClaudeUsage(r, "claude-opus-5-5")!.groups![1]!.current).toBe(true);
 	});
 
 	test("no limits: undefined", () => {
@@ -102,5 +119,14 @@ describe("pace and trajectory", () => {
 		expect(pace({ window: "5h", usedFraction: 0 }, NOW)).toEqual({ level: "ok", projected: 0 });
 		expect(pace(win5h(1, 1), NOW)).toEqual({ level: "limit", projected: 1, hitInMs: 0 });
 		expect(trajectory({ windows: [win5h(1, 1)] }, NOW)!.text).toBe("limit reached");
+	});
+});
+
+describe("resetIn", () => {
+	test("formats", () => {
+		expect(resetIn(20 * 60_000)).toBe("20m");
+		expect(resetIn(2 * H + 14 * 60_000)).toBe("2h 14m");
+		expect(resetIn(76 * H)).toBe("3d 4h");
+		expect(resetIn(10_000)).toBe("1m");
 	});
 });

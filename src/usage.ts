@@ -11,8 +11,19 @@ export interface UsageWindow {
 	resetsAt?: number;
 }
 
+export interface UsageGroup {
+	name: string;
+	windows: UsageWindow[];
+	/** The group the pane's current model counts against. */
+	current?: boolean;
+}
+
 export interface Usage {
 	windows: UsageWindow[];
+	/** Every limit group the provider reports; the current one first. */
+	groups?: UsageGroup[];
+	/** Epoch ms of the reading. */
+	fetchedAt?: number;
 	/** What the windows apply to, e.g. agy's "Gemini Models". */
 	label?: string;
 	/** Fallback when plan limits are unavailable: the session's spend so far. */
@@ -52,17 +63,29 @@ export function parseAgyUsage(json: unknown, model: string): Usage | undefined {
 		const s = score(g ?? {});
 		if (s > bestScore) [best, bestScore] = [g, s];
 	}
+	const out: UsageGroup[] = [];
+	for (const g of groups) {
+		if (!g || typeof g !== "object") continue;
+		const name = typeof g.name === "string" ? g.name : "";
+		const group: UsageGroup = { name, windows: agyBuckets(g.buckets) };
+		if (g === best) out.unshift({ ...group, current: true });
+		else out.push(group);
+	}
+	return { windows: agyBuckets(best?.buckets), label: typeof best?.name === "string" ? best.name : undefined, groups: out };
+}
+
+function agyBuckets(buckets: unknown): UsageWindow[] {
 	const windows: UsageWindow[] = [];
-	for (const b of (best?.buckets ?? []) as Record<string, unknown>[]) {
-		const window = asWindow(b.window);
+	for (const b of (Array.isArray(buckets) ? buckets : []) as Record<string, unknown>[]) {
+		const window = asWindow(b?.window);
 		if (!window || typeof b.remaining_fraction !== "number" || windows.some((w) => w.window === window)) continue;
 		windows.push({ window, usedFraction: clamp01(1 - b.remaining_fraction), resetsAt: resetMs(b.reset_time) });
 	}
-	return { windows: sortWindows(windows), label: typeof best?.name === "string" ? best.name : undefined };
+	return sortWindows(windows);
 }
 
 /** The Claude Agent SDK's usage reply (`rate_limits.five_hour/seven_day`, utilization 0-100). */
-export function parseClaudeUsage(r: unknown): Usage | undefined {
+export function parseClaudeUsage(r: unknown, model?: string): Usage | undefined {
 	const o = r as { rate_limits?: Record<string, { utilization?: number | null; resets_at?: string | null } | null> | null };
 	const windows: UsageWindow[] = [];
 	for (const [key, v] of Object.entries(o?.rate_limits ?? {})) {
@@ -70,7 +93,26 @@ export function parseClaudeUsage(r: unknown): Usage | undefined {
 		if (!window || typeof v?.utilization !== "number") continue;
 		windows.push({ window, usedFraction: clamp01(v.utilization / 100), resetsAt: resetMs(v.resets_at) });
 	}
-	return windows.length ? { windows: sortWindows(windows) } : undefined;
+	if (!windows.length) return undefined;
+	const sorted = sortWindows(windows);
+	const groups: UsageGroup[] = [{ name: "All models", windows: sorted, current: true }];
+	const extra = new Map<string, UsageWindow[]>();
+	for (const [key, v] of Object.entries(o?.rate_limits ?? {})) {
+		const m = /^(five_hour|seven_day)_(\w+)$/.exec(key);
+		const window = m && asWindow(m[1]);
+		if (!m || !window || typeof v?.utilization !== "number") continue;
+		const list = extra.get(m[2]!) ?? [];
+		list.push({ window, usedFraction: clamp01(v.utilization / 100), resetsAt: resetMs(v.resets_at) });
+		extra.set(m[2]!, list);
+	}
+	const id = (model ?? "").toLowerCase();
+	for (const [suffix, ws] of extra) {
+		const words = suffix.replace(/_/g, " ");
+		const group: UsageGroup = { name: words.charAt(0).toUpperCase() + words.slice(1), windows: sortWindows(ws) };
+		if (id && id.includes(suffix.toLowerCase())) group.current = true;
+		groups.push(group);
+	}
+	return { windows: sorted, groups };
 }
 
 const sortWindows = (w: UsageWindow[]) => w.toSorted((a, b) => WINDOW_MS[a.window] - WINDOW_MS[b.window]);
@@ -110,6 +152,15 @@ export function formatDuration(ms: number): string {
 	if (m < 60) return `${m}m`;
 	const h = Math.round(m / 60);
 	return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`;
+}
+
+/** Time until a reset: "34m", "2h 14m", "3d 4h". */
+export function resetIn(ms: number): string {
+	const m = Math.max(1, Math.round(ms / 60_000));
+	if (m < 60) return `${m}m`;
+	const h = Math.floor(m / 60);
+	if (h < 48) return `${h}h ${m % 60}m`;
+	return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
 /** "5h 54% used · wk 22% used" */

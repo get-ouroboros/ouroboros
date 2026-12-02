@@ -1,19 +1,98 @@
-// Pane-header labels for the backend's plan usage and whether it is on pace to hit a limit.
+// Pane-header labels for the backend's plan usage and whether it is on pace to hit a limit,
+// with a hover/focus popover listing every limit the provider reports.
 
-import { formatDuration, trajectory, type Usage, usageText, windowLabel } from "../../src/usage.ts";
+import { resetIn, trajectory, type Usage, type UsageGroup, type UsageWindow, usageText } from "../../src/usage.ts";
 import { el } from "./dom.ts";
 import s from "./usage.module.css";
 
-export function renderUsage(box: HTMLElement, u: Usage | undefined) {
+const last = new WeakMap<HTMLElement, { u: Usage; provider: string; pop: HTMLElement }>();
+let seq = 0;
+
+export function renderUsage(box: HTMLElement, u: Usage | undefined, provider: string) {
 	box.className = s.usage;
 	const text = u ? usageText(u) : "";
 	box.hidden = !text;
-	if (!u || !text) return box.replaceChildren();
+	if (!u || !text) {
+		last.delete(box);
+		box.removeAttribute("tabindex");
+		box.removeAttribute("aria-describedby");
+		return box.replaceChildren();
+	}
+	if (!box.dataset.usageBound) {
+		box.dataset.usageBound = "1";
+		// Keep "resets in" times fresh: re-render only the popover when it is about to show.
+		const refresh = () => {
+			const l = last.get(box);
+			if (l) renderPopover(l.pop, l.u, l.provider);
+		};
+		box.addEventListener("pointerenter", refresh);
+		box.addEventListener("focusin", refresh);
+	}
+	box.tabIndex = 0;
+	box.removeAttribute("title");
 	const now = Date.now();
-	const used = el("span", s.used, text);
-	const resets = u.windows.map((w) => `${windowLabel(w.window)}: ${Math.round(w.usedFraction * 100)}% used, ${w.resetsAt ? `resets in ${formatDuration(w.resetsAt - now)} (${new Date(w.resetsAt).toLocaleString()})` : "no active window"}`);
-	box.title = [u.label, ...resets, u.windows.length ? "" : "Plan limits unavailable; showing this session's cost"].filter(Boolean).join("\n");
+	const summary = el("span", s.summary);
+	summary.append(el("span", s.used, text));
 	const t = trajectory(u, now);
-	if (!t) return box.replaceChildren(used);
-	box.replaceChildren(used, el("span", `${s.pace} ${s[t.level]}`, t.text));
+	if (t) summary.append(el("span", `${s.pace} ${s[t.level]}`, t.text));
+	const pop = el("div", s.pop);
+	pop.setAttribute("role", "tooltip");
+	pop.id = `usage-pop-${++seq}`;
+	box.setAttribute("aria-describedby", pop.id);
+	renderPopover(pop, u, provider, now);
+	last.set(box, { u, provider, pop });
+	box.replaceChildren(summary, pop);
+}
+
+const WINDOW_NAME = { "5h": "5-hour", weekly: "Weekly" } as const;
+
+function renderPopover(pop: HTMLElement, u: Usage, provider: string, now = Date.now()) {
+	const parts: HTMLElement[] = [el("div", s.popHead, provider)];
+	if (!u.windows.length) {
+		if (u.sessionCostUsd !== undefined) parts.push(el("div", s.popNote, `Plan limits unavailable; this session has cost $${u.sessionCostUsd.toFixed(2)}`));
+	} else {
+		const hasGroups = !!u.groups?.length;
+		const groups: UsageGroup[] = hasGroups ? u.groups! : [{ name: u.label ?? "", windows: u.windows, current: true }];
+		const t = trajectory(u, now);
+		let paced = false;
+		for (const g of groups) {
+			const sec = el("section", s.group);
+			if (g.name) {
+				const h = el("div", s.groupHead, g.name);
+				if (g.current && hasGroups) h.append(el("span", s.inUse, "in use"));
+				sec.append(h);
+			}
+			for (const w of g.windows) sec.append(row(w, now));
+			if (g.current && t && !paced) {
+				sec.append(el("div", `${s.popPace} ${s[t.level]}`, t.text));
+				paced = true;
+			}
+			parts.push(sec);
+		}
+	}
+	if (u.fetchedAt) parts.push(el("div", s.popNote, `Checked ${new Date(u.fetchedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · refreshes every minute`));
+	pop.replaceChildren(...parts);
+}
+
+function row(w: UsageWindow, now: number): HTMLElement {
+	const pct = Math.round(w.usedFraction * 100);
+	const r = el("div", s.row);
+	if (w.usedFraction >= 1) r.dataset.level = "limit";
+	else if (w.usedFraction >= 0.9) r.dataset.level = "warn";
+	const top = el("div", s.rowTop);
+	top.append(el("span", null, WINDOW_NAME[w.window]), el("span", s.rowPct, `${pct}% used`));
+	const bar = el("div", s.bar);
+	const fill = el("div", s.barFill);
+	fill.style.width = `${Math.min(100, pct)}%`;
+	bar.append(fill);
+	let reset = "not started";
+	if (w.resetsAt !== undefined) {
+		const left = w.resetsAt - now;
+		const opts: Intl.DateTimeFormatOptions = { weekday: "short", hour: "numeric", minute: "2-digit" };
+		if (left > 6 * 24 * 3600_000) Object.assign(opts, { month: "short", day: "numeric" });
+		reset = `resets in ${resetIn(left)} · ${new Date(w.resetsAt).toLocaleString(undefined, opts)}`;
+		if (w.usedFraction >= 1) reset = `Limit reached · ${reset}`;
+	}
+	r.append(top, bar, el("div", s.rowReset, reset));
+	return r;
 }

@@ -556,7 +556,7 @@ export function renderPanes() {
 		const label = baseLabel(r.spec);
 		p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
 		p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}`;
-		renderUsage(p.usage, r.usage);
+		renderUsage(p.usage, r.usage, KIND_LABEL[r.kind] ?? r.kind);
 	}
 	// The planner shares the builder's turn slot: its picker locks with the builder's.
 	for (const x of plan.picker.querySelectorAll("button")) x.disabled = b.picker.disabled;

@@ -93,7 +93,7 @@ export class ClaudeBackend implements Backend {
 	async usage(): Promise<Usage | undefined> {
 		const q = this.idleQuery();
 		try {
-			const u = parseClaudeUsage(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }));
+			const u = parseClaudeUsage(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), this.model);
 			if (u) return u;
 		} catch {
 			// no plan limits (API key, Bedrock, ...) or an older CLI: fall back to cost

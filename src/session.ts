@@ -439,7 +439,7 @@ export class Session {
 		const model = b.getModel();
 		const u = await b.usage().catch(() => undefined);
 		if (seq !== this.usageSeq[role] || this.backends[role] !== b || b.getModel() !== model || !u) return;
-		this.usage[role] = u;
+		this.usage[role] = { ...u, fetchedAt: Date.now() };
 		this.emitState();
 	}
 
