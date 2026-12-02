@@ -14,6 +14,27 @@ function block(label: string, text: string, cls?: "del" | "add" | "err"): HTMLEl
 	return box;
 }
 
+function takeNum(o: Obj, k: string): number | undefined {
+	const v = o[k];
+	const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : Number.NaN;
+	if (!Number.isFinite(n)) return undefined;
+	delete o[k];
+	return n;
+}
+
+const formatMs = (ms: number) => (ms >= 1000 ? `${+(ms / 1000).toFixed(1)} s` : `${ms} ms`);
+
+/** A shell command, with agy's WaitMsBeforeAsync shown as a chip beside the label. */
+function commandBlock(cmd: string, waitMs?: number): HTMLElement {
+	const box = block("Command", `$ ${cmd}`);
+	if (waitMs !== undefined) {
+		const chip = el("span", s.chip, waitMs > 0 ? `async after ${formatMs(waitMs)}` : "async immediately");
+		chip.title = `WaitMsBeforeAsync: ${waitMs}. The command runs in the foreground this long, then continues in the background.`;
+		box.firstElementChild!.append(chip);
+	}
+	return box;
+}
+
 /** Bash command, Edit old/new strings and file paths are shown as such; everything else as pretty JSON. */
 export function renderInput(input: unknown, name?: string): HTMLElement[] {
 	// A Read row already shows its path, so only its output is worth expanding.
@@ -28,8 +49,8 @@ export function renderInput(input: unknown, name?: string): HTMLElement[] {
 	};
 	const description = take("description");
 	if (description !== undefined) out.push(block("Description", description));
-	const cmd = take("command");
-	if (cmd !== undefined) out.push(block("Command", `$ ${cmd}`));
+	const cmd = take("command") ?? take("CommandLine");
+	if (cmd !== undefined) out.push(commandBlock(cmd, takeNum(rest, "WaitMsBeforeAsync")));
 	const path = take("file_path") ?? take("path") ?? take("notebook_path");
 	if (path !== undefined) out.push(block("File", path));
 	const oldS = take("old_string");
