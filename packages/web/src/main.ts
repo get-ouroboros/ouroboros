@@ -7,7 +7,7 @@ import { connect, flash, isOnline, send, switchSession, token } from "./connecti
 import { renderBtw } from "./btw.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
-import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage } from "./extend.ts";
+import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { applyModelPrefs, expectNewSession, isFresh } from "./modelPrefs.ts";
 import { initSettings, renderSettings } from "./settings.ts";
@@ -104,6 +104,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 				focused = true;
 				primaryPane()!.input.focus();
 			}
+			placeComposerButtons(primaryPane()?.send);
 			notifyState(m.state);
 			break;
 		}

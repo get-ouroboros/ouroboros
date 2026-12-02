@@ -30,7 +30,8 @@
 	max-height: 30vh;
 }
 .composer textarea::placeholder { color: var(--muted); }
-.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; row-gap: 4px; min-width: 0; margin-left: -6px; }
+/* One row: Send and Stop never wrap; the pickers, toggles and select shrink (ellipsis) instead. */
+.bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; margin-left: -6px; }
 /* model + effort picker: a summary button over a two-step popover (models, then efforts in a row) */
 .pickerWrap, .loopWrap { position: relative; flex: 0 1 auto; min-width: 0; display: flex; }
 .picker {
@@ -62,7 +63,9 @@
 .pickEffort { border-radius: 999px; padding: 3px 11px; font-size: 13px; border-color: var(--line); color: var(--text-soft); }
 .pickEffort[aria-pressed="true"] { border-color: color-mix(in srgb, var(--clay) 45%, transparent); background: color-mix(in srgb, var(--clay) 9%, transparent); }
 .loopRow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.custom { flex: 1 1 8em; min-width: 6em; border: 1px solid var(--line); border-radius: 6px; background: transparent; padding: 3px 8px; }
+.custom { flex: 1 1 8em; min-width: 4em; border: 1px solid var(--line); border-radius: 6px; background: transparent; padding: 3px 8px; }
+
+.send, .stopTurn { flex: none; }
 /* while an agent works, Enter sends to it and the round button stops it */
 :global(.can-stop) .send, :global(:not(.can-stop)) > .composer .stopTurn { display: none; }
 /* "Press Esc again to stop", above the stop button */

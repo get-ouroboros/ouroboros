@@ -7,7 +7,7 @@ g.location ??= { search: "", href: "http://localhost/" };
 const sent: { type: string; id?: string }[] = [];
 const { mock } = await import("bun:test");
 mock.module("../src/connection.ts", () => ({ send: (m: { type: string; id?: string }) => sent.push(m) }));
-const { addHeaderButton, addPanel, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
+const { addComposerButton, addHeaderButton, addPanel, isPending, placeComposerButtons, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
 	await import("../src/extend.ts");
 
 describe("onServerMessage", () => {
@@ -100,6 +100,33 @@ describe("request ids", () => {
 		notifyConnection(false);
 		await expect(q).rejects.toThrow("connection lost");
 	});
+
+	test("request rejects with the abort reason and forgets the entry, even with timeoutMs 0", async () => {
+		const ac = new AbortController();
+		const p = request({ type: "setWish" }, { timeoutMs: 0, signal: ac.signal });
+		const id = sent.at(-1)!.id!;
+		expect(isPending(id)).toBe(true);
+		ac.abort(new Error("gone"));
+		await expect(p).rejects.toThrow("gone");
+		expect(isPending(id)).toBe(false);
+		// A late reply is ignored.
+		observeMessage({ type: "ok", id } as never);
+	});
+
+	test("an already aborted signal rejects without sending", async () => {
+		const n = sent.length;
+		await expect(request({ type: "x" }, { signal: AbortSignal.abort(new Error("early")) })).rejects.toThrow("early");
+		expect(sent.length).toBe(n);
+	});
+
+	test("settling removes the abort listener", async () => {
+		const ac = new AbortController();
+		const p = request({ type: "y" }, { signal: ac.signal });
+		observeMessage({ type: "ok", id: sent.at(-1)!.id! } as never);
+		await p;
+		ac.abort();
+		expect(await p).toMatchObject({ type: "ok" });
+	});
 });
 
 /** Just enough DOM for ensureShell and the header buttons. */
@@ -120,7 +147,7 @@ class FakeEl {
 	setAttribute(k: string, v: string) {
 		this.attrs[k] = v;
 	}
-	private insert(c: FakeEl, at: number) {
+	insert(c: FakeEl, at: number) {
 		c.parent = this;
 		this.children.splice(at, 0, c);
 		return c;
@@ -133,6 +160,21 @@ class FakeEl {
 	}
 	prepend(c: FakeEl) {
 		this.insert(c, 0);
+	}
+	get nextElementSibling() {
+		const sibs = this.parent?.children ?? [];
+		return sibs[sibs.indexOf(this) + 1] ?? null;
+	}
+	before(...cs: FakeEl[]) {
+		for (const c of cs) {
+			c.remove();
+			this.parent!.insert(c, this.parent!.children.indexOf(this));
+		}
+	}
+	remove() {
+		if (!this.parent) return;
+		this.parent.children.splice(this.parent.children.indexOf(this), 1);
+		this.parent = undefined;
 	}
 	after(c: FakeEl) {
 		this.parent!.insert(c, this.parent!.children.indexOf(this) + 1);
@@ -167,9 +209,10 @@ describe("addHeaderButton", () => {
 		};
 		try {
 			let clicks = 0;
-			const run = addHeaderButton({ id: "run", label: "Run", primary: true, icon: "stop", onClick: () => clicks++ }) as unknown as FakeEl;
+			const runHandle = addHeaderButton({ id: "run", label: "Run", primary: true, icon: "stop", onClick: () => clicks++ });
+			const run = runHandle.button as unknown as FakeEl;
 			const panel = addPanel({ id: "p", label: "P" });
-			const plain = addHeaderButton({ id: "plain", label: "Plain", title: "Tip" }) as unknown as FakeEl;
+			const plain = addHeaderButton({ id: "plain", label: "Plain", title: "Tip" }).button as unknown as FakeEl;
 			const top = (g.document as { getElementById: (id: string) => FakeEl }).getElementById("top");
 			const ids = top.children.map((c) => c.id || c.attrs["aria-label"] || c.tagName);
 			expect(ids).toEqual(["h1", "flash", "conn", "header-run", "P", "header-plain", "cwd"]);
@@ -178,10 +221,58 @@ describe("addHeaderButton", () => {
 			expect(run.title).toBe("Run");
 			expect(plain.title).toBe("Tip");
 			// CSS module classes are undefined under bun test; check the structure instead.
-			expect(run.children.map((c) => c.tagName)).toEqual(["svg", "span"]);
-			expect(plain.children.map((c) => c.tagName)).toEqual(["span"]);
+			expect(run.children.map((c) => c.tagName)).toEqual(["svg", "span", "span"]);
+			expect(plain.children.map((c) => c.tagName)).toEqual(["span", "span"]);
+			// setBadge after setLabel names the button with the current label.
+			runHandle.setLabel("Continue", "Continue the run");
+			expect(run.children[1]!.textContent).toBe("Continue");
+			expect(run.title).toBe("Continue the run");
+			runHandle.setBadge("2", "2 waiting");
+			expect(run.attrs["aria-label"]).toBe("Continue, 2 waiting");
+			expect(run.children[2]!.hidden).toBe(false);
+			runHandle.setLabel("Run");
+			expect(run.attrs["aria-label"]).toBe("Run, 2 waiting");
+			expect(run.title).toBe("Run");
+			runHandle.setBadge();
+			expect(run.attrs["aria-label"]).toBe("Run");
+			panel.setBadge("1");
+			expect((panel.button as unknown as FakeEl).attrs["aria-label"]).toBe("P, 1");
 			for (const fn of run.listeners.click!) fn({});
 			expect(clicks).toBe(1);
+		} finally {
+			g.document = saved;
+		}
+	});
+});
+
+describe("addComposerButton", () => {
+	test("sits before Send in call order, follows a new Send, and can be removed", () => {
+		const saved = g.document;
+		g.document = { title: "T", createElement: (tag: string) => new FakeEl(tag), createElementNS: (_: string, tag: string) => new FakeEl(tag) };
+		try {
+			const bar = new FakeEl("div");
+			const send = bar.appendChild(new FakeEl("send"));
+			bar.appendChild(new FakeEl("stop"));
+			const a = addComposerButton({ id: "a", label: "Start review" });
+			placeComposerButtons(send as unknown as HTMLButtonElement);
+			const b = addComposerButton({ id: "b", label: "B", primary: true });
+			const order = (p: FakeEl) => p.children.map((c) => c.id || c.tagName);
+			expect(order(bar)).toEqual(["composer-a", "composer-b", "send", "stop"]);
+			placeComposerButtons(send as unknown as HTMLButtonElement);
+			expect(order(bar)).toEqual(["composer-a", "composer-b", "send", "stop"]);
+			// A rebuilt pane: the buttons move to its bar.
+			const bar2 = new FakeEl("div");
+			const send2 = bar2.appendChild(new FakeEl("send"));
+			placeComposerButtons(send2 as unknown as HTMLButtonElement);
+			expect(order(bar)).toEqual(["send", "stop"]);
+			expect(order(bar2)).toEqual(["composer-a", "composer-b", "send"]);
+			a.setLabel("Continue review");
+			expect((a.button as unknown as FakeEl).attrs["aria-label"]).toBe("Continue review");
+			a.remove();
+			b.remove();
+			expect(order(bar2)).toEqual(["send"]);
+			placeComposerButtons(send2 as unknown as HTMLButtonElement);
+			expect(order(bar2)).toEqual(["send"]);
 		} finally {
 			g.document = saved;
 		}

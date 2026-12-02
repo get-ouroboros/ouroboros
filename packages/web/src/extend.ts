@@ -134,28 +134,37 @@ function settleRequest(m: CustomMessage) {
 /**
  * Sends `msg` like sendCustom and resolves with the first server message echoing its id; rejects with
  * RequestRejected on a `rejected` echoing it, with a timeout error after `timeoutMs` (default 30s; 0 waits
- * forever), and when the connection drops. Handlers registered for the reply's type still run.
+ * forever), when the connection drops, and with `signal`'s reason when it aborts (which also forgets the request,
+ * so a `timeoutMs: 0` request the server never answers directly can be cleaned up). Handlers registered for the
+ * reply's type still run.
  */
 export function request<R extends { type: string } = CustomMessage>(
 	msg: { type: string; id?: string },
-	{ timeoutMs = 30_000 }: { timeoutMs?: number } = {},
+	{ timeoutMs = 30_000, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<Reply<R>> {
 	const id = msg.id ?? newId();
 	return new Promise<Reply<R>>((resolve, reject) => {
-		const timer = timeoutMs > 0 ? setTimeout(() => pending.delete(id) && reject(new Error(`request ${msg.type} timed out`)), timeoutMs) : undefined;
+		if (signal?.aborted) return reject(signal.reason);
+		const onAbort = () => pending.get(id)?.reject(signal!.reason);
+		const timer = timeoutMs > 0 ? setTimeout(() => pending.get(id)?.reject(new Error(`request ${msg.type} timed out`)), timeoutMs) : undefined;
 		const done = <T>(fn: (v: T) => void) => (v: T) => {
 			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+			pending.delete(id);
 			fn(v);
 		};
 		pending.set(id, { resolve: done(resolve as (m: Reply) => void), reject: done(reject) });
+		signal?.addEventListener("abort", onAbort, { once: true });
 		try {
 			sendCustom({ ...msg, id });
 		} catch (e) {
 			pending.get(id)?.reject(e as Error);
-			pending.delete(id);
 		}
 	});
 }
+
+/** Whether a request with this id is still waiting (for tests). */
+export const isPending = (id: string) => pending.has(id);
 
 export interface PanelOptions {
 	id: string;
@@ -243,8 +252,8 @@ function layoutPanel(docking: boolean) {
 	document.body.toggleAttribute("data-panel-docked", width > 0);
 }
 
-export interface HeaderButtonOptions {
-	/** Becomes the button's id (`header-<id>`). */
+export interface ActionButtonOptions {
+	/** Becomes the button's id (`header-<id>` or `composer-<id>`). */
 	id: string;
 	/** Button text and accessible name. */
 	label: string;
@@ -257,38 +266,122 @@ export interface HeaderButtonOptions {
 	onClick?: (e: MouseEvent) => void;
 }
 
-/** A header button with optional icon, styled like the panel buttons; inserted before the cwd. */
-function headerButton(label: string, title: string | undefined, iconOpt: HeaderButtonOptions["icon"], cls: string): HTMLButtonElement {
-	ensureShell();
-	const button = el("button", `${cls} ${s.open}`);
+export type HeaderButtonOptions = ActionButtonOptions;
+export type ComposerButtonOptions = ActionButtonOptions;
+
+/** A header or composer action button whose label (and optional badge) can change. */
+export interface ActionButton {
+	button: HTMLButtonElement;
+	/** Replaces the button text and accessible name (keeping a shown badge), and the tooltip (default the label). */
+	setLabel(label: string, title?: string): void;
+	/**
+	 * Shows `text` (e.g. a count) on the button, also in its accessible name; undefined or "" removes it.
+	 * `description` says what is counted in the accessible name, e.g. setBadge("3", "3 unread") reads "Inbox, 3 unread".
+	 */
+	setBadge(text?: string, description?: string): void;
+	/** Takes the button out of the page for good. */
+	remove(): void;
+}
+
+/** The part of an ActionButton shared with panel buttons. */
+type LabelledButton = Omit<ActionButton, "remove">;
+
+/** A button with optional icon, a label span and a (hidden) badge, with setLabel/setBadge over them. */
+function labelledButton(label: string, title: string | undefined, iconOpt: ActionButtonOptions["icon"], cls: string): LabelledButton {
+	const button = el("button", cls);
 	button.type = "button";
 	if (iconOpt) {
 		button.append(iconOpt instanceof Element ? iconOpt : icon(iconOpt));
 		button.classList.add(s.iconic!);
 	}
-	button.append(el("span", s.label, label));
-	button.title = title ?? label;
+	const text = button.appendChild(el("span", s.label, label));
+	const badge = button.appendChild(el("span", s.badge));
+	badge.hidden = true;
+	badge.setAttribute("aria-hidden", "true");
+	let current = label;
+	let badgeText = "";
+	let badgeDesc = "";
 	// The label may be hidden on narrow screens; the accessible name stays.
-	button.setAttribute("aria-label", label);
-	// Before the cwd, which sits at the far right of the header; buttons keep call order.
-	$("top").insertBefore(button, $("cwd"));
-	return button;
+	const name = () => button.setAttribute("aria-label", badgeText ? `${current}, ${badgeDesc || badgeText}` : current);
+	const handle: LabelledButton = {
+		button,
+		setLabel(next, nextTitle) {
+			current = next;
+			text.textContent = next;
+			button.title = nextTitle ?? next;
+			name();
+		},
+		setBadge(t, description) {
+			badgeText = t ?? "";
+			badgeDesc = description ?? "";
+			badge.hidden = !badgeText;
+			badge.textContent = badgeText;
+			name();
+		},
+	};
+	button.title = title ?? label;
+	name();
+	return handle;
 }
 
-/** Adds a plain action button to the page header (after earlier header and panel buttons). Returns the button. */
-export function addHeaderButton({ id, label, title, icon: iconOpt, primary, onClick }: HeaderButtonOptions): HTMLButtonElement {
-	const button = headerButton(label, title, iconOpt, primary ? `${ui.primary} ${s.action}` : ui.ghost!);
-	button.id = `header-${id}`;
-	if (onClick) button.addEventListener("click", onClick);
-	return button;
+/** A header button styled like the panel buttons; inserted before the cwd. */
+function headerButton(label: string, title: string | undefined, iconOpt: ActionButtonOptions["icon"], cls: string): LabelledButton {
+	ensureShell();
+	const handle = labelledButton(label, title, iconOpt, `${cls} ${s.open}`);
+	// Before the cwd, which sits at the far right of the header; buttons keep call order.
+	$("top").insertBefore(handle.button, $("cwd"));
+	return handle;
+}
+
+/**
+ * Adds a plain action button to the page header (after earlier header and panel buttons). Returns a handle
+ * (since 0.7; earlier versions returned the button itself, now `handle.button`).
+ */
+export function addHeaderButton({ id, label, title, icon: iconOpt, primary, onClick }: ActionButtonOptions): ActionButton {
+	const handle = headerButton(label, title, iconOpt, primary ? `${ui.primary} ${s.action}` : ui.ghost!);
+	handle.button.id = `header-${id}`;
+	if (onClick) handle.button.addEventListener("click", onClick);
+	return { ...handle, remove: () => handle.button.remove() };
+}
+
+const composerButtons: HTMLButtonElement[] = [];
+let composerSend: HTMLButtonElement | undefined;
+
+/**
+ * For main.ts: (re)places the composer buttons just before `send`, the primary pane's Send button, in call order.
+ * Called after each state, so the buttons follow the primary pane when panes are made or the primary changes.
+ */
+export function placeComposerButtons(sendButton: HTMLButtonElement | undefined) {
+	composerSend = sendButton;
+	if (!sendButton || !composerButtons.length) return;
+	const inPlace = composerButtons.every((b, i) => b.nextElementSibling === (composerButtons[i + 1] ?? sendButton));
+	if (!inPlace) sendButton.before(...composerButtons);
+}
+
+/**
+ * Adds an action button to the primary pane's composer bar, just before Send (after earlier composer buttons).
+ * It stays there when panes are rebuilt. The bar keeps Send on its row; the button's label shrinks (ellipsis) first.
+ */
+export function addComposerButton({ id, label, title, icon: iconOpt, primary, onClick }: ActionButtonOptions): ActionButton {
+	const handle = labelledButton(label, title, iconOpt, `${primary ? ui.primary : ui.ghost} ${s.composerAction}`);
+	handle.button.id = `composer-${id}`;
+	if (onClick) handle.button.addEventListener("click", onClick);
+	composerButtons.push(handle.button);
+	placeComposerButtons(composerSend);
+	return {
+		...handle,
+		remove() {
+			const i = composerButtons.indexOf(handle.button);
+			if (i >= 0) composerButtons.splice(i, 1);
+			handle.button.remove();
+		},
+	};
 }
 
 /** Adds a header button that toggles a side panel; one panel shows at a time. */
 export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", onOpen, onClose, onDockChange }: PanelOptions): Panel {
-	const button = headerButton(label, title, iconOpt, ui.ghost!);
-	const badge = button.appendChild(el("span", s.badge));
-	badge.hidden = true;
-	badge.setAttribute("aria-hidden", "true");
+	const labelled = headerButton(label, title, iconOpt, ui.ghost!);
+	const { button } = labelled;
 	button.setAttribute("aria-expanded", "false");
 	button.setAttribute("aria-controls", `panel-${id}`);
 	const aside = el("aside", `${s.panel}${mode === "docked" ? ` ${s.docked}` : ""}`);
@@ -365,11 +458,7 @@ export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", on
 			if (had) button.focus();
 			onClose?.();
 		},
-		setBadge(text?: string, description?: string) {
-			badge.hidden = !text;
-			badge.textContent = text ?? "";
-			button.setAttribute("aria-label", text ? `${label}, ${description || text}` : label);
-		},
+		setBadge: labelled.setBadge,
 		get isOpen() {
 			return !aside.hidden;
 		},
