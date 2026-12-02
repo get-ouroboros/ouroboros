@@ -62,11 +62,13 @@ export function isNoSuggestions(reply: string): boolean {
 export function reviewPrompt(round: number, task: string | undefined, builderMessage: string | undefined): string {
 	const message = `The builder's latest message:\n<builder_message>\n${builderMessage?.trim() || "(none available)"}\n</builder_message>`;
 	const format = `Reply with a short numbered list. For each item give the file, what to change, and why. Write the whole review directly in your chat reply: do not save it to a file, plan, artifact or document, and do not create or edit any files yourself; the builder will make the changes. If nothing is worth changing, reply with exactly ${NO_SUGGESTIONS}.`;
+	const criteria = `Suggest concrete simplifications that keep the behaviour the same: removing code, abstractions, options or files that aren't needed, merging duplicated logic, deleting dead code, or using a plainly simpler approach. Only include changes that are clearly worth making.`;
 	if (round > 1) {
 		return [
 			`The builder has applied (or declined, with reasons) your earlier suggestions.`,
 			message,
-			`Look at the current files again and suggest only simplifications that still remain. Don't repeat a suggestion the builder declined unless its reason is wrong.`,
+			`Now do a fresh, full simplification review of the current code, as if seeing it for the first time. Don't just check whether your earlier suggestions were applied: the changes may have exposed new opportunities, and earlier rounds likely missed some. Re-read the changed files and the code around them (git diff against the starting point, if this is a git repository). Don't repeat a suggestion the builder declined unless its reason is wrong.`,
+			criteria,
 			format,
 		].join("\n\n");
 	}
@@ -75,7 +77,7 @@ export function reviewPrompt(round: number, task: string | undefined, builderMes
 		task ? `The task it was given:\n<task>\n${task.trim()}\n</task>` : `The builder's task isn't restated here; infer it from the code and its message.`,
 		message,
 		`Don't rely on that summary. Inspect the actual files and the diff (git status / git diff, if this is a git repository) yourself.`,
-		`Suggest concrete simplifications that keep the behaviour the same: removing code, abstractions, options or files that aren't needed, merging duplicated logic, deleting dead code, or using a plainly simpler approach. Only include changes that are clearly worth making.`,
+		criteria,
 		format,
 	].join("\n\n");
 }
