@@ -67,6 +67,17 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	configure?: (options: Options, ctx: { idle: boolean; side: boolean }) => Options;
 	/** This backend is a /btw side chat (the factory's `side` option); reported to `configure`. */
 	side?: boolean;
+	/**
+	 * The note put in front of each prompt (see TASK_NOTE): a string replaces it, false drops it. Undefined keeps the
+	 * default: the note for the builder and planner, none for the read-only simplifier.
+	 */
+	taskNote?: string | false;
+}
+
+/** The note put in front of each prompt for these options; "" for none. */
+export function taskNoteFor({ taskNote, readOnly, role }: Pick<ClaudeBackendOptions, "taskNote" | "readOnly" | "role">): string {
+	if (taskNote !== undefined) return taskNote || "";
+	return readOnly && role !== "planner" ? "" : TASK_NOTE;
 }
 
 export class ClaudeBackend implements Backend {
@@ -192,7 +203,7 @@ export class ClaudeBackend implements Backend {
 		const abort = new AbortController();
 		// Streaming input, so steer() can push messages into the live query.
 		const input = new InputStream();
-		input.push(this.opts.readOnly && this.role !== "planner" ? prompt : TASK_NOTE + prompt, undefined, images);
+		input.push(taskNoteFor(this.opts) + prompt, undefined, images);
 		const q = query({ prompt: input.messages(), options: this.buildOptions(abort) });
 		const run = { abort, cancelled: false, input, q, onCancel };
 		this.running = run;

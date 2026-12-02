@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentMessage, answerInput, InputStream, parseAgentResult, parseHandback, parseQuestions, resultImages } from "../src/backends/claude.ts";
+import { agentMessage, answerInput, InputStream, parseAgentResult, parseHandback, parseQuestions, resultImages, taskNoteFor } from "../src/backends/claude.ts";
 
 test("a turn is over only when every sent message is answered", () => {
 	const input = new InputStream();
@@ -119,4 +119,14 @@ test("a SendMessage call yields its recipient and message; other tools none", ()
 	expect(agentMessage("SendMessage", { to: "a8b23", message: "  ## Next\n- fix tests  " })).toEqual({ to: "a8b23", text: "## Next\n- fix tests" });
 	expect(agentMessage("SendMessage", { message: "hi" })).toEqual({ to: "agent", text: "hi" });
 	expect(agentMessage("Agent", { prompt: "x" })).toBeUndefined();
+});
+
+test("taskNote: undefined keeps the role default, a string replaces it, false drops it", () => {
+	const builder = taskNoteFor({ role: "builder", readOnly: false });
+	expect(builder).toContain("task");
+	expect(taskNoteFor({ role: "planner", readOnly: true })).toBe(builder);
+	expect(taskNoteFor({ role: "simplifier", readOnly: true })).toBe("");
+	expect(taskNoteFor({ role: "builder", readOnly: false, taskNote: "Note. " })).toBe("Note. ");
+	expect(taskNoteFor({ role: "simplifier", readOnly: true, taskNote: "Note. " })).toBe("Note. ");
+	expect(taskNoteFor({ role: "builder", readOnly: false, taskNote: false })).toBe("");
 });
