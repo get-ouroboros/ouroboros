@@ -315,13 +315,17 @@ export function renderPanes() {
 	const continueLoop = b.continueLoop;
 	continueLoop.hidden = !state.canContinueLoop;
 	continueLoop.disabled = !online || state.busy;
+	// Note where a finishing agent's snake was, so the next agent's can slither over from it.
+	for (const role of ROLES) if (!panes[role].busy.hidden && state.roles[role].turn == null) noteSnake(role);
 	for (const role of ROLES) {
 		const p = panes[role];
 		const r = state.roles[role];
 		const busy = r.turn != null;
-		if (p.busy.hidden && busy) setBusyLabel(p.busy, "Working", true);
+		const starting = p.busy.hidden && busy;
+		if (starting) setBusyLabel(p.busy, "Working", true);
 		p.busy.hidden = !busy;
 		if (busy) crawl(p.busy);
+		if (starting) handoff(role);
 		p.root.classList.toggle(s.isBusy, busy);
 		// During a loop either pane can stop it, even between turns.
 		p.root.classList.toggle("can-stop", busy || state.loop);
@@ -518,12 +522,33 @@ function lemniscate(u: number): [number, number] {
 function ouroborosSvg(): string {
 	const pts: string[] = [];
 	for (let i = 0; i <= 96; i++) pts.push(lemniscate(i / 96).map((v) => v.toFixed(2)).join(","));
-	let segs = "";
-	for (let i = 1; i <= SNAKE_SEGS; i++) {
-		const k = i / SNAKE_SEGS; // segments thicken and brighten toward the head
-		segs += `<line stroke-width="${(0.6 + 1.7 * k * k).toFixed(2)}" stroke-opacity="${(0.25 + 0.75 * k).toFixed(2)}"></line>`;
+	return `<svg class="${s.ouroboros}" viewBox="0 0 28 14" width="28" height="14" aria-hidden="true" focusable="false"><polyline class="${s.ouroTrack}" points="${pts.join(" ")}"></polyline><g class="${s.ouroSnake}">${snakeMarkup(SNAKE_SEGS, 0.6, 1.7, 1.3)}</g></svg>`;
+}
+
+/** Snake body: `segs` lines that thicken and brighten toward the head, then the head itself. */
+function snakeMarkup(segs: number, baseW: number, addW: number, headR: number): string {
+	let out = "";
+	for (let i = 1; i <= segs; i++) {
+		const k = i / segs;
+		out += `<line stroke-width="${(baseW + addW * k * k).toFixed(2)}" stroke-opacity="${(0.25 + 0.75 * k).toFixed(2)}"></line>`;
 	}
-	return `<svg class="${s.ouroboros}" viewBox="0 0 28 14" width="28" height="14" aria-hidden="true" focusable="false"><polyline class="${s.ouroTrack}" points="${pts.join(" ")}"></polyline><g class="${s.ouroSnake}">${segs}<circle r="1.3"></circle></g></svg>`;
+	return `${out}<circle r="${headR}"></circle>`;
+}
+
+/** Lay the snake's lines along `at` from `tail` over `len`, with the head circle at the front. */
+function placeSnake(lines: Iterable<SVGLineElement>, head: SVGCircleElement, at: (u: number) => [number, number], tail: number, len: number) {
+	const segs = [...lines];
+	let prev = at(tail);
+	segs.forEach((ln, i) => {
+		const pt = at(tail + (len * (i + 1)) / segs.length);
+		ln.setAttribute("x1", prev[0].toFixed(2));
+		ln.setAttribute("y1", prev[1].toFixed(2));
+		ln.setAttribute("x2", pt[0].toFixed(2));
+		ln.setAttribute("y2", pt[1].toFixed(2));
+		prev = pt;
+	});
+	head.setAttribute("cx", prev[0].toFixed(2));
+	head.setAttribute("cy", prev[1].toFixed(2));
 }
 
 const crawling = new WeakSet<HTMLElement>();
@@ -536,20 +561,7 @@ function crawl(busy: HTMLElement) {
 	const lines = svg.querySelectorAll("line");
 	const dot = svg.querySelector("circle")!;
 	/** Place the snake with its head at loop position `head`. */
-	const draw = (head: number) => {
-		const tail = head - SNAKE_LEN;
-		let prev = lemniscate(tail);
-		lines.forEach((ln, i) => {
-			const pt = lemniscate(tail + (SNAKE_LEN * (i + 1)) / SNAKE_SEGS);
-			ln.setAttribute("x1", prev[0].toFixed(2));
-			ln.setAttribute("y1", prev[1].toFixed(2));
-			ln.setAttribute("x2", pt[0].toFixed(2));
-			ln.setAttribute("y2", pt[1].toFixed(2));
-			prev = pt;
-		});
-		dot.setAttribute("cx", prev[0].toFixed(2));
-		dot.setAttribute("cy", prev[1].toFixed(2));
-	};
+	const draw = (head: number) => placeSnake(lines, dot, lemniscate, head - SNAKE_LEN, SNAKE_LEN);
 	if (reducedMotion.matches) return draw(0.6);
 	crawling.add(busy);
 	const start = performance.now();
@@ -562,4 +574,91 @@ function crawl(busy: HTMLElement) {
 		requestAnimationFrame(frame);
 	};
 	requestAnimationFrame(frame);
+}
+
+// Handoff: when one agent's turn ends and the other's starts, the snake slithers across between their indicators,
+// shifting from the old role's colour to the new one's.
+const HANDOFF_MS = 950;
+const HANDOFF_WINDOW_MS = 10_000; // a later start counts as a handoff only if it follows the other's end this closely
+const lastSnake: Partial<Record<Role, { x: number; y: number; at: number }>> = {};
+
+const snakeSvg = (role: Role) => panes[role].busy.querySelector<SVGSVGElement>(`.${s.ouroboros}`);
+const accentOf = (role: Role) => getComputedStyle(panes[role].root).getPropertyValue("--accent").trim();
+
+function centre(node: Element): { x: number; y: number } | null {
+	const r = node.getBoundingClientRect();
+	return r.width && r.height ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+}
+
+function noteSnake(role: Role) {
+	const svg = snakeSvg(role);
+	const pos = svg && centre(svg);
+	if (pos) lastSnake[role] = { ...pos, at: performance.now() };
+}
+
+function handoff(to: Role) {
+	const from = ROLES.find((r) => r !== to)!;
+	const src = lastSnake[from];
+	delete lastSnake[from];
+	const svg = snakeSvg(to);
+	const dest = svg && centre(svg);
+	if (!src || !dest || reducedMotion.matches || performance.now() - src.at > HANDOFF_WINDOW_MS) return;
+	slither(src, svg, dest, accentOf(from), accentOf(to));
+}
+
+let flight: (() => void) | null = null;
+const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+/** Fly a snake from `src` to the `target` indicator, tracking it as the panes reflow, then reveal the target's own. */
+function slither(src: { x: number; y: number }, target: SVGSVGElement, dest: { x: number; y: number }, fromColour: string, toColour: string) {
+	flight?.();
+	const LEN = 0.32; // body length as a fraction of the journey
+	const overlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	overlay.setAttribute("aria-hidden", "true");
+	overlay.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:50;overflow:visible";
+	overlay.innerHTML = `<g stroke-linecap="round">${snakeMarkup(40, 1, 3.2, 2.6)}</g>`;
+	const body = overlay.querySelector("g")!;
+	const lines = overlay.querySelectorAll("line");
+	const head = overlay.querySelector("circle")!;
+	document.body.append(overlay);
+	const own = target.querySelector<SVGGElement>(`.${s.ouroSnake}`)!;
+	own.style.opacity = "0";
+	own.style.transition = "opacity 0.25s";
+
+	const dist = Math.hypot(dest.x - src.x, dest.y - src.y);
+	const amp = Math.min(18, dist * 0.06); // sideways sway of the slither
+	const WAVES = 3;
+	/** Point on the path at journey fraction u: the straight line, swaying side to side, calm at both ends. */
+	const at = (u: number): [number, number] => {
+		u = Math.max(0, Math.min(1, u));
+		const dx = dest.x - src.x, dy = dest.y - src.y;
+		const len = Math.hypot(dx, dy) || 1;
+		const sway = amp * Math.sin(u * Math.PI * 2 * WAVES) * Math.sin(u * Math.PI);
+		return [src.x + dx * u - (dy / len) * sway, src.y + dy * u + (dx / len) * sway];
+	};
+	const start = performance.now();
+	let raf = 0;
+	const finish = () => {
+		cancelAnimationFrame(raf);
+		overlay.remove();
+		own.style.opacity = "";
+		flight = null;
+	};
+	flight = finish;
+	const frame = (now: number) => {
+		const t = Math.min(1, (now - start) / HANDOFF_MS);
+		dest = centre(target) ?? dest;
+		// The head runs past the end by the body length so the tail arrives too.
+		const h = ease(t) * (1 + LEN);
+		const tail = h - LEN;
+		const pct = (ease(t) * 100).toFixed(1);
+		body.style.stroke = body.style.fill = `color-mix(in oklch, ${toColour} ${pct}%, ${fromColour})`;
+		placeSnake(lines, head, at, tail, LEN);
+		// Shrink into the small indicator as it arrives.
+		head.setAttribute("r", (2.6 - 1.3 * Math.max(0, (h - 0.85) / (0.15 + LEN))).toFixed(2));
+		if (h >= 1) own.style.opacity = "";
+		if (t < 1 && target.isConnected && !target.closest("[hidden]")) raf = requestAnimationFrame(frame);
+		else finish();
+	};
+	raf = requestAnimationFrame(frame);
 }
