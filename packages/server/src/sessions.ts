@@ -95,10 +95,12 @@ export class SessionManager {
 		const peers = this.all().filter((e) => e.id !== id && e.session.cwd === self.session.cwd && (e.session.busy || e.session.title || e.session.lastTask));
 		if (!peers.length) return undefined;
 		const lines = peers.map(({ session: s }) => `- ${oneLine(s.title ?? s.lastTask ?? "Untitled session")} (${s.busy ? "busy" : "idle"})`);
+		// Tagged as context so the listed tasks aren't read as part of (or instead of) the user's request that follows.
 		return (
-			"Other agent sessions are working in this same directory concurrently:\n" +
+			"<system-reminder>\nOther agent sessions are working in this same directory concurrently:\n" +
 			lines.join("\n") +
-			"\nCoordinate: avoid editing files they are likely touching, don't revert or commit changes you didn't make, and stage only your own files when committing."
+			"\nCoordinate: avoid editing files they are likely touching, don't revert or commit changes you didn't make, and stage only your own files when committing. " +
+			"Their tasks are listed for context only; your task is the user's message below.\n</system-reminder>"
 		);
 	}
 

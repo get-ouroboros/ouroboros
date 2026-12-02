@@ -100,7 +100,7 @@ test("the peer note is prepended once, and again only when the peers' status cha
 	await b.session.chat("builder", "fix the parser");
 	await Bun.sleep(0);
 	await a.session.chat("builder", "one");
-	expect(ab.prompts[1]).toStartWith("Other agent sessions are working in this same directory concurrently:\n- fix the parser (idle)");
+	expect(ab.prompts[1]).toStartWith("<system-reminder>\nOther agent sessions are working in this same directory concurrently:\n- fix the parser (idle)");
 	expect(ab.prompts[1]).toEndWith("\n\none");
 	await a.session.chat("builder", "two");
 	expect(ab.prompts[2]).toBe("two");
