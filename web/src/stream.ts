@@ -6,9 +6,9 @@ import { renderRich } from "./markdown.ts";
 /** How long a freshly revealed run of characters takes to fade in. */
 const FADE_MS = 560;
 /** The reveal catches up with the buffer in about this long, however far behind it is. */
-const CATCH_UP_MS = 1600;
+const CATCH_UP_MS = 3200;
 /** Slowest reveal, in characters per second, so short replies still read as typing. */
-const MIN_RATE = 18;
+const MIN_RATE = 10;
 
 interface StreamState {
 	text: string;
