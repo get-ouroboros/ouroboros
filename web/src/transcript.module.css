@@ -171,7 +171,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .userImages .image img { max-width: 160px; max-height: 120px; }
 
 /* new transcript items ease in */
-.enter { animation: enter 0.32s var(--ease) both; }
+.enter { animation: enter 0.56s var(--ease) both; }
 @keyframes enter { from { opacity: 0; transform: translateY(4px); } }
 
 /* a lone call under a summary: its details show directly, without its own row */
