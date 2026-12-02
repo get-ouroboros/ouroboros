@@ -25,8 +25,8 @@ function closeMenu(refocus = false) {
 	openMenu = null;
 }
 
-/** The row's "⋯" button and its dropdown: Copy session ID. */
-function sessionMenu(id: string, name: string): HTMLElement {
+/** The row's "⋯" button and its dropdown: Copy session ID, and Close session when `canClose`. */
+function sessionMenu(session: SessionSummary, name: string, canClose: boolean): HTMLElement {
 	const wrap = el("div", s.menuWrap);
 	const trigger = wrap.appendChild(el("button", `${ui.ghost} ${s.rowAction}`));
 	trigger.type = "button";
@@ -43,7 +43,7 @@ function sessionMenu(id: string, name: string): HTMLElement {
 	copy.setAttribute("role", "menuitem");
 	copy.append(icon("copy"), el("span", null, "Copy session ID"));
 	copy.addEventListener("click", () => {
-		void navigator.clipboard.writeText(id).then(
+		void navigator.clipboard.writeText(session.id).then(
 			() => {
 				copy.replaceChildren(icon("check"), el("span", null, "Copied"));
 				setTimeout(() => closeMenu(true), 600);
@@ -60,6 +60,16 @@ function sessionMenu(id: string, name: string): HTMLElement {
 		openMenu = { trigger, menu };
 		copy.focus();
 	});
+	if (canClose) {
+		const close = menu.appendChild(el("button", s.menuItem));
+		close.type = "button";
+		close.setAttribute("role", "menuitem");
+		close.append(icon("cross"), el("span", null, "Close session"));
+		close.addEventListener("click", () => {
+			closeMenu();
+			if (!session.busy || confirm("This session is working. Stop and close it?")) send({ type: "closeSession", id: session.id });
+		});
+	}
 	menu.addEventListener("keydown", (e) => {
 		if (e.key !== "Escape") return;
 		e.stopPropagation();
@@ -179,18 +189,7 @@ export function renderSessions(next: SessionSummary[]) {
 			pick.append(dot, el("span", s.name, name));
 			if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
 			pick.addEventListener("click", () => switchSession(x.id));
-			row.append(pick, sessionMenu(x.id, name));
-			if (x.id !== current && next.length > 1) {
-				const close = el("button", `${ui.ghost} ${s.rowAction}`);
-				close.type = "button";
-				close.title = "Close this session";
-				close.setAttribute("aria-label", `Close ${name}`);
-				close.append(icon("cross"));
-				close.addEventListener("click", () => {
-					if (!x.busy || confirm("This session is working. Stop and close it?")) send({ type: "closeSession", id: x.id });
-				});
-				row.append(close);
-			}
+			row.append(pick, sessionMenu(x, name, x.id !== current && next.length > 1));
 			if (x.id === current) li.append(agents);
 			return li;
 		}),
