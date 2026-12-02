@@ -70,6 +70,10 @@ details:is(.tool, .toolGroup) > summary { color: var(--muted); font-size: 13px; 
 details:is(.tool, .toolGroup, .toolSummary) > summary > * { line-height: 20px; }
 details:is(.tool, .toolGroup, .toolSummary) > summary .mark { height: 20px; }
 details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margin-left: 2px; margin-top: 6px; opacity: 0.6; }
+/* single-line tool rows: share a baseline so the sans name and the mono command sit on one line */
+details.tool > summary { align-items: baseline; }
+details.tool > summary .mark, details.tool > summary::before { align-self: center; }
+details.tool > summary::before { margin-top: 0; }
 .turn > :is(.tool, .toolGroup, .subtools) + :is(.tool, .toolGroup, .subtools), .subtools > .tool + .tool { margin-top: 3px; }
 :is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark, .agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
 :is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark svg, .agentItem .mark svg { width: 14px; height: 14px; }
