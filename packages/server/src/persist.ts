@@ -47,7 +47,7 @@ export const appHome = (appName = "ouroboros") => process.env[`${envPrefix(appNa
 
 /** Saved sessions' directory: $<APP>_SESSIONS_DIR, else <appHome>/sessions (default app: OUROBOROS_SESSIONS_DIR,
  *  ~/.ouroboros/sessions). */
-export const sessionsDir = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_SESSIONS_DIR`] ?? join(appHome(appName), "sessions");
+export const sessionsDir = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_SESSIONS_DIR`] || join(appHome(appName), "sessions");
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const isValidId = (id: string) => ID_RE.test(id);

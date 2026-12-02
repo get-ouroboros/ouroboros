@@ -50,6 +50,10 @@ test("appHome: $<APP>_HOME, else ~/.<app>; sessionsDir and settingsPath default 
 		process.env.MY_APP_SETTINGS_FILE = "/tmp/x.json";
 		expect(sessionsDir("my-app")).toBe("/tmp/s");
 		expect(settingsPath("my-app")).toBe("/tmp/x.json");
+		process.env.MY_APP_SESSIONS_DIR = "";
+		process.env.MY_APP_SETTINGS_FILE = "";
+		expect(sessionsDir("my-app")).toBe(join("/tmp/myhome", "sessions"));
+		expect(settingsPath("my-app")).toBe(join("/tmp/myhome", "settings.json"));
 	} finally {
 		keys.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])));
 	}

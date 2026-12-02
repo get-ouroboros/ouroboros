@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = { preventSleep: true, allowClose
 
 /** Global settings file: $<APP>_SETTINGS_FILE, else <appHome>/settings.json (default app: OUROBOROS_SETTINGS_FILE,
  *  ~/.ouroboros/settings.json). */
-export const settingsPath = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_SETTINGS_FILE`] ?? join(appHome(appName), "settings.json");
+export const settingsPath = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_SETTINGS_FILE`] || join(appHome(appName), "settings.json");
 
 /** Known boolean keys from `v`; anything else is dropped. */
 export function parseSettings(v: unknown): Partial<GlobalSettings> {
