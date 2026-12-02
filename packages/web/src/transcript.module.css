@@ -239,6 +239,8 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 /* messages between agents: a quieter card, labelled with the other party */
 .message { background: var(--sunken); }
 .message > summary .mark { color: var(--muted); }
+.msgTo { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.msgTo:hover { text-decoration-color: currentColor; }
 .handbackBody { margin-top: 8px; font-size: 15px; min-width: 0; }
 .tableWrap { overflow-x: auto; max-width: 100%; }
 .rich table { border-collapse: collapse; font-size: 14.5px; line-height: 1.5; }

@@ -497,8 +497,25 @@ function agentMessage(role: Role, turn: number, e: Extract<AgentEvent, { type: "
 	const toMain = !target && !!e.parentId;
 	const toName = target?.name ?? (toMain ? cap(role) : e.to);
 	resumeSubagent(role, target);
-	placeCard(role, turn, from, messageCard(`msg-out-${role}-${e.id}`, "Message", `to ${toName}`, `Message from ${fromName} to ${e.to}`, e.text));
+	const out = messageCard(`msg-out-${role}-${e.id}`, "Message", `to ${toName}`, `Message from ${fromName} to ${e.to}`, e.text);
+	if (target?.card) linkToSubagent(role, out, target);
+	placeCard(role, turn, from, out);
 	if (target || toMain) placeCard(role, turn, target, messageCard(`msg-in-${role}-${e.id}`, "Message", `from ${fromName}`, `Message from ${fromName}`, e.text));
+}
+
+/** Make a message card's recipient label open that subagent's view, when it has one (a top-level subagent). */
+function linkToSubagent(role: Role, d: HTMLDetailsElement, sub: Subagent) {
+	const name = d.querySelector<HTMLElement>(`:scope > summary .${css.name}`)!;
+	const link = el("button", `${css.name} ${css.msgTo}`, name.textContent ?? "");
+	link.type = "button";
+	link.title = `Open ${sub.name}`;
+	link.addEventListener("click", (ev) => {
+		ev.preventDefault(); // don't toggle the card
+		if (!sub.card) return;
+		selectSubagent(role, sub.card, sub);
+		showPane(role);
+	});
+	name.replaceWith(link);
 }
 
 /** Claude's one-line summary of some tool calls: they collapse under it. */
