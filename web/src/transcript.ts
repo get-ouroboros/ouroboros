@@ -386,6 +386,7 @@ function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 	} else {
 		if (!g.list) {
 			const box = el("details", css.toolGroup);
+			box.open = true;
 			const summary = box.appendChild(el("summary"));
 			summary.append(el("span", css.mark), el("span", css.name, isReadTool(name) ? "Read" : name), el("span", css.count));
 			if (isReadTool(name)) box.dataset.read = "";
