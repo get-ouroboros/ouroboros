@@ -32,6 +32,15 @@ const IMPLEMENTER: AgentDefinition = {
 	model: "opus",
 };
 
+// Put in front of each prompt to the builder and planner. Without it, a request like "when sending a message to a
+// subagent, show it in the main agent UI" reads as an instruction about the agent's own behavior: the agent acts it
+// out, or treats it as a preference and invents a different task. In tests, a line in the system prompt didn't stop
+// this; this note in the message did.
+const TASK_NOTE =
+	"<system-reminder>\nThe message below is a task: a change or question about the project in your working " +
+	"directory. Unless it explicitly asks you to remember something or to change how you work, it is not a " +
+	"preference to save to memory or a rule about your own behavior.\n</system-reminder>\n\n";
+
 const BUILDER_APPEND =
 	"You plan and orchestrate. Delegate non-trivial implementation work to `implementer` subagents, " +
 	"giving each a clear, self-contained task; run several in parallel when the pieces are independent. " +
@@ -183,7 +192,7 @@ export class ClaudeBackend implements Backend {
 		const abort = new AbortController();
 		// Streaming input, so steer() can push messages into the live query.
 		const input = new InputStream();
-		input.push(prompt, undefined, images);
+		input.push(this.opts.readOnly && this.role !== "planner" ? prompt : TASK_NOTE + prompt, undefined, images);
 		const q = query({ prompt: input.messages(), options: this.buildOptions(abort) });
 		const run = { abort, cancelled: false, input, q, onCancel };
 		this.running = run;
