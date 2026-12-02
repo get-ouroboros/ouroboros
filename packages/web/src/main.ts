@@ -36,16 +36,17 @@ let currentTitle: string | undefined;
 
 /**
  * Sets the tab title right away and types the heading over to `title` (erase the differing tail, then type).
- * Undefined restores the base title.
+ * Undefined restores the base title. Only `animate` (a new task titled live) types it; switching sessions or
+ * replaying history swaps it at once.
  */
-function showTitle(title?: string) {
+function showTitle(title?: string, animate = false) {
 	if (title === currentTitle) return;
 	currentTitle = title;
 	const text = title ?? BASE_TITLE;
 	document.title = title ? `${title} \u00b7 ${BASE_TITLE}` : BASE_TITLE;
 	heading.title = text;
 	clearTimeout(typing);
-	if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+	if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
 		heading.textContent = text;
 		return;
 	}
@@ -59,14 +60,15 @@ function showTitle(title?: string) {
 	step();
 }
 /** Titles the page after the task: the first line of the first message sent to the builder. */
-function setTaskTitle(text: string) {
+function setTaskTitle(text: string, animate: boolean) {
 	const line = text.trim().split("\n", 1)[0]!.trim();
 	if (currentTitle || !line) return;
-	showTitle(line.length > 60 ? `${line.slice(0, 59).trimEnd()}\u2026` : line);
+	showTitle(line.length > 60 ? `${line.slice(0, 59).trimEnd()}\u2026` : line, animate);
 }
 
-function handle(m: ServerMessage) {
-	if (m.type === "user" && m.role === "builder" && m.source === "chat") setTaskTitle(m.text);
+/** `replaying` marks events from a session's history, so the title appears without typing. */
+function handle(m: ServerMessage, replaying = false) {
+	if (m.type === "user" && m.role === "builder" && m.source === "chat") setTaskTitle(m.text, !replaying);
 	switch (m.type) {
 		case "state":
 			store.state = m.state;
@@ -78,7 +80,7 @@ function handle(m: ServerMessage) {
 			for (const r of ROLES) clearPane(panes[r]);
 			setReplaying(true);
 			try {
-				m.events.forEach(handle);
+				for (const e of m.events) handle(e, true);
 			} finally {
 				setReplaying(false);
 			}
