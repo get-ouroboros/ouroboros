@@ -77,6 +77,13 @@ describe("parseClaudeUsage", () => {
 		expect(parseClaudeUsage(r, "claude-opus-5-5")!.groups![1]!.current).toBe(true);
 	});
 
+	test("model_scoped windows become groups (Fable)", () => {
+		const r = { rate_limits: { five_hour: { utilization: 10, resets_at: null }, seven_day_opus: { utilization: 40, resets_at: null }, model_scoped: [{ display_name: "Fable", utilization: 63, resets_at: "2026-12-07T00:00:00Z" }, { display_name: "Opus", utilization: 99, resets_at: null }] } };
+		const u = parseClaudeUsage(r, "claude-fable-5-2")!;
+		expect(u.groups!.map((g) => [g.name, !!g.current])).toEqual([["All models", true], ["Opus", false], ["Fable", true]]);
+		expect(u.groups![2]!.windows).toEqual([{ window: "weekly", usedFraction: 0.63, resetsAt: Date.parse("2026-12-07T00:00:00Z") }]);
+	});
+
 	test("no limits: undefined", () => {
 		expect(parseClaudeUsage({ rate_limits: null })).toBeUndefined();
 	});

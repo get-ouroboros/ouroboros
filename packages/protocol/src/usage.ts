@@ -86,10 +86,12 @@ function agyBuckets(buckets: unknown): UsageWindow[] {
 
 /** The Claude Agent SDK's usage reply (`rate_limits.five_hour/seven_day`, utilization 0-100). */
 export function parseClaudeUsage(r: unknown, model?: string): Usage | undefined {
-	const o = r as { rate_limits?: Record<string, { utilization?: number | null; resets_at?: string | null } | null> | null };
+	type Limit = { utilization?: number | null; resets_at?: string | null };
+	const o = r as { rate_limits?: (Record<string, unknown> & { model_scoped?: (Limit & { display_name?: string })[] }) | null };
 	const windows: UsageWindow[] = [];
 	const extra = new Map<string, UsageWindow[]>();
-	for (const [key, v] of Object.entries(o?.rate_limits ?? {})) {
+	for (const [key, raw] of Object.entries(o?.rate_limits ?? {})) {
+		const v = raw as Limit | null;
 		const m = /^(five_hour|seven_day)(?:_(\w+))?$/.exec(key);
 		const window = m ? asWindow(m[1]) : asWindow(key);
 		if (!window || typeof v?.utilization !== "number") continue;
@@ -106,6 +108,15 @@ export function parseClaudeUsage(r: unknown, model?: string): Usage | undefined 
 		const words = suffix.replace(/_/g, " ");
 		const group: UsageGroup = { name: words.charAt(0).toUpperCase() + words.slice(1), windows: sortWindows(ws) };
 		if (id && id.includes(suffix.toLowerCase())) group.current = true;
+		groups.push(group);
+	}
+	// Per-model weekly windows the server labels itself (e.g. "Fable").
+	for (const s of o?.rate_limits?.model_scoped ?? []) {
+		const name = s?.display_name?.trim();
+		if (!name || typeof s.utilization !== "number") continue;
+		if (groups.some((g) => g.name.toLowerCase() === name.toLowerCase())) continue;
+		const group: UsageGroup = { name, windows: [{ window: "weekly", usedFraction: clamp01(s.utilization / 100), resetsAt: resetMs(s.resets_at) }] };
+		if (id && id.includes(name.toLowerCase())) group.current = true;
 		groups.push(group);
 	}
 	return { windows: sorted, groups };
