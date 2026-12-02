@@ -127,6 +127,9 @@ export interface SessionOptions {
 	generateTitle?: (text: string, cwd: string) => Promise<string | undefined>;
 	/** Transcript of a resumed session: becomes history() so the page shows it as before the restart. */
 	restore?: { events: SessionEvent[]; title?: string; lastTask?: string };
+	/** Status of other sessions working in the same directory, or undefined when there are none. Prepended to an
+	 *  agent's next prompt whenever it differs from what that agent last saw. */
+	peers?: () => string | undefined;
 }
 
 /** Tool events in history that keep their input/output (each up to ~8 KB). */
@@ -174,6 +177,8 @@ export class Session {
 	/** Open side chats, one per role; each has its own throwaway backend. */
 	private btws: Partial<Record<Role, { backend: Backend; busy: boolean }>> = {};
 	private btwListeners = new Set<(e: BtwEvent) => void>();
+	/** The peer note each role last received (see SessionOptions.peers). */
+	private peersSeen: Partial<Record<Role, string>> = {};
 
 	constructor(private o: SessionOptions) {
 		this.rounds = o.rounds;
@@ -433,16 +438,32 @@ export class Session {
 		}
 	}
 
-	/** Prepend queued steers (and their images) to a prompt and clear the queue. With an empty prompt, just the notes. */
+	get cwd(): string {
+		return this.o.cwd;
+	}
+
+	/** Prepends the peer-session note when it changed since the role last saw it. */
+	private withPeers(role: Role, prompt: string): string {
+		const note = this.o.peers?.();
+		if (note === this.peersSeen[role]) return prompt;
+		this.peersSeen[role] = note;
+		return note ? `${note}\n\n${prompt}` : prompt;
+	}
+
+	/** Prepend queued steers (and their images) and the peer note to a prompt and clear the queue. With an empty
+	 *  prompt, just the notes. */
 	private withNotes(role: Role, prompt: string, images?: ImageAttachment[]): { prompt: string; images?: ImageAttachment[] } {
 		const notes = this.steerQueue[role].splice(0);
-		if (!notes.length) return { prompt, images };
-		this.emit({ type: "steer-delivered", role, ids: notes.map((n) => n.id), ...this.turnOf(role) });
-		const head = notes
-			.map((n) => `Note from the user, sent while you were working:\n${n.text || "(images only)"}${n.images ? ` [${n.images.length} image${n.images.length === 1 ? "" : "s"} attached]` : ""}`)
-			.join("\n\n");
-		const all = [...notes.flatMap((n) => n.images ?? []), ...(images ?? [])];
-		return { prompt: prompt ? `${head}\n\n${prompt}` : head, images: all.length ? all : undefined };
+		if (notes.length) {
+			this.emit({ type: "steer-delivered", role, ids: notes.map((n) => n.id), ...this.turnOf(role) });
+			const head = notes
+				.map((n) => `Note from the user, sent while you were working:\n${n.text || "(images only)"}${n.images ? ` [${n.images.length} image${n.images.length === 1 ? "" : "s"} attached]` : ""}`)
+				.join("\n\n");
+			const all = [...notes.flatMap((n) => n.images ?? []), ...(images ?? [])];
+			prompt = prompt ? `${head}\n\n${prompt}` : head;
+			images = all.length ? all : undefined;
+		}
+		return { prompt: this.withPeers(role, prompt), images };
 	}
 
 	/** Send a message to a role whose turn is running: injected if the backend can, else queued for its next prompt. */
@@ -501,7 +522,7 @@ export class Session {
 		const prompt = this.finish === "custom" && task ? `${FINISH_PROMPTS.custom}\n\nOriginal task:\n${task}` : FINISH_PROMPTS[this.finish];
 		this.beginTurn("builder");
 		try {
-			this.endTurn("builder", await this.backends.builder.send(prompt, (e) => this.onAgentEvent("builder", e)));
+			this.endTurn("builder", await this.backends.builder.send(this.withPeers("builder", prompt), (e) => this.onAgentEvent("builder", e)));
 		} catch (e) {
 			this.endTurn("builder", { text: "", stopReason: "error" });
 			this.emit({ type: "error", role: "builder", message: errorText(e) });
@@ -694,6 +715,7 @@ export class Session {
 			await this.btwClose(r);
 			await this.backends[r].reset();
 			this.steerQueue[r] = [];
+			delete this.peersSeen[r];
 			if (r === "builder") {
 				this.lastBuilderText = undefined;
 				this.title = undefined;

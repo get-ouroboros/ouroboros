@@ -2,6 +2,7 @@
 
 import { compiled } from "./compiled.ts";
 import { ROLES, type Session } from "./session.ts";
+import { SessionManager } from "./sessions.ts";
 import type { SettingsStore } from "./settings.ts";
 import type { WakeLock } from "./wakelock.ts";
 import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, type Role } from "./types.ts";
@@ -15,7 +16,9 @@ const WEB_DIR = `${import.meta.dir}/../web/dist`;
 const webFile = (path: string) => (path === "/" ? "index.html" : /^\/assets\/[\w.-]+$/.test(path) && !path.includes("..") ? path.slice(1) : undefined);
 
 export interface ServerOptions {
-	session: Session;
+	/** The sessions served; or a single `session` (then new sessions can't be created). */
+	sessions?: SessionManager;
+	session?: Session;
 	/** 0 picks a free port (tests). */
 	port: number;
 	token?: string;
@@ -26,8 +29,17 @@ export interface ServerOptions {
 	wakeLock?: WakeLock;
 }
 
-export function startServer({ session, port, token = crypto.randomUUID(), onFirstConnect, settings, wakeLock }: ServerOptions) {
+const topic = (id: string) => `session:${id}`;
+const GLOBAL_TOPIC = "global";
+
+export function startServer({ sessions: given, session: single, port, token = crypto.randomUUID(), onFirstConnect, settings, wakeLock }: ServerOptions) {
+	const sessions = given ?? new SessionManager();
+	if (!given) {
+		if (!single) throw new Error("startServer needs sessions or a session.");
+		sessions.add("main", () => single);
+	}
 	let connected = false;
+	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list() });
 	const settingsMsg = () => settings && JSON.stringify({ type: "settings", settings: settings.get(), ...(wakeLock && { status: wakeLock.status() }) });
 
 	const server = Bun.serve({
@@ -42,12 +54,13 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 			if (url.pathname === "/ws") {
 				if (req.headers.get("origin") !== `http://${host}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
 				if (url.searchParams.get("token") !== token) return new Response("Unauthorized: bad token\n", { status: 401 });
-				return srv.upgrade(req) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
+				const id = sessions.get(url.searchParams.get("session")).id;
+				return srv.upgrade(req, { data: { id } }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
 			}
 			if (url.pathname === "/read-image") {
 				// Preview of an image file an agent read; only paths recorded from read tool calls are served.
 				if (url.searchParams.get("token") !== token || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
-				const img = session.readImage(url.searchParams.get("path") ?? "");
+				const img = sessions.get(url.searchParams.get("session")).session.readImage(url.searchParams.get("path") ?? "");
 				const f = img && Bun.file(img.path);
 				if (!img || !f || !(await f.exists())) return new Response("Not found\n", { status: 404 });
 				return new Response(f, { headers: { "Content-Type": img.mimeType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
@@ -72,20 +85,26 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 			return new Response(body, { headers });
 		},
 		websocket: {
+			data: {} as { id: string },
 			maxPayloadLength: MAX_MESSAGE_BYTES,
 			open(ws) {
+				// The session may have closed between upgrade and open: fall back to the first one.
+				const { id, session } = sessions.get(ws.data.id);
+				ws.data.id = id;
 				ws.send(JSON.stringify({ type: "replay", events: session.history() }));
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
+				ws.send(sessionsMsg());
 				const sm = settingsMsg();
 				if (sm) ws.send(sm);
-				ws.subscribe("events");
+				ws.subscribe(topic(id));
+				ws.subscribe(GLOBAL_TOPIC);
 				if (!connected) {
 					connected = true;
 					onFirstConnect?.();
 				}
 			},
 			message(ws, raw) {
-				handle(session, settings, String(raw), (msg) => ws.send(JSON.stringify(msg))).catch((e) =>
+				handle(sessions, ws.data.id, settings, String(raw), (msg) => ws.send(JSON.stringify(msg))).catch((e) =>
 					ws.send(JSON.stringify({ type: "rejected", message: e instanceof Error ? e.message : String(e) })),
 				);
 			},
@@ -94,22 +113,40 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 
 	const publishSettings = () => {
 		const sm = settingsMsg();
-		if (sm) server.publish("events", sm);
+		if (sm) server.publish(GLOBAL_TOPIC, sm);
 	};
+	/** Per-session event forwarding, set up for every session as it is added. */
+	const attached = new Map<string, () => void>();
+	const attach = (id: string) => {
+		const { session } = sessions.get(id);
+		const offs = [session.subscribe((e) => server.publish(topic(id), JSON.stringify(e))), session.subscribeBtw((e) => server.publish(topic(id), JSON.stringify(e)))];
+		session.startUsagePolling();
+		attached.set(id, () => {
+			for (const off of offs) off();
+			session.stopUsagePolling();
+		});
+	};
+	for (const { id } of sessions.all()) attach(id);
 	const unsubs = [
-		session.subscribe((e) => server.publish("events", JSON.stringify(e))),
-		session.subscribeBtw((e) => server.publish("events", JSON.stringify(e))),
+		sessions.subscribe((e) => {
+			if (e.type === "added") attach(e.id);
+			if (e.type === "removed") {
+				attached.get(e.id)?.();
+				attached.delete(e.id);
+			}
+			server.publish(GLOBAL_TOPIC, sessionsMsg());
+		}),
 		settings?.subscribe(publishSettings),
 		wakeLock?.subscribe(publishSettings),
 	];
-	session.startUsagePolling();
 	return {
 		port: server.port!,
 		token,
 		url: `http://127.0.0.1:${server.port}/?token=${token}`,
 		stop() {
 			for (const u of unsubs) u?.();
-			session.stopUsagePolling();
+			for (const off of attached.values()) off();
+			attached.clear();
 			server.stop(true);
 		},
 	};
@@ -117,8 +154,17 @@ export function startServer({ session, port, token = crypto.randomUUID(), onFirs
 
 const isRole = (r: unknown): r is Role => ROLES.includes(r as Role);
 
-async function handle(session: Session, settings: SettingsStore | undefined, raw: string, reply: (msg: unknown) => void): Promise<void> {
+async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, raw: string, reply: (msg: unknown) => void): Promise<void> {
 	const m = JSON.parse(raw) as ClientMessage;
+	if (m.type === "newSession") return reply({ type: "sessionCreated", id: sessions.create().id });
+	if (m.type === "closeSession") {
+		if (m.id === id) throw new Error("Switch to another session before closing this one.");
+		await sessions.close(String(m.id));
+		return;
+	}
+	const entry = sessions.get(id);
+	if (entry.id !== id) throw new Error("This session was closed; reload the page.");
+	const session = entry.session;
 	const role = "role" in m ? m.role : undefined;
 	if (role !== undefined && !isRole(role)) throw new Error(`Unknown role "${role}".`);
 	switch (m.type) {

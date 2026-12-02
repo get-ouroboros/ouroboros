@@ -179,8 +179,9 @@ export const DEFAULTS = {
 export type Finish = "commit" | "multi" | "pr" | "custom";
 export const FINISHES: Finish[] = ["commit", "multi", "pr", "custom"];
 
-/** Client -> server messages. Server -> client: { type: "replay", events: SessionEvent[] } and { type: "state" } on
- *  connect, then every SessionEvent live; { type: "models" } and { type: "rejected", message } go only to the sender. */
+/** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
+ *  client: { type: "replay", events: SessionEvent[] } and { type: "state" } of that session on connect, then every
+ *  SessionEvent of it live; { type: "models" } and { type: "rejected", message } go only to the sender. */
 export type ClientMessage =
 	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[] }
 	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[] }
@@ -206,7 +207,20 @@ export type ClientMessage =
 	/** Ask a side question in the role's side chat (opened on first use) without touching its main conversation. */
 	| { type: "btw"; role: Role; text: string }
 	/** Close the role's side chat and discard its backend. */
-	| { type: "btwClose"; role: Role };
+	| { type: "btwClose"; role: Role }
+	/** Start another session in the same directory; replies { type: "sessionCreated", id }. */
+	| { type: "newSession" }
+	/** Close another session (not the last one). */
+	| { type: "closeSession"; id: string };
+
+/** One session in the sidebar list: { type: "sessions", sessions } is broadcast to every client on connect and
+ *  whenever a session is added, removed, retitled or starts or stops working. */
+export interface SessionSummary {
+	id: string;
+	title?: string;
+	lastTask?: string;
+	busy: boolean;
+}
 
 /** Global settings that apply across sessions (~/.ouroboros/settings.json; see settings.ts). */
 export interface GlobalSettings {

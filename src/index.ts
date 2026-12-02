@@ -4,8 +4,9 @@
 import { createBackend, parseModelSpec } from "./backends/index.ts";
 import { printBanner } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
-import { loadHistory, loadSaved, newSessionId, resumeHint, SessionStore } from "./persist.ts";
+import { loadHistory, loadSaved, newSessionId, resumeHint, type SavedHistory, SessionStore } from "./persist.ts";
 import { startServer } from "./server.ts";
+import { SessionManager } from "./sessions.ts";
 import { SettingsStore } from "./settings.ts";
 import { WakeLock } from "./wakelock.ts";
 import { ROLES, Session } from "./session.ts";
@@ -44,14 +45,6 @@ if (cfg.resume) {
 	}
 }
 
-const store = new SessionStore({
-	id: cfg.resume?.id ?? newSessionId(),
-	cwd,
-	rounds: cfg.rounds,
-	finish: cfg.finish,
-	yolo: cfg.yolo,
-	roles: { builder: { ...cfg.builder, sessionId: resumeIds.builder }, simplifier: { ...cfg.simplifier, sessionId: resumeIds.simplifier } },
-});
 const safeSave = (fn: () => void) => {
 	try {
 		fn();
@@ -59,50 +52,79 @@ const safeSave = (fn: () => void) => {
 		console.warn(`ouroboros: could not save the session: ${(e as Error).message}`);
 	}
 };
-const printResumeHint = () => {
-	if (store.started) console.log(resumeHint(store.id));
-};
+const onNotice = (text: string) => console.warn(`ouroboros: ${text}`);
+
+/**
+ * Builds a session with its saved-session store (written as it changes) and transcript saving. `resumeIds` are the
+ * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume.
+ */
+function buildSession(id: string, peers: () => string | undefined, resume: Partial<Record<Role, string>> = {}, restore?: SavedHistory) {
+	const store = new SessionStore({
+		id,
+		cwd,
+		rounds: cfg.rounds,
+		finish: cfg.finish,
+		yolo: cfg.yolo,
+		roles: { builder: { ...cfg.builder, sessionId: resume.builder }, simplifier: { ...cfg.simplifier, sessionId: resume.simplifier } },
+	});
+	const session = new Session({
+		create: (kind, { side, ...o }) => {
+			if (side) return createBackend(kind, { ...o, cwd, readOnly: true, onNotice });
+			// Only the first backend made for a role continues the saved session.
+			const resumeSessionId = resume[o.role];
+			delete resume[o.role];
+			return createBackend(kind, {
+				...o,
+				cwd,
+				yolo: cfg.yolo,
+				readOnly: o.role === "simplifier",
+				resumeSessionId,
+				onSessionId: (sid) => safeSave(() => store.setSessionId(o.role, sid)),
+				onNotice,
+			});
+		},
+		parseSpec: parseModelSpec,
+		cwd,
+		builder: cfg.builder,
+		simplifier: cfg.simplifier,
+		rounds: cfg.rounds,
+		finish: cfg.finish,
+		yolo: cfg.yolo,
+		generateTitle,
+		restore,
+		peers,
+	});
+	const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
+	session.subscribe((e) => {
+		if (e.type === "state") safeSave(() => store.update(e.state.roles, e.state.rounds, e.state.finish));
+		store.scheduleHistory(savedHistory);
+	});
+	stores.set(id, store);
+	return session;
+}
 
 const resumed = ROLES.filter((r) => resumeIds[r]);
-const session = new Session({
-	create: (kind, { side, ...o }) => {
-		if (side) return createBackend(kind, { ...o, cwd, readOnly: true, onNotice: (text) => console.warn(`ouroboros: ${text}`) });
-		// Only the first backend made for a role continues the saved session.
-		const resumeSessionId = resumeIds[o.role];
-		delete resumeIds[o.role];
-		return createBackend(kind, {
-			...o,
-			cwd,
-			yolo: cfg.yolo,
-			readOnly: o.role === "simplifier",
-			resumeSessionId,
-			onSessionId: (id) => safeSave(() => store.setSessionId(o.role, id)),
-			onNotice: (text) => console.warn(`ouroboros: ${text}`),
-		});
-	},
-	parseSpec: parseModelSpec,
-	cwd,
-	builder: cfg.builder,
-	simplifier: cfg.simplifier,
-	rounds: cfg.rounds,
-	finish: cfg.finish,
-	yolo: cfg.yolo,
-	generateTitle,
-	restore: cfg.resume ? loadHistory(cfg.resume.id) : undefined,
-});
-const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
-const flushHistory = () => safeSave(() => store.flushHistory());
 const settings = new SettingsStore();
 const wakeLock = new WakeLock(settings.get());
 settings.subscribe((s) => wakeLock.setSettings(s));
 process.on("exit", () => wakeLock.dispose());
-session.subscribe((e) => {
-	if (e.type === "state") wakeLock.setBusy(e.state.busy);
-	if (e.type === "state") safeSave(() => store.update(e.state.roles, e.state.rounds, e.state.finish));
-	store.scheduleHistory(savedHistory);
+// Every session's store, including closed sessions', so all of them are flushed and listed on exit.
+const stores = new Map<string, SessionStore>();
+const sessions = new SessionManager(buildSession);
+sessions.subscribe((e) => {
+	if (e.type === "removed") safeSave(() => stores.get(e.id)?.flushHistory());
+	// Busy while any session is.
+	wakeLock.setBusy(sessions.busy);
 });
+const first = sessions.add(cfg.resume?.id ?? newSessionId(), (id, peers) => buildSession(id, peers, resumeIds, cfg.resume ? loadHistory(cfg.resume.id) : undefined));
+const flushHistory = () => {
+	for (const store of stores.values()) safeSave(() => store.flushHistory());
+};
+const printResumeHint = () => {
+	for (const store of stores.values()) if (store.started) console.log(resumeHint(store.id));
+};
 if (cfg.resume) {
-	console.log(`Resuming session ${store.id}${resumed.length ? ` (${resumed.join(" and ")})` : ""}.`);
+	console.log(`Resuming session ${first.id}${resumed.length ? ` (${resumed.join(" and ")})` : ""}.`);
 }
 
 // Crashes: say how to resume before exiting.
@@ -121,12 +143,12 @@ process.on("unhandledRejection", crash);
 const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUSE";
 const serve = (p: number) =>
 	startServer({
-		session,
+		sessions,
 		port: p,
 		settings,
 		wakeLock,
 		onFirstConnect: () => {
-			if (task) session.startLoop(task).catch((e) => console.error(`ouroboros: ${(e as Error).message}`));
+			if (task) first.session.startLoop(task).catch((e) => console.error(`ouroboros: ${(e as Error).message}`));
 		},
 	});
 
@@ -140,7 +162,7 @@ try {
 		server = serve(0);
 	}
 } catch (e) {
-	await session.close();
+	await sessions.closeAll();
 	printResumeHint();
 	fail(isPortTaken(e) ? `port ${cfg.port} is already in use; pick another with --port` : (e as Error).message);
 }
@@ -158,7 +180,7 @@ async function quit() {
 	quitting = true;
 	console.log("\nShutting down…");
 	server.stop();
-	await session.close();
+	await sessions.closeAll();
 	flushHistory();
 	printResumeHint();
 	process.exit(0);
