@@ -103,7 +103,11 @@ details.tool > summary::before { margin-top: 0; }
 .qLabel { font-weight: 500; }
 .qDesc { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .qOther { font: inherit; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: inherit; margin-left: 24px; }
-.question.resolved .qOption { cursor: default; }
+.question.resolved summary { cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.qOptions { list-style: none; margin: 8px 0 0; padding: 0 0 0 12px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.qOptions li { display: flex; flex-direction: column; color: var(--muted); }
+.qOptions li.qChosen { color: var(--text); }
+.qOptions li.qChosen .qLabel::before { content: "\2713  "; color: var(--ok); }
 .allowed { color: var(--ok); }
 .denied { color: var(--danger); }
 

@@ -1,7 +1,7 @@
 // Renders session events into each pane's transcript.
 
 import type { SessionEvent } from "../../src/session.ts";
-import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type Role } from "../../src/types.ts";
+import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role } from "../../src/types.ts";
 import { send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, baseLabel, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
@@ -216,15 +216,25 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 
 /** The agent's question tool. Its question card stands for it, so it gets no tool row of its own. */
 const ASK_TOOL = "AskUserQuestion";
-/** A compact read-only list of questions with their options. */
-function questionsView(questions: Question[], into: HTMLElement = el("div", `${css.perm} ${css.question} ${css.resolved}`)) {
-	for (const q of questions) {
-		const group = into.appendChild(el("div", css.qGroup));
-		if (q.header) group.append(el("div", css.qHeader, q.header));
-		group.append(el("div", css.permTitle, q.question));
-		const opts = (q.options ?? []).map((o) => o.label).filter((l) => l !== OTHER_OPTION);
-		if (opts.length) group.append(el("div", css.qDesc, opts.join(" · ")));
-	}
+/** A compact read-only list of questions with the chosen answers; each expands to show every option offered,
+ *  with the chosen ones marked. */
+function questionsView(questions: Question[], into: HTMLElement = el("div", `${css.perm} ${css.question} ${css.resolved}`), answers?: QuestionAnswer[]) {
+	questions.forEach((q, qi) => {
+		const group = into.appendChild(el("details", css.qGroup));
+		const summary = group.appendChild(el("summary"));
+		if (q.header) summary.append(el("div", css.qHeader, q.header));
+		summary.append(el("div", css.permTitle, q.question));
+		const a = answers?.[qi];
+		const chosen = new Set(a?.selected ?? []);
+		const picked = [...chosen].map((l) => (l === OTHER_OPTION && a?.other ? a.other : l));
+		if (picked.length) summary.append(el("div", css.qDesc, picked.join(" · ")));
+		const list = group.appendChild(el("ul", css.qOptions));
+		for (const o of q.options ?? []) {
+			const item = list.appendChild(el("li", chosen.has(o.label) ? css.qChosen : null));
+			item.append(el("span", css.qLabel, o.label === OTHER_OPTION && chosen.has(o.label) && a?.other ? `${o.label}: ${a.other}` : o.label));
+			if (o.description) item.append(el("span", css.qDesc, o.description));
+		}
+	});
 	return into;
 }
 
@@ -884,7 +894,7 @@ export function renderEvent(e: SessionEvent): void {
 				const questions = (card as HTMLElement & { questions?: Question[] }).questions ?? [];
 				card.classList.add(css.resolved);
 				card.replaceChildren();
-				questionsView(questions, card);
+				questionsView(questions, card, e.answers);
 				if (!e.answers) card.appendChild(el("div", css.permActions)).append(el("span", css.denied, "Dismissed"));
 			}
 			break;
