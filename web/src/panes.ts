@@ -75,10 +75,8 @@ export interface Pane {
 	rounds: HTMLInputElement;
 	finish: HTMLSelectElement;
 	loopToggle: HTMLButtonElement;
-	loopPop: HTMLElement;
 	loopSwitch: HTMLInputElement;
 	multiCommit: HTMLInputElement;
-	multiHelp: HTMLButtonElement;
 	attachments: Attachments;
 	stick: boolean;
 	turns: Map<number, Turn>;
@@ -92,7 +90,7 @@ let loopMode = loopPref.get() === "on";
 /** State classes on a pane root that other components' styles key off. */
 
 /** A pane's markup. Static (no model output); classes come from the CSS modules. */
-const paneHtml = () => `
+const paneHtml = (role: Role) => `
 	<div class="${s.head}">
 		<span class="${s.roleDot}" aria-hidden="true"></span>
 		<h2 data-q="name"></h2>
@@ -126,8 +124,8 @@ const paneHtml = () => `
 					<div class="${c.loopRow}">
 						<label class="${c.loopLabel}"><input type="checkbox" class="${c.loopSwitch}" data-q="multiCommit"><span>Multi-commit</span></label>
 						<span class="${c.help}">
-							<button type="button" class="${c.helpBtn}" data-q="multiHelp" aria-label="About multi-commit" aria-describedby="multi-commit-tip" aria-expanded="false">?</button>
-							<span class="${c.tip}" id="multi-commit-tip" role="tooltip">Make a series of independent, atomic commits, each with a clearly separated concern.</span>
+							<button type="button" class="${c.helpBtn}" data-q="multiHelp" aria-label="About multi-commit" aria-describedby="${role}-multi-commit-tip" aria-expanded="false">?</button>
+							<span class="${c.tip}" id="${role}-multi-commit-tip" role="tooltip">Make a series of independent, atomic commits, each with a clearly separated concern.</span>
 						</span>
 					</div>
 				</div>
@@ -141,12 +139,8 @@ export function createPanes(renderState: () => void) {
 	$("panes").className = s.panes;
 	for (const role of ROLES) {
 		const root = el("section", s.pane);
-		root.innerHTML = paneHtml();
+		root.innerHTML = paneHtml(role);
 		root.dataset.role = role;
-		for (const n of root.querySelectorAll("[aria-describedby='multi-commit-tip'], #multi-commit-tip")) {
-			if (n.id) n.id = `${role}-multi-commit-tip`;
-			else n.setAttribute("aria-describedby", `${role}-multi-commit-tip`);
-		}
 		$("panes").append(root);
 		const q = <T extends Element>(name: string) => root.querySelector(`[data-q="${name}"]`) as T;
 		const form = q<HTMLFormElement>("form");
@@ -170,10 +164,8 @@ export function createPanes(renderState: () => void) {
 			rounds: q("rounds"),
 			finish: q("finish"),
 			loopToggle: q("loopToggle"),
-			loopPop: q("loopPop"),
 			loopSwitch: q("loopSwitch"),
 			multiCommit: q("multiCommit"),
-			multiHelp: q("multiHelp"),
 			attachments: initAttachments(form, input, q("bar"), q("spacer")),
 			stick: true,
 			turns: new Map(),
@@ -237,40 +229,30 @@ export function createPanes(renderState: () => void) {
 		loopPref.set(on ? "on" : "off");
 		renderPanes();
 	};
-	const closeLoop = () => {
-		b.loopPop.hidden = true;
-		b.loopToggle.setAttribute("aria-expanded", "false");
-	};
+	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
+	const multiHelp = b.root.querySelector<HTMLButtonElement>('[data-q="multiHelp"]')!;
+	bindPopoverDismiss(b.loopToggle, loopPop);
 	// Off: a click turns the loop on and shows its settings. On: a click opens the settings; a second click turns it off.
 	b.loopToggle.addEventListener("click", () => {
 		if (!loopMode) setLoop(true);
-		else if (!b.loopPop.hidden) {
+		else if (!loopPop.hidden) {
 			setLoop(false);
-			return closeLoop();
+			return closePopover(b.loopToggle, loopPop);
 		}
-		b.loopPop.hidden = false;
+		loopPop.hidden = false;
 		b.loopToggle.setAttribute("aria-expanded", "true");
 		b.rounds.focus();
 	});
 	b.loopSwitch.addEventListener("change", () => setLoop(b.loopSwitch.checked));
-	document.addEventListener("pointerdown", (ev) => {
-		if (!b.loopPop.hidden && !b.loopToggle.parentElement!.contains(ev.target as Node)) closeLoop();
-	});
-	b.loopPop.addEventListener("keydown", (ev) => {
-		if (ev.key !== "Escape") return;
-		ev.stopPropagation();
-		closeLoop();
-		b.loopToggle.focus();
-	});
 	b.review.addEventListener("click", () => send({ type: "loop" }));
 	const continueLoop = b.continueLoop;
 	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
 	b.rounds.addEventListener("change", () => send({ type: "setRounds", rounds: Number(b.rounds.value) }));
 	b.multiCommit.addEventListener("change", () => send({ type: "setMultiCommit", on: b.multiCommit.checked }));
 	// The tooltip shows on hover and focus (CSS); a click pins it open, for touch.
-	const setTip = (open: boolean) => b.multiHelp.setAttribute("aria-expanded", String(open));
-	b.multiHelp.addEventListener("click", () => setTip(b.multiHelp.getAttribute("aria-expanded") !== "true"));
-	b.multiHelp.addEventListener("blur", () => setTip(false));
+	const setTip = (open: boolean) => multiHelp.setAttribute("aria-expanded", String(open));
+	multiHelp.addEventListener("click", () => setTip(multiHelp.getAttribute("aria-expanded") !== "true"));
+	multiHelp.addEventListener("blur", () => setTip(false));
 	b.finish.addEventListener("change", () => send({ type: "setFinish", finish: b.finish.value as Finish }));
 }
 
@@ -417,11 +399,25 @@ function baseLabel(spec: string): string {
 	return name && name !== spec ? name : base.slice(4);
 }
 
-function closePicker(p: Pane) {
-	if (p.pickerPop.hidden) return;
-	p.pickerPop.hidden = true;
-	p.picker.setAttribute("aria-expanded", "false");
+function closePopover(trigger: HTMLElement, pop: HTMLElement) {
+	pop.hidden = true;
+	trigger.setAttribute("aria-expanded", "false");
 }
+
+/** Closes the popover on a pointerdown outside the trigger's wrapper, or on Escape (refocusing the trigger). */
+function bindPopoverDismiss(trigger: HTMLElement, pop: HTMLElement) {
+	document.addEventListener("pointerdown", (ev) => {
+		if (!pop.hidden && !trigger.parentElement!.contains(ev.target as Node)) closePopover(trigger, pop);
+	});
+	pop.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape") return;
+		ev.stopPropagation();
+		closePopover(trigger, pop);
+		trigger.focus();
+	});
+}
+
+const closePicker = (p: Pane) => closePopover(p.picker, p.pickerPop);
 
 /** A popover choice; aria-pressed marks the current one. */
 function option(label: string, on: boolean, pick: () => void, cls = c.pickOption): HTMLButtonElement {
@@ -504,15 +500,7 @@ function initPicker(p: Pane) {
 		p.custom.hidden = true;
 		showModels();
 	});
-	document.addEventListener("pointerdown", (ev) => {
-		if (!pop.hidden && !p.picker.parentElement!.contains(ev.target as Node)) closePicker(p);
-	});
-	pop.addEventListener("keydown", (ev) => {
-		if (ev.key !== "Escape") return;
-		ev.stopPropagation();
-		closePicker(p);
-		p.picker.focus();
-	});
+	bindPopoverDismiss(p.picker, pop);
 }
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
