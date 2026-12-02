@@ -53,6 +53,8 @@ export type AgentEvent =
 			id: string;
 			name: string; // e.g. "Edit", "Bash", "Agent(implementer)"
 			summary: string; // one line: file path, command, subagent task...
+			/** What the call is for, in words, when the backend reports it (e.g. Bash's `description`). */
+			description?: string;
 			status: "started" | "completed" | "failed";
 			/** Full input, on "started" (long strings truncated). */
 			input?: unknown;

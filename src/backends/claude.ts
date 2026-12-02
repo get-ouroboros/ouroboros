@@ -8,7 +8,7 @@ import {
 	type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../compiled.ts";
-import { toolInput, toolOutput } from "./tool-detail.ts";
+import { toolDescription, toolInput, toolOutput } from "./tool-detail.ts";
 import { parseClaudeUsage, type Usage } from "../usage.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type TurnResult } from "../types.ts";
 
@@ -148,17 +148,19 @@ export class ClaudeBackend implements Backend {
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
 					for (const block of msg.message.content) {
 						if (block.type === "tool_use") {
-							const input = (block.input ?? {}) as Record<string, unknown>;
-							const sent = agentMessage(block.name, input);
+							const args = (block.input ?? {}) as Record<string, unknown>;
+							const sent = agentMessage(block.name, args);
 							if (sent) {
 								messages.add(block.id);
 								onEvent({ type: "agent-message", id: block.id, ...sent, parentId: msg.parent_tool_use_id ?? undefined });
 								continue;
 							}
-							const tool = { name: toolName(block.name, input), summary: summarize(block.name, input), parentId: msg.parent_tool_use_id ?? undefined };
+							const summary = summarize(block.name, args);
+							const description = toolDescription(args, summary);
+							const tool = { name: toolName(block.name, args), summary, ...(description && { description }), parentId: msg.parent_tool_use_id ?? undefined };
 							tools.set(block.id, tool);
-							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof input.message === "string") handbacks.set(msg.parent_tool_use_id, input.message);
-							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: toolInput(input) });
+							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof args.message === "string") handbacks.set(msg.parent_tool_use_id, args.message);
+							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: toolInput(args) });
 						} else if (block.type === "text" && !top) {
 							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
 							if (block.text.trim()) onEvent({ type: "text", text: block.text, parentId: msg.parent_tool_use_id ?? undefined });

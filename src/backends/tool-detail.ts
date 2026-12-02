@@ -22,6 +22,19 @@ export function toolInput(v: unknown, depth = 0): unknown {
 	return undefined;
 }
 
+/**
+ * The human description a tool call carries in its input (e.g. Bash's or Agent's `description`), on one line.
+ * Undefined when there is none or it only repeats the row's summary.
+ */
+export function toolDescription(input: unknown, summary?: string): string | undefined {
+	if (typeof input !== "object" || input === null) return undefined;
+	const d = (input as Record<string, unknown>).description;
+	if (typeof d !== "string") return undefined;
+	const s = d.replace(/\s+/g, " ").trim();
+	if (!s || Boolean(summary && (summary.endsWith("…") ? s.startsWith(summary.slice(0, -1)) : s === summary))) return undefined;
+	return s.length > 200 ? `${s.slice(0, 199)}…` : s;
+}
+
 /** Tool result as text: content blocks flattened, JSON for anything else, truncated. */
 export function toolOutput(v: unknown): string | undefined {
 	const text = flatten(v);

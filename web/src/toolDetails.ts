@@ -26,6 +26,8 @@ export function renderInput(input: unknown, name?: string): HTMLElement[] {
 		if (v !== undefined) delete rest[k];
 		return v;
 	};
+	const description = take("description");
+	if (description !== undefined) out.push(block("Description", description));
 	const cmd = take("command");
 	if (cmd !== undefined) out.push(block("Command", `$ ${cmd}`));
 	const path = take("file_path") ?? take("path") ?? take("notebook_path");

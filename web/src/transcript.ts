@@ -167,8 +167,7 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 	if (!d) {
 		const row = el("details", css.tool);
 		const summary = row.appendChild(el("summary"));
-		summary.append(el("span", css.mark), el("span", css.name, e.name), el("span", css.summary, e.summary));
-		summary.title = `${e.name} ${e.summary}`;
+		summary.append(el("span", css.mark), el("span", css.name, e.name), el("span", css.desc), el("span", css.summary, e.summary));
 		const body = row.appendChild(el("div", css.toolBody));
 		const nd: ToolData = (d = { row, failed: false, body, name: e.name });
 		row.addEventListener("toggle", () => renderToolBody(nd));
