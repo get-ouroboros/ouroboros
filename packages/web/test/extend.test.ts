@@ -4,7 +4,11 @@ import { describe, expect, test } from "bun:test";
 const g = globalThis as Record<string, unknown>;
 g.document ??= { title: "Ouroboros" };
 g.location ??= { search: "", href: "http://localhost/" };
-const { dispatchCustom, dockFits, observeMessage, onServerMessage } = await import("../src/extend.ts");
+const sent: { type: string; id?: string }[] = [];
+const { mock } = await import("bun:test");
+mock.module("../src/connection.ts", () => ({ send: (m: { type: string; id?: string }) => sent.push(m) }));
+const { addHeaderButton, addPanel, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
+	await import("../src/extend.ts");
 
 describe("onServerMessage", () => {
 	test("every observer of a known type runs, none replacing another", () => {
@@ -50,9 +54,136 @@ describe("onServerMessage", () => {
 describe("dockFits", () => {
 	test("docks only when the panes keep at least 360px", () => {
 		expect(dockFits(780, 0)).toBe(true);
-		expect(dockFits(779, 0)).toBe(false);
+		expect(dockFits(720, 0)).toBe(true);
+		expect(dockFits(719, 0)).toBe(false);
 		expect(dockFits(1028, 248)).toBe(true);
-		expect(dockFits(900, 248)).toBe(false);
+		expect(dockFits(1024, 248)).toBe(true);
+		expect(dockFits(967, 248)).toBe(false);
 		expect(dockFits(640, 0)).toBe(false);
+	});
+});
+
+describe("dockWidth", () => {
+	test("narrows from 420px down to 360px before giving up", () => {
+		expect(dockWidth(1440, 248)).toBe(420);
+		expect(dockWidth(1024, 248)).toBe(416);
+		expect(dockWidth(968, 248)).toBe(360);
+		expect(dockWidth(967, 248)).toBe(0);
+	});
+});
+
+describe("request ids", () => {
+	test("sendCustom sends and returns a generated string id, keeping a given one", () => {
+		const id = sendCustom({ type: "ping" });
+		expect(typeof id).toBe("string");
+		expect(sent.at(-1)).toEqual({ type: "ping", id });
+		expect(sendCustom({ type: "ping", id: "mine" })).toBe("mine");
+		expect(sendCustom({ type: "ping" })).not.toBe(id);
+	});
+
+	test("request resolves with the reply echoing its id", async () => {
+		const p = request({ type: "listModels" });
+		const id = sent.at(-1)!.id!;
+		observeMessage({ type: "models", id: "other" } as never);
+		observeMessage({ type: "models", id } as never);
+		expect(await p).toEqual({ type: "models", id });
+	});
+
+	test("request rejects on rejected with its id, and on disconnect", async () => {
+		const p = request({ type: "setWish" });
+		const id = sent.at(-1)!.id!;
+		dispatchCustom({ type: "rejected", id, message: "no" } as never);
+		const err = await p.catch((e) => e);
+		expect(err).toBeInstanceOf(RequestRejected);
+		expect(err.message).toBe("no");
+		const q = request({ type: "setWish" });
+		notifyConnection(false);
+		await expect(q).rejects.toThrow("connection lost");
+	});
+});
+
+/** Just enough DOM for ensureShell and the header buttons. */
+class FakeEl {
+	id = "";
+	className = "";
+	textContent: string | null = "";
+	title = "";
+	type = "";
+	hidden = false;
+	tabIndex = 0;
+	parent?: FakeEl;
+	children: FakeEl[] = [];
+	attrs: Record<string, string> = {};
+	listeners: Record<string, ((e: unknown) => void)[]> = {};
+	constructor(readonly tagName: string) {}
+	classList = { add: (c: string) => (this.className += ` ${c}`) };
+	setAttribute(k: string, v: string) {
+		this.attrs[k] = v;
+	}
+	private insert(c: FakeEl, at: number) {
+		c.parent = this;
+		this.children.splice(at, 0, c);
+		return c;
+	}
+	append(...cs: FakeEl[]) {
+		for (const c of cs) this.insert(c, this.children.length);
+	}
+	appendChild(c: FakeEl) {
+		return this.insert(c, this.children.length);
+	}
+	prepend(c: FakeEl) {
+		this.insert(c, 0);
+	}
+	after(c: FakeEl) {
+		this.parent!.insert(c, this.parent!.children.indexOf(this) + 1);
+	}
+	insertBefore(c: FakeEl, ref: FakeEl) {
+		return this.insert(c, this.children.indexOf(ref));
+	}
+	querySelector(tag: string) {
+		return this.children.find((c) => c.tagName === tag) ?? null;
+	}
+	addEventListener(type: string, fn: (e: unknown) => void) {
+		(this.listeners[type] ??= []).push(fn);
+	}
+	*all(): Generator<FakeEl> {
+		yield this;
+		for (const c of this.children) yield* c.all();
+	}
+}
+
+describe("addHeaderButton", () => {
+	test("adds header buttons and panel buttons before the cwd in call order", () => {
+		const saved = g.document;
+		g.Element ??= FakeEl;
+		const html = new FakeEl("html");
+		const body = html.appendChild(new FakeEl("body"));
+		g.document = {
+			title: "T",
+			body,
+			createElement: (tag: string) => new FakeEl(tag),
+			createElementNS: (_: string, tag: string) => new FakeEl(tag),
+			getElementById: (id: string) => [...html.all()].find((e) => e.id === id) ?? null,
+		};
+		try {
+			let clicks = 0;
+			const run = addHeaderButton({ id: "run", label: "Run", primary: true, icon: "stop", onClick: () => clicks++ }) as unknown as FakeEl;
+			const panel = addPanel({ id: "p", label: "P" });
+			const plain = addHeaderButton({ id: "plain", label: "Plain", title: "Tip" }) as unknown as FakeEl;
+			const top = (g.document as { getElementById: (id: string) => FakeEl }).getElementById("top");
+			const ids = top.children.map((c) => c.id || c.attrs["aria-label"] || c.tagName);
+			expect(ids).toEqual(["h1", "flash", "conn", "header-run", "P", "header-plain", "cwd"]);
+			expect(panel.button as unknown).toBe(top.children[4]);
+			expect(run.attrs["aria-label"]).toBe("Run");
+			expect(run.title).toBe("Run");
+			expect(plain.title).toBe("Tip");
+			// CSS module classes are undefined under bun test; check the structure instead.
+			expect(run.children.map((c) => c.tagName)).toEqual(["svg", "span"]);
+			expect(plain.children.map((c) => c.tagName)).toEqual(["span"]);
+			for (const fn of run.listeners.click!) fn({});
+			expect(clicks).toBe(1);
+		} finally {
+			g.document = saved;
+		}
 	});
 });

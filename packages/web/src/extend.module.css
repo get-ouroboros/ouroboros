@@ -2,7 +2,8 @@
 .open { flex: none; padding: 4px 10px; }
 .open[aria-expanded="true"] { color: var(--text); background: var(--raised); }
 .panel {
-	position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; width: min(420px, 100vw);
+	/* Below the page header (extend.ts tracks its height) so its buttons and the Sessions toggle stay reachable. */
+	position: fixed; top: var(--panel-top, 0); right: 0; bottom: 0; z-index: 20; width: min(420px, 100vw);
 	display: flex; flex-direction: column; background: var(--raised); border-left: 1px solid var(--line); box-shadow: var(--shadow-focus);
 }
 .panel[hidden] { display: none; }
@@ -20,10 +21,13 @@
 .header { border-bottom: 1px solid var(--line); }
 .footer { border-top: 1px solid var(--line); }
 .header:empty, .footer:empty { display: none; }
-/* docked: below the header, beside the panes, which narrow to make room. extend.ts sets data-panel-docked only
-   while the panes keep at least 360px beside it (counting the sessions sidebar); otherwise it floats like overlay. */
-:global(body[data-panel-docked]) .docked { top: var(--panel-top, 0); z-index: 5; box-shadow: none; }
-:global(body[data-panel-docked]) :global(#panes) { margin-right: min(420px, 100vw); }
+/* docked: beside the panes, which narrow to make room. extend.ts sets data-panel-docked and --panel-width (420px,
+   narrowed down to 360px when the room is short) only while the panes keep at least 360px beside it (counting the
+   sessions sidebar); otherwise it floats like overlay. */
+:global(body[data-panel-docked]) .docked { width: var(--panel-width, 420px); z-index: 5; box-shadow: none; }
+:global(body[data-panel-docked]) :global(#panes) { margin-right: var(--panel-width, 420px); }
+/* addHeaderButton({ primary: true }): the accent button at the header's size. */
+.action { padding: 4px 12px; }
 /* Narrow screens: a button with an icon shows only the icon (its aria-label and title still name it). */
 @media (max-width: 640px) {
 	.iconic { padding: 4px 8px; }
