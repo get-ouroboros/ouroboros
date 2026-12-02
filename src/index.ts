@@ -6,6 +6,7 @@ import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
 import { loadSaved, newSessionId, resumeHint, SessionStore } from "./persist.ts";
 import { startServer } from "./server.ts";
 import { ROLES, Session } from "./session.ts";
+import { generateTitle } from "./title.ts";
 import type { Role } from "./types.ts";
 
 function fail(msg: string): never {
@@ -81,6 +82,7 @@ const session = new Session({
 	rounds: cfg.rounds,
 	finish: cfg.finish,
 	yolo: cfg.yolo,
+	generateTitle,
 });
 session.subscribe((e) => {
 	if (e.type === "state") safeSave(() => store.update(e.state.roles, e.state.rounds, e.state.finish));

@@ -8,7 +8,7 @@ const parseSpec = (spec: string) => {
 	return { kind, model };
 };
 
-function setup(historyLimit?: number) {
+function setup(historyLimit?: number, generateTitle?: (text: string, cwd: string) => Promise<string | undefined>) {
 	const created: FakeBackend[] = [];
 	const session = new Session({
 		create: (kind, o) => {
@@ -22,6 +22,7 @@ function setup(historyLimit?: number) {
 		simplifier: { spec: "agy:gemini" },
 		rounds: 2,
 		historyLimit,
+		generateTitle,
 	});
 	const events: SessionEvent[] = [];
 	session.subscribe((e) => events.push(e));
@@ -404,4 +405,17 @@ test("questions are broadcast, answerable, dismissable, and dismissed on stop", 
 	expect(got).toEqual([[{ selected: ["Other"], other: "SQLite" }], undefined, undefined]);
 	expect(events.filter((e) => e.type === "question-resolved").length).toBe(3);
 	expect(() => session.answerQuestion(req.id, undefined)).toThrow();
+});
+
+test("titles the session once from the first builder message, and clears it on /new", async () => {
+	const asked: string[] = [];
+	const { session } = setup(undefined, async (text) => (asked.push(text), "Generated title"));
+	await session.chat("simplifier", "not a task");
+	await session.chat("builder", "build the thing");
+	await session.chat("builder", "and more");
+	await Bun.sleep(0);
+	expect(asked).toEqual(["build the thing"]);
+	expect(session.snapshot().title).toBe("Generated title");
+	await session.chat("builder", "/new");
+	expect(session.snapshot().title).toBeUndefined();
 });

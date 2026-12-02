@@ -17,17 +17,57 @@ function renderState() {
 	renderPanes();
 	renderLayout();
 	if (!state) return;
+	if (state.title) showTitle(state.title);
 	$("cwd").textContent = state.cwd;
 	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
 }
 
+const BASE_TITLE = document.title;
+const heading = document.querySelector("h1")!;
+let typing: ReturnType<typeof setTimeout> | undefined;
+/** The task title on show; undefined while the page shows the base title. */
+let currentTitle: string | undefined;
+
+/**
+ * Sets the tab title right away and types the heading over to `title` (erase the differing tail, then type).
+ * Undefined restores the base title.
+ */
+function showTitle(title?: string) {
+	if (title === currentTitle) return;
+	currentTitle = title;
+	const text = title ?? BASE_TITLE;
+	document.title = title ? `${title} \u00b7 ${BASE_TITLE}` : BASE_TITLE;
+	heading.title = text;
+	clearTimeout(typing);
+	if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+		heading.textContent = text;
+		return;
+	}
+	const step = () => {
+		const cur = heading.textContent ?? "";
+		if (cur === text) return;
+		const erase = !text.startsWith(cur);
+		heading.textContent = erase ? cur.slice(0, -1) : text.slice(0, cur.length + 1);
+		typing = setTimeout(step, erase ? 12 : 28);
+	};
+	step();
+}
+/** Titles the page after the task: the first line of the first message sent to the builder. */
+function setTaskTitle(text: string) {
+	const line = text.trim().split("\n", 1)[0]!.trim();
+	if (currentTitle || !line) return;
+	showTitle(line.length > 60 ? `${line.slice(0, 59).trimEnd()}\u2026` : line);
+}
+
 function handle(m: ServerMessage) {
+	if (m.type === "user" && m.role === "builder" && m.source === "chat") setTaskTitle(m.text);
 	switch (m.type) {
 		case "state":
 			store.state = m.state;
 			renderState();
 			break;
 		case "replay":
+			showTitle(undefined);
 			for (const r of ROLES) clearPane(panes[r]);
 			setReplaying(true);
 			try {
@@ -45,6 +85,7 @@ function handle(m: ServerMessage) {
 			renderState();
 			break;
 		default:
+			if (m.type === "cleared" && m.role === "builder") showTitle(undefined);
 			renderEvent(m);
 	}
 }

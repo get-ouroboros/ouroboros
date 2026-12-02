@@ -39,6 +39,8 @@ export interface SessionState {
 	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */
 	canContinueLoop: boolean;
 	lastTask?: string;
+	/** Short task title generated from the first builder message. */
+	title?: string;
 	roles: Record<Role, RoleState>;
 }
 
@@ -105,6 +107,8 @@ export interface SessionOptions {
 	finish?: Finish;
 	yolo?: boolean;
 	historyLimit?: number;
+	/** Writes a short title for the task (see title.ts). Without it the session has no generated title. */
+	generateTitle?: (text: string, cwd: string) => Promise<string | undefined>;
 }
 
 /** Tool events in history that keep their input/output (each up to ~8 KB). */
@@ -143,6 +147,10 @@ export class Session {
 	finish: Finish;
 	lastTask?: string;
 	lastBuilderText?: string;
+	title?: string;
+	/** Bumped on reset so a title generated for the old conversation is dropped. */
+	private titleSeq = 0;
+	private titleRequested = false;
 
 	constructor(private o: SessionOptions) {
 		this.rounds = o.rounds;
@@ -226,6 +234,7 @@ export class Session {
 			loop: !!this.loopCtl,
 			canContinueLoop: !this.loopCtl && !!this.interrupted,
 			lastTask: this.lastTask,
+			title: this.title,
 			roles,
 		};
 	}
@@ -327,6 +336,7 @@ export class Session {
 			this.assertIdle(role);
 		}
 		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }) });
+		if (role === "builder") this.requestTitle(text);
 		await this.chatTurn(role, text, images);
 	}
 
@@ -426,6 +436,21 @@ export class Session {
 		}
 	}
 
+	/** Fire-and-forget: title the session after its first builder task, once. */
+	private requestTitle(text: string) {
+		const gen = this.o.generateTitle;
+		if (!gen || this.titleRequested || !text.trim()) return;
+		this.titleRequested = true;
+		const seq = this.titleSeq;
+		gen(text, this.o.cwd)
+			.then((title) => {
+				if (!title || seq !== this.titleSeq) return;
+				this.title = title;
+				this.emitState();
+			})
+			.catch(() => {});
+	}
+
 	/** Without a task: review+apply rounds on the work the builder has already done. */
 	async startLoop(task?: string, rawImages?: unknown): Promise<void> {
 		const images = parseImages(rawImages);
@@ -439,6 +464,7 @@ export class Session {
 		}
 		if (task) this.lastTask = task;
 		if (task) this.emit({ type: "user", role: "builder", text: typed, source: "chat", ...(images && { images }) });
+		this.requestTitle(typed);
 		await this.runLoop({ task: task ?? this.lastTask, skipBuild: !task, images });
 	}
 
@@ -584,7 +610,12 @@ export class Session {
 		for (const r of roles) {
 			await this.backends[r].reset();
 			this.steerQueue[r] = [];
-			if (r === "builder") this.lastBuilderText = undefined;
+			if (r === "builder") {
+				this.lastBuilderText = undefined;
+				this.title = undefined;
+				this.titleRequested = false;
+				this.titleSeq++;
+			}
 			this.log = this.log.filter((e) => !("role" in e) || e.role !== r);
 			this.detailed = this.detailed.filter((e) => this.log.includes(e));
 			this.emit({ type: "cleared", role: r });

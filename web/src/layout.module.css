@@ -1,6 +1,6 @@
 /* top: title, view mode, status, working directory */
 .top { display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--line); min-width: 0; }
-.top h1 { margin: 0; font: 500 19px/1.2 var(--serif); letter-spacing: -0.01em; flex: none; }
+.top h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 19px/1.2 var(--serif); letter-spacing: -0.01em; flex: 0 1 auto; }
 .seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--sunken); flex: none; }
 .seg button { position: relative; display: flex; align-items: center; gap: 7px; border: 0; border-radius: 7px; padding: 4px 12px; color: var(--muted); }
 .seg button:hover:not([aria-pressed="true"]) { background: transparent; color: var(--text); }
