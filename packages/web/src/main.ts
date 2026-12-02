@@ -6,6 +6,7 @@ import { guardPageDrops } from "./attachments.ts";
 import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
 import { renderBtw } from "./btw.ts";
 import { $ } from "./dom.ts";
+import { initDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom } from "./extend.ts";
 import { initLayout, renderLayout } from "./layout.ts";
 import { createPanes, panes, renderPanes } from "./panes.ts";
@@ -73,6 +74,7 @@ function handle(m: ServerMessage) {
 			break;
 		case "replay":
 			showTitle(undefined);
+			restoreDrafts();
 			for (const r of ROLES) clearPane(panes[r]);
 			setReplaying(true);
 			try {
@@ -96,6 +98,7 @@ function handle(m: ServerMessage) {
 			renderBtw(m);
 			break;
 		case "sessions":
+			syncDrafts(m.sessions.map((x) => x.id));
 			renderSessions(m.sessions);
 			break;
 		case "sessionCreated":
@@ -109,6 +112,7 @@ function handle(m: ServerMessage) {
 }
 
 createPanes(renderState);
+initDrafts();
 guardPageDrops();
 initLayout();
 initSettings();
