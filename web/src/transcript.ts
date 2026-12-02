@@ -2,7 +2,7 @@
 
 import type { SessionEvent } from "../../src/session.ts";
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Role } from "../../src/types.ts";
-import { send, token } from "./connection.ts";
+import { send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, type Turn } from "./panes.ts";
 import { ROLES } from "./store.ts";
@@ -222,7 +222,7 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 	setStatus(row, e.status);
 	if (e.status === "completed" && !d.preview && isReadTool(e.name)) {
 		const path = inputPath(d.input);
-		if (path && imageMimeType(path)) toolPreview(d, `/read-image?token=${encodeURIComponent(token ?? "")}&path=${encodeURIComponent(path)}`, path);
+		if (path && imageMimeType(path)) toolPreview(d, `/read-image?token=${encodeURIComponent(token ?? "")}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ""}&path=${encodeURIComponent(path)}`, path);
 	}
 	renderToolBody(d);
 	const group = row.closest<HTMLElement>(`.${css.toolGroup}`);

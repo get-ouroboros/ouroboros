@@ -55,6 +55,8 @@ body {
 	display: grid;
 	/* minmax(0, ...) so the panes row never grows past the viewport and pushes the composer off-screen */
 	grid-template-rows: auto minmax(0, 1fr);
+	/* sessions sidebar, then the panes */
+	grid-template-columns: auto minmax(0, 1fr);
 	background: var(--bg);
 	color: var(--text);
 	font: 14px/1.5 var(--sans);

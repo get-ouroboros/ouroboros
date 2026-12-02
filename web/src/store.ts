@@ -1,7 +1,7 @@
 // Shared client state: what the server last told us, plus persisted UI preferences.
 
 import type { BtwEvent, SessionEvent, SessionState } from "../../src/session.ts";
-import type { BackendKind, ModelInfo } from "../../src/types.ts";
+import type { BackendKind, ModelInfo, SessionSummary } from "../../src/types.ts";
 import type { SettingsMessage } from "./settings.ts";
 
 export { EFFORTS, ROLES } from "../../src/types.ts";
@@ -14,6 +14,8 @@ export type ServerMessage =
 	| { type: "replay"; events: SessionEvent[] }
 	| { type: "models"; models: Partial<Record<BackendKind, ModelInfo[]>> }
 	| { type: "rejected"; message: string }
+	| { type: "sessions"; sessions: SessionSummary[] }
+	| { type: "sessionCreated"; id: string }
 	| SettingsMessage;
 
 export const store = {

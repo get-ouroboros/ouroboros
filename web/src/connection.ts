@@ -5,7 +5,11 @@ import { $ } from "./dom.ts";
 import type { ServerMessage } from "./store.ts";
 
 export const token = new URLSearchParams(location.search).get("token");
+/** The session this page shows (`?session=`); the server picks the first one when absent. */
+export let sessionId = new URLSearchParams(location.search).get("session") ?? undefined;
 let ws: WebSocket | undefined;
+let handlers: ConnectionHandlers | undefined;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retries = 0;
 
 export const isOnline = () => ws?.readyState === WebSocket.OPEN;
@@ -29,7 +33,9 @@ export interface ConnectionHandlers {
 }
 
 export function connect(h: ConnectionHandlers) {
-	ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token ?? "")}`);
+	handlers = h;
+	const sess = sessionId ? `&session=${encodeURIComponent(sessionId)}` : "";
+	ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token ?? "")}${sess}`);
 	ws.onopen = () => {
 		retries = 0;
 		$("conn").textContent = "";
@@ -39,6 +45,26 @@ export function connect(h: ConnectionHandlers) {
 	ws.onclose = () => {
 		$("conn").textContent = "Reconnecting…";
 		h.close();
-		setTimeout(() => connect(h), Math.min(5000, 500 * 2 ** retries++));
+		retryTimer = setTimeout(() => connect(h), Math.min(5000, 500 * 2 ** retries++));
 	};
+}
+
+/** Shows another session: records it in the URL and reconnects, so its replay and state load. */
+export function switchSession(id: string) {
+	if (id === sessionId && isOnline()) return;
+	sessionId = id;
+	const url = new URL(location.href);
+	url.searchParams.set("session", id);
+	history.replaceState(null, "", url);
+	const old = ws;
+	if (old) {
+		old.onclose = null;
+		old.onmessage = null;
+		old.close();
+	}
+	clearTimeout(retryTimer);
+	if (handlers) {
+		retries = 0;
+		connect(handlers);
+	}
 }

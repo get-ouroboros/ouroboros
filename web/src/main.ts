@@ -3,12 +3,13 @@
 // Global tokens and reset first, so component modules (imported below) come after them in the cascade.
 import "./global.css";
 import { guardPageDrops } from "./attachments.ts";
-import { connect, flash, isOnline, send, token } from "./connection.ts";
+import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
 import { renderBtw } from "./btw.ts";
 import { $ } from "./dom.ts";
 import { initLayout, renderLayout } from "./layout.ts";
 import { createPanes, panes, renderPanes } from "./panes.ts";
 import { initSettings, renderSettings } from "./settings.ts";
+import { initSidebar, renderSessions } from "./sidebar.ts";
 import { ROLES, type ServerMessage, store } from "./store.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
@@ -92,6 +93,12 @@ function handle(m: ServerMessage) {
 		case "btw":
 			renderBtw(m);
 			break;
+		case "sessions":
+			renderSessions(m.sessions);
+			break;
+		case "sessionCreated":
+			switchSession(m.id);
+			break;
 		default:
 			if (m.type === "cleared" && m.role === "builder") showTitle(undefined);
 			renderEvent(m);
@@ -102,6 +109,7 @@ createPanes(renderState);
 guardPageDrops();
 initLayout();
 initSettings();
+initSidebar();
 renderState();
 panes.builder.input.focus();
 

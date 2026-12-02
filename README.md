@@ -18,6 +18,8 @@ bun src/index.ts [options] [task...]
 
 or run `bun link` once and then use `ouroboros`. The server listens on `127.0.0.1` only and prints a URL such as `http://127.0.0.1:4317/?token=…` (another free port if 4317 is taken), which it opens in your browser (macOS). If a task is given as arguments, the loop starts with it as soon as the page connects. Press Ctrl+C in the terminal to quit; both agents are shut down.
 
+One server can run several sessions in the same working directory (see the sessions sidebar below). The first is the one the command line starts (with `--resume` and the task, if given); the others start with the same models, effort, rounds, finish mode and `--yolo`, each with its own saved-session id. The page URL's `session=<id>` parameter picks which one it shows. When several sessions share a directory, each agent's next prompt starts with a short note listing the other sessions (title or last task, busy or idle) and asking it not to touch their files or commit their changes; the note is repeated only when that list changes, and it is not shown in the transcript. On exit every started session's resume command is printed.
+
 Once either agent has started a conversation, ouroboros saves each agent's backend session id, model and effort to `~/.ouroboros/sessions/<id>.json` (`OUROBOROS_SESSIONS_DIR` overrides the directory), and on exit, including crashes, prints `To resume this session: ouroboros --resume <id>`. Resuming continues the Claude conversation through the Agent SDK's `resume` option and the Antigravity one through ACP `session/resume` or `session/load`; if the ACP agent supports neither, that agent starts a new conversation with a warning. The web transcript is not restored.
 
 Options:
@@ -38,6 +40,8 @@ Options:
 | `-h`, `--help` | Show help |
 
 ## The page
+
+The left sidebar lists the server's sessions (title, or "New session", with a pulsing dot while one is working; the one on show is highlighted). **New session** starts another in the same directory and switches to it; clicking a session switches to it, and its × button closes it (shutting down its agents). On narrow screens the sidebar opens from the **Sessions** header button.
 
 The header has a view selector: **Builder**, **Simplifier** or **Split** (remembered per browser; Builder by default). While an agent works, a thin animated bar with a status line (thinking, writing, running a tool, waiting on subagents) sits at the bottom of its chat, just above the composer. In single view, a small pulsing dot on the other agent's button shows when it is working. In Split view both conversations show side by side (stacked on narrow screens); when exactly one agent is working its pane widens to about 70%, and when both or neither are working they share the width evenly.
 
