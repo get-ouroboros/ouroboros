@@ -39,7 +39,7 @@ export function initAttachments(
 	input: HTMLTextAreaElement,
 	bar: HTMLElement,
 	before: Element | null,
-	zone: HTMLElement = form,
+	zone: HTMLElement,
 ): Attachments {
 	let items: Item[] = [];
 	const thumbs = el("div", s.thumbs);
