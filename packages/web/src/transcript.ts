@@ -744,7 +744,7 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 	cancel.type = "button";
 	const ok = bar.appendChild(el("button", ui.primary, "Send"));
 	ok.type = "submit";
-	// Send is off whenever the composer's is (offline, or a loop between steps); renderPanes keeps it in step.
+	// Send is off whenever the composer's is (offline); renderPanes keeps it in step.
 	ok.dataset.editSend = "";
 	ok.disabled = !!panes[role]?.send.disabled;
 	const close = (refocus: boolean) => {

@@ -660,12 +660,13 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 
 const lowerLabel = (r: string) => roleLabel(r).toLowerCase();
 
-function placeholder(role: Role, steering: boolean): string {
+function placeholder(role: Role, steering: boolean, inLoop: boolean): string {
 	const primary = role === primaryRole();
 	const who = lowerLabel(primary && store.state?.planner?.busy ? "planner" : role);
 	const viewing = panes[role].viewing;
 	if (steering && viewing) return `Message ${viewing.name} (via the ${who})…`;
 	if (steering) return `Message the ${who} while it works…`;
+	if (inLoop) return `Message the ${who} for its next loop turn…`;
 	if (!primary) return `Ask the ${who}`;
 	if (planOn()) return `What should the ${lowerLabel("planner")} plan?`;
 	return loopOn() ? `What should the ${who} make?` : `Message the ${who}`;
@@ -724,8 +725,8 @@ export function renderPanes() {
 		p.root.classList.toggle("can-stop", busy || inLoop);
 		// Queued steers wait for the next loop prompt; "Send now" is for chat turns only.
 		p.root.classList.toggle("in-loop", inLoop);
-		p.input.placeholder = placeholder(role, busy);
-		p.send.disabled = !online || (!busy && inLoop);
+		p.input.placeholder = placeholder(role, busy, inLoop);
+		p.send.disabled = !online;
 		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-edit-send]")) btn.disabled = p.send.disabled;
 		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-resend]")) btn.disabled = resendLocked(role);
 		const locked = !online || busy || inLoop;
@@ -1165,7 +1166,8 @@ function routeMessage(p: Pane, text: string, images: ImageAttachment[] = []) {
 	const role = p.role;
 	const extra = images.length ? { images } : {};
 	pinLog(p);
-	if (store.state?.roles[role]?.turn != null) {
+	// During a loop a waiting role's message is queued for its next loop prompt.
+	if (store.state?.roles[role]?.turn != null || store.state?.loop) {
 		const v = p.viewing;
 		const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
 		send({ type: "steer", role, text, ...extra, ...to });

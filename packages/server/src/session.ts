@@ -724,14 +724,16 @@ export class Session {
 		return { prompt: this.withPeers(agent, prompt), images };
 	}
 
-	/** Send a message to a role whose turn is running: injected if the backend can, else queued for its next prompt. */
+	/** Send a message to a role whose turn is running, or that is waiting for its next turn in a loop: injected if the
+	 *  backend can take it mid-turn, else queued for the role's next prompt. */
 	async steer(role: Role, text: string, rawImages?: unknown, rawTo?: unknown, prompt?: string): Promise<void> {
 		this.assertPane(role);
 		const images = parseImages(rawImages);
 		const to = parseSteerTarget(rawTo);
 		text = text.trim();
 		if (!text && !images) throw new Error("Empty message.");
-		if (this.running[role] === undefined) throw new Error(`The ${role} is not working; send a normal message.`);
+		const idle = this.running[role] === undefined;
+		if (idle && !this.loopCtl) throw new Error(`The ${role} is not working; send a normal message.`);
 		const agent = this.agentOf(role);
 		if (images) await this.checkImages(agent, images);
 		const id = `s${++this.steerSeq}`;
@@ -739,7 +741,7 @@ export class Session {
 		const extra = { ...(images && { images }), ...(to && { to }) };
 		// The backend gets the forwarding request; the transcript keeps the user's own words.
 		prompt ??= to ? forwardNote(to, text) : text;
-		const steered = b.steer ? await b.steer(prompt, images).catch(() => false as const) : false;
+		const steered = b.steer && !idle ? await b.steer(prompt, images).catch(() => false as const) : false;
 		if (steered) {
 			const tracked = typeof steered === "object";
 			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra, ...(tracked && { tracked }) });
@@ -817,7 +819,7 @@ export class Session {
 		const b = this.primary;
 		this.beginTurn(b);
 		try {
-			this.endTurn(b, await this.backends[b]!.send(this.withPeers(b, prompt), (e) => this.onAgentEvent(b, e)));
+			this.endTurn(b, await this.withSteers(b).send(prompt, (e) => this.onAgentEvent(b, e)));
 		} catch (e) {
 			this.endTurn(b, { text: "", stopReason: "error" });
 			this.emit({ type: "error", role: b, message: errorText(e) });
