@@ -37,6 +37,10 @@ export {
 	type SavedRoles,
 	type SavedSession,
 	type SavedWorkspace,
+	WorkspacePrefsStore,
+	trackChoices,
+	workspacePrefsPath,
+	type WorkspacePrefs,
 } from "./persist.ts";
 export { SettingsStore, DEFAULT_SETTINGS, settingsPath, parseSettings } from "./settings.ts";
 export { FeedbackStore, feedbackPath, parseFeedbackInput } from "./feedback.ts";

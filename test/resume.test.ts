@@ -301,3 +301,8 @@ test("parseCli: --resume <workspace id> resumes the primary session and lists th
 	expect(d.resumeMore).toEqual([]);
 	expect(() => parseCli(["--resume", "nope"], load, loadWs)).toThrow(/no saved session "nope"/);
 });
+
+test("parseCli: flags marks the settings given by a flag", () => {
+	expect(parseCli([], noLoad).flags).toEqual({ builder: false, simplifier: false, planner: false, rounds: false, finish: false });
+	expect(parseCli(["--builder-effort", "max", "--planner-model", "claude:p", "--rounds", "3"], noLoad).flags).toEqual({ builder: true, simplifier: false, planner: true, rounds: true, finish: false });
+});

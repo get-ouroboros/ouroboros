@@ -12,7 +12,6 @@ import {
 	loadSaved,
 	loadWorkspace,
 	resolveWorkspace,
-	type SavedSession,
 	newSessionId,
 	parseModelSpec,
 	type SavedHistory,
@@ -23,6 +22,9 @@ import {
 	startServer,
 	WakeLock,
 	saveWorkspace,
+	type WorkspacePrefs,
+	WorkspacePrefsStore,
+	trackChoices,
 } from "@zolbooo/ouroboros-server";
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
@@ -91,25 +93,31 @@ const onNotice = printWarning;
 /** A session's models, efforts, rounds and finish mode: the launch's flags, or a resumed workspace session's saved ones. */
 type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "planner" | "rounds" | "finish">;
 
-/** The settings a resumed workspace's other session starts with: its own saved models, efforts, rounds and finish. */
-function savedSettings(saved: SavedSession): SessionSettings {
-	const role = (r: "builder" | "simplifier") => (saved.roles[r] ? { spec: saved.roles[r].spec, effort: saved.roles[r].effort } : cfg[r]);
-	const p = saved.roles.planner;
+/** A session's starting settings from `saved` (a resumed session's own, or its directory's preferences), except
+ *  those given by a flag in `flags`, which keep the launch's value. */
+function settingsFrom(saved: WorkspacePrefs, flags: CliConfig["flags"] = {}): SessionSettings {
+	const role = (r: "builder" | "simplifier") => {
+		const s = saved.roles?.[r];
+		return !flags[r] && s ? { spec: s.spec, effort: s.effort } : cfg[r];
+	};
+	const p = saved.roles?.planner;
 	return {
 		builder: role("builder"),
 		simplifier: role("simplifier"),
 		// The default planner keeps its fallback chain; another saved model doesn't.
-		planner: p ? { spec: p.spec, effort: p.effort, explicit: p.spec === cfg.planner.spec ? cfg.planner.explicit : true } : cfg.planner,
-		rounds: saved.rounds ?? cfg.rounds,
-		finish: saved.finish ?? cfg.finish,
+		planner: !flags.planner && p ? { spec: p.spec, effort: p.effort, explicit: p.spec === cfg.planner.spec ? cfg.planner.explicit : true } : cfg.planner,
+		rounds: !flags.rounds && saved.rounds !== undefined ? saved.rounds : cfg.rounds,
+		finish: !flags.finish && saved.finish !== undefined ? saved.finish : cfg.finish,
 	};
 }
 
+const workspacePrefs = new WorkspacePrefsStore();
+
 /**
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resumeIds` are the
- * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume. `opts` are its models and loop settings (default: the launch's flags).
+ * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume. `opts` are its models and loop settings (default: its directory's saved preferences, with the launch's flags winning).
  */
-function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory, opts: SessionSettings = cfg) {
+function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory, opts: SessionSettings = settingsFrom(workspacePrefs.get(dir), cfg.flags)) {
 	const store = new SessionStore({
 		id,
 		cwd: dir,
@@ -155,10 +163,9 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		peers,
 	});
 	const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
-	session.subscribe((e) => {
-		if (e.type === "state") safeSave(() => store.update({ ...e.state.roles, planner: e.state.planner }, e.state.rounds, e.state.finish));
-		store.scheduleHistory(savedHistory);
-	});
+	// Model, loop and plan choices the user changes become the workspace's preferences for its next sessions.
+	trackChoices(session, store, (prefs) => workspacePrefs.set(dir, prefs), safeSave);
+	session.subscribe(() => store.scheduleHistory(savedHistory));
 	stores.set(id, store);
 	return session;
 }
@@ -197,12 +204,12 @@ sessions.subscribe((e) => {
 	// Busy while any session is.
 	wakeLock.setBusy(sessions.busy);
 });
-const first = sessions.add(cfg.resume?.id ?? newSessionId(), (id, peers) => buildSession(id, peers, cfg.sessionCwd, resumeIds, cfg.resume ? loadHistory(cfg.resume.id) : undefined));
+const first = sessions.add(cfg.resume?.id ?? newSessionId(), (id, peers) => buildSession(id, peers, cfg.sessionCwd, resumeIds, cfg.resume ? loadHistory(cfg.resume.id) : undefined, cfg.resume ? cfg : undefined));
 // A resumed workspace's other sessions, each with its own saved models and conversations.
 for (const saved of cfg.resumeMore) {
 	try {
 		const dir = resolveWorkspace(cwd, saved.cwd).cwd;
-		const opts = savedSettings(saved);
+		const opts = settingsFrom(saved);
 		const ids: Partial<Record<AgentRole, string>> = {};
 		for (const role of AGENT_ROLES) {
 			const sid = saved.roles[role]?.sessionId;

@@ -3,7 +3,7 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, parseAgyEffort, parseModelSpec, type SavedSession, type SavedWorkspace } from "@zolbooo/ouroboros-server";
+import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, isValidRounds, parseAgyEffort, parseModelSpec, type SavedSession, type SavedWorkspace } from "@zolbooo/ouroboros-server";
 
 export const DEFAULT_PORT = 4317;
 
@@ -70,6 +70,8 @@ export interface CliConfig {
 	resumeMore: SavedSession[];
 	/** Problems with a resumed workspace's sessions that were skipped. */
 	warnings: string[];
+	/** Settings given by a flag: these win over a workspace's saved preferences. */
+	flags: Partial<Record<"builder" | "simplifier" | "planner" | "rounds" | "finish", boolean>>;
 }
 
 /** Flags given explicitly override the resumed session's settings. */
@@ -102,7 +104,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "", loopEnabled: true, resumeMore: [], warnings: [] };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "", loopEnabled: true, resumeMore: [], warnings: [], flags: {} };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
 
@@ -151,7 +153,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	if (v["planner-model"] !== undefined) planner.explicit = true;
 
 	const rounds = Number(v.rounds ?? saved?.rounds ?? DEFAULTS.rounds);
-	if (!Number.isInteger(rounds) || rounds < 0 || rounds > 20) throw new CliError("--rounds must be a whole number from 0 to 20");
+	if (!isValidRounds(rounds)) throw new CliError("--rounds must be a whole number from 0 to 20");
 	const finish = (v.finish ?? saved?.finish ?? DEFAULTS.finish) as Finish;
 	if (!FINISHES.includes(finish)) throw new CliError(`--finish must be one of ${FINISHES.join(", ")}`);
 	const port = Number(v.port ?? DEFAULT_PORT);
@@ -188,5 +190,12 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		workspace: workspace?.id,
 		resumeMore,
 		warnings,
+		flags: {
+			builder: v["builder-model"] !== undefined || v["builder-effort"] !== undefined,
+			simplifier: v["simplifier-model"] !== undefined || v["simplifier-effort"] !== undefined,
+			planner: v["planner-model"] !== undefined || v["planner-effort"] !== undefined,
+			rounds: v.rounds !== undefined,
+			finish: v.finish !== undefined,
+		},
 	};
 }

@@ -5,7 +5,7 @@ import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, isValidRounds, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
 export type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState };
 
@@ -1040,7 +1040,7 @@ export class Session {
 
 	setRounds(n: number) {
 		this.assertLoop();
-		if (!Number.isInteger(n) || n < 0 || n > 20) throw new Error("Rounds must be a whole number from 0 to 20.");
+		if (!isValidRounds(n)) throw new Error("Rounds must be a whole number from 0 to 20.");
 		this.rounds = n;
 		this.emitState();
 	}

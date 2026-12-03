@@ -1,0 +1,82 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SessionStore, trackChoices, WorkspacePrefsStore, type WorkspacePrefs } from "../src/persist.ts";
+import { Session } from "../src/session.ts";
+import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import { FakeBackend } from "./fake-backend.ts";
+
+const dirs: string[] = [];
+const tmp = () => {
+	const d = mkdtempSync(join(tmpdir(), "prefs-test-"));
+	dirs.push(d);
+	return d;
+};
+afterEach(() => {
+	for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+test("a missing file gives empty preferences", () => {
+	expect(new WorkspacePrefsStore(join(tmp(), "nope", "p.json")).get("/a")).toEqual({});
+});
+
+test("preferences are saved per directory and survive a new store", () => {
+	const path = join(tmp(), "sub", "p.json");
+	const s = new WorkspacePrefsStore(path);
+	s.set("/a", { roles: { builder: { spec: "claude:x", effort: "high" }, planner: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
+	s.set("/b", { rounds: 1 });
+	const again = new WorkspacePrefsStore(path);
+	expect(again.get("/a")).toEqual({ roles: { builder: { spec: "claude:x", effort: "high" }, planner: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
+	expect(again.get("/b")).toEqual({ rounds: 1 });
+	expect(again.get("/c")).toEqual({});
+});
+
+test("malformed entries are dropped", () => {
+	const path = join(tmp(), "p.json");
+	writeFileSync(path, JSON.stringify({ "/a": { rounds: 99, finish: "nope", roles: { builder: { spec: "" }, planner: { spec: "claude:p", effort: "huge" } } } }));
+	expect(new WorkspacePrefsStore(path).get("/a")).toEqual({ roles: { planner: { spec: "claude:p" } } });
+	writeFileSync(path, "not json");
+	const s = new WorkspacePrefsStore(path);
+	expect(s.get("/a")).toEqual({});
+	s.set("/a", { rounds: 2 });
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ "/a": { rounds: 2 } });
+});
+
+/** Opened like the default simplifier: no effort given, but the session reports the model id's "medium". */
+function tracked() {
+	const session = new Session({
+		create: (kind, o) => new FakeBackend(kind, o.role, o.model, o.effort, [], o),
+		parseSpec: (spec) => {
+			const [kind, model] = spec.includes(":") ? (spec.split(":") as [BackendKind, string]) : (["claude", spec] as [BackendKind, string]);
+			return { kind, model };
+		},
+		cwd: "/tmp/x",
+		builder: { spec: "claude:opus", effort: "low" },
+		simplifier: { spec: "agy:gemini-4-neon-medium" },
+		planner: { spec: "claude:mythos", effort: "high" },
+		rounds: 2,
+		finish: "commit",
+	});
+	const store = new SessionStore({ id: "s1", cwd: "/tmp/x", rounds: 2, finish: "commit", roles: { builder: { spec: "claude:opus", effort: "low" }, simplifier: { spec: "agy:gemini-4-neon-medium" }, planner: { spec: "claude:mythos", effort: "high" } } }, tmp());
+	const writes: WorkspacePrefs[] = [];
+	trackChoices(session, store, (p) => writes.push(p));
+	return { session, writes };
+}
+
+test("trackChoices: starting values normalised by the session are not a change", () => {
+	const { session, writes } = tracked();
+	session.setRounds(2); // emits a state event with nothing changed
+	expect(writes).toEqual([]);
+});
+
+test("trackChoices: a changed choice is reported with the full snapshot", () => {
+	const { session, writes } = tracked();
+	session.setRounds(5);
+	expect(writes).toHaveLength(1);
+	expect(writes[0]!.rounds).toBe(5);
+	expect(writes[0]!.finish).toBe("commit");
+	expect(writes[0]!.roles?.builder?.spec).toBe("claude:opus");
+	session.setRounds(5);
+	expect(writes).toHaveLength(1);
+});

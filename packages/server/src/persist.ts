@@ -3,9 +3,9 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import type { SessionEvent } from "./session.ts";
-import { type AgentRole, type Effort, type Finish } from "@zolbooo/ouroboros-protocol/types";
+import { dirname, join } from "node:path";
+import type { Session, SessionEvent, SessionState } from "./session.ts";
+import { type AgentRole, type Effort, EFFORTS, type Finish, FINISHES, isValidRounds } from "@zolbooo/ouroboros-protocol/types";
 
 export interface SavedRole {
 	/** `kind:model`. */
@@ -132,8 +132,8 @@ export class SessionStore {
 	}
 
 	/** Model/effort/rounds/finish changes. A different backend kind drops the role's session id. rounds and finish
-	 *  undefined (a session without the loop) leave them out of the saved file. */
-	update(roles: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>, rounds?: number, finish?: Finish) {
+	 *  undefined (a session without the loop) leave them out of the saved file. Returns whether anything changed. */
+	update(roles: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>, rounds?: number, finish?: Finish): boolean {
 		let changed = rounds !== this.data.rounds || finish !== this.data.finish;
 		if (rounds === undefined) delete this.data.rounds;
 		else this.data.rounds = rounds;
@@ -149,6 +149,7 @@ export class SessionStore {
 			changed = true;
 		}
 		if (changed) this.save();
+		return changed;
 	}
 
 	/** The launch's Loop on/off, so --resume starts with it. */
@@ -229,3 +230,81 @@ export function saveWorkspace(id: string, sessions: string[], dir = sessionsDir(
 
 /** The command that resumes a saved session; `appName` is the executable's name. */
 export const resumeHint = (id: string, appName = "ouroboros") => `To resume this session: ${appName} --resume ${id}`;
+
+/** The model choices and loop/plan configuration last used in one directory (workspace): what a new session there
+ *  starts with. */
+export interface WorkspacePrefs {
+	/** Per role: `kind:model` and effort. */
+	roles?: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>;
+	rounds?: number;
+	finish?: Finish;
+}
+
+/** Workspace preferences file: $<APP>_WORKSPACE_PREFS_FILE, else <appHome>/workspace-prefs.json. */
+export const workspacePrefsPath = (appName = "ouroboros") => process.env[`${envPrefix(appName)}_WORKSPACE_PREFS_FILE`] || join(appHome(appName), "workspace-prefs.json");
+
+/** Only well-formed fields of `v`; anything else is dropped. */
+function parsePrefs(v: unknown): WorkspacePrefs {
+	const out: WorkspacePrefs = {};
+	if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+	const o = v as Record<string, unknown>;
+	if (isValidRounds(o.rounds)) out.rounds = o.rounds;
+	if (typeof o.finish === "string" && (FINISHES as string[]).includes(o.finish)) out.finish = o.finish as Finish;
+	if (o.roles && typeof o.roles === "object" && !Array.isArray(o.roles)) {
+		const roles: NonNullable<WorkspacePrefs["roles"]> = {};
+		for (const [role, r] of Object.entries(o.roles as Record<string, unknown>)) {
+			const x = r as { spec?: unknown; effort?: unknown } | null;
+			if (!x || typeof x.spec !== "string" || !x.spec) continue;
+			roles[role] = { spec: x.spec, ...(typeof x.effort === "string" && (EFFORTS as readonly string[]).includes(x.effort) && { effort: x.effort as Effort }) };
+		}
+		if (Object.keys(roles).length) out.roles = roles;
+	}
+	return out;
+}
+
+/** Workspace preferences by absolute directory, saved in one JSON file and shared by every launch. */
+export class WorkspacePrefsStore {
+	constructor(readonly path = workspacePrefsPath()) {}
+
+	private read(): Record<string, unknown> {
+		try {
+			const v = JSON.parse(readFileSync(this.path, "utf8"));
+			return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+		} catch {
+			return {}; // missing or unreadable
+		}
+	}
+
+	/** The saved preferences of directory `cwd`; empty when there are none. */
+	get(cwd: string): WorkspacePrefs {
+		return parsePrefs(this.read()[cwd]);
+	}
+
+	/** Replaces `cwd`'s saved preferences with `prefs` and writes the file. */
+	set(cwd: string, prefs: WorkspacePrefs) {
+		const all = this.read();
+		all[cwd] = parsePrefs(prefs);
+		mkdirSync(dirname(this.path), { recursive: true });
+		writeAtomic(this.path, all, "\t");
+	}
+}
+
+/** A session state's model, loop and plan choices, as SessionStore.update takes them. */
+const choices = (s: SessionState) => [{ ...s.roles, planner: s.planner }, s.rounds, s.finish] as const;
+
+/**
+ * Keeps `store` in step with `session`'s model, loop and plan choices, and calls `onChange` with them whenever the
+ * user changes one. The store is first seeded from the session's own starting state, whose values are normalised
+ * (full `kind:model` specs, backend default efforts), so starting values never count as a change. `guard` runs each
+ * save (e.g. to report a failed write). Returns the unsubscribe function.
+ */
+export function trackChoices(session: Session, store: SessionStore, onChange: (prefs: WorkspacePrefs) => void, guard: (fn: () => void) => void = (fn) => fn()): () => void {
+	guard(() => store.update(...choices(session.snapshot())));
+	return session.subscribe((e) => {
+		if (e.type !== "state") return;
+		const [roles, rounds, finish] = choices(e.state);
+		guard(() => {
+			if (store.update(roles, rounds, finish)) onChange({ roles, rounds, finish });
+		});
+	});
+}
