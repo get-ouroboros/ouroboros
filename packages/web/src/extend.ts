@@ -15,7 +15,7 @@
 //   const files = await request<FilesMessage>({ type: "listFiles" }); // resolves with the reply echoing its id
 
 import type { SessionState } from "@zolbooo/ouroboros-protocol";
-import { send } from "./connection.ts";
+import { send, sessionId as viewedId } from "./connection.ts";
 import { $, el, ensureShell, icon, type IconName, type IconPath, ui } from "./dom.ts";
 import s from "./extend.module.css";
 export type { AgentGroupInfo, AgentGrouping } from "./agentGroups.ts";
@@ -28,6 +28,13 @@ export type { AgentGroupInfo, AgentGrouping } from "./agentGroups.ts";
  *   setAgentGrouping((sub) => (sub.type === "implementer" ? "Implementers" : sub.type && "Reviewers"));
  */
 export { setAgentGrouping } from "./agentGroups.ts";
+
+/** Show another session (by id) in this page, as picking it in the sidebar does. */
+export { switchSession } from "./connection.ts";
+/** The id of the session this page shows, or undefined before one is chosen. */
+export function viewedSession(): string | undefined {
+	return viewedId;
+}
 
 /** Any server or client message: an object with a `type`. Interfaces need no index signature. */
 export type CustomMessage = { type: string };
