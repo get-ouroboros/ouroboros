@@ -25,11 +25,20 @@ function show(title: string, detail: string) {
 	};
 }
 
+/** Planner turns (plan mode) by "role:turn": they run in the builder pane, but their end means a plan is ready, not that the task is done. */
+const plannerTurns = new Set<string>();
+
 /** Notify when work finishes while the window is unfocused: once per loop, or per standalone turn. */
 export function notifyEvent(e: SessionEvent) {
-	if (e.type === "turn-end" && !store.state?.loop) {
-		const what = e.stopReason === "cancelled" ? "was interrupted" : e.stopReason === "end_turn" || e.stopReason === "success" ? "finished" : `stopped: ${e.stopReason}`;
-		show(`${cap(e.role)} ${what}`, "Your task is done.");
+	if (e.type === "turn-start" && e.agent === "planner") plannerTurns.add(`${e.role}:${e.turn}`);
+	if (e.type === "turn-end") {
+		const plan = plannerTurns.delete(`${e.role}:${e.turn}`);
+		if (!plan && store.state?.loop) return;
+		const ok = e.stopReason === "end_turn" || e.stopReason === "success";
+		const what = e.stopReason === "cancelled" ? "was interrupted" : ok ? "finished" : `stopped: ${e.stopReason}`;
+		if (!plan) show(`${cap(e.role)} ${what}`, "Your task is done.");
+		else if (ok) show("Plan ready", "Review the plan and build it when ready.");
+		else show(`Planner ${what}`, "No plan was produced.");
 	} else if (e.type === "loop-end") {
 		show(e.stopped === "error" ? "Task failed" : "Task done", `${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`);
 	} else if (e.type === "permission" || e.type === "question") {
