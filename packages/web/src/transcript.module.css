@@ -255,6 +255,18 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .msgAction { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .msgAction:hover { background: var(--sunken); color: var(--text); }
 .msgAction svg { width: 14px; height: 14px; }
+/* a user message being edited in place: a field as wide as the bubble may be, Cancel and Send under it */
+.userEdit { display: flex; flex-direction: column; gap: 6px; width: min(85%, 36rem); min-width: min(100%, 18rem); }
+.userEdit textarea {
+	display: block; width: 100%; resize: none; overflow-y: auto;
+	background: var(--sunken); color: var(--text); border: 1px solid var(--line); border-radius: 14px;
+	padding: 8px 13px; font-size: 15px; line-height: 1.5;
+	field-sizing: content; min-height: calc(1.5em + 18px); max-height: 40vh;
+	transition: border-color 0.15s var(--ease);
+}
+.userEdit textarea:focus { outline: 0; border-color: var(--line-strong); }
+.userEditBar { display: flex; justify-content: flex-end; gap: 6px; }
+.userEditBar button { font-size: 13px; padding: 3px 12px; }
 /* a subagent's final reply in its own window */
 .reply { margin-top: 12px !important; }
 .noSuggestions { display: flex; align-items: center; gap: 8px; color: var(--text-soft); font-size: 14.5px; }

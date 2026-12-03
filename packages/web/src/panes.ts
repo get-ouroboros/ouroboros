@@ -1,6 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { type AgentRole, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type AgentRole, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, type ImageAttachment, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
@@ -327,17 +327,12 @@ function createPane(role: Role) {
 			const ask = shouldOfferNotify() && primaryPane()?.root.querySelector<HTMLElement>('[data-q="notifyAsk"]');
 			if (ask) ask.hidden = false;
 			const text = p.input.value.trim();
-			// Sending anything jumps to the latest message and pins the chat there again.
-			const pin = () => {
-				p.stick = true;
-				p.log.scrollTop = p.log.scrollHeight;
-			};
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
 			if (btw) {
 				if (!isOnline()) return;
 				p.input.value = "";
-				pin();
+				pinLog(p);
 				return askBtw(role, btw[1]?.trim() ?? "");
 			}
 			if ((!text && !p.attachments.count()) || p.send.disabled) return;
@@ -349,15 +344,8 @@ function createPane(role: Role) {
 				p.input.value ||= text;
 				return flash(e instanceof Error ? e.message : String(e));
 			}
-			const extra = images.length ? { images } : {};
-			pin();
-			if (store.state?.roles[role]?.turn != null) {
-				const v = p.viewing;
-				const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
-				send({ type: "steer", role, text, ...extra, ...to });
-			}
-			else if (role === primaryRole() && planOn()) send({ type: "plan", text, ...extra });
-			else send(role === primaryRole() && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+			// Already checked before taking the attachments, so they're never lost to a late refusal.
+			routeMessage(p, text, images);
 		});
 		const menu = initCommandMenu(p, q("menu"));
 		p.input.addEventListener("keydown", (ev) => {
@@ -660,6 +648,7 @@ export function renderPanes() {
 		p.root.classList.toggle("in-loop", inLoop);
 		p.input.placeholder = placeholder(role, busy);
 		p.send.disabled = !online || (!busy && inLoop);
+		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-edit-send]")) btn.disabled = p.send.disabled;
 		const locked = !online || busy || inLoop;
 		p.reset.disabled = locked;
 		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
@@ -1085,12 +1074,30 @@ function renderContextPop(pop: HTMLElement, ctx: ContextUsage) {
 	pop.replaceChildren(head, list, ...(note ? [el("div", c.contextNote, note)] : []));
 }
 
-/** Put text into a role's composer for editing and resending: replaces the draft, focuses it, caret at the end. */
-export function editInComposer(role: Role, text: string) {
-	const input = panes[role]?.input;
-	if (!input) return;
-	input.value = text;
-	input.dispatchEvent(new Event("input", { bubbles: true }));
-	input.focus();
-	input.setSelectionRange(text.length, text.length);
+/** Sending anything jumps to the latest message and pins the chat there again. */
+function pinLog(p: Pane) {
+	p.stick = true;
+	p.log.scrollTop = p.log.scrollHeight;
+}
+
+/** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else plan, loop or chat. */
+function routeMessage(p: Pane, text: string, images: ImageAttachment[] = []) {
+	const role = p.role;
+	const extra = images.length ? { images } : {};
+	pinLog(p);
+	if (store.state?.roles[role]?.turn != null) {
+		const v = p.viewing;
+		const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
+		send({ type: "steer", role, text, ...extra, ...to });
+	}
+	else if (role === primaryRole() && planOn()) send({ type: "plan", text, ...extra });
+	else send(role === primaryRole() && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+}
+
+/** Send a message from outside the composer (its draft and attachments untouched); false when its Send is disabled. */
+export function sendMessage(role: Role, text: string): boolean {
+	const p = panes[role];
+	if (!p || p.send.disabled) return false;
+	routeMessage(p, text);
+	return true;
 }

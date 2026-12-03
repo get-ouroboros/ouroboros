@@ -3,7 +3,7 @@
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type SessionEvent } from "@zolbooo/ouroboros-protocol";
 import { send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { type AgentCard, baseLabel, editInComposer, type Pane, panes, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
+import { type AgentCard, baseLabel, type Pane, panes, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { paneRoles, roleLabel } from "./store.ts";
 import { setRoleAgents, setRunningAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
@@ -439,8 +439,8 @@ function replyMessage(id: string, text: string): HTMLElement {
 	return enter(node);
 }
 
-/** Hover actions under a message: Copy (its raw markdown) and, for the user's messages, Edit (back into the composer). */
-function msgActions(text: () => string, role?: Role): HTMLElement {
+/** Hover actions under a message: Copy (its raw markdown) and, for the user's messages, Edit (in place). */
+function msgActions(text: () => string, onEdit?: (edit: HTMLButtonElement) => void): HTMLElement {
 	const bar = el("div", css.msgActions);
 	const copy = bar.appendChild(el("button", css.msgAction));
 	copy.type = "button";
@@ -460,13 +460,13 @@ function msgActions(text: () => string, role?: Role): HTMLElement {
 			() => {},
 		);
 	});
-	if (role) {
+	if (onEdit) {
 		const edit = bar.appendChild(el("button", css.msgAction));
 		edit.type = "button";
 		edit.title = "Edit and resend";
 		edit.setAttribute("aria-label", "Edit message");
 		edit.append(icon("edit"));
-		edit.addEventListener("click", () => editInComposer(role, text()));
+		edit.addEventListener("click", () => onEdit(edit));
 	}
 	return bar;
 }
@@ -683,13 +683,67 @@ function userBubble(text: string): HTMLElement {
 	return b;
 }
 
+/**
+ * Edit a user message in place of its bubble: Send resends the edited text as a new message (routed as the
+ * composer would, text only), Cancel or Escape puts the bubble back. The composer's draft is left alone.
+ */
+function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTMLElement, edit: HTMLButtonElement) {
+	if (!bubble.isConnected) return; // already being edited
+	const form = el("form", css.userEdit);
+	const input = form.appendChild(el("textarea"));
+	input.rows = 1;
+	input.value = text;
+	input.setAttribute("aria-label", "Edit message");
+	input.title = "Enter to send, Shift+Enter or Option+Enter for a new line, Escape to cancel";
+	const bar = form.appendChild(el("div", css.userEditBar));
+	const cancel = bar.appendChild(el("button", ui.ghost, "Cancel"));
+	cancel.type = "button";
+	const ok = bar.appendChild(el("button", ui.primary, "Send"));
+	ok.type = "submit";
+	// Send is off whenever the composer's is (offline, or a loop between steps); renderPanes keeps it in step.
+	ok.dataset.editSend = "";
+	ok.disabled = !!panes[role]?.send.disabled;
+	const close = (refocus: boolean) => {
+		form.replaceWith(bubble);
+		actions.hidden = false;
+		if (refocus) edit.focus();
+	};
+	cancel.addEventListener("click", () => close(true));
+	form.addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		const t = input.value.trim();
+		if (t && sendMessage(role, t)) close(false);
+	});
+	// Escape cancels, and is handled here so it doesn't also count towards Escape-twice-to-stop.
+	form.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape" || ev.isComposing) return;
+		ev.preventDefault();
+		ev.stopPropagation();
+		close(true);
+	});
+	input.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
+		ev.preventDefault();
+		if (ev.altKey) input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
+		else form.requestSubmit();
+	});
+	bubble.replaceWith(form);
+	actions.hidden = true;
+	input.focus();
+	input.setSelectionRange(input.value.length, input.value.length);
+}
+
 function userMessage(e: UserEvent): HTMLElement {
 	const shots = "images" in e ? e.images : undefined;
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
 	// The bubble, with images above it, Copy/Edit actions under it and, for a steer, a quiet status line.
 	const wrap = el("div", `${css.userWrap} ${css.msg}`);
 	if (images) wrap.append(images);
-	if (e.text) wrap.append(userBubble(e.text), msgActions(() => e.text, e.role));
+	if (e.text) {
+		const bubble = userBubble(e.text);
+		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit));
+		wrap.append(bubble, actions);
+	}
 	if (e.source !== "steer") return wrap;
 	wrap.id = `steer-${e.role}-${e.id}`;
 	if (e.to) {
