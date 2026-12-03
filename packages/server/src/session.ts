@@ -163,6 +163,8 @@ export class Session {
 	private plan?: { text: string; turn: number };
 	private running: Record<string, number | undefined> = {};
 	private lastTurn: Record<string, number> = {};
+	/** Background tasks running now (task id -> its pane role); a turn's tasks end with it. */
+	private bgTasks = new Map<string, Role>();
 	private turnSeq = 0;
 	private loopCtl?: AbortController;
 	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
@@ -468,6 +470,7 @@ export class Session {
 		const turn = this.running[role];
 		if (turn === undefined) return;
 		this.running[role] = undefined;
+		for (const [id, r] of this.bgTasks) if (r === role) this.bgTasks.delete(id);
 		if (role === this.primary && this.planning) {
 			if (result.text.trim() && result.stopReason !== "cancelled" && result.stopReason !== "error") this.plan = { text: result.text, turn };
 		} else if (role === this.primary && result.text.trim()) this.lastBuilderText = result.text;
@@ -514,6 +517,26 @@ export class Session {
 			if (path && imageMimeType(path)) this.readImages.add(resolvePath(this.o.cwd, path));
 		}
 		this.emit({ type: "agent", role, turn: this.running[role] ?? this.lastTurn[role], event });
+		if (event.type === "task") {
+			const had = this.bgTasks.size;
+			if (event.status === "running") this.bgTasks.set(event.id, role);
+			else this.bgTasks.delete(event.id);
+			if (this.bgTasks.size !== had) this.emitState();
+		}
+	}
+
+	/** How many background tasks are running, for the sidebar. */
+	get runningTasks(): number {
+		return this.bgTasks.size;
+	}
+
+	/** Stop a running background task of the role's turn; its final task event follows. */
+	async stopTask(role: Role, taskId: string): Promise<void> {
+		this.assertPane(role);
+		if (this.bgTasks.get(taskId) !== role) throw new Error("That task is no longer running.");
+		const b = this.active(role);
+		if (!b.stopTask) throw new Error(`The ${role}'s backend can't stop tasks.`);
+		await b.stopTask(taskId);
 	}
 
 	private assertIdle(agent: AgentRole) {

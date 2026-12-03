@@ -283,6 +283,8 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.stop();
 		case "handOver":
 			return session.handOver();
+		case "stopTask":
+			return session.stopTask(m.role, String(m.taskId ?? ""));
 		case "continueLoop":
 			return session.continueLoop();
 		case "setModel":

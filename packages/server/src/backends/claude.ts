@@ -15,11 +15,15 @@ import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@zolbooo/ouroboros-protocol/context";
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
+import { TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
+/** After the last background task of a finished turn settles, how long to wait for the model to wake up and reply
+ *  to its notification before the turn is closed anyway (a turn also closes when the CLI reports it is idle). */
+const TASK_SETTLE_MS = 15000;
 
 type UUID = ReturnType<typeof crypto.randomUUID>;
 
@@ -106,7 +110,7 @@ export class ClaudeBackend implements Backend {
 	private window?: number; // context window the SDK reported for the current model
 	private contextUsed?: number; // last context count emitted
 	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
-	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> }; onCancel: () => void } | undefined;
+	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask">; onCancel: () => void } | undefined;
 	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(). */
 	private nextPromptId?: UUID;
 	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
@@ -231,7 +235,7 @@ export class ClaudeBackend implements Backend {
 		const input = new InputStream();
 		input.push(taskNoteFor(this.opts) + prompt, undefined, images, undefined, promptId);
 		const options = this.buildOptions(abort);
-		const q = query({ prompt: input.messages(), options });
+		const q = this.startQuery(input.messages(), options);
 		const run = { abort, cancelled: false, input, q, onCancel };
 		this.running = run;
 		let costUsd = 0;
@@ -247,6 +251,11 @@ export class ClaudeBackend implements Backend {
 		let newBlock = false;
 		let tokens: ContextTokens | undefined; // the last main-agent response's counts
 		let categories: ContextCategory[] | undefined; // the SDK's /context categories, as of the last turn end
+		const tasks = new TaskTracker();
+		// Every prompt has been answered but background tasks were still running: the turn stays open (the query, and
+		// so the tasks, end when it closes) and the model's replies to their notifications still belong to it.
+		let waiting = false;
+		let idle = false; // the CLI said it is idle since the last result
 		const emitContext = (used: number) => {
 			this.contextUsed = used;
 			onEvent({ type: "context", used, size: this.window ?? contextWindow(this.model), ...(tokens && { tokens }), ...(categories && { categories }) });
@@ -259,7 +268,13 @@ export class ClaudeBackend implements Backend {
 		};
 
 		try {
-			for await (const msg of q) {
+			const it = q[Symbol.asyncIterator]();
+			while (true) {
+				const next: IteratorResult<SDKMessage> | "settled" = await nextMessage(it, waiting && !tasks.running() ? (idle ? 0 : TASK_SETTLE_MS) : undefined);
+				if (next === "settled") return { text, stopReason: "end_turn", costUsd };
+				if (next.done) break;
+				const msg: SDKMessage = next.value;
+				idle = msg.type === "system" && msg.subtype === "session_state_changed" && msg.state === "idle";
 				// Frames name the user messages their turn has consumed: a steer listed there reached the model.
 				const consumed = msg as { user_message_uuid?: string; user_message_uuids?: string[] };
 				input.consumed([...(consumed.user_message_uuids ?? []), ...(consumed.user_message_uuid ? [consumed.user_message_uuid] : [])]);
@@ -356,6 +371,7 @@ export class ClaudeBackend implements Backend {
 				} else if (msg.type === "tool_use_summary") {
 					if (msg.summary.trim()) onEvent({ type: "tool-summary", summary: msg.summary.trim(), toolIds: msg.preceding_tool_use_ids });
 				} else if (msg.type === "system") {
+					for (const ev of tasks.handle(msg)) onEvent(ev);
 					if (msg.subtype === "compact_boundary") {
 						tokens = categories = undefined;
 						emitContext(msg.compact_metadata.post_tokens ?? 0);
@@ -379,6 +395,10 @@ export class ClaudeBackend implements Backend {
 					const answered = input.answered(uuids, msg.queued_turn_count);
 					if (msg.subtype === "success" && !msg.is_error) {
 						if (!answered) continue;
+						// Background tasks still running: keep reading. When one settles the CLI wakes the model,
+						// which may reply (and take steers) before this turn is over.
+						waiting = tasks.running() > 0;
+						if (waiting) continue;
 						return { text, stopReason: msg.stop_reason ?? "end_turn", costUsd };
 					}
 					if (msg.subtype === "error_max_turns" || msg.subtype === "error_max_budget_usd") {
@@ -395,9 +415,15 @@ export class ClaudeBackend implements Backend {
 			throw err instanceof Error ? err : new Error(String(err));
 		} finally {
 			if (this.running === run) this.running = undefined;
+			for (const ev of tasks.abandon()) onEvent(ev);
 			input.end();
 			q.close();
 		}
+	}
+
+	/** Starts a turn's query; tests replace it with a scripted one. */
+	protected startQuery(prompt: AsyncIterable<SDKUserMessage>, options: Options): Query {
+		return query({ prompt, options });
 	}
 
 	async steer(text: string, images?: ImageAttachment[]): Promise<false | { delivered: Promise<boolean> }> {
@@ -405,6 +431,12 @@ export class ClaudeBackend implements Backend {
 		if (!run || run.cancelled || run.input.ended) return false;
 		// "next": fold into the running turn at its next step rather than waiting for the turn to end.
 		return { delivered: new Promise<boolean>((resolve) => run.input.push(text, "next", images, resolve)) };
+	}
+
+	async stopTask(id: string): Promise<void> {
+		const run = this.running;
+		if (!run || run.cancelled) throw new Error("That task is no longer running.");
+		await run.q.stopTask(id);
 	}
 
 	async interrupt(): Promise<void> {
@@ -482,9 +514,6 @@ export class ClaudeBackend implements Backend {
 			abortController: abort,
 			includePartialMessages: true,
 			thinking: { type: "adaptive", display: "summarized" },
-			// Subagents and shell commands default to running in the background, which would let a
-			// turn end before its work is done.
-			env: { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
 			settingSources: ["user", "project", "local"],
 			systemPrompt: { type: "preset", preset: "claude_code", append: onFeedback ? `${append}\n\n${FEEDBACK_NOTE}${listFeedback ? ` ${FEEDBACK_LIST_NOTE}` : ""}` : append },
 		};
@@ -605,7 +634,7 @@ export class InputStream {
 		return uuid;
 	}
 
-	/** Record a result; true when no sent message is left unanswered (the turn is over). */
+	/** Record a result; true when no sent message is left unanswered. The caller ends the stream. */
 	answered(uuids: string[] | undefined, queuedTurns = 0): boolean {
 		if (!uuids) {
 			// Older CLI without per-result uuids: trust its queue count.
@@ -615,7 +644,6 @@ export class InputStream {
 		this.consumed(uuids ?? []);
 		for (const u of uuids ?? []) this.pending.delete(u);
 		if (this.pending.size) return false;
-		this.end();
 		return true;
 	}
 
@@ -647,6 +675,21 @@ export class InputStream {
 				this.wake = undefined;
 			}
 		}
+	}
+}
+
+/** The query's next message, or "settled" when settleMs (if given) passes first. */
+export async function nextMessage<T>(it: AsyncIterator<T>, settleMs?: number): Promise<IteratorResult<T> | "settled"> {
+	const next = it.next();
+	if (settleMs === undefined) return next;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const settled = new Promise<"settled">((r) => (timer = setTimeout(() => r("settled"), settleMs)));
+	try {
+		const r = await Promise.race([next, settled]);
+		if (r === "settled") next.catch(() => {}); // the query is closed next; its pending read may reject
+		return r;
+	} finally {
+		clearTimeout(timer);
 	}
 }
 

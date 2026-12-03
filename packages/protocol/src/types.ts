@@ -99,10 +99,35 @@ export type AgentEvent =
 	/** An image the agent or a tool returned. parentId: the tool call it came from, if any. */
 	| { type: "image"; mimeType: string; data: string; parentId?: string }
 	| { type: "notice"; text: string } // retries, model fallbacks, etc.
+	/** A background task (a backgrounded shell command or subagent, a Monitor, ...) started, progressed or ended.
+	 *  Each event carries the task's state so far; later events for the same id replace earlier ones. */
+	| ({ type: "task" } & BackgroundTask)
 	/** How much of the main agent's context window the conversation now uses (tokens). used 0 after a compaction
 	 *  until the next response reports a count. With parentId: a subagent's own context (parentId: its tool call),
 	 *  and model: the model it runs on. */
 	| ({ type: "context"; parentId?: string; model?: string; effort?: Effort } & ContextUsage);
+
+export type TaskStatus = "running" | "completed" | "failed" | "stopped";
+
+/** A task running in the background of a turn. Claude keeps the turn open until every one has settled. */
+export interface BackgroundTask {
+	id: string;
+	status: TaskStatus;
+	/** What it is, as the backend names it, e.g. "local_bash", "local_agent", "monitor". */
+	kind?: string;
+	description: string;
+	/** The tool call that started it. */
+	toolId?: string;
+	/** The subagent tool call it runs under, if a subagent started it. */
+	parentId?: string;
+	/** When it started (ms since epoch), and when it ended. */
+	startedAt?: number;
+	endedAt?: number;
+	/** A one-line status (progress) or the final summary. */
+	summary?: string;
+	/** The end of its output, once it has ended (a shell command's output; truncated). */
+	output?: string;
+}
 
 export interface TurnResult {
 	/** Full assistant text of the turn (what the other agent gets to read). */
@@ -237,6 +262,8 @@ export interface Backend {
 	steer?(text: string, images?: ImageAttachment[]): Promise<boolean | { delivered: Promise<boolean> }>;
 	/** Whether prompts may carry images. Treated as true when absent. */
 	supportsImages?(): Promise<boolean>;
+	/** Stop a background task of the running turn (see the "task" AgentEvent); a final task event follows. */
+	stopTask?(id: string): Promise<void>;
 	/** Stop the running turn, if any; send() then resolves with stopReason "cancelled". */
 	interrupt(): Promise<void>;
 	/** Plan usage limits for the current model; undefined when unavailable. Must not run a paid turn. */
@@ -332,6 +359,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "listDirs"; path?: string }
 	/** Close a session (not the last one), including the one this client shows. */
 	| { type: "closeSession"; id: string }
+	/** Stop a running background task (by its task event id) of the role's running turn. */
+	| { type: "stopTask"; role: Role; taskId: string }
 	/** Delete a feedback entry by its id; every client then gets the updated { type: "feedback" } list. */
 	| { type: "deleteFeedback"; feedbackId: string }
 );
@@ -352,6 +381,8 @@ export interface SessionSummary {
 	planning?: boolean;
 	/** Whether a finished plan is waiting to be built. */
 	planReady?: boolean;
+	/** How many background tasks are running. */
+	tasks?: number;
 }
 
 /** Reply to listDirs. path: "/"-separated, relative to root ("" is the root itself), canonical (symlinks resolved). */

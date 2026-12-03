@@ -9,7 +9,7 @@ test("a turn is over only when every sent message is answered", () => {
 	expect(input.answered([first], 1)).toBe(false);
 	expect(input.ended).toBe(false);
 	expect(input.answered([steer], 0)).toBe(true);
-	expect(input.ended).toBe(true);
+	expect(input.ended).toBe(false); // runQuery ends the stream when it leaves the turn
 });
 
 test("a steer folded into the running turn is answered by the same result", () => {

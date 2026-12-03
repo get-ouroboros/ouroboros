@@ -1,0 +1,165 @@
+import { expect, test } from "bun:test";
+import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentEvent } from "@zolbooo/ouroboros-protocol/types";
+import { ClaudeBackend, nextMessage } from "../src/backends/claude.ts";
+import { TaskTracker } from "../src/backends/tasks.ts";
+import { Session } from "../src/session.ts";
+import { FakeBackend } from "./fake-backend.ts";
+
+type System = Extract<SDKMessage, { type: "system" }>;
+const sys = (m: Record<string, unknown>) => ({ type: "system", uuid: "u", session_id: "s", ...m }) as unknown as System;
+
+const started = (id: string, extra: Record<string, unknown> = {}) => sys({ subtype: "task_started", task_id: id, description: `task ${id}`, task_type: "local_bash", tool_use_id: `tool-${id}`, is_backgrounded: true, ...extra });
+const notified = (id: string, status = "completed", extra: Record<string, unknown> = {}) => sys({ subtype: "task_notification", task_id: id, status, output_file: "/out", summary: `${id} ${status}`, ...extra });
+
+test("task messages become task events; foreground and ambient tasks stay hidden", () => {
+	let now = 1000;
+	const t = new TaskTracker(() => now, (f) => `output of ${f}`);
+	expect(t.handle(started("a"))).toEqual([{ type: "task", id: "a", status: "running", kind: "local_bash", description: "task a", toolId: "tool-a", startedAt: 1000 }]);
+	expect(t.handle(started("fg", { is_backgrounded: false }))).toEqual([]);
+	expect(t.handle(started("amb", { ambient: true }))).toEqual([]);
+	expect(t.running()).toBe(1);
+	// A foreground task moved to the background shows up from then on.
+	expect(t.handle(sys({ subtype: "task_updated", task_id: "fg", patch: { is_backgrounded: true } }))[0]).toMatchObject({ id: "fg", status: "running" });
+	expect(t.running()).toBe(2);
+	expect(t.handle(sys({ subtype: "task_progress", task_id: "a", description: "x", usage: {}, summary: "halfway" }))[0]).toMatchObject({ summary: "halfway" });
+	now = 3000;
+	expect(t.handle(notified("a"))).toEqual([{ type: "task", id: "a", status: "completed", kind: "local_bash", description: "task a", toolId: "tool-a", startedAt: 1000, endedAt: 3000, summary: "a completed", output: "output of /out" }]);
+	expect(t.running()).toBe(1);
+	expect(t.abandon()).toEqual([expect.objectContaining({ id: "fg", status: "stopped" })]);
+});
+
+test("a subagent's output file (its transcript) is not shown; a killed task reads as stopped", () => {
+	const t = new TaskTracker(() => 0, () => "transcript");
+	t.handle(started("a", { task_type: "local_agent" }));
+	expect(t.handle(sys({ subtype: "task_updated", task_id: "a", patch: { status: "killed" } }))[0]).toMatchObject({ status: "stopped" });
+	expect(t.handle(notified("a", "stopped"))[0]?.output).toBeUndefined();
+});
+
+test("the SDK's live set decides what is running, and adds tasks it reports first", () => {
+	const t = new TaskTracker(() => 0, () => undefined);
+	t.handle(started("a"));
+	const ev = t.handle(sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "b", task_type: "monitor", description: "watch", parent_task_id: "a" }, { task_id: "w", task_type: "x", description: "", ambient: true }] }));
+	expect(ev).toEqual([{ type: "task", id: "b", status: "running", kind: "monitor", description: "watch", parentId: "tool-a", startedAt: 0 }]);
+	// a missed task_notification for "a" cannot keep the turn open
+	expect(t.running()).toBe(1);
+	t.handle(sys({ subtype: "background_tasks_changed", tasks: [] }));
+	expect(t.running()).toBe(0);
+});
+
+test("nextMessage settles when nothing arrives in time", async () => {
+	const never: AsyncIterator<number> = { next: () => new Promise(() => {}) };
+	expect(await nextMessage(never, 5)).toBe("settled");
+	const one: AsyncIterator<number> = { next: async () => ({ value: 1, done: false }) };
+	expect(await nextMessage(one, 1000)).toEqual({ value: 1, done: false });
+});
+
+/** A scripted query: messages pushed by the test, after it has read the prompt. */
+class ScriptedQuery {
+	private queue: SDKMessage[] = [];
+	private wake?: () => void;
+	private closed = false;
+	stopped: string[] = [];
+	constructor(private prompt: AsyncIterable<SDKUserMessage>) {}
+	push(...m: Record<string, unknown>[]) {
+		this.queue.push(...(m as unknown as SDKMessage[]));
+		this.wake?.();
+	}
+	async *gen(): AsyncGenerator<SDKMessage> {
+		await this.prompt[Symbol.asyncIterator]().next();
+		while (!this.closed) {
+			const m = this.queue.shift();
+			if (m) yield m;
+			else await new Promise<void>((r) => (this.wake = r));
+		}
+	}
+	[Symbol.asyncIterator]() {
+		return this.gen();
+	}
+	async interrupt() {}
+	async stopTask(id: string) {
+		this.stopped.push(id);
+	}
+	close() {
+		this.closed = true;
+		this.wake?.();
+	}
+}
+
+class Scripted extends ClaudeBackend {
+	q?: ScriptedQuery;
+	ready!: Promise<void>;
+	private onReady!: () => void;
+	constructor() {
+		super({ role: "builder", cwd: import.meta.dir, model: "claude-opus-5-5", readOnly: false, yolo: true });
+		this.ready = new Promise((r) => (this.onReady = r));
+	}
+	protected override startQuery(prompt: AsyncIterable<SDKUserMessage>, _options: Options): Query {
+		this.q = new ScriptedQuery(prompt);
+		this.onReady();
+		return this.q as unknown as Query;
+	}
+}
+
+const result = { type: "result", subtype: "success", is_error: false, total_cost_usd: 0, modelUsage: {}, result: "", stop_reason: "end_turn", session_id: "s" };
+const text = (t: string) => ({ type: "stream_event", parent_tool_use_id: null, session_id: "s", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: t } } });
+const tick = () => new Promise((r) => setTimeout(r, 10));
+
+test("a turn whose result arrives while background tasks run stays open for the model's later replies", async () => {
+	const b = new Scripted();
+	const events: AgentEvent[] = [];
+	let done = false;
+	const turn = b.send("build", (e) => events.push(e)).then((r) => ((done = true), r));
+	await b.ready;
+	b.q!.push(text("starting tests"), started("t1"), result);
+	await tick();
+	expect(done).toBe(false);
+	await b.stopTask("t1");
+	expect(b.q!.stopped).toEqual(["t1"]);
+	// The task ends; the CLI wakes the model, which replies after the first result.
+	b.q!.push(notified("t1"), sys({ subtype: "background_tasks_changed", tasks: [] }), text("tests passed"), result);
+	const r = await turn;
+	expect(r.text).toBe("starting teststests passed");
+	expect(events.filter((e) => e.type === "task").map((e) => (e as { status: string }).status)).toEqual(["running", "completed"]);
+});
+
+test("a turn closes once its tasks settled and the CLI is idle, without a later result", async () => {
+	const b = new Scripted();
+	const turn = b.send("build", () => {});
+	await b.ready;
+	b.q!.push(started("t1"), result, notified("t1", "stopped"), sys({ subtype: "session_state_changed", state: "idle" }));
+	expect((await turn).stopReason).toBe("end_turn");
+});
+
+test("the session counts running background tasks, forwards stops and drops them when the turn ends", async () => {
+	const created: FakeBackend[] = [];
+	const session = new Session({
+		create: (kind, o) => {
+			const fb = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+			created.push(fb);
+			return fb;
+		},
+		parseSpec: (spec) => ({ kind: spec.split(":")[0] as "claude", model: spec.split(":")[1]! }),
+		cwd: "/tmp/x",
+		builder: { spec: "claude:opus" },
+		simplifier: { spec: "agy:gemini" },
+	});
+	const builder = created[0]!;
+	const stopped: string[] = [];
+	(builder as unknown as { stopTask(id: string): Promise<void> }).stopTask = async (id) => void stopped.push(id);
+	let finish!: () => void;
+	builder.replies.push(async (_p, onEvent) => {
+		onEvent({ type: "task", id: "t1", status: "running", description: "sleep" });
+		await new Promise<void>((r) => (finish = r));
+		return { text: "ok", stopReason: "end_turn" };
+	});
+	const chat = session.chat("builder", "go");
+	await tick();
+	expect(session.runningTasks).toBe(1);
+	await session.stopTask("builder", "t1");
+	expect(stopped).toEqual(["t1"]);
+	await expect(session.stopTask("builder", "nope")).rejects.toThrow();
+	finish();
+	await chat;
+	expect(session.runningTasks).toBe(0);
+});

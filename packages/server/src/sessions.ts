@@ -80,7 +80,7 @@ export class SessionManager {
 	}
 
 	list(): SessionSummary[] {
-		return this.all().map(({ id, session: s }) => ({ id, cwd: s.cwd, title: s.title, lastTask: s.lastTask, busy: s.busy, busyPrimary: s.busyPrimary, planning: s.planningNow, planReady: s.planReady }));
+		return this.all().map(({ id, session: s }) => ({ id, cwd: s.cwd, title: s.title, lastTask: s.lastTask, busy: s.busy, busyPrimary: s.busyPrimary, planning: s.planningNow, planReady: s.planReady, ...(s.runningTasks && { tasks: s.runningTasks }) }));
 	}
 
 	/** Closes a session's backends and drops it; the last one can't be closed. */
@@ -126,7 +126,7 @@ export class SessionManager {
 	}
 
 	private keyOf(s: Session) {
-		return JSON.stringify([s.title, s.lastTask, s.busy, s.busyPrimary, s.planningNow, s.planReady]);
+		return JSON.stringify([s.title, s.lastTask, s.busy, s.busyPrimary, s.planningNow, s.planReady, s.runningTasks]);
 	}
 
 	private emit(e: ManagerEvent) {
