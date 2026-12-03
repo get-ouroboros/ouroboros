@@ -22,6 +22,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
+	{ name: "/plan", hint: "Toggle plan mode" },
 	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
 	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
 ];
@@ -361,6 +362,12 @@ function createPane(role: Role) {
 					flash("This is the only session, so it can't be closed.");
 				}
 				return;
+			}
+			if (text === "/plan" && role === primaryRole()) {
+				if (!hasFeature("plan")) return flash("This session has no plan mode.");
+				p.input.value = "";
+				setPlan(!planMode);
+				return flash(`Plan mode ${planMode ? "on" : "off"}.`);
 			}
 			if (text === "/rc" || text === "/remote-control") {
 				if (!isOnline()) return;
