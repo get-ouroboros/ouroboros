@@ -164,14 +164,15 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 	});
 	const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
 	// Model, loop and plan choices the user changes become the workspace's preferences for its next sessions.
-	trackChoices(session, store, (prefs) => workspacePrefs.set(dir, prefs), safeSave);
+	trackChoices(session, store, (prefs) => workspacePrefs.update(dir, prefs), safeSave);
 	session.subscribe(() => store.scheduleHistory(savedHistory));
 	stores.set(id, store);
 	return session;
 }
 
 const resumed = AGENT_ROLES.filter((r) => resumeIds[r]);
-const settings = new SettingsStore(undefined, { loopEnabled: cfg.loopEnabled });
+// Loop on/off: a resumed session's saved value, else the launch directory's last one.
+const settings = new SettingsStore(undefined, { loopEnabled: cfg.resume ? cfg.loopEnabled : (workspacePrefs.get(cfg.sessionCwd).loopEnabled ?? cfg.loopEnabled) });
 const feedback = new FeedbackStore();
 const wakeLock = new WakeLock(settings.get());
 // Every session's store, including closed sessions', so all of them are flushed on exit.
@@ -259,6 +260,7 @@ const serve = (p: number) =>
 		feedback,
 		webDir,
 		remote: tailscale && { hostname: tailscale.hostname },
+		workspacePrefs,
 		onFirstConnect: () => {
 			if (task) first.session.startLoop(task).catch((e) => printError((e as Error).message));
 		},

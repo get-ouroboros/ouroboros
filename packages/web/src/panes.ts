@@ -24,6 +24,8 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
 const loopPref = pref("loopMode", "on", ["on", "off"]);
 const planPref = pref("planMode", "off", ["on", "off"]);
+/** Set once the server tells its saved per-directory Plan switch: Plan changes are then saved there. */
+let workspacePrefs = false;
 
 export interface Turn {
 	box: HTMLElement;
@@ -204,7 +206,16 @@ function setLoop(on: boolean) {
 
 function setPlan(on: boolean) {
 	planMode = on;
-	planPref.set(on ? "on" : "off");
+	// Remembered for the session's directory when the server keeps workspace preferences, else in this browser.
+	if (workspacePrefs) send({ type: "setWorkspacePrefs", plan: on });
+	else planPref.set(on ? "on" : "off");
+	renderPanes();
+}
+
+/** The server's saved Plan switch of the session's directory: Plan starts from it. */
+export function applyWorkspacePrefs(m: { plan?: boolean }) {
+	workspacePrefs = true;
+	if (m.plan !== undefined) planMode = m.plan;
 	renderPanes();
 }
 

@@ -302,11 +302,11 @@ export const DEFAULTS = {
 export type Finish = "commit" | "multi" | "pr" | "custom";
 export const FINISHES: Finish[] = ["commit", "multi", "pr", "custom"];
 
-/** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
- *  client: { type: "replay", events: SessionEvent[] } and { type: "state" } of that session on connect, then every
 /** Loop rounds: a whole number from 0 to 20. */
 export const isValidRounds = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 20;
 
+/** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
+ *  client: { type: "replay", events: SessionEvent[] } and { type: "state" } of that session on connect, then every
  *  SessionEvent of it live; { type: "feedback", entries, path } to every client on connect and whenever an agent
  *  files feedback (only when the server has a feedback store); { type: "models", id? } and { type: "rejected", message, id? } go only to the sender. Any client
  *  message may carry a string `id` (a non-string `id` is rejected); every direct reply to it (models, rejected,
@@ -373,6 +373,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "stopTask"; role: Role; taskId: string; message?: string }
 	/** Delete a feedback entry by its id; every client then gets the updated { type: "feedback" } list. */
 	| { type: "deleteFeedback"; feedbackId: string }
+	/** Save the Plan switch as the session's directory's preference (only with a server that keeps them). */
+	| { type: "setWorkspacePrefs"; plan?: boolean }
 );
 
 /** One session in the sidebar list: { type: "sessions", sessions, root? } is broadcast to every client on connect and

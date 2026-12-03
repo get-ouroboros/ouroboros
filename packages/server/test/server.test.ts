@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FeedbackStore } from "../src/feedback.ts";
+import { WorkspacePrefsStore } from "../src/persist.ts";
 import { SettingsStore } from "../src/settings.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
@@ -244,6 +245,32 @@ test("Loop on/off from one client reaches every client and is not written to the
 		b.sock.close();
 	} finally {
 		settingsServer.stop();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("workspace prefs: a client gets its directory's Plan switch and saves Plan and Loop changes", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-prefs-"));
+	const prefs = new WorkspacePrefsStore(join(dir, "p.json"));
+	const srv = startServer({ session, port: 0, token: "secret", settings: new SettingsStore(join(dir, "settings.json")), workspacePrefs: prefs });
+	const noStore = startServer({ session, port: 0, token: "secret" });
+	try {
+		const a = await connect(srv);
+		expect(await a.waitFor((m) => m.type === "workspacePrefs")).toEqual({ type: "workspacePrefs" });
+		a.sock.send(JSON.stringify({ type: "setWorkspacePrefs", plan: true }));
+		a.sock.send(JSON.stringify({ type: "setSettings", settings: { loopEnabled: false } }));
+		await a.waitFor(loopOff);
+		expect(prefs.get("/tmp")).toEqual({ plan: true, loopEnabled: false });
+		const b = await connect(srv);
+		expect(await b.waitFor((m) => m.type === "workspacePrefs")).toEqual({ type: "workspacePrefs", plan: true });
+		const c = await connect(noStore);
+		c.sock.send(JSON.stringify({ type: "setWorkspacePrefs", plan: true }));
+		expect((await c.waitFor((m) => m.type === "rejected")).message).toMatch(/no workspace preferences/);
+		expect(c.msgs.some((m) => m.type === "workspacePrefs")).toBe(false);
+		for (const x of [a, b, c]) x.sock.close();
+	} finally {
+		srv.stop();
+		noStore.stop();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

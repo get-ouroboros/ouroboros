@@ -238,6 +238,10 @@ export interface WorkspacePrefs {
 	roles?: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>;
 	rounds?: number;
 	finish?: Finish;
+	/** The Loop switch's last position. */
+	loopEnabled?: boolean;
+	/** The Plan switch's last position. */
+	plan?: boolean;
 }
 
 /** Workspace preferences file: $<APP>_WORKSPACE_PREFS_FILE, else <appHome>/workspace-prefs.json. */
@@ -250,6 +254,8 @@ function parsePrefs(v: unknown): WorkspacePrefs {
 	const o = v as Record<string, unknown>;
 	if (isValidRounds(o.rounds)) out.rounds = o.rounds;
 	if (typeof o.finish === "string" && (FINISHES as string[]).includes(o.finish)) out.finish = o.finish as Finish;
+	if (typeof o.loopEnabled === "boolean") out.loopEnabled = o.loopEnabled;
+	if (typeof o.plan === "boolean") out.plan = o.plan;
 	if (o.roles && typeof o.roles === "object" && !Array.isArray(o.roles)) {
 		const roles: NonNullable<WorkspacePrefs["roles"]> = {};
 		for (const [role, r] of Object.entries(o.roles as Record<string, unknown>)) {
@@ -280,10 +286,10 @@ export class WorkspacePrefsStore {
 		return parsePrefs(this.read()[cwd]);
 	}
 
-	/** Replaces `cwd`'s saved preferences with `prefs` and writes the file. */
-	set(cwd: string, prefs: WorkspacePrefs) {
+	/** Merges the well-formed fields of `patch` into `cwd`'s saved preferences (others are kept) and writes the file. */
+	update(cwd: string, patch: WorkspacePrefs) {
 		const all = this.read();
-		all[cwd] = parsePrefs(prefs);
+		all[cwd] = { ...parsePrefs(all[cwd]), ...parsePrefs(patch) };
 		mkdirSync(dirname(this.path), { recursive: true });
 		writeAtomic(this.path, all, "\t");
 	}

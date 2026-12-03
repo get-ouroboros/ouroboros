@@ -2,6 +2,7 @@
 
 import { compiled } from "./compiled.ts";
 import type { FeedbackStore } from "./feedback.ts";
+import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
 import type { SettingsStore } from "./settings.ts";
@@ -35,6 +36,8 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	wakeLock?: WakeLock;
 	/** Feedback agents filed about the harness; the page lists it. */
 	feedback?: FeedbackStore;
+	/** Per-directory preferences: the page gets its session's directory's Plan switch on connect and saves Plan and Loop changes there. */
+	workspacePrefs?: WorkspacePrefsStore;
 	/** Directory of the built web UI (index.html and assets/), e.g. `webDir` from @zolbooo/ouroboros-web. Unused when compiled. */
 	webDir?: string;
 	/** Product name shown as the page title (default "Ouroboros"). */
@@ -68,7 +71,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, webDir, appName, onMessage, onConnect, remote }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote }: ServerOptions<M>) {
 	if (!/^[a-z0-9-]+\.localhost$/.test(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	const remoteHost = remote?.hostname.toLowerCase();
 	// It goes into the CSP header, so only a plain DNS name is accepted.
@@ -152,6 +155,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				if (sm) ws.send(sm);
 				const fm = feedbackMsg();
 				if (fm) ws.send(fm);
+				if (workspacePrefs) ws.send(JSON.stringify({ type: "workspacePrefs", plan: workspacePrefs.get(session.cwd).plan }));
 				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session });
 				ws.subscribe(topic(id));
 				ws.subscribe(GLOBAL_TOPIC);
@@ -176,7 +180,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				// Every direct reply echoes the request id, unless it carries an `id` of its own.
 				const reply = (msg: unknown) => send(withId(msg, reqId));
-				handle(sessions, ws.data.id, settings, feedback, onMessage, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				handle(sessions, ws.data.id, settings, feedback, workspacePrefs, onMessage, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -240,7 +244,7 @@ const withId = (msg: unknown, id: string | undefined) =>
 /** A `rejected` message for an error, echoing the request id when there is one. */
 const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e instanceof Error ? e.message : String(e), ...(id !== undefined && { id }) });
 
-async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, onMessage: ServerOptions<never>["onMessage"], m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	if (m.type === "newSession") {
 		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
@@ -309,6 +313,12 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 		case "setSettings":
 			if (!settings) throw new Error("Settings are not available.");
 			settings.update(m.settings);
+			// The Loop switch also becomes the session's directory's starting value for later launches.
+			workspacePrefs?.update(session.cwd, { loopEnabled: m.settings?.loopEnabled });
+			return;
+		case "setWorkspacePrefs":
+			if (!workspacePrefs) throw new Error("This server keeps no workspace preferences.");
+			workspacePrefs.update(session.cwd, { plan: m.plan });
 			return;
 		case "btw":
 			return session.btw(m.role, String(m.text ?? ""));

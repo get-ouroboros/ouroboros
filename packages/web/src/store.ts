@@ -18,7 +18,8 @@ export type ServerMessage =
 	| ({ type: "dirs"; id?: string } & DirListing)
 	| { type: "sessionCreated"; id: string }
 	| SettingsMessage
-	| FeedbackMessage;
+	| FeedbackMessage
+	| { type: "workspacePrefs"; plan?: boolean };
 
 export const store = {
 	state: null as SessionState | null,

@@ -24,8 +24,8 @@ test("a missing file gives empty preferences", () => {
 test("preferences are saved per directory and survive a new store", () => {
 	const path = join(tmp(), "sub", "p.json");
 	const s = new WorkspacePrefsStore(path);
-	s.set("/a", { roles: { builder: { spec: "claude:x", effort: "high" }, planner: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
-	s.set("/b", { rounds: 1 });
+	s.update("/a", { roles: { builder: { spec: "claude:x", effort: "high" }, planner: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
+	s.update("/b", { rounds: 1 });
 	const again = new WorkspacePrefsStore(path);
 	expect(again.get("/a")).toEqual({ roles: { builder: { spec: "claude:x", effort: "high" }, planner: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
 	expect(again.get("/b")).toEqual({ rounds: 1 });
@@ -39,7 +39,7 @@ test("malformed entries are dropped", () => {
 	writeFileSync(path, "not json");
 	const s = new WorkspacePrefsStore(path);
 	expect(s.get("/a")).toEqual({});
-	s.set("/a", { rounds: 2 });
+	s.update("/a", { rounds: 2 });
 	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ "/a": { rounds: 2 } });
 });
 
@@ -79,4 +79,12 @@ test("trackChoices: a changed choice is reported with the full snapshot", () => 
 	expect(writes[0]!.roles?.builder?.spec).toBe("claude:opus");
 	session.setRounds(5);
 	expect(writes).toHaveLength(1);
+});
+
+test("update merges into the saved preferences and keeps the Loop and Plan switches", () => {
+	const s = new WorkspacePrefsStore(join(tmp(), "p.json"));
+	s.update("/a", { loopEnabled: false, plan: true });
+	s.update("/a", { rounds: 4, finish: "multi" });
+	s.update("/a", { plan: undefined, loopEnabled: true });
+	expect(s.get("/a")).toEqual({ rounds: 4, finish: "multi", loopEnabled: true, plan: true });
 });
