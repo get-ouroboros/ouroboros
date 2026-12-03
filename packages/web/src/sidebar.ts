@@ -33,10 +33,9 @@ function closeMenu(refocus = false) {
 }
 
 /**
- * The row's "⋯" button and its dropdown: Copy session ID, and Close session when `canClose`. Closing the session
- * on show moves to `fallback` (a neighbouring session).
+ * The row's "⋯" button and its dropdown: Copy session ID, and Close session when `canClose` (see `closeSession`).
  */
-function sessionMenu(session: SessionSummary, name: string, canClose: boolean, fallback?: string): HTMLElement {
+function sessionMenu(session: SessionSummary, name: string, canClose: boolean): HTMLElement {
 	const wrap = el("div", s.menuWrap);
 	const trigger = wrap.appendChild(el("button", `${ui.ghost} ${s.rowAction}`));
 	trigger.type = "button";
@@ -75,11 +74,9 @@ function sessionMenu(session: SessionSummary, name: string, canClose: boolean, f
 		close.type = "button";
 		close.setAttribute("role", "menuitem");
 		close.append(icon("cross"), el("span", null, "Close session"));
-		close.addEventListener("click", async () => {
+		close.addEventListener("click", () => {
 			closeMenu();
-			if (session.busy && !(await confirmDialog({ title: "Stop and close this session?", body: "This session is still working. Closing it stops the current turn.", confirmLabel: "Stop and close" }))) return;
-			send({ type: "closeSession", id: session.id });
-			if (fallback) switchSession(fallback);
+			void closeSession(session);
 		});
 	}
 	menu.addEventListener("keydown", (e) => {
@@ -191,8 +188,8 @@ export function setRoleAgents(role: Role, content: HTMLElement | null) {
 	syncCurrentPick();
 }
 
-/** One session's entry; `fallback` is where closing it moves to when it is on show. */
-function sessionItem(x: SessionSummary, current: string | undefined, canClose: boolean, fallback?: string): HTMLLIElement {
+/** One session's entry. */
+function sessionItem(x: SessionSummary, current: string | undefined, canClose: boolean): HTMLLIElement {
 	const li = el("li", s.item);
 	const row = li.appendChild(el("div", s.row));
 	const name = x.title ?? x.lastTask?.trim().split("\n", 1)[0] ?? "New session";
@@ -219,9 +216,28 @@ function sessionItem(x: SessionSummary, current: string | undefined, canClose: b
 		syncCurrentPick();
 		if (x.id !== current) switchSession(x.id);
 	});
-	row.append(pick, sessionMenu(x, name, canClose, fallback));
+	row.append(pick, sessionMenu(x, name, canClose));
 	if (x.id === current) li.append(agents);
 	return li;
+}
+
+/** The session on show and the neighbour closing it moves to (none when it is the only session), as of the last render. */
+let onShow: { session: SessionSummary; fallback?: string } | undefined;
+
+/** Close a session, confirming first if it is working; closing the one on show moves to its neighbour. */
+async function closeSession(session: SessionSummary) {
+	// Fixed when the close starts, not after the confirm dialog.
+	const fallback = session.id === onShow?.session.id ? onShow.fallback : undefined;
+	if (session.busy && !(await confirmDialog({ title: "Stop and close this session?", body: "This session is still working. Closing it stops the current turn.", confirmLabel: "Stop and close" }))) return;
+	send({ type: "closeSession", id: session.id });
+	if (fallback) switchSession(fallback);
+}
+
+/** Close the session on show (the composer's /exit). False when it is the only session, so can't be closed. */
+export async function closeCurrentSession(): Promise<boolean> {
+	if (!onShow?.fallback) return false;
+	await closeSession(onShow.session);
+	return true;
 }
 
 export function renderSessions(next: SessionSummary[], nextRoot?: string) {
@@ -238,7 +254,8 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 	const ordered = groups.flatMap((g) => g.sessions);
 	const at = ordered.findIndex((x) => x.id === current);
 	const fallback = at < 0 ? undefined : (ordered[at + 1] ?? ordered[at - 1])?.id;
-	const item = (x: SessionSummary) => sessionItem(x, current, next.length > 1, x.id === current ? fallback : undefined);
+	onShow = at < 0 ? undefined : { session: ordered[at]!, fallback };
+	const item = (x: SessionSummary) => sessionItem(x, current, next.length > 1);
 	closeMenu();
 	// Each folder (or, without a root, the server's one directory) gets a heading with a "+" to start a session there.
 	list.replaceChildren(

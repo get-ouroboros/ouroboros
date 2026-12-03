@@ -11,11 +11,13 @@ import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabe
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
+import { closeCurrentSession } from "./sidebar.ts";
 
 /** REPL commands offered by the composer's autocomplete. */
 const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/new", hint: "Reset both agents" },
 	{ name: "/clear", hint: "Reset both agents (same as /new)" },
+	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 ];
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
@@ -335,6 +337,15 @@ function createPane(role: Role) {
 			const ask = shouldOfferNotify() && primaryPane()?.root.querySelector<HTMLElement>('[data-q="notifyAsk"]');
 			if (ask) ask.hidden = false;
 			const text = p.input.value.trim();
+			// "/exit": close this session, as the sidebar's "Close session" does.
+			if (text === "/exit") {
+				p.input.value = "";
+				if (!(await closeCurrentSession())) {
+					p.input.value = text;
+					flash("This is the only session, so it can't be closed.");
+				}
+				return;
+			}
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
 			if (btw) {
