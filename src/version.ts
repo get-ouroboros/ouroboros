@@ -6,10 +6,10 @@ import pkg from "../package.json" with { type: "json" };
 declare const OUROBOROS_COMMIT: string | undefined;
 
 /** "<short hash>", "<short hash> (dev)" when the work tree has uncommitted changes, or undefined outside a git checkout. */
-export function gitCommit(dir: string): string | undefined {
+export function gitCommit(): string | undefined {
 	const git = (...args: string[]) => {
 		try {
-			const r = Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "ignore" });
+			const r = Bun.spawnSync(["git", "-C", `${import.meta.dir}/..`, ...args], { stdout: "pipe", stderr: "ignore" });
 			return r.exitCode === 0 ? r.stdout.toString().trim() : undefined;
 		} catch {
 			return undefined;
@@ -20,7 +20,7 @@ export function gitCommit(dir: string): string | undefined {
 	return git("status", "--porcelain") ? `${hash} (dev)` : hash;
 }
 
-const commit = typeof OUROBOROS_COMMIT === "string" ? OUROBOROS_COMMIT || undefined : gitCommit(`${import.meta.dir}/..`);
+const commit = typeof OUROBOROS_COMMIT === "string" ? OUROBOROS_COMMIT : gitCommit();
 
 /** e.g. "0.1.1 37e8d64 (dev)", or just "0.1.1" when the commit is unknown. */
 export const VERSION = commit ? `${pkg.version} ${commit}` : pkg.version;

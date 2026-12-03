@@ -2,4 +2,4 @@
 
 import { gitCommit } from "../src/version.ts";
 
-console.log(JSON.stringify(gitCommit(`${import.meta.dir}/..`) ?? ""));
+console.log(JSON.stringify(gitCommit() ?? ""));
