@@ -16,6 +16,10 @@
 .stop { flex: none; font-size: 12px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--text-soft); background: none; }
 .stop:hover { border-color: var(--danger); color: var(--danger); }
 .stop:disabled { opacity: 0.5; }
+.msgForm { display: flex; padding: 0 8px 6px; }
+.msgForm[hidden] { display: none; }
+.msgInput { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); color: var(--text); }
+.msgInput:focus-visible { outline: none; border-color: var(--line-strong); }
 .body { padding: 4px 8px 8px; border-top: 1px solid var(--line); }
 .summary { color: var(--text-soft); margin: 0 0 4px; white-space: pre-wrap; }
 .output { margin: 0; padding: 6px 8px; background: var(--sunken); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow-y: auto; }

@@ -108,7 +108,38 @@ function renderRow(role: Role, s: Strip, id: string) {
 			stop.disabled = true;
 			send({ type: "stopTask", role, taskId: id });
 		});
-		row.append(el("div", css.body));
+		const msgBtn = sum.appendChild(el("button", css.stop, "Stop & message"));
+		msgBtn.type = "button";
+		const form = el("form", css.msgForm);
+		form.hidden = true;
+		const input = form.appendChild(el("input", css.msgInput));
+		input.type = "text";
+		input.placeholder = "Message for the main agent…";
+		msgBtn.addEventListener("click", (ev) => {
+			ev.preventDefault();
+			row!.open = true;
+			form.hidden = false;
+			msgBtn.setAttribute("aria-expanded", "true");
+			input.focus();
+		});
+		input.addEventListener("keydown", (ev) => {
+			if (ev.key === "Escape") {
+				ev.preventDefault();
+				ev.stopPropagation();
+				form.hidden = true;
+				msgBtn.setAttribute("aria-expanded", "false");
+				msgBtn.focus();
+			}
+		});
+		form.addEventListener("submit", (ev) => {
+			ev.preventDefault();
+			const message = input.value.trim();
+			if (!message) return;
+			msgBtn.disabled = stop.disabled = input.disabled = true;
+			form.hidden = true;
+			send({ type: "stopTask", role, taskId: id, message });
+		});
+		row.append(form, el("div", css.body));
 		s.rows.set(id, row);
 		s.list.append(row);
 	}
@@ -122,6 +153,13 @@ function renderRow(role: Role, s: Strip, id: string) {
 	const stop = q(css.stop) as HTMLButtonElement;
 	stop.hidden = t.status !== "running";
 	stop.setAttribute("aria-label", `Stop ${t.description || "task"}`);
+	const msgBtn = stop.nextElementSibling as HTMLButtonElement;
+	msgBtn.hidden = t.status !== "running" || t.kind !== "local_agent";
+	msgBtn.setAttribute("aria-label", `Stop ${t.description || "subagent"} and message the main agent`);
+	const form = q(css.msgForm);
+	if (msgBtn.hidden) form.hidden = true;
+	msgBtn.setAttribute("aria-expanded", String(!form.hidden));
+	q(css.msgInput).setAttribute("aria-label", `Message to the main agent about stopping ${t.description || "the subagent"}`);
 	const body = q(css.body);
 	body.replaceChildren();
 	if (t.summary) body.append(el("p", css.summary, t.summary));
