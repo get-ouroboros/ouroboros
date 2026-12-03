@@ -1,6 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { type AgentRole, type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, type ImageAttachment, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type AgentRole, type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, isValidRounds, type Finish, formatTokens, type ImageAttachment, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
@@ -23,6 +23,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 	{ name: "/plan", hint: "Toggle plan mode" },
+	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
 	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
 	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
 ];
@@ -368,6 +369,23 @@ function createPane(role: Role) {
 				p.input.value = "";
 				setPlan(!planMode);
 				return flash(`Plan mode ${planMode ? "on" : "off"}.`);
+			}
+			// "/loop": toggle the Loop switch; "/loop <n>": turn it on with n review rounds (0-20).
+			const loopCmd = /^\/loop(?:\s+(\S+))?$/.exec(text);
+			if (loopCmd && role === primaryRole()) {
+				if (!hasFeature("loop")) return flash("This session has no loop.");
+				if (!isOnline()) return;
+				if (loopCmd[1] === undefined) {
+					p.input.value = "";
+					setLoop(!loopMode());
+					return flash(`Loop ${loopMode() ? "on" : "off"}.`);
+				}
+				const rounds = Number(loopCmd[1]);
+				if (!isValidRounds(rounds)) return flash("Usage: /loop <rounds 0-20>");
+				p.input.value = "";
+				send({ type: "setRounds", rounds });
+				if (!loopMode()) setLoop(true);
+				return flash(`Loop on with ${rounds} review round${rounds === 1 ? "" : "s"}.`);
 			}
 			if (text === "/rc" || text === "/remote-control") {
 				if (!isOnline()) return;
