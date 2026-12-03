@@ -218,8 +218,9 @@ export interface Backend {
 	setEffort(effort: Effort): Promise<void>;
 	/** Run one turn in this backend's ongoing conversation. Never called concurrently. */
 	send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult>;
-	/** Inject a user message into the running turn. Resolves false if it could not be delivered. */
-	steer?(text: string, images?: ImageAttachment[]): Promise<boolean>;
+	/** Inject a user message into the running turn. Resolves false if it could not be taken. A backend that can
+	 *  tell resolves { delivered } instead: whether the model actually received it (true) or the turn ended first. */
+	steer?(text: string, images?: ImageAttachment[]): Promise<boolean | { delivered: Promise<boolean> }>;
 	/** Whether prompts may carry images. Treated as true when absent. */
 	supportsImages?(): Promise<boolean>;
 	/** Stop the running turn, if any; send() then resolves with stopReason "cancelled". */

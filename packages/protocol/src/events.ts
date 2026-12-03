@@ -67,12 +67,16 @@ export type SessionEvent =
 	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[] }
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
-	 *  places it among that turn's output at this point rather than after the whole turn. */
-	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; to?: SteerTarget }
+	 *  places it among that turn's output at this point rather than after the whole turn. tracked: injected, and a
+	 *  steer-delivered (injected) or steer-undelivered event will follow once the backend knows its fate. */
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; to?: SteerTarget; tracked?: boolean }
 	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
-	/** Queued steers handed to the backend; turn is the turn that carries them (they move there in the transcript). */
+	/** Steers the model has received: queued ones handed to the backend (turn is the turn that carries them; they
+	 *  move there in the transcript), or tracked ones it took mid-turn (they stay in place). */
 	| { type: "steer-delivered"; role: Role; ids: string[]; turn?: number }
+	/** A steer the backend took mid-turn but whose turn ended before the model received it. */
+	| { type: "steer-undelivered"; role: Role; id: string }
 	/** A queued steer the user withdrew before it was delivered. */
 	| { type: "steer-cancelled"; role: Role; id: string }
 	/** agent/model: set when the planner runs this builder-pane turn (plan mode). */

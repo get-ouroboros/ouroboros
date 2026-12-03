@@ -606,8 +606,12 @@ export class Session {
 		const extra = { ...(images && { images }), ...(to && { to }) };
 		// The backend gets the forwarding request; the transcript keeps the user's own words.
 		const prompt = to ? forwardNote(to, text) : text;
-		if (b.steer && (await b.steer(prompt, images).catch(() => false))) {
-			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra });
+		const steered = b.steer ? await b.steer(prompt, images).catch(() => false as const) : false;
+		if (steered) {
+			const tracked = typeof steered === "object";
+			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra, ...(tracked && { tracked }) });
+			// Runs after the emit above even if the model already received it.
+			if (tracked) void steered.delivered.then((ok) => this.emit(ok ? { type: "steer-delivered", role, ids: [id] } : { type: "steer-undelivered", role, id }));
 			return;
 		}
 		this.steerQueue[role]!.push({ id, text: prompt, ...(images && { images }) });

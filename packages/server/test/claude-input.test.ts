@@ -19,6 +19,19 @@ test("a steer folded into the running turn is answered by the same result", () =
 	expect(input.answered([first, steer], 0)).toBe(true);
 });
 
+test("a steer reports delivery once the model consumes it, or non-delivery when the run ends first", () => {
+	const input = new InputStream();
+	const seen: [string, boolean][] = [];
+	input.push("build");
+	const a = input.push("also tests", "next", undefined, (d) => seen.push(["a", d]));
+	input.push("and docs", "next", undefined, (d) => seen.push(["b", d]));
+	input.consumed([a]);
+	input.consumed([a]);
+	expect(seen).toEqual([["a", true]]);
+	input.end();
+	expect(seen).toEqual([["a", true], ["b", false]]);
+});
+
 test("without uuids the queue count decides, and unread messages keep the turn open", async () => {
 	const input = new InputStream();
 	input.push("build");

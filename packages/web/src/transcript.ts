@@ -752,6 +752,7 @@ function userMessage(e: UserEvent): HTMLElement {
 		const via = roleLabel(e.role);
 		wrap.insertBefore(el("div", css.steerMeta, `To ${e.to.name} via ${via}`), wrap.firstChild);
 	}
+	if (!e.queued && e.tracked) wrap.appendChild(el("div", css.steerMeta)).append(el("span", null, "Sending\u2026"));
 	if (e.queued) {
 		const meta = wrap.appendChild(el("div", css.steerMeta));
 		wrap.classList.add(css.queued);
@@ -791,19 +792,22 @@ function steerDelivered(role: Role, ids: string[], turn: number | undefined) {
 	for (const id of ids) {
 		const wrap = document.getElementById(`steer-${role}-${id}`);
 		if (!wrap) continue;
-		// A queued steer goes with a later turn: move it to the point it was actually sent. One for a subagent
-		// stays in its window (unless that window was unknown and it fell back to the main transcript).
-		if (!wrap.dataset.to || !panes[role].subagents.has(wrap.dataset.to)) placeSteer(role, turn, wrap);
-		wrap.classList.remove(css.queued);
-		wrap.querySelector(`:scope > .${css.steerMeta}:last-child`)!.replaceChildren(el("span", null, "Sent"));
+		// One taken mid-turn already sits where it was sent. A queued one goes with a later turn: move it to the
+		// point it was actually sent. One for a subagent stays in its window (unless that window was unknown and it
+		// fell back to the main transcript).
+		if (wrap.classList.contains(css.queued)) {
+			if (!wrap.dataset.to || !panes[role].subagents.has(wrap.dataset.to)) placeSteer(role, turn, wrap);
+			wrap.classList.remove(css.queued);
+		}
+		wrap.querySelector(`:scope > .${css.steerMeta}:last-child`)?.replaceChildren(el("span", null, "Delivered"));
 	}
 }
 
-function steerCancelled(role: Role, id: string) {
+function steerCancelled(role: Role, id: string, label = "Cancelled") {
 	const wrap = document.getElementById(`steer-${role}-${id}`);
 	if (!wrap) return;
 	wrap.classList.add(css.cancelled);
-	wrap.querySelector(`:scope > .${css.steerMeta}:last-child`)?.replaceChildren(el("span", null, "Cancelled"));
+	wrap.querySelector(`:scope > .${css.steerMeta}:last-child`)?.replaceChildren(el("span", null, label));
 }
 
 function permissionCard(e: Extract<SessionEvent, { type: "permission" }>) {
@@ -922,6 +926,9 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		case "steer-delivered":
 			steerDelivered(e.role, e.ids, e.turn);
+			break;
+		case "steer-undelivered":
+			steerCancelled(e.role, e.id, "Not delivered: the turn ended first");
 			break;
 		case "steer-cancelled":
 			steerCancelled(e.role, e.id);

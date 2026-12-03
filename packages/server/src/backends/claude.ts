@@ -245,6 +245,9 @@ export class ClaudeBackend implements Backend {
 
 		try {
 			for await (const msg of q) {
+				// Frames name the user messages their turn has consumed: a steer listed there reached the model.
+				const consumed = msg as { user_message_uuid?: string; user_message_uuids?: string[] };
+				input.consumed([...(consumed.user_message_uuids ?? []), ...(consumed.user_message_uuid ? [consumed.user_message_uuid] : [])]);
 				if (msg.session_id && msg.session_id !== this.sessionId) {
 					this.sessionId = msg.session_id;
 					this.opts.onSessionId?.(msg.session_id);
@@ -379,12 +382,11 @@ export class ClaudeBackend implements Backend {
 		}
 	}
 
-	async steer(text: string, images?: ImageAttachment[]): Promise<boolean> {
+	async steer(text: string, images?: ImageAttachment[]): Promise<false | { delivered: Promise<boolean> }> {
 		const run = this.running;
 		if (!run || run.cancelled || run.input.ended) return false;
 		// "next": fold into the running turn at its next step rather than waiting for the turn to end.
-		run.input.push(text, "next", images);
-		return true;
+		return { delivered: new Promise<boolean>((resolve) => run.input.push(text, "next", images, resolve)) };
 	}
 
 	async interrupt(): Promise<void> {
@@ -503,10 +505,13 @@ export class InputStream {
 	private queue: SDKUserMessage[] = [];
 	private pending = new Set<string>();
 	private wake?: () => void;
+	/** Callbacks for pushed messages the model has not consumed yet, by uuid. */
+	private watchers = new Map<string, (delivered: boolean) => void>();
 
-	push(text: string, priority?: SDKUserMessage["priority"], images?: ImageAttachment[]): string {
+	push(text: string, priority?: SDKUserMessage["priority"], images?: ImageAttachment[], onDelivered?: (delivered: boolean) => void): string {
 		const uuid = crypto.randomUUID();
 		this.pending.add(uuid);
+		if (onDelivered) this.watchers.set(uuid, onDelivered);
 		this.queue.push({ type: "user", message: { role: "user", content: userContent(text, images) }, parent_tool_use_id: null, uuid, ...(priority && { priority }) });
 		this.wake?.();
 		return uuid;
@@ -519,14 +524,28 @@ export class InputStream {
 			if (queuedTurns > 0 || this.queue.length) return false;
 			this.pending.clear();
 		}
+		this.consumed(uuids ?? []);
 		for (const u of uuids ?? []) this.pending.delete(u);
 		if (this.pending.size) return false;
 		this.end();
 		return true;
 	}
 
+	/** The model has taken these messages into its turn: report each watched one as delivered, once. */
+	consumed(uuids: string[]): void {
+		for (const u of uuids) {
+			const cb = this.watchers.get(u);
+			if (!cb) continue;
+			this.watchers.delete(u);
+			cb(true);
+		}
+	}
+
+	/** The run is over; watched messages the model never consumed are reported as not delivered. */
 	end(): void {
 		this.ended = true;
+		for (const cb of this.watchers.values()) cb(false);
+		this.watchers.clear();
 		this.wake?.();
 	}
 
