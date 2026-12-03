@@ -4,7 +4,12 @@
 //
 //   import { addPanel, onServerMessage, onState, request, sendCustom } from "@zolbooo/ouroboros-web/src/extend.ts";
 //   import "@zolbooo/ouroboros-web/src/main.ts";
-//   const ws = addPanel({ id: "workspace", label: "Workspace", mode: "docked" });
+//   const ws = addPanel({
+//     id: "workspace", label: "Workspace", mode: "docked",
+//     onOpen: () => save(true),
+//     // "replaced": another panel (such as Feedback) took its place and it comes back when that one closes; keep the saved state.
+//     onClose: (reason) => { if (reason === "user") save(false); },
+//   });
 //   onServerMessage<WorkspaceMessage>("workspace", (m) => renderWorkspace(ws.body, m));
 //   onState((state) => (runButton.disabled = state.busy));
 //   const files = await request<FilesMessage>({ type: "listFiles" }); // resolves with the reply echoing its id
@@ -182,13 +187,23 @@ export interface PanelOptions {
 	 * would leave the panes narrower than 360px (small windows, or the sessions sidebar taking the room) it floats instead.
 	 */
 	mode?: "overlay" | "docked";
-	/** Called each time the panel opens, after focus moved into it, with whether it is docked (see Panel.docked). */
+	/**
+	 * Called each time the panel opens, with whether it is docked (see Panel.docked). Focus has moved into the panel,
+	 * except when it comes back after being replaced and focus was not in the panel that closed (see addPanel).
+	 */
 	onOpen?: (docked: boolean) => void;
 	/** Called while the panel is open when it switches between docked and floating (window or sidebar resized). */
 	onDockChange?: (docked: boolean) => void;
-	/** Called each time the panel closes. */
-	onClose?: () => void;
+	/**
+	 * Called each time the panel closes, with why: "replaced" when another panel opened in its place (it may come
+	 * back when that one closes; see addPanel), "user" otherwise (its button, its close button, Escape, or
+	 * `panel.close()`). Persist a closed state only for "user".
+	 */
+	onClose?: (reason: PanelCloseReason) => void;
 }
+
+/** Why a panel closed: "replaced" when another panel opened in its place, "user" for anything else. */
+export type PanelCloseReason = "user" | "replaced";
 
 export interface Panel {
 	button: HTMLButtonElement;
@@ -213,7 +228,12 @@ export interface Panel {
 	readonly docked: boolean;
 }
 
-const panels: Panel[] = [];
+/** A panel's internal show (focusing into it or not) and hide (with a reason; returns whether focus was inside). */
+type PanelControl = { show(focus: boolean): void; hide(reason: PanelCloseReason): boolean };
+/** The panel on show, if any. */
+let openPanel: PanelControl | undefined;
+/** The panel closed as "replaced" that comes back when the open panel is closed for reason "user". */
+let restore: PanelControl | undefined;
 
 const NOT_SKIPPED = ':not([tabindex="-1"])';
 /** Controls reachable with Tab: disabled ones and those taken out of the tab order with tabindex="-1" are skipped. */
@@ -381,7 +401,14 @@ export function addComposerButton({ id, label, title, icon: iconOpt, primary, on
 	};
 }
 
-/** Adds a header button that toggles a side panel; one panel shows at a time. */
+/**
+ * Adds a header button that toggles a side panel. One panel shows at a time: opening one while another is open
+ * closes that one with reason "replaced", and it comes back (its onOpen runs again) when the new one is closed for
+ * reason "user". When the new one is itself replaced before that, the panel opened after it takes over: only the
+ * first panel of such a chain comes back, not the ones that stood in for it. Opening or closing the replaced panel
+ * yourself (its button or `open()`/`close()`) in the meantime cancels its return. A returning panel takes focus only
+ * if focus was inside the panel that closed (e.g. Escape there); otherwise focus stays where it was.
+ */
 export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", onOpen, onClose, onDockChange }: PanelOptions): Panel {
 	const labelled = headerButton(label, title, iconOpt, ui.ghost!);
 	const { button } = labelled;
@@ -438,6 +465,26 @@ export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", on
 			if (sidebar) resize.observe(sidebar);
 		}
 	};
+	const show = (focus: boolean) => {
+		openPanel = control;
+		aside.hidden = false;
+		button.setAttribute("aria-expanded", "true");
+		track(true);
+		if (focus) ([header, body, footer].map((part) => part.querySelector<HTMLElement>(FOCUSABLE)).find(Boolean) ?? aside).focus();
+		onOpen?.(panel.docked);
+	};
+	/** Hides the panel and reports whether focus was inside it (it then moves to the button). */
+	const hide = (reason: PanelCloseReason) => {
+		const had = aside.contains(document.activeElement);
+		if (openPanel === control) openPanel = undefined;
+		aside.hidden = true;
+		button.setAttribute("aria-expanded", "false");
+		track(false);
+		if (had) button.focus();
+		onClose?.(reason);
+		return had;
+	};
+	const control: PanelControl = { show, hide };
 	const panel: Panel = {
 		button,
 		header,
@@ -445,21 +492,27 @@ export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", on
 		footer,
 		open() {
 			if (panel.isOpen) return;
-			for (const p of panels) if (p !== panel) p.close();
-			aside.hidden = false;
-			button.setAttribute("aria-expanded", "true");
-			track(true);
-			([header, body, footer].map((part) => part.querySelector<HTMLElement>(FOCUSABLE)).find(Boolean) ?? aside).focus();
-			onOpen?.(panel.docked);
+			// Opened on purpose: it no longer waits to come back.
+			if (restore === control) restore = undefined;
+			const current = openPanel;
+			if (current) {
+				// A stand-in being replaced hands the panel waiting to come back to this one.
+				restore ??= current;
+				current.hide("replaced");
+			} else restore = undefined;
+			show(true);
 		},
 		close() {
-			if (!panel.isOpen) return;
-			const had = aside.contains(document.activeElement);
-			aside.hidden = true;
-			button.setAttribute("aria-expanded", "false");
-			track(false);
-			if (had) button.focus();
-			onClose?.();
+			if (!panel.isOpen) {
+				// Closed on purpose while replaced: it stays closed.
+				if (restore === control) restore = undefined;
+				return;
+			}
+			const back = restore;
+			restore = undefined;
+			const had = hide("user");
+			// Unless onClose opened a panel itself.
+			if (back && !openPanel) back.show(had);
 		},
 		setBadge: labelled.setBadge,
 		get isOpen() {
@@ -477,7 +530,6 @@ export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", on
 		panel.close();
 	});
 	document.body.append(aside);
-	panels.push(panel);
 	return panel;
 }
 

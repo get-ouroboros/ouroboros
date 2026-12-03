@@ -188,6 +188,28 @@ class FakeEl {
 	addEventListener(type: string, fn: (e: unknown) => void) {
 		(this.listeners[type] ??= []).push(fn);
 	}
+	/** For the panel tests: focus, containment and the few layout calls a panel makes. */
+	focus() {
+		(g.document as { activeElement?: FakeEl }).activeElement = this;
+	}
+	contains(other: FakeEl | null | undefined): boolean {
+		for (let e = other; e; e = e.parent) if (e === this) return true;
+		return false;
+	}
+	style = { setProperty() {}, removeProperty() {} };
+	hasAttribute(k: string) {
+		return k in this.attrs;
+	}
+	removeAttribute(k: string) {
+		delete this.attrs[k];
+	}
+	toggleAttribute(k: string, on: boolean) {
+		if (on) this.attrs[k] = "";
+		else delete this.attrs[k];
+	}
+	getBoundingClientRect() {
+		return { bottom: 40, width: 0 };
+	}
 	*all(): Generator<FakeEl> {
 		yield this;
 		for (const c of this.children) yield* c.all();
@@ -242,6 +264,132 @@ describe("addHeaderButton", () => {
 		} finally {
 			g.document = saved;
 		}
+	});
+});
+
+/** A fake page for `fn`, with panels a, b and c logging their opens and closes. */
+function withPanels(fn: (p: Record<"a" | "b" | "c", ReturnType<typeof addPanel>>, log: string[], doc: { activeElement?: unknown }) => void) {
+	const saved = { document: g.document, window: g.window };
+	g.Element ??= FakeEl;
+	const html = new FakeEl("html");
+	const body = html.appendChild(new FakeEl("body"));
+	const doc = {
+		title: "T",
+		body,
+		documentElement: { clientWidth: 1440 },
+		activeElement: body as unknown,
+		createElement: (tag: string) => new FakeEl(tag),
+		createElementNS: (_: string, tag: string) => new FakeEl(tag),
+		getElementById: (id: string) => [...html.all()].find((e) => e.id === id) ?? null,
+	};
+	g.document = doc;
+	g.window = { addEventListener() {}, removeEventListener() {} };
+	const log: string[] = [];
+	const make = (id: string) =>
+		addPanel({
+			id: `restore-${id}`,
+			label: id,
+			mode: id === "a" ? "docked" : "overlay",
+			onOpen: () => log.push(`open ${id}`),
+			onClose: (reason) => log.push(`close ${id} ${reason}`),
+		});
+	const p = { a: make("a"), b: make("b"), c: make("c") };
+	try {
+		fn(p, log, doc);
+	} finally {
+		for (const panel of Object.values(p)) panel.close();
+		for (const panel of Object.values(p)) panel.close();
+		g.document = saved.document;
+		g.window = saved.window;
+	}
+}
+const aside = (panel: ReturnType<typeof addPanel>) => (panel.body as unknown as FakeEl).parent!;
+const pressEscape = (panel: ReturnType<typeof addPanel>) => {
+	for (const fn of aside(panel).listeners.keydown!) fn({ key: "Escape", defaultPrevented: false, preventDefault() {} });
+};
+const click = (b: HTMLButtonElement) => {
+	for (const fn of (b as unknown as FakeEl).listeners.click!) fn({});
+};
+
+describe("addPanel close reasons and restore", () => {
+	test("opening another panel closes the open one as replaced; it comes back when that one is closed", () => {
+		withPanels(({ a, b }, log) => {
+			a.open();
+			click(b.button);
+			expect([a.isOpen, b.isOpen]).toEqual([false, true]);
+			click(b.button);
+			expect([a.isOpen, b.isOpen]).toEqual([true, false]);
+			expect(log).toEqual(["open a", "close a replaced", "open b", "close b user", "open a"]);
+			// Nothing waits any more: closing a just closes it.
+			a.close();
+			expect([a.isOpen, b.isOpen]).toEqual([false, false]);
+			expect(log.at(-1)).toBe("close a user");
+		});
+	});
+
+	test("Escape, the close button and close() all report user", () => {
+		withPanels(({ a }, log) => {
+			a.open();
+			pressEscape(a);
+			a.open();
+			click(aside(a).children[0]!.children[1] as unknown as HTMLButtonElement);
+			a.open();
+			a.close();
+			expect(log.filter((l) => l.startsWith("close"))).toEqual(["close a user", "close a user", "close a user"]);
+		});
+	});
+
+	test("the returning panel takes focus only if focus was in the panel that closed", () => {
+		withPanels(({ a, b }, _log, doc) => {
+			a.open();
+			b.open();
+			expect(doc.activeElement).toBe(aside(b));
+			pressEscape(b);
+			expect(a.isOpen).toBe(true);
+			expect(doc.activeElement).toBe(aside(a));
+			b.open();
+			// Focus on b's header button, outside the panel: it stays there.
+			(b.button as unknown as FakeEl).focus();
+			click(b.button);
+			expect(a.isOpen).toBe(true);
+			expect(doc.activeElement).toBe(b.button);
+		});
+	});
+
+	test("closing the replaced panel meanwhile keeps it closed", () => {
+		withPanels(({ a, b }, log) => {
+			a.open();
+			b.open();
+			a.close();
+			b.close();
+			expect([a.isOpen, b.isOpen]).toEqual([false, false]);
+			expect(log).toEqual(["open a", "close a replaced", "open b", "close b user"]);
+		});
+	});
+
+	test("opening the replaced panel meanwhile cancels its return; the panel it replaces waits instead", () => {
+		withPanels(({ a, b }, log) => {
+			a.open();
+			b.open();
+			click(a.button);
+			expect([a.isOpen, b.isOpen]).toEqual([true, false]);
+			a.close();
+			expect([a.isOpen, b.isOpen]).toEqual([false, true]);
+			b.close();
+			expect([a.isOpen, b.isOpen]).toEqual([false, false]);
+			expect(log).toEqual(["open a", "close a replaced", "open b", "close b replaced", "open a", "close a user", "open b", "close b user"]);
+		});
+	});
+
+	test("in a chain of replacements only the first panel comes back", () => {
+		withPanels(({ a, b, c }, log) => {
+			a.open();
+			b.open();
+			c.open();
+			c.close();
+			expect([a.isOpen, b.isOpen, c.isOpen]).toEqual([true, false, false]);
+			expect(log).toEqual(["open a", "close a replaced", "open b", "close b replaced", "open c", "close c user", "open a"]);
+		});
 	});
 });
 
