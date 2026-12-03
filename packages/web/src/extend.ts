@@ -360,7 +360,7 @@ export function placeComposerButtons(sendButton: HTMLButtonElement | undefined) 
 
 /**
  * Adds an action button to the primary pane's composer bar, just before Send (after earlier composer buttons).
- * It stays there when panes are rebuilt. The bar keeps Send on its row; the button's label shrinks (ellipsis) first.
+ * It stays there when panes are rebuilt. It keeps its label whole (up to a max-width); the model picker and toggles shrink first to keep Send on the row.
  */
 export function addComposerButton({ id, label, title, icon: iconOpt, primary, onClick }: ActionButtonOptions): ActionButton {
 	const handle = labelledButton(label, title, iconOpt, `${primary ? ui.primary : ui.ghost} ${s.composerAction}`);

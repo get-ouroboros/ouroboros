@@ -33,9 +33,10 @@
 	.iconic { padding: 4px 8px; }
 	.iconic .label { display: none; }
 }
-/* addComposerButton: a pill in the composer bar before Send; it shrinks (label ellipsised) so Send keeps the row. */
+/* addComposerButton: a pill in the composer bar before Send. It keeps its label whole (ellipsised only past
+   max-width) while the model picker and toggles shrink to keep Send on the row. */
 .composerAction {
-	display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 14em;
+	display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; max-width: 14em;
 	border-radius: 999px; padding: 4px 12px; overflow: hidden;
 }
 .composerAction svg { flex: none; }
