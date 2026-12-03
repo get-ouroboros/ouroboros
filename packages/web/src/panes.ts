@@ -44,6 +44,8 @@ export interface AgentCard {
 	view: HTMLElement;
 	title: HTMLElement;
 	selected?: Subagent;
+	/** Group headings' lists by name (see setAgentGrouping), in the order they were added. */
+	groups?: Map<string, HTMLElement>;
 	/** The main transcript's scroll state, restored when going back to it. */
 	mainScroll?: { top: number; stick: boolean };
 }
@@ -66,6 +68,8 @@ export interface Subagent {
 	kind: string | null;
 	/** Whether the window follows new output (false once the user scrolls up in it). */
 	stick: boolean;
+	/** The kind of subagent (e.g. "implementer"), when the backend reports it. */
+	type?: string;
 	/** Its entry in the turn's sidebar subagent list (top-level subagents only). */
 	card?: AgentCard;
 	item?: HTMLButtonElement;

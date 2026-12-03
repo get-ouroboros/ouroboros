@@ -5,7 +5,7 @@ import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
 export type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState };
 
@@ -445,7 +445,7 @@ export class Session {
 			model,
 			...(fallbackModels && { fallbackModels }),
 			effort: kind === "claude" ? effort : undefined,
-			askPermission: (req) => this.askPermission(this.paneOf(role), req.tool, req.summary),
+			askPermission: (req) => this.askPermission(this.paneOf(role), req),
 			askQuestion: (questions) => this.askQuestion(this.paneOf(role), questions),
 		});
 	}
@@ -876,11 +876,11 @@ export class Session {
 
 	// --- permissions ---
 
-	private askPermission(role: Role, tool: string, summary: string): Promise<boolean> {
+	private askPermission(role: Role, req: PermissionRequest): Promise<boolean> {
 		const id = `p${++this.permSeq}`;
 		return new Promise((resolve) => {
 			this.permissions.set(id, { role, resolve });
-			this.emit({ type: "permission", id, role, tool, summary });
+			this.emit({ type: "permission", id, role, ...req });
 		});
 	}
 

@@ -9,6 +9,7 @@ import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
 import { renderRich } from "./markdown.ts";
+import { agentGroup } from "./agentGroups.ts";
 import { notifyEvent } from "./notify.ts";
 import { onStreamFrame, streamedText, streamText } from "./stream.ts";
 
@@ -257,6 +258,10 @@ function questionsView(questions: Question[], into: HTMLElement = el("div", `${c
 
 const REPORT_PREVIEW_CHARS = 140;
 
+/** A subagent call's type: as the backend reported it, or (for history saved before it did) read from a name such as
+ *  "Agent(implementer)". */
+const subagentTypeOf = (e: ToolEvent): string | undefined => e.subagentType ?? /^Agent\((.+)\)$/.exec(e.name)?.[1];
+
 /** A subagent's inline block: a header (status, name, task, report preview) over a scrollable window of its transcript. */
 function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 	const p = panes[role];
@@ -265,7 +270,7 @@ function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 	head.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus), el("span", css.reportPreview));
 	const box = root.appendChild(el("div", css.agentLog));
 	box.dataset.empty = "No output yet";
-	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true };
+	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, type: subagentTypeOf(e), status: "running", box, block: null, kind: null, stick: true };
 	box.addEventListener("scroll", () => {
 		sub.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
 	});
@@ -319,7 +324,9 @@ function agentCard(role: Role, turn: number): AgentCard {
 /** A top-level subagent's row in its turn's sidebar list. */
 function dockItem(role: Role, turn: number, sub: Subagent) {
 	const card = agentCard(role, turn);
-	const item = card.list.appendChild(enter(el("li"), css.spawn)).appendChild(el("button", css.agentItem));
+	const row = enter(el("li"), css.spawn);
+	agentRowList(card, agentGroup({ type: sub.type, name: sub.name, summary: sub.summary }), row);
+	const item = row.appendChild(el("button", css.agentItem));
 	item.type = "button";
 	item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus));
 	item.addEventListener("click", () => {
@@ -327,6 +334,25 @@ function dockItem(role: Role, turn: number, sub: Subagent) {
 	});
 	sub.card = card;
 	sub.item = item;
+}
+
+/** Put a subagent's row into its group's list (making the group, under its heading, the first time), or ungrouped
+ *  into the card's own list after "Main agent" and any ungrouped rows, ahead of every group. */
+function agentRowList(card: AgentCard, group: string | undefined, row: HTMLElement) {
+	if (!group) {
+		card.list.insertBefore(row, card.list.querySelector(`:scope > .${css.agentGroup}`));
+		return;
+	}
+	card.groups ??= new Map();
+	let list = card.groups.get(group);
+	if (!list) {
+		const li = card.list.appendChild(el("li", css.agentGroup));
+		li.append(el("div", css.agentGroupHead, group));
+		list = li.appendChild(el("ul", css.agentsList));
+		list.setAttribute("aria-label", group);
+		card.groups.set(group, list);
+	}
+	list.append(row);
 }
 
 /** Show one subagent's window in the pane log in place of the main transcript, or (undefined) go back to it. */
@@ -826,7 +852,12 @@ function steerCancelled(role: Role, id: string, label = "Cancelled") {
 function permissionCard(e: Extract<SessionEvent, { type: "permission" }>) {
 	const card = el("div", css.perm);
 	card.id = `perm-${e.id}`;
-	card.append(el("div", css.permTitle, `Allow ${e.tool}?`), el("div", `${css.permSummary} ${ui.mono}`, e.summary));
+	const who = e.agent ? ` (${e.agent.type ?? "subagent"} ${e.agent.id})` : "";
+	card.append(el("div", css.permTitle, `Allow ${e.tool}${who}?`), el("div", `${css.permSummary} ${ui.mono}`, e.summary));
+	if (e.detail) {
+		const more = card.appendChild(el("details", css.permDetail));
+		more.append(el("summary", null, "Full input"), el("pre", `${css.permSummary} ${ui.mono}`, e.detail));
+	}
 	const actions = card.appendChild(el("div", css.permActions));
 	const allow = actions.appendChild(el("button", ui.primary, "Allow"));
 	const deny = actions.appendChild(el("button", null, "Deny"));

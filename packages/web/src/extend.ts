@@ -18,6 +18,16 @@ import type { SessionState } from "@zolbooo/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { $, el, ensureShell, icon, type IconName, type IconPath, ui } from "./dom.ts";
 import s from "./extend.module.css";
+export type { AgentGroupInfo, AgentGrouping } from "./agentGroups.ts";
+/**
+ * Group the sidebar's subagent list: the function gets each top-level subagent (its type, name and task) as its row
+ * is added and returns the heading to list it under, or undefined to list it ungrouped, right after "Main agent".
+ * Groups appear in the order their first subagent spawned; "Main agent" stays first. Rows already listed keep their
+ * place, so set it at startup. Pass undefined to stop grouping.
+ *
+ *   setAgentGrouping((sub) => (sub.type === "implementer" ? "Implementers" : sub.type && "Reviewers"));
+ */
+export { setAgentGrouping } from "./agentGroups.ts";
 
 /** Any server or client message: an object with a `type`. Interfaces need no index signature. */
 export type CustomMessage = { type: string };

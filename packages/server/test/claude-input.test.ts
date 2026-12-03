@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { agentMessage, answerInput, InputStream, parseAgentResult, parseHandback, parseQuestions, resultImages, taskNoteFor } from "../src/backends/claude.ts";
+import { describe, expect, test } from "bun:test";
+import { agentMessage, answerInput, InputStream, parseAgentResult, parseHandback, permissionRequest, parseQuestions, resultImages, subagentKind, taskNoteFor } from "../src/backends/claude.ts";
 
 test("a turn is over only when every sent message is answered", () => {
 	const input = new InputStream();
@@ -146,4 +146,31 @@ test("taskNote: undefined keeps the role default, a string replaces it, false dr
 
 test("taskNoteFor is part of the package's public API", async () => {
 	expect((await import("../src/index.ts")).taskNoteFor).toBe(taskNoteFor);
+});
+
+describe("permissionRequest", () => {
+	test("keeps the whole command as detail and names the subagent", () => {
+		const command = `bun run build && ${"x".repeat(200)}`;
+		const req = permissionRequest("Bash", { command, description: "build" }, "a1", new Map([["a1", "validator"]]));
+		expect(req.tool).toBe("Bash");
+		expect(req.detail).toBe(command);
+		expect(req.summary.length).toBeLessThan(command.length);
+		expect(req.agent).toEqual({ id: "a1", type: "validator" });
+	});
+
+	test("omits detail when the summary is all of it, and agent for the root", () => {
+		const req = permissionRequest("Bash", { command: "ls" }, undefined, new Map());
+		expect(req.detail).toBeUndefined();
+		expect(req.agent).toBeUndefined();
+	});
+
+	test("an unknown subagent has only its id", () => {
+		expect(permissionRequest("Bash", { command: "ls" }, "a2", new Map()).agent).toEqual({ id: "a2" });
+	});
+});
+
+test("an Agent or Task call reports its subagent type, general-purpose when unnamed; other tools none", () => {
+	expect(subagentKind("Agent", { subagent_type: "implementer" })).toBe("implementer");
+	expect(subagentKind("Task", {})).toBe("general-purpose");
+	expect(subagentKind("Bash", { subagent_type: "x" })).toBeUndefined();
 });

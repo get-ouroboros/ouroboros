@@ -88,6 +88,8 @@ export type AgentEvent =
 			parentId?: string;
 			/** For a finished subagent call: the id other agents address it by (e.g. in SendMessage). */
 			agentId?: string;
+			/** For a subagent call: the kind of subagent it runs (e.g. Claude's subagent_type, "implementer"). */
+			subagentType?: string;
 	  }
 	/** A message one agent sent another (Claude's SendMessage). parentId: the subagent call that sent it,
 	 *  if a subagent did; to: the recipient as the sender named it (an agent id or name). */
@@ -119,6 +121,15 @@ export interface ModelInfo {
 export interface PermissionRequest {
 	tool: string;
 	summary: string;
+	/** The whole input behind the summary (e.g. the untruncated command), when the summary does not show all of it. */
+	detail?: string;
+	/** Set when a subagent made the call (Claude only): its id, and its type (`subagent_type`) when known. */
+	agent?: PermissionAgent;
+}
+
+export interface PermissionAgent {
+	id: string;
+	type?: string;
 }
 
 export const FEEDBACK_CATEGORIES = ["limitation", "bug", "friction", "improvement"] as const;

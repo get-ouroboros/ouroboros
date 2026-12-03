@@ -16,7 +16,7 @@ import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, c
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
-import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
@@ -111,6 +111,7 @@ export class ClaudeBackend implements Backend {
 	private nextPromptId?: UUID;
 	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
 	private feedbackCallers = new FeedbackCallers(); // which subagent, if any, made each feedback call
+	private agentTypes = new Map<string, string>(); // subagent agent_id -> its subagent_type, for permission prompts
 
 	constructor(protected opts: ClaudeBackendOptions) {
 		this.role = opts.role;
@@ -289,7 +290,9 @@ export class ClaudeBackend implements Backend {
 						}
 					} else if (msg.parent_tool_use_id) {
 						this.feedbackCallers.seen(msg.agent_id, msg.message.model);
-						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext, subagentEffort(options.agents, subTypes.get(msg.parent_tool_use_id), this.effort));
+						const subType = subTypes.get(msg.parent_tool_use_id);
+						if (msg.agent_id && subType) rememberAgent(this.agentTypes, msg.agent_id, subType);
+						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext, subagentEffort(options.agents, subType, this.effort));
 						if (ev) onEvent(ev);
 					}
 					for (const block of msg.message.content) {
@@ -304,7 +307,8 @@ export class ClaudeBackend implements Backend {
 							}
 							const summary = summarize(block.name, args);
 							const description = toolDescription(args, summary);
-							const tool = { name: toolName(block.name, args), summary, ...(description && { description }), parentId: msg.parent_tool_use_id ?? undefined };
+							const subagentType = subagentKind(block.name, args);
+							const tool = { name: toolName(block.name, args), summary, ...(description && { description }), ...(subagentType && { subagentType }), parentId: msg.parent_tool_use_id ?? undefined };
 							tools.set(block.id, tool);
 							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof args.message === "string") handbacks.set(msg.parent_tool_use_id, args.message);
 							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: callInput(block.name, args) });
@@ -521,9 +525,9 @@ export class ClaudeBackend implements Backend {
 		} else {
 			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
 			options.permissionMode = "auto";
-			const canUseTool: CanUseTool = async (name, input) => {
+			const canUseTool: CanUseTool = async (name, input, opts) => {
 				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL) return { behavior: "allow", updatedInput: input };
-				const ok = askPermission ? await askPermission({ tool: toolName(name, input), summary: summarize(name, input) }) : true;
+				const ok = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
 				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
 			};
 			options.canUseTool = canUseTool;
@@ -675,11 +679,36 @@ export function answerInput(input: Record<string, unknown>, questions: Question[
 	return { ...input, answers: out };
 }
 
+/** The subagent type an Agent (or older Task) call runs, "general-purpose" when it names none; undefined for other tools. */
+export function subagentKind(name: string, input: Record<string, unknown>): string | undefined {
+	return name === "Agent" || name === "Task" ? str(input.subagent_type) || "general-purpose" : undefined;
+}
+
 function toolName(name: string, input: Record<string, unknown>): string {
-	if (name === "Agent" || name === "Task") return `Agent(${str(input.subagent_type) || "general-purpose"})`;
+	const kind = subagentKind(name, input);
+	if (kind) return `Agent(${kind})`;
 	if (name === FEEDBACK_TOOL) return "Feedback";
 	if (name === FEEDBACK_LIST_TOOL) return "List feedback";
 	return name;
+}
+
+const MAX_AGENT_TYPES = 500;
+function rememberAgent(map: Map<string, string>, id: string, type: string): void {
+	map.set(id, type);
+	if (map.size > MAX_AGENT_TYPES) map.delete(map.keys().next().value!);
+}
+
+/** The prompt for a tool call that needs the user's approval: `detail` holds the whole input when the summary is
+ *  not all of it (the command untruncated, or the input as JSON), and `agent` names the subagent that made the call. */
+export function permissionRequest(name: string, input: Record<string, unknown>, agentId: string | undefined, agentTypes: Map<string, string>): PermissionRequest {
+	const summary = summarize(name, input);
+	const full = typeof input.command === "string" && Object.keys(input).every((k) => k === "command" || k === "description" || k === "timeout") ? input.command : JSON.stringify(input, null, 2);
+	return {
+		tool: toolName(name, input),
+		summary,
+		...(full && full !== summary && { detail: full }),
+		...(agentId && { agent: { id: agentId, ...(agentTypes.get(agentId) && { type: agentTypes.get(agentId) }) } }),
+	};
 }
 
 function summarize(name: string, input: Record<string, unknown>): string {

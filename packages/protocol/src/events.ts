@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImageAttachment, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImageAttachment, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -87,7 +87,7 @@ export type SessionEvent =
 	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number }
 	| { type: "phase"; text: string }
 	| { type: "loop-end"; rounds: number; stopped: string; costUsd?: number }
-	| { type: "permission"; id: string; role: Role; tool: string; summary: string }
+	| { type: "permission"; id: string; role: Role; tool: string; summary: string; detail?: string; agent?: PermissionAgent }
 	| { type: "permission-resolved"; id: string; allow: boolean }
 	| { type: "question"; id: string; role: Role; questions: Question[] }
 	/** answers is undefined when the user dismissed the questions (or they were cancelled). */
