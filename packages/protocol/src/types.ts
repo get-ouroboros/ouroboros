@@ -115,6 +115,8 @@ export interface BackgroundTask {
 	status: TaskStatus;
 	/** What it is, as the backend names it, e.g. "local_bash", "local_agent", "monitor". */
 	kind?: string;
+	/** For a subagent task: the subagent's type, e.g. "implementer". */
+	subagentType?: string;
 	description: string;
 	/** The tool call that started it. */
 	toolId?: string;

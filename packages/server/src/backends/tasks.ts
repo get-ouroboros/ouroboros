@@ -22,6 +22,17 @@ interface Tracked extends BackgroundTask {
 /** Task kinds whose output file is the command's own output (worth showing); a subagent's is its transcript. */
 const SHELL_KINDS = /bash|shell|monitor/i;
 
+const AGENT_KIND = /agent/i;
+
+interface AgentInfo {
+	type?: string;
+	report?: string;
+}
+
+/** The SDK's internal summary for a subagent whose report went to the main agent as a message. */
+export const DELIVERED_NOTE = /report was delivered to you as a message/i;
+const isDeliveredNote = (s: string | undefined) => !!s && DELIVERED_NOTE.test(s);
+
 export class TaskTracker {
 	private tasks = new Map<string, Tracked>();
 	/** The SDK's live set of background tasks (background_tasks_changed), without ambient ones; undefined until the
@@ -31,6 +42,8 @@ export class TaskTracker {
 	constructor(
 		private now: () => number = Date.now,
 		private readOutput: (file: string) => string | undefined = tailFile,
+		/** A subagent task's type and SubagentHandback report, if known (a subagent's task id is its agent id). */
+		private agentInfo: (taskId: string, toolId: string | undefined) => AgentInfo = () => ({}),
 	) {}
 
 	/** The task events a system message produces (none for other messages). */
@@ -83,12 +96,19 @@ export class TaskTracker {
 				}
 				t.status = msg.status;
 				t.endedAt ??= this.now();
-				if (msg.summary?.trim()) t.summary = msg.summary.trim();
-				if (!t.description) t.description = t.summary ?? t.id;
-				if (msg.output_file && (!t.kind || SHELL_KINDS.test(t.kind))) {
+				const said = msg.summary?.trim();
+				const note = isDeliveredNote(said);
+				if (said) t.summary = note ? undefined : said;
+				if (note || AGENT_KIND.test(t.kind ?? "")) {
+					// A subagent's report: the SDK's summary is only a note that it was delivered elsewhere.
+					t.kind ??= "local_agent";
+					const report = this.agentInfo(t.id, t.toolId).report?.trim();
+					if (report) t.output = report;
+				} else if (msg.output_file && (!t.kind || SHELL_KINDS.test(t.kind))) {
 					const out = this.readOutput(msg.output_file);
 					if (out) t.output = out;
 				}
+				if (!t.description) t.description = t.summary ?? t.id;
 				this.level?.delete(t.id);
 				return this.emit(t);
 			}
@@ -144,6 +164,10 @@ export class TaskTracker {
 
 	private emit(t: Tracked): TaskEvent[] {
 		if (!t.bg || t.hidden) return [];
+		if (!t.subagentType && AGENT_KIND.test(t.kind ?? "")) {
+			const type = this.agentInfo(t.id, t.toolId).type;
+			if (type) t.subagentType = type;
+		}
 		const { bg: _b, hidden: _h, ...task } = t;
 		return [{ type: "task", ...task }];
 	}

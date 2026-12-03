@@ -56,8 +56,7 @@ function removeTasks(s: Strip, all = false) {
 /** A task event of the role's pane. */
 export function taskEvent(p: Pane, task: BackgroundTask) {
 	const s = strip(p);
-	const prev = s.tasks.get(task.id);
-	s.tasks.set(task.id, { ...prev, ...task, startedAt: prev?.startedAt ?? task.startedAt });
+	s.tasks.set(task.id, task); // each event carries the task's full state
 	renderRow(p.role, s, task.id);
 	render(s);
 }
@@ -146,7 +145,7 @@ function renderRow(role: Role, s: Strip, id: string) {
 	row.dataset.status = t.status;
 	const q = (c: string) => row!.querySelector<HTMLElement>(`.${c}`)!;
 	q(css.dot).title = t.status;
-	q(css.kind).textContent = kindLabel(t.kind);
+	q(css.kind).textContent = t.subagentType ? `${kindLabel(t.kind)} · ${t.subagentType}` : kindLabel(t.kind);
 	q(css.desc).textContent = t.description || t.id;
 	q(css.desc).title = t.description;
 	q(css.time).textContent = elapsed(t);

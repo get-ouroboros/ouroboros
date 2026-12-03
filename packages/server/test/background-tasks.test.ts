@@ -207,3 +207,20 @@ test("taskWaitMs stops tasks still running when it runs out and ends the turn", 
 	expect(r.stopReason).toBe("end_turn");
 	expect(events.filter((e) => e.type === "task" && (e as { status: string }).status === "stopped")).toHaveLength(2);
 });
+
+test("a subagent task shows its type and its SubagentHandback report, never the SDK's delivered note", () => {
+	const note = `This agent's report was delivered to you as a message from "ag1" (its SubagentHandback call). Read it there; it is not repeated here.`;
+	const t = new TaskTracker(() => 0, () => "transcript", (id) => (id === "ag1" ? { type: "implementer", report: "Fixed it.\nDetails here." } : {}));
+	// Resumed via SendMessage: started under the SendMessage call, then the note.
+	expect(t.handle(started("ag1", { task_type: "local_agent", tool_use_id: "send-1" }))[0]).toMatchObject({ id: "ag1", subagentType: "implementer" });
+	const done = t.handle(notified("ag1", "completed", { summary: note, tool_use_id: "send-1" }))[0];
+	expect(done).toMatchObject({ id: "ag1", subagentType: "implementer", output: "Fixed it.\nDetails here.", description: "task ag1" });
+	expect(done?.summary).toBeUndefined();
+	// Only the notification (no task_started): the id stands in as description.
+	expect(t.handle(notified("ag3", "completed", { summary: note }))[0]).toMatchObject({ id: "ag3", kind: "local_agent", description: "ag3" });
+	t.handle(started("ag2", { task_type: "local_agent" }));
+	const ev = t.handle(notified("ag2", "completed", { summary: note }))[0];
+	expect(ev?.summary).toBeUndefined();
+	expect(ev?.output).toBeUndefined();
+	expect(ev?.subagentType).toBeUndefined();
+});

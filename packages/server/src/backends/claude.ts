@@ -15,7 +15,7 @@ import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@zolbooo/ouroboros-protocol/context";
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
-import { TaskTracker } from "./tasks.ts";
+import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
@@ -257,7 +257,11 @@ export class ClaudeBackend implements Backend {
 		let newBlock = false;
 		let tokens: ContextTokens | undefined; // the last main-agent response's counts
 		let categories: ContextCategory[] | undefined; // the SDK's /context categories, as of the last turn end
-		const tasks = new TaskTracker();
+		const agentReports = new Map<string, string>(); // subagent agent_id -> its SubagentHandback message
+		const tasks = new TaskTracker(undefined, undefined, (taskId, toolId) => ({
+			type: this.agentTypes.get(taskId) ?? (toolId ? subTypes.get(toolId) : undefined),
+			report: agentReports.get(taskId),
+		}));
 		// Every prompt has been answered but background tasks were still running: the turn stays open (the query, and
 		// so the tasks, end when it closes) and the model's replies to their notifications still belong to it.
 		let waiting = false;
@@ -325,6 +329,7 @@ export class ClaudeBackend implements Backend {
 							const sent = agentMessage(block.name, args);
 							if (sent) {
 								messages.add(block.id);
+								agentReports.delete(sent.to); // a resumed subagent must not show its previous run's report
 								onEvent({ type: "agent-message", id: block.id, ...sent, parentId: msg.parent_tool_use_id ?? undefined });
 								continue;
 							}
@@ -333,7 +338,10 @@ export class ClaudeBackend implements Backend {
 							const subagentType = subagentKind(block.name, args);
 							const tool = { name: toolName(block.name, args), summary, ...(description && { description }), ...(subagentType && { subagentType }), parentId: msg.parent_tool_use_id ?? undefined };
 							tools.set(block.id, tool);
-							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof args.message === "string") handbacks.set(msg.parent_tool_use_id, args.message);
+							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof args.message === "string") {
+								handbacks.set(msg.parent_tool_use_id, args.message);
+								if (msg.agent_id) agentReports.set(msg.agent_id, args.message);
+							}
 							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: callInput(block.name, args) });
 						} else if (block.type === "text" && !top) {
 							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
@@ -847,7 +855,7 @@ export function agentMessage(name: string, input: Record<string, unknown>): { to
 export function parseAgentResult(text: string): { report: string; agentId?: string; delivered: boolean } {
 	const agentId = /^agentId: (\S+)/m.exec(text)?.[1];
 	let body = text.replace(/<usage>[\s\S]*?<\/usage>/g, "").replace(/^agentId: .*$/m, "");
-	const delivered = /report was delivered to you as a message from/.test(body);
+	const delivered = DELIVERED_NOTE.test(body);
 	if (delivered) body = body.replace(/^.*report was delivered to you as a message from.*$/m, "");
 	return { report: body.trim(), agentId, delivered };
 }
