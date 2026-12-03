@@ -12,6 +12,18 @@ export interface TailscaleDeps {
 	spawn(cmd: string[], onOutput: (text: string) => void): { exited: Promise<number>; kill(): void };
 }
 
+/** A running foreground `tailscale serve`. */
+export interface TailnetProxy {
+	stop(): void;
+	exited: Promise<number>;
+}
+
+/** A tailnet that can serve HTTPS: its MagicDNS name and a way to proxy a local port to it. */
+export interface Tailnet {
+	hostname: string;
+	serve(port: number): Promise<TailnetProxy>;
+}
+
 export class TailscaleError extends Error {}
 
 const APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
@@ -66,7 +78,7 @@ export async function tailscaleHostname(bin: string, deps: TailscaleDeps = defau
 }
 
 /** Runs `tailscale serve` in the foreground; resolves once it prints the URL it serves. */
-export function startServe(bin: string, port: number, hostname: string, deps: TailscaleDeps = defaultDeps, timeoutMs = 15_000): Promise<{ stop(): void; exited: Promise<number> }> {
+export function startServe(bin: string, port: number, hostname: string, deps: TailscaleDeps = defaultDeps, timeoutMs = 15_000): Promise<TailnetProxy> {
 	let output = "";
 	let stopped = false;
 	const detail = () => {
@@ -97,4 +109,11 @@ export function startServe(bin: string, port: number, hostname: string, deps: Ta
 			reject(new TailscaleError(`\`tailscale serve\` exited (code ${code})${detail()}`));
 		});
 	});
+}
+
+/** The tailnet this machine can serve HTTPS on: its MagicDNS name and how to start `tailscale serve` for a port. */
+export async function findTailnet(deps: TailscaleDeps = defaultDeps): Promise<Tailnet> {
+	const bin = findTailscale(deps);
+	const hostname = await tailscaleHostname(bin, deps);
+	return { hostname, serve: (port) => startServe(bin, port, hostname, deps) };
 }

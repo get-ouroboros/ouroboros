@@ -141,6 +141,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "dirs":
 			// The reply to a listDirs request; its promise (extend.ts request) consumes it.
 			break;
+		case "remoteEnabled":
+			// The reply to /rc; its promise (extend.ts request) consumes it.
+			break;
 		case "sessionCreated":
 			switchSession(m.id);
 			break;

@@ -17,6 +17,7 @@ export type ServerMessage =
 	| { type: "sessions"; sessions: SessionSummary[]; root?: string }
 	| ({ type: "dirs"; id?: string } & DirListing)
 	| { type: "sessionCreated"; id: string }
+	| { type: "remoteEnabled"; url?: string; error?: string; id?: string }
 	| SettingsMessage
 	| FeedbackMessage
 	| { type: "workspacePrefs"; plan?: boolean };

@@ -53,6 +53,8 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** Also serve the page at https://<hostname>:<port> (the server's own port), for a TLS-terminating reverse proxy
 	 *  in front of this loopback server, e.g. `tailscale serve`. The proxy must pass the Host header through. */
 	remote?: { hostname: string };
+	/** Handles { type: "enableRemote" }: serves the page remotely, resolving to its URL. Without it, the request fails. */
+	onEnableRemote?: () => Promise<string>;
 }
 
 /** What an `onMessage` handler gets besides the message. */
@@ -71,13 +73,19 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote }: ServerOptions<M>) {
 	if (!/^[a-z0-9-]+\.localhost$/.test(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
-	const remoteHost = remote?.hostname.toLowerCase();
-	// It goes into the CSP header, so only a plain DNS name is accepted.
-	if (remoteHost !== undefined && !/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(remoteHost)) {
-		throw new Error(`Invalid remote hostname "${remote!.hostname}": expected a DNS name.`);
+/** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
+function checkRemoteHost(hostname: string) {
+	const h = hostname.toLowerCase();
+	if (!/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(h)) {
+		throw new Error(`Invalid remote hostname "${hostname}": expected a DNS name.`);
 	}
+	return h;
+}
+
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote }: ServerOptions<M>) {
+	// Set at startup or later by enableRemote.
+	let remoteHost = remote && checkRemoteHost(remote.hostname);
 	const remoteAuthority = (p: number) => (p === 443 ? remoteHost : `${remoteHost}:${p}`);
 	const sessions = given ?? new SessionManager();
 	if (!given) {
@@ -180,7 +188,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				// Every direct reply echoes the request id, unless it carries an `id` of its own.
 				const reply = (msg: unknown) => send(withId(msg, reqId));
-				handle(sessions, ws.data.id, settings, feedback, workspacePrefs, onMessage, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				handle(sessions, ws.data.id, settings, feedback, workspacePrefs, onMessage, onEnableRemote, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -223,7 +231,13 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		token,
 		url: `http://${host}:${server.port}/?token=${token}`,
 		/** The page through the HTTPS reverse proxy, when `remote` is set. */
-		remoteUrl: remoteHost !== undefined ? `https://${remoteAuthority(server.port!)}/?token=${token}` : undefined,
+		get remoteUrl() {
+			return remoteHost !== undefined ? `https://${remoteAuthority(server.port!)}/?token=${token}` : undefined;
+		},
+		/** Accepts the proxy's HTTPS name from now on (Host check, CSP, remoteUrl), as the `remote` option does. */
+		enableRemote(hostname: string) {
+			remoteHost = checkRemoteHost(hostname);
+		},
 		/** Sends a message to every connected client, whatever session it shows. */
 		publish<M extends { type: string }>(msg: M) {
 			server.publish(GLOBAL_TOPIC, JSON.stringify(msg));
@@ -244,7 +258,7 @@ const withId = (msg: unknown, id: string | undefined) =>
 /** A `rejected` message for an error, echoing the request id when there is one. */
 const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e instanceof Error ? e.message : String(e), ...(id !== undefined && { id }) });
 
-async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	if (m.type === "newSession") {
 		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
@@ -324,6 +338,13 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.btw(m.role, String(m.text ?? ""));
 		case "btwClose":
 			return session.btwClose(m.role);
+		case "enableRemote":
+			if (!onEnableRemote) throw new Error("Remote control is not available.");
+			try {
+				return reply({ type: "remoteEnabled", url: await onEnableRemote() });
+			} catch (e) {
+				return reply({ type: "remoteEnabled", error: (e as Error).message });
+			}
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		default: {

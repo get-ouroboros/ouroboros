@@ -377,6 +377,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "btw"; role: Role; text: string }
 	/** Close the role's side chat and discard its backend. */
 	| { type: "btwClose"; role: Role }
+	/** Serve the page to the tailnet (like --remote); replies { type: "remoteEnabled", url } or { ..., error }. */
+	| { type: "enableRemote" }
 	/** Start another session; replies { type: "sessionCreated", id }. cwd is the workspace root or a directory inside
 	 *  it, absolute or relative to the root (default: the root). */
 	| { type: "newSession"; cwd?: string }

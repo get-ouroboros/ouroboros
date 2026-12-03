@@ -32,7 +32,7 @@ import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
 import { formatHelp, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
 import { VERSION } from "./version.ts";
-import { findTailscale, startServe, tailscaleHostname } from "./tailscale.ts";
+import { findTailnet, type Tailnet, type TailnetProxy } from "./tailscale.ts";
 
 function fail(msg: string): never {
 	printError(msg);
@@ -56,11 +56,10 @@ if (cfg.help) {
 	process.exit(0);
 }
 // --remote: check Tailscale can serve HTTPS before starting anything.
-let tailscale: { bin: string; hostname: string } | undefined;
+let tailscale: Tailnet | undefined;
 if (cfg.remote) {
 	try {
-		const bin = findTailscale();
-		tailscale = { bin, hostname: await tailscaleHostname(bin) };
+		tailscale = await findTailnet();
 	} catch (e) {
 		fail(`--remote: ${(e as Error).message}`);
 	}
@@ -253,6 +252,10 @@ const crash = (e: unknown) => {
 process.on("uncaughtException", crash);
 process.on("unhandledRejection", crash);
 
+let quitting = false;
+let proxy: TailnetProxy | undefined;
+let enabling: Promise<string> | undefined;
+process.on("exit", () => proxy?.stop());
 const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUSE";
 const serve = (p: number) =>
 	startServer({
@@ -264,8 +267,8 @@ const serve = (p: number) =>
 		wakeLock,
 		feedback,
 		webDir,
-		remote: tailscale && { hostname: tailscale.hostname },
 		workspacePrefs,
+		onEnableRemote: () => enableRemote(),
 		onFirstConnect: () => {
 			if (task) first.session.startLoop(task).catch((e) => printError((e as Error).message));
 		},
@@ -289,24 +292,38 @@ try {
 serverAddress = { host: server.host, port: server.port, token: server.token };
 saveWorkspaceFile();
 
-let quitting = false;
-let proxy: Awaited<ReturnType<typeof startServe>> | undefined;
+/** --remote at startup, or /rc from the page: serve the page on the tailnet and print the Phone URL. Resolves to
+ *  that URL; rejects with why it can't. Concurrent calls share one attempt. */
+function enableRemote(ts?: Tailnet): Promise<string> {
+	if (proxy) return Promise.resolve(server.remoteUrl!);
+	enabling ??= (async () => {
+		ts ??= await findTailnet();
+		server.enableRemote(ts.hostname);
+		const p = await ts.serve(server.port);
+		proxy = p;
+		void p.exited.then(() => {
+			if (proxy === p) proxy = undefined;
+			if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
+		});
+		const url = server.remoteUrl!;
+		console.log(formatRunning(cwd, server.url, VERSION, { url, qr: qrCode(url) }));
+		return url;
+	})().finally(() => {
+		enabling = undefined;
+	});
+	return enabling;
+}
+
 if (tailscale) {
 	try {
-		proxy = await startServe(tailscale.bin, server.port, tailscale.hostname);
+		await enableRemote(tailscale);
 	} catch (e) {
 		server.stop();
 		await sessions.closeAll();
 		printResumeHint();
 		fail(`--remote: ${(e as Error).message}`);
 	}
-	process.on("exit", () => proxy?.stop());
-	void proxy.exited.then(() => {
-		if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
-	});
-}
-
-console.log(formatRunning(cwd, server.url, VERSION, server.remoteUrl ? { url: server.remoteUrl, qr: qrCode(server.remoteUrl) } : undefined));
+} else console.log(formatRunning(cwd, server.url, VERSION));
 if (cfg.open && process.platform === "darwin") Bun.spawn(["open", server.url], { stdout: "ignore", stderr: "ignore" });
 
 async function quit() {

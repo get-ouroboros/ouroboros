@@ -274,3 +274,23 @@ test("workspace prefs: a client gets its directory's Plan switch and saves Plan 
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("enableRemote: a server started without remote accepts the proxy's name once enabled", async () => {
+	const later = startServer({ session, port: 0, token: "secret", webDir });
+	try {
+		const p = later.port;
+		const name = `mac.example.ts.net:${p}`;
+		const get = () => fetch(`http://127.0.0.1:${p}/ws?token=secret`, { headers: upgradeHeaders({ Host: name, Origin: `https://${name}` }) });
+		expect(later.remoteUrl).toBeUndefined();
+		expect((await get()).status).toBe(403);
+		expect(() => later.enableRemote("a.b; script-src *")).toThrow();
+		expect(later.remoteUrl).toBeUndefined();
+		later.enableRemote("Mac.Example.ts.net");
+		expect(later.remoteUrl).toBe(`https://${name}/?token=secret`);
+		expect((await get()).status).toBe(101);
+		const page = await fetch(`http://127.0.0.1:${p}/`, { headers: { Host: name } });
+		expect(page.headers.get("content-security-policy")).toContain(`wss://${name}`);
+	} finally {
+		later.stop();
+	}
+});

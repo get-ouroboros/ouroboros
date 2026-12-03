@@ -1,17 +1,19 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { type AgentRole, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, type ImageAttachment, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type AgentRole, type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, type ImageAttachment, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
 import { $, cap, el, icon, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, store } from "./store.ts";
+import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession } from "./sidebar.ts";
+import { request } from "./extend.ts";
+import tr from "./transcript.module.css";
 
 /** REPL commands offered by the composer's autocomplete. */
 const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
@@ -20,6 +22,8 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
+	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
+	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
 ];
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
 const loopPref = pref("loopMode", "on", ["on", "off"]);
@@ -357,6 +361,12 @@ function createPane(role: Role) {
 					flash("This is the only session, so it can't be closed.");
 				}
 				return;
+			}
+			if (text === "/rc" || text === "/remote-control") {
+				if (!isOnline()) return;
+				p.input.value = "";
+				pinLog(p);
+				return enableRemoteControl(p.log);
 			}
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
@@ -1270,4 +1280,26 @@ function resendRow(label: string, field: HTMLSelectElement): HTMLLabelElement {
 export function resendLocked(role: Role): boolean {
 	const state = store.state;
 	return !isOnline() || !state?.roles[role] || state.roles[role].turn != null || !!state.loop;
+}
+
+/** /rc: asks the server to serve the page on the tailnet, then shows the Phone URL (or why not) in the log. */
+async function enableRemoteControl(log: HTMLElement) {
+	const note = el("div", tr.notice, "Starting remote control…");
+	log.append(note);
+	let r: { url?: string; error?: string };
+	try {
+		r = await request<Extract<ServerMessage, { type: "remoteEnabled" }>>({ type: "enableRemote" } satisfies ClientMessage, { timeoutMs: 60_000 });
+	} catch (e) {
+		r = { error: e instanceof Error ? e.message : String(e) };
+	}
+	if (r.url) {
+		const a = el("a", null, r.url);
+		a.href = r.url;
+		a.target = "_blank";
+		a.rel = "noopener";
+		note.replaceChildren("Remote control on. Open on a device in your tailnet: ", a);
+	} else {
+		note.className = tr.error!;
+		note.textContent = `Remote control failed: ${r.error ?? "unknown error"}`;
+	}
 }
