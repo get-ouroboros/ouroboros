@@ -383,7 +383,7 @@ export class Session {
 		};
 		const roles: Partial<Record<Role, RoleState>> = {};
 		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role] };
-		const planner: PlannerState | undefined = this.backends[PLANNER] && { ...info(PLANNER), busy: this.planning && this.running[this.primary] !== undefined, planTurn: this.plan?.turn };
+		const planner: PlannerState | undefined = this.backends[PLANNER] && { ...info(PLANNER), busy: this.planningNow, planTurn: this.plan?.turn };
 		return {
 			cwd: this.o.cwd,
 			yolo: !!this.o.yolo,
@@ -415,6 +415,16 @@ export class Session {
 	/** Whether the primary agent is the one running (or none is), for the sidebar's indicator colour. */
 	get busyPrimary(): boolean {
 		return this.running[this.primary] !== undefined || !this.panes.some((r) => this.running[r] !== undefined);
+	}
+
+	/** Whether the planner is the agent running now, for the sidebar's indicator colour. */
+	get planningNow(): boolean {
+		return this.planning && this.running[this.primary] !== undefined;
+	}
+
+	/** Whether a finished plan is waiting to be built. */
+	get planReady(): boolean {
+		return this.plan !== undefined;
 	}
 
 	get busy(): boolean {

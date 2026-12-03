@@ -11,6 +11,7 @@
 	--line: rgba(31, 30, 29, 0.14);
 	--line-strong: rgba(31, 30, 29, 0.28);
 	--clay: #b85a36;
+	--plan: #b8901f;
 	--clay-hover: #a44e2d;
 	--on-clay: #ffffff;
 	--simplifier: #4f7fae;
@@ -36,6 +37,7 @@
 		--line: rgba(222, 220, 209, 0.14);
 		--line-strong: rgba(222, 220, 209, 0.3);
 		--clay: #d97757;
+		--plan: #e0b84a;
 		--clay-hover: #e08a6d;
 		--on-clay: #1f1e1d;
 		--simplifier: #7fa9d3;

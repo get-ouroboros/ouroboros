@@ -200,8 +200,10 @@ function sessionItem(x: SessionSummary, current: string | undefined, canClose: b
 	const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}`);
 	dot.setAttribute("aria-hidden", "true");
 	if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
+	else if (x.busy ? x.planning : x.planReady) dot.dataset.plan = "";
 	pick.append(dot, el("span", s.name, name));
-	if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
+	if (x.busy) pick.append(el("span", s.srOnly, x.planning ? " (planning)" : " (working)"));
+	else if (x.planReady) pick.append(el("span", s.srOnly, " (plan ready)"));
 	// Re-clicking the current session folds or unfolds its subagent list.
 	pick.addEventListener("click", () => {
 		agents.hidden = x.id === current ? !agents.hidden : false;

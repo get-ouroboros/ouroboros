@@ -329,6 +329,10 @@ export interface SessionSummary {
 	busy: boolean;
 	/** Whether the agent working now is the primary one (false: another pane's agent, e.g. the simplifier). */
 	busyPrimary?: boolean;
+	/** Whether the planner (plan mode) is the agent working now. */
+	planning?: boolean;
+	/** Whether a finished plan is waiting to be built. */
+	planReady?: boolean;
 }
 
 /** Reply to listDirs. path: "/"-separated, relative to root ("" is the root itself), canonical (symlinks resolved). */
