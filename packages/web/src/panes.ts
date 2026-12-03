@@ -635,7 +635,6 @@ export function renderPanes() {
 	const loop = loopOn();
 	b.loopToggle.setAttribute("aria-pressed", String(loop));
 	b.loopSwitch.checked = loop;
-	b.rounds.disabled = b.finish.disabled = !loop;
 	plan.toggle.setAttribute("aria-pressed", String(planOn()));
 	plan.switch.checked = planOn();
 	// Controls of features the session doesn't have are hidden.
