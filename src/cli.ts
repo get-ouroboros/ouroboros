@@ -26,8 +26,8 @@ Options:
   --cwd <dir>                  launch directory: the first session runs here, and folders inside it can be opened as workspaces
   --port <n>                   port on 127.0.0.1, reached via a random .localhost name (default ${DEFAULT_PORT}, or a free port if taken)
   --remote                     also serve the page to your tailnet over HTTPS via \`tailscale serve\` (for a phone); prints a QR code
-  -r, --resume <id>            resume a saved session (both agents' conversations, models and
-                               cwd); the id is printed when ouroboros exits
+  -r, --resume <id>            resume a saved session (both agents' conversations, models,
+                               cwd and Loop on/off); the id is printed when ouroboros exits
   --yolo                       skip permission prompts
   --no-open                    don't open the browser
   -v, --version                print the version and exit
@@ -59,6 +59,8 @@ export interface CliConfig {
 	yolo: boolean;
 	open: boolean;
 	task: string;
+	/** Loop on/off the launch starts with: on, or the resumed session's saved value. */
+	loopEnabled: boolean;
 	/** The saved session being resumed. */
 	resume?: SavedSession;
 }
@@ -93,7 +95,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "" };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "", loopEnabled: true };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
 
@@ -159,6 +161,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		yolo: !!(v.yolo ?? saved?.yolo),
 		open: !v["no-open"],
 		task: positionals.join(" ").trim(),
+		loopEnabled: saved?.loopEnabled !== false,
 		resume: saved,
 	};
 }

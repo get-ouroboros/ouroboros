@@ -1,17 +1,17 @@
-// Global settings dialog: keep-awake options that apply to every session (saved in ~/.ouroboros/settings.json).
+// Settings dialog: keep-awake options that apply to every session and launch (saved in ~/.ouroboros/settings.json).
 
-import type { GlobalSettings, WakeLockStatus } from "@zolbooo/ouroboros-protocol";
+import type { GlobalSettings, Settings, WakeLockStatus } from "@zolbooo/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { $, el, ui } from "./dom.ts";
 import s from "./settings.module.css";
 
 export interface SettingsMessage {
 	type: "settings";
-	settings: GlobalSettings;
+	settings: Settings;
 	status?: WakeLockStatus;
 }
 
-const OPTIONS: { key: "preventSleep" | "allowClosedDisplaySleep"; label: string; hint: string }[] = [
+const OPTIONS: { key: keyof GlobalSettings; label: string; hint: string }[] = [
 	{ key: "preventSleep", label: "Prevent sleep until the task is done", hint: "Keeps the Mac awake while any agent turn or loop is running." },
 	{
 		key: "allowClosedDisplaySleep",

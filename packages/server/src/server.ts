@@ -30,7 +30,7 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	token?: string;
 	/** Called once, when the first WebSocket client connects. */
 	onFirstConnect?: () => void;
-	/** Global settings and the wake lock they drive; the page can view and change them. */
+	/** Global settings and the launch's settings (Loop on/off), and the wake lock they drive; the page can view and change them. */
 	settings?: SettingsStore;
 	wakeLock?: WakeLock;
 	/** Feedback agents filed about the harness; the page lists it. */

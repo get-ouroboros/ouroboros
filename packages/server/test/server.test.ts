@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FeedbackStore } from "../src/feedback.ts";
+import { SettingsStore } from "../src/settings.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
 import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
@@ -220,6 +221,29 @@ test("a server with a feedback store sends its entries on connect and on every n
 		plain.sock.close();
 	} finally {
 		fbServer.stop();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+const loopOff = (m: any) => m.type === "settings" && m.settings.loopEnabled === false;
+
+test("Loop on/off from one client reaches every client and is not written to the settings file", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-settings-"));
+	const path = join(dir, "settings.json");
+	const settingsServer = startServer({ session, port: 0, token: "secret", settings: new SettingsStore(path) });
+	try {
+		const a = await connect(settingsServer);
+		const b = await connect(settingsServer);
+		await a.waitFor((m) => m.type === "settings");
+		await b.waitFor((m) => m.type === "settings");
+		a.sock.send(JSON.stringify({ type: "setSettings", settings: { loopEnabled: false } }));
+		expect(await a.waitFor(loopOff)).toBeTruthy();
+		expect(await b.waitFor(loopOff)).toBeTruthy();
+		expect(existsSync(path)).toBe(false);
+		a.sock.close();
+		b.sock.close();
+	} finally {
+		settingsServer.stop();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

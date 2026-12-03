@@ -94,6 +94,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		rounds: cfg.rounds,
 		finish: cfg.finish,
 		yolo: cfg.yolo,
+		loopEnabled: settings.get().loopEnabled,
 		roles: { builder: { ...cfg.builder, sessionId: resume.builder }, simplifier: { ...cfg.simplifier, sessionId: resume.simplifier }, planner: { spec: cfg.planner.spec, effort: cfg.planner.effort, sessionId: resume.planner } },
 	});
 	const session = new Session({
@@ -137,13 +138,20 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 }
 
 const resumed = AGENT_ROLES.filter((r) => resumeIds[r]);
-const settings = new SettingsStore();
+const settings = new SettingsStore(undefined, { loopEnabled: cfg.loopEnabled });
 const feedback = new FeedbackStore();
 const wakeLock = new WakeLock(settings.get());
-settings.subscribe((s) => wakeLock.setSettings(s));
-process.on("exit", () => wakeLock.dispose());
 // Every session's store, including closed sessions', so all of them are flushed and listed on exit.
 const stores = new Map<string, SessionStore>();
+let awake = settings.get();
+settings.subscribe((s) => {
+	// Only keep-awake changes reach the wake lock; a Loop toggle would otherwise retry caffeinate and lid sleep.
+	if (s.preventSleep !== awake.preventSleep || s.allowClosedDisplaySleep !== awake.allowClosedDisplaySleep) wakeLock.setSettings(s);
+	awake = s;
+	// Loop on/off belongs to the launch: every session's file carries it for --resume.
+	for (const store of stores.values()) safeSave(() => store.setLoopEnabled(s.loopEnabled));
+});
+process.on("exit", () => wakeLock.dispose());
 const sessions = new SessionManager(buildSession, newSessionId, cwd);
 sessions.subscribe((e) => {
 	if (e.type === "removed") safeSave(() => stores.get(e.id)?.flushHistory());

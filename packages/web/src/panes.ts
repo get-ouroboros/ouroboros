@@ -1,17 +1,16 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { type AgentRole, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, type GlobalSettings, type ImageAttachment, type LoopPrefs, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type AgentRole, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, type ImageAttachment, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
 import { $, cap, el, icon, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, storageKey, store } from "./store.ts";
+import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
-import { sendChoice } from "./modelPrefs.ts";
 
 /** REPL commands offered by the composer's autocomplete. */
 const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
@@ -19,9 +18,8 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/clear", hint: "Reset both agents (same as /new)" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 ];
-/** Where older versions kept Loop on/off in this browser; read until the settings arrive, then moved into them. */
-const LEGACY_LOOP_KEY = "loopMode";
-const loopPref = pref(LEGACY_LOOP_KEY, "on", ["on", "off"]);
+/** Loop on/off in this browser: only the fallback for a server started without a settings store. */
+const loopPref = pref("loopMode", "on", ["on", "off"]);
 const planPref = pref("planMode", "off", ["on", "off"]);
 
 export interface Turn {
@@ -130,22 +128,8 @@ const shownPanes = () => paneRoles().flatMap((r) => (panes[r] ? [panes[r]] : [])
 let planMode = planPref.get() === "on";
 /** Loop and Plan as they apply: off when the session doesn't have the feature, whatever the preference says. */
 const loopOn = () => loopMode() && hasFeature("loop");
-/** Loop on/off from the global settings, else (before they arrive, or never set) the legacy browser pref. */
-const loopMode = () => store.settings?.loop?.enabled ?? loopPref.get() === "on";
-
-/** Sends a loop pref to the global settings (merged per field) and keeps the local copy in step. */
-function saveLoopPref(patch: LoopPrefs) {
-	if (store.settings) store.settings = { ...store.settings, loop: { ...store.settings.loop, ...patch } };
-	send({ type: "setSettings", settings: { loop: patch } });
-}
-
-/** Moves Loop on/off saved in localStorage by older versions into the settings (if they lack it), then forgets it. */
-export function migrateLegacyLoop(settings: GlobalSettings) {
-	const k = storageKey(LEGACY_LOOP_KEY);
-	const v = localStorage.getItem(k);
-	localStorage.removeItem(k);
-	if (settings.loop?.enabled === undefined && (v === "on" || v === "off")) saveLoopPref({ enabled: v === "on" });
-}
+/** Loop on/off from the launch's settings, else (a server without settings) this browser's pref. */
+const loopMode = () => store.settings?.loopEnabled ?? loopPref.get() === "on";
 const planOn = () => planMode && hasFeature("plan");
 
 /** The builder composer's Plan toggle, its popover (switch plus the planner's model picker), and the
@@ -207,8 +191,11 @@ const paneHtml = () => `
 	</form>`;
 
 function setLoop(on: boolean) {
-	if (store.settings) saveLoopPref({ enabled: on });
-	else loopPref.set(on ? "on" : "off");
+	// With server settings the switch belongs to the launch (shared by its sessions); without them, to this browser.
+	if (store.settings) {
+		store.settings = { ...store.settings, loopEnabled: on };
+		send({ type: "setSettings", settings: { loopEnabled: on } });
+	} else loopPref.set(on ? "on" : "off");
 	renderPanes();
 }
 
@@ -390,7 +377,7 @@ function createPane(role: Role) {
 		bindPopoverDismiss(p.picker, p.pickerPop);
 		p.custom.addEventListener("keydown", (ev) => {
 			if (ev.key === "Enter" && p.custom.value.trim()) {
-				sendChoice({ type: "setModel", role, spec: p.custom.value.trim() });
+				send({ type: "setModel", role, spec: p.custom.value.trim() });
 				p.custom.value = "";
 				p.custom.hidden = true;
 			} else if (ev.key === "Escape") {
@@ -427,12 +414,10 @@ function initPrimaryControls(b: Pane) {
 	b.rounds.addEventListener("change", () => {
 		const rounds = Number(b.rounds.value);
 		send({ type: "setRounds", rounds });
-		saveLoopPref({ rounds });
 	});
 	b.finish.addEventListener("change", () => {
 		const finish = b.finish.value as Finish;
 		send({ type: "setFinish", finish });
-		saveLoopPref({ finish });
 	});
 }
 
@@ -463,7 +448,7 @@ function initPlan(b: Pane) {
 	plan.switch.addEventListener("change", () => setPlan(plan.switch.checked));
 	custom.addEventListener("keydown", (ev) => {
 		if (ev.key === "Enter" && custom.value.trim()) {
-			sendChoice({ type: "setModel", role: "planner", spec: custom.value.trim() });
+			send({ type: "setModel", role: "planner", spec: custom.value.trim() });
 			custom.value = "";
 			custom.hidden = true;
 		}
@@ -806,8 +791,8 @@ function initPicker(p: PickerTarget): () => void {
 				option(e, e === current, () => {
 					p.close();
 					// agy: the effort picks the sibling model id; nothing was sent at step 1.
-					if (!base) sendChoice({ type: "setEffort", role: p.role, effort: e });
-					else if (`${base}-${e}` !== r?.spec) sendChoice({ type: "setModel", role: p.role, spec: `${base}-${e}` });
+					if (!base) send({ type: "setEffort", role: p.role, effort: e });
+					else if (`${base}-${e}` !== r?.spec) send({ type: "setModel", role: p.role, spec: `${base}-${e}` });
 				}, c.pickEffort),
 			);
 		}
@@ -822,7 +807,7 @@ function initPicker(p: PickerTarget): () => void {
 		let found = false;
 		const currentBase = agyBase(current);
 		const pick = (spec: string) => () => {
-			if (spec !== current && !agyBase(spec)) sendChoice({ type: "setModel", role: p.role, spec });
+			if (spec !== current && !agyBase(spec)) send({ type: "setModel", role: p.role, spec });
 			if (hasEffort(spec)) showEfforts(spec);
 			else p.close();
 		};

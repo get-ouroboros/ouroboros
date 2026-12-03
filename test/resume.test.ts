@@ -67,6 +67,13 @@ test("parseCli: --resume / -r loads the saved session, explicit flags win", () =
 	expect(d.task).toBe("task here");
 });
 
+test("parseCli: Loop starts on, or with the resumed session's value", () => {
+	const cwd = tmp();
+	expect(parseCli([], noLoad).loopEnabled).toBe(true);
+	expect(parseCli(["--resume", "abc123"], () => ({ ...saved(cwd), loopEnabled: false })).loopEnabled).toBe(false);
+	expect(parseCli(["--resume", "abc123"], () => saved(cwd)).loopEnabled).toBe(true);
+});
+
 test("parseCli: --*-effort on an agy model swaps the model id's effort suffix", () => {
 	const c = parseCli(["--simplifier-model", "agy:gemini-4-neon-low", "--simplifier-effort", "high"], noLoad);
 	expect(c.simplifier).toEqual({ spec: "agy:gemini-4-neon-high" });
@@ -102,6 +109,21 @@ test("SessionStore: writes only once started, round-trips through loadSaved", ()
 	const t = JSON.parse(readFileSync(join(dir, "s1.json"), "utf8")) as SavedSession;
 	expect(t.roles.builder!.sessionId).toBeUndefined();
 	expect(t.roles.simplifier!.sessionId).toBe("a-9");
+});
+
+test("SessionStore: Loop on/off is saved and read back by loadSaved", () => {
+	const dir = tmp();
+	const store = new SessionStore({ id: "l1", cwd: "/w", roles: { builder: { spec: "claude:m" } } }, dir);
+	store.setSessionId("builder", "c-1");
+	store.setLoopEnabled(false);
+	expect(loadSaved("l1", dir).loopEnabled).toBe(false);
+
+	// A value set before the session starts is written by the first save.
+	const early = new SessionStore({ id: "l2", cwd: "/w", roles: { builder: { spec: "claude:m" } } }, dir);
+	early.setLoopEnabled(false);
+	expect(() => loadSaved("l2", dir)).toThrow(/no saved session/);
+	early.setSessionId("builder", "c-2");
+	expect(loadSaved("l2", dir).loopEnabled).toBe(false);
 });
 
 test("SessionStore: the planner's model, effort and session id are saved and resumed", () => {

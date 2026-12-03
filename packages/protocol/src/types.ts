@@ -343,8 +343,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "setFinish"; finish: Finish }
 	| { type: "reset"; role?: Role }
 	| { type: "listModels" }
-	/** Change global settings (see GlobalSettings in settings.ts); unknown keys are ignored. */
-	| { type: "setSettings"; settings: Partial<GlobalSettings> }
+	/** Change settings: global keys are saved to settings.json, launch keys kept in memory; unknown keys are ignored. */
+	| { type: "setSettings"; settings: Partial<Settings> }
 	| { type: "permission"; id: string; allow: boolean }
 	/** Answers to a question request, one per question; omitted to dismiss it. */
 	| { type: "question"; id: string; answers?: QuestionAnswer[] }
@@ -396,31 +396,20 @@ export interface DirListing {
 	truncated?: boolean;
 }
 
-/** Global settings that apply across sessions (~/.ouroboros/settings.json; see settings.ts). */
+/** Global settings: the same for every launch, saved in ~/.ouroboros/settings.json (see settings.ts). */
 export interface GlobalSettings {
 	/** Keep the Mac awake while any agent turn or loop is running. */
 	preventSleep: boolean;
 	/** Let the Mac sleep when its display (lid) is closed, even while awake for a task. */
 	allowClosedDisplaySleep: boolean;
-	/** The user's last model/effort pick per agent role, applied to new sessions. */
-	models?: ModelPrefs;
-	/** The user's last loop choices, applied to new sessions. */
-	loop?: LoopPrefs;
 }
-
-/** Remembered loop on/off, review rounds and finish mode. */
-export interface LoopPrefs {
-	enabled?: boolean;
-	rounds?: number;
-	finish?: Finish;
+/** Settings of one launch (a running server): shared by its sessions, kept in memory, never written to settings.json. */
+export interface LaunchSettings {
+	/** The Loop switch: whether a message to the primary agent starts a loop. */
+	loopEnabled: boolean;
 }
-
-/** A remembered model ("<kind>:<model>") and/or effort for one role. */
-export interface ModelPick {
-	spec?: string;
-	effort?: Effort;
-}
-export type ModelPrefs = Partial<Record<AgentRole, ModelPick>>;
+/** What the page gets in { type: "settings" } and changes with setSettings. */
+export type Settings = GlobalSettings & LaunchSettings;
 
 /** What the wake lock (wakelock.ts) is doing. */
 export interface WakeLockStatus {

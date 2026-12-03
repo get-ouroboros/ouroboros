@@ -1,4 +1,4 @@
-// Saved sessions for --resume: each role's model, effort and backend session id, in ~/.ouroboros/sessions/<id>.json,
+// Saved sessions for --resume: each role's model, effort and backend session id, and the launch's Loop on/off, in ~/.ouroboros/sessions/<id>.json,
 // and the transcript (event log, title, last task) the web UI replays, in <id>.history.json.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -23,6 +23,8 @@ export interface SavedSession {
 	/** Loop settings; absent when the session has no loop. */
 	rounds?: number;
 	finish?: Finish;
+	/** Loop on/off of the launch the session last ran in; absent when saved before it was stored. */
+	loopEnabled?: boolean;
 	yolo?: boolean;
 	updatedAt: string;
 	/** The session's agents by role id. The default app saves builder, simplifier and planner (absent in sessions
@@ -147,6 +149,13 @@ export class SessionStore {
 			changed = true;
 		}
 		if (changed) this.save();
+	}
+
+	/** The launch's Loop on/off, so --resume starts with it. */
+	setLoopEnabled(on: boolean) {
+		if (this.data.loopEnabled === on) return;
+		this.data.loopEnabled = on;
+		this.save();
 	}
 
 	get extra(): Record<string, unknown> | undefined {

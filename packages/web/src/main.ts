@@ -10,8 +10,7 @@ import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { notifySessions } from "./notify.ts";
 import { renderFeedback } from "./feedback.ts";
-import { createPanes, migrateLegacyLoop, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
-import { applyModelPrefs, expectNewSession, isFresh, migrateLegacyPrefs } from "./modelPrefs.ts";
+import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { initSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
@@ -93,10 +92,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 	if (m.type === "user" && m.role === primaryRole() && m.source === "chat") setTaskTitle(m.text, !replaying);
 	switch (m.type) {
 		case "state": {
-			// A fresh session on first load takes the user's last model picks too (as new sessions do).
-			if (!store.state && isFresh(m.state)) expectNewSession();
 			store.state = m.state;
-			applyModelPrefs();
 			if (syncPanes().length) bindDrafts();
 			const events = pendingReplay;
 			pendingReplay = undefined;
@@ -116,14 +112,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "models":
 			store.models = m.models;
-			applyModelPrefs();
 			renderState();
 			break;
 		case "settings": {
 			store.settings = m.settings;
-			migrateLegacyPrefs(m.settings);
-			migrateLegacyLoop(m.settings);
-			applyModelPrefs();
 			renderSettings(m);
 			renderPanes();
 			break;
@@ -147,7 +139,6 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			// The reply to a listDirs request; its promise (extend.ts request) consumes it.
 			break;
 		case "sessionCreated":
-			expectNewSession();
 			switchSession(m.id);
 			break;
 		default:
