@@ -1,6 +1,6 @@
 // Shared client state: what the server last told us, plus persisted UI preferences.
 
-import { type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type SessionSummary } from "@zolbooo/ouroboros-protocol";
+import { type BackendKind, type BtwEvent, type GlobalSettings, type DirListing, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type SessionSummary } from "@zolbooo/ouroboros-protocol";
 import type { FeedbackMessage } from "./feedback.ts";
 import type { SettingsMessage } from "./settings.ts";
 
@@ -23,6 +23,8 @@ export type ServerMessage =
 export const store = {
 	state: null as SessionState | null,
 	models: {} as Partial<Record<BackendKind, ModelInfo[]>>,
+	/** The global settings from the server's last "settings" message (null until it arrives). */
+	settings: null as GlobalSettings | null,
 };
 
 /** A role's label from the session state (e.g. "Builder"), else its id capitalised. */

@@ -5,7 +5,7 @@ import type { SessionState } from "@zolbooo/ouroboros-protocol";
 const g = globalThis as Record<string, unknown>;
 g.document ??= { title: "Ouroboros" };
 g.location ??= { search: "", href: "http://localhost/" };
-const { prefCommands, withChoice } = await import("../src/modelPrefs.ts");
+const { prefCommands } = await import("../src/modelPrefs.ts");
 
 const models = {
 	claude: [{ id: "claude-opus-5-5", name: "Opus" }, { id: "claude-sonnet-5", name: "Sonnet" }],
@@ -18,12 +18,6 @@ const state = {
 } as unknown as SessionState;
 
 describe("model prefs", () => {
-	test("withChoice records model and effort per role", () => {
-		let p = withChoice({}, { type: "setModel", role: "builder", spec: "claude:claude-opus-5-5" });
-		p = withChoice(p, { type: "setEffort", role: "builder", effort: "low" });
-		expect(p).toEqual({ builder: { spec: "claude:claude-opus-5-5", effort: "low" } });
-	});
-
 	test("applies valid stored picks that differ from the session", () => {
 		const out = prefCommands({ builder: { spec: "claude:claude-opus-5-5", effort: "low" }, planner: { spec: "agy:gemini-4-neon-high" } }, state, models);
 		expect(out).toEqual([
@@ -33,11 +27,11 @@ describe("model prefs", () => {
 		]);
 	});
 
-	test("skips unchanged, unlisted, invalid and unknown-role picks", () => {
+	test("skips unchanged, unlisted and unknown-role picks", () => {
 		const out = prefCommands(
 			{
 				builder: { spec: "claude:claude-sonnet-5", effort: "high" },
-				simplifier: { spec: "claude:gone", effort: "bogus" as never },
+				simplifier: { spec: "claude:gone" },
 				nope: { spec: "claude:claude-opus-5-5" },
 			} as never,
 			state,
