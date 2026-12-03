@@ -58,3 +58,16 @@ test("appHome: $<APP>_HOME, else ~/.<app>; sessionsDir and settingsPath default 
 		keys.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])));
 	}
 });
+
+test("model picks are validated and merge per role and field", () => {
+	const path = tmpFile();
+	const store = new SettingsStore(path);
+	store.update({ models: { builder: { spec: "claude:opus", effort: "high" }, planner: { effort: "bogus", spec: 3 }, nope: { spec: "x" } } });
+	expect(store.get().models).toEqual({ builder: { spec: "claude:opus", effort: "high" } });
+	store.update({ models: { simplifier: { effort: "low" } } });
+	store.update({ models: { builder: { effort: "max" } } });
+	store.update({ preventSleep: false });
+	const want = { builder: { spec: "claude:opus", effort: "max" }, simplifier: { effort: "low" } } as const;
+	expect(store.get().models).toEqual(want);
+	expect(new SettingsStore(path).get().models).toEqual(want);
+});

@@ -11,7 +11,7 @@ export interface SettingsMessage {
 	status?: WakeLockStatus;
 }
 
-const OPTIONS: { key: keyof GlobalSettings; label: string; hint: string }[] = [
+const OPTIONS: { key: "preventSleep" | "allowClosedDisplaySleep"; label: string; hint: string }[] = [
 	{ key: "preventSleep", label: "Prevent sleep until the task is done", hint: "Keeps the Mac awake while any agent turn or loop is running." },
 	{
 		key: "allowClosedDisplaySleep",

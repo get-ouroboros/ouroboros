@@ -295,7 +295,7 @@ export type ClientMessage = { id?: string } & (
 	| { type: "reset"; role?: Role }
 	| { type: "listModels" }
 	/** Change global settings (see GlobalSettings in settings.ts); unknown keys are ignored. */
-	| { type: "setSettings"; settings: Record<string, boolean> }
+	| { type: "setSettings"; settings: Partial<GlobalSettings> }
 	| { type: "permission"; id: string; allow: boolean }
 	/** Answers to a question request, one per question; omitted to dismiss it. */
 	| { type: "question"; id: string; answers?: QuestionAnswer[] }
@@ -340,7 +340,16 @@ export interface GlobalSettings {
 	preventSleep: boolean;
 	/** Let the Mac sleep when its display (lid) is closed, even while awake for a task. Off needs root (pmset). */
 	allowClosedDisplaySleep: boolean;
+	/** The user's last model/effort pick per agent role, applied to new sessions. */
+	models?: ModelPrefs;
 }
+
+/** A remembered model ("<kind>:<model>") and/or effort for one role. */
+export interface ModelPick {
+	spec?: string;
+	effort?: Effort;
+}
+export type ModelPrefs = Partial<Record<AgentRole, ModelPick>>;
 
 /** What the wake lock (wakelock.ts) is doing. */
 export interface WakeLockStatus {
