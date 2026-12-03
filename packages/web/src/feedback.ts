@@ -1,8 +1,8 @@
-// Feedback panel: what agents filed about the harness, newest first, with a header badge for entries not yet seen.
+// Feedback panel: what agents filed about the harness, newest first, with a badge on its sidebar button for entries not yet seen.
 // Created on the first `feedback` message, so a server without a feedback store shows no button.
 
 import type { FeedbackEntry } from "@zolbooo/ouroboros-protocol";
-import { el } from "./dom.ts";
+import { $, el } from "./dom.ts";
 import { addPanel, type Panel } from "./extend.ts";
 import { renderRich } from "./markdown.ts";
 import { roleLabel, storageKey } from "./store.ts";
@@ -60,6 +60,8 @@ export function renderFeedback(m: FeedbackMessage) {
 	if (!panel) {
 		panel = addPanel({ id: "feedback", label: "Feedback", title: "Feedback agents filed about the harness", onOpen: markSeen });
 		panel.footer.classList.add(s.footer!);
+		// Lives at the bottom of the sessions sidebar, just above Settings, rather than in the header.
+		$("sessions").insertBefore(panel.button, $("settings-open"));
 	}
 	latest = m.entries;
 	panel.body.replaceChildren(

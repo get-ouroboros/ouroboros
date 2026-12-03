@@ -29,6 +29,7 @@ export function initSettings() {
 	button = el("button", `${ui.ghost} ${s.open}`, "Settings");
 	button.type = "button";
 	button.disabled = true;
+	button.id = "settings-open";
 	button.title = "Global settings";
 	$("sessions").append(button); // after initSidebar, so it sits below the session list
 
