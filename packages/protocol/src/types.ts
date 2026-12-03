@@ -203,6 +203,9 @@ export interface BackendOptions {
 	/** Called when the agent files feedback about the harness. Giving it turns the feedback tool on (Claude only);
 	 *  throwing reports the failure to the agent. */
 	onFeedback?: (report: FeedbackReport) => void | Promise<void>;
+	/** Reads the feedback already filed. Giving it (with onFeedback) adds a list_feedback tool so agents can check for
+	 *  an existing entry before filing a new one (Claude only). */
+	listFeedback?: () => FeedbackEntry[] | Promise<FeedbackEntry[]>;
 }
 
 export interface Backend {

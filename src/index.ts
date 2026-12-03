@@ -96,6 +96,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 				onNotice,
 				// A failed save throws, so the agent is told its feedback was not recorded.
 				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd: dir }),
+				listFeedback: () => feedback.list(),
 			}, ACP_BACKENDS);
 		},
 		parseSpec: parseModelSpec,

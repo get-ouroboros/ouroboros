@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { FeedbackInput, FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
 import { ClaudeBackend, isReadOnlyCommand, type ClaudeBackendOptions } from "../src/backends/claude.ts";
-import { FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
+import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
 
@@ -39,6 +39,25 @@ test("onFeedback turns on the harness feedback server, pre-allows its tool and a
 	expect(planner.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
 	expect(planner.mcpServers?.harness).toBeDefined();
 	expect(appendOf(planner)).toContain(FEEDBACK_NOTE);
+});
+
+test("listFeedback adds list_feedback to the harness server, pre-allows it (read-only too) and extends the note", () => {
+	type Tools = Record<string, { description?: string }>;
+	const toolsOf = (o: Options) => (o.mcpServers!.harness as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;
+	for (const opts of [base, { ...base, role: "planner" as const, readOnly: true }]) {
+		const o = new Probe({ ...opts, onFeedback: () => {}, listFeedback: () => [] }).options();
+		expect(Object.keys(toolsOf(o)).sort()).toEqual(["list_feedback", "submit_feedback"]);
+		expect(toolsOf(o).submit_feedback!.description).toContain("list_feedback");
+		expect(o.hooks?.PreToolUse?.find((m) => m.matcher === FEEDBACK_LIST_TOOL)?.hooks).toHaveLength(1);
+		expect(appendOf(o)).toContain(`${FEEDBACK_NOTE} ${FEEDBACK_LIST_NOTE}`);
+	}
+	const plain = new Probe({ ...base, onFeedback: () => {} }).options();
+	expect(Object.keys(toolsOf(plain))).toEqual(["submit_feedback"]);
+	expect(toolsOf(plain).submit_feedback!.description).not.toContain("list_feedback");
+	expect(appendOf(plain)).not.toContain(FEEDBACK_LIST_NOTE);
+	expect(plain.hooks?.PreToolUse?.some((m) => m.matcher === FEEDBACK_LIST_TOOL)).toBeFalsy();
+	// listFeedback alone, without onFeedback, turns nothing on.
+	expect(new Probe({ ...base, listFeedback: () => [] }).options().mcpServers).toBeUndefined();
 });
 
 test("without onFeedback there is no feedback server, allowed tool or note", () => {

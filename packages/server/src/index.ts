@@ -37,7 +37,7 @@ export {
 } from "./persist.ts";
 export { SettingsStore, DEFAULT_SETTINGS, settingsPath, parseSettings } from "./settings.ts";
 export { FeedbackStore, feedbackPath, parseFeedbackInput } from "./feedback.ts";
-export { FEEDBACK_TOOL, FEEDBACK_SERVER, FEEDBACK_NOTE } from "./backends/feedback-tool.ts";
+export { FEEDBACK_TOOL, FEEDBACK_LIST_TOOL, FEEDBACK_SERVER, FEEDBACK_NOTE, FEEDBACK_LIST_NOTE } from "./backends/feedback-tool.ts";
 export { WakeLock, type WakeLockDeps } from "./wakelock.ts";
 export { generateTitle, cleanTitle, TITLE_PROMPT, type TitleOptions } from "./title.ts";
 export { writeCompileEntry, compileEntrySource, type CompileEntryOptions } from "./compile-entry.ts";

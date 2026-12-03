@@ -33,7 +33,7 @@ export function parseFeedbackInput(v: unknown): FeedbackInput {
 }
 
 /** `v` as a one-line label cut to `max`; "" when it is not text or is blank. */
-const label = (v: unknown, max: number) => (typeof v === "string" ? cut(v.trim().replace(/\s+/g, " "), max) : "");
+export const label = (v: unknown, max: number) => (typeof v === "string" ? cut(v.trim().replace(/\s+/g, " "), max) : "");
 
 const isEntry = (v: unknown): v is FeedbackEntry => {
 	const o = v as Record<string, unknown> | null;

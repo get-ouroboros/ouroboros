@@ -2,15 +2,21 @@
 
 import { createSdkMcpServer, tool, type HookCallback, type Options, type PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { FEEDBACK_CATEGORIES, type FeedbackInput } from "@zolbooo/ouroboros-protocol/types";
+import { label } from "../feedback.ts";
+import { FEEDBACK_CATEGORIES, type FeedbackEntry, type FeedbackInput } from "@zolbooo/ouroboros-protocol/types";
 
 export const FEEDBACK_SERVER = "harness";
 export const FEEDBACK_TOOL = `mcp__${FEEDBACK_SERVER}__submit_feedback`;
+export const FEEDBACK_LIST_TOOL = `mcp__${FEEDBACK_SERVER}__list_feedback`;
 /** Appended to the system prompt when the tool is on. */
 export const FEEDBACK_NOTE =
 	"If the harness itself gets in your way (a missing or failing tool, a confusing instruction, permission friction) " +
 	"or you see a concrete way to improve it, file it with the `submit_feedback` tool, then carry on with the task. " +
 	"Do not file feedback about the user's project.";
+/** Appended after FEEDBACK_NOTE when the list tool is on too. */
+export const FEEDBACK_LIST_NOTE =
+	"Before filing, call `list_feedback` (optionally with a query) to see what is already filed, and skip an issue " +
+	"that is already there.";
 
 const DESCRIPTION =
 	"File feedback about the harness you are running in (its tools, prompts, permissions, environment, the " +
@@ -19,6 +25,7 @@ const DESCRIPTION =
 	"legitimate work, or you see a concrete way the harness could make agents more effective. One entry per distinct " +
 	"issue; be specific (name the tool or instruction, what happened, what it cost). Do not include secrets or the " +
 	"user's code or personal data. Filing feedback does not interrupt your task: carry on afterwards.";
+const LIST_HINT = " Call list_feedback first and do not file an issue that is already there.";
 
 // No .max(): the store cuts long text rather than failing the call.
 const shape = {
@@ -35,8 +42,8 @@ export type FeedbackSubmit = (input: FeedbackInput, toolUseId?: string) => Promi
 
 /** The tool; `submit` records the input and returns the text the agent gets back. Never throws: a failed submit
  *  becomes an error result. */
-export function feedbackTool(submit: FeedbackSubmit) {
-	return tool("submit_feedback", DESCRIPTION, shape, async (args, extra) => {
+export function feedbackTool(submit: FeedbackSubmit, withList = false) {
+	return tool("submit_feedback", withList ? DESCRIPTION + LIST_HINT : DESCRIPTION, shape, async (args, extra) => {
 		try {
 			return { content: [{ type: "text", text: await submit(args, toolUseIdOf(extra)) }] };
 		} catch (e) {
@@ -45,9 +52,58 @@ export function feedbackTool(submit: FeedbackSubmit) {
 	});
 }
 
-/** An in-process MCP server holding only the tool, never deferred behind tool search. Build one per query. */
-export const feedbackServer = (submit: FeedbackSubmit) =>
-	createSdkMcpServer({ name: FEEDBACK_SERVER, version: "1.0.0", alwaysLoad: true, tools: [feedbackTool(submit)] });
+/** Reads the feedback already filed (any order; the tool sorts newest first). */
+export type FeedbackList = () => FeedbackEntry[] | Promise<FeedbackEntry[]>;
+
+export const LIST_MAX = 50;
+const SNIPPET = 200;
+
+const LIST_DESCRIPTION =
+	"List harness feedback that agents have already filed, newest first (id, category, title and the start of the " +
+	`details; at most ${LIST_MAX}). Call it before submit_feedback and skip an issue that is already filed. ` +
+	"Optionally filter by a text query (matched case-insensitively against title, details and suggestion) and/or a category.";
+
+const listShape = {
+	query: z.string().optional().describe("Text to look for in the title, details or suggestion"),
+	category: z.enum(FEEDBACK_CATEGORIES).optional().describe("Only entries in this category"),
+};
+
+/** The entries matching `query` and `category`, newest first, at most LIST_MAX, as text: only id, category, title and
+ *  a snippet of the details (no session, folder or model fields). */
+export function formatFeedbackList(entries: FeedbackEntry[], query?: string, category?: string): string {
+	const q = query?.trim().toLowerCase();
+	const hits = entries
+		.filter((e) => !category || e.category === category)
+		.filter((e) => !q || [e.title, e.details, e.suggestion ?? ""].some((t) => t.toLowerCase().includes(q)))
+		.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+		.slice(0, LIST_MAX);
+	if (!hits.length) return q || category ? "No matching feedback filed yet." : "No feedback filed yet.";
+	return hits
+		.map((e) => `[${e.id}] (${e.category}) ${e.title}\n  ${label(e.details, SNIPPET)}`)
+		.join("\n");
+}
+
+/** The list tool. Never throws: a failed read becomes an error result. */
+export function feedbackListTool(list: FeedbackList) {
+	return tool("list_feedback", LIST_DESCRIPTION, listShape, async (args) => {
+		try {
+			const entries = await list();
+			return { content: [{ type: "text", text: formatFeedbackList(entries, args.query, args.category) }] };
+		} catch (e) {
+			return { content: [{ type: "text", text: `Could not list feedback: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
+		}
+	});
+}
+
+/** An in-process MCP server holding the feedback tool (and the list tool when `list` is given), never deferred behind
+ *  tool search. Build one per query. */
+export const feedbackServer = (submit: FeedbackSubmit, list?: FeedbackList) =>
+	createSdkMcpServer({
+		name: FEEDBACK_SERVER,
+		version: "1.0.0",
+		alwaysLoad: true,
+		tools: list ? [feedbackTool(submit, true), feedbackListTool(list)] : [feedbackTool(submit)],
+	});
 
 /** The tool_use id of an MCP tool call, from its handler's `extra`. The SDK types `extra` as unknown; the Claude Code
  *  CLI (2.1.334, bundled with agent SDK 0.3.334) puts the id in the tools/call request's `_meta` under

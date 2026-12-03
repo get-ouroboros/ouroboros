@@ -13,7 +13,7 @@ import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@zolbooo/ouroboros-protocol/context";
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
-import { FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
+import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
@@ -428,7 +428,7 @@ export class ClaudeBackend implements Backend {
 	}
 
 	protected buildOptions(abort: AbortController): Options {
-		const { readOnly, yolo, cwd, askPermission, askQuestion, onFeedback } = this.opts;
+		const { readOnly, yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		let agents: Options["agents"]; // this query's agent definitions, after configure
 		const append = this.role === "planner" ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
 		const options: Options = {
@@ -448,13 +448,13 @@ export class ClaudeBackend implements Backend {
 			// turn end before its work is done.
 			env: { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
 			settingSources: ["user", "project", "local"],
-			systemPrompt: { type: "preset", preset: "claude_code", append: onFeedback ? `${append}\n\n${FEEDBACK_NOTE}` : append },
+			systemPrompt: { type: "preset", preset: "claude_code", append: onFeedback ? `${append}\n\n${FEEDBACK_NOTE}${listFeedback ? ` ${FEEDBACK_LIST_NOTE}` : ""}` : append },
 		};
 		if (readOnly) options.tools = ["Read", "Grep", "Glob", "Bash", ...(askQuestion && this.role === "planner" ? ["AskUserQuestion"] : [])];
 		else options.agents = { implementer: IMPLEMENTER };
 		if (onFeedback) {
 			// A fresh server per query: an SDK server instance is bound to the query that connects it.
-			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents))) };
+			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents)), listFeedback) };
 		}
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
@@ -464,6 +464,7 @@ export class ClaudeBackend implements Backend {
 		// A hook, not a bare allowedTools entry, approves the feedback tool: allowedTools would shadow canUseTool
 		// (the SDK warns CLAUDE_SDK_CAN_USE_TOOL_SHADOWED), and a hook's allow holds in every permission mode.
 		if (onFeedback) preToolUse.push({ matcher: FEEDBACK_TOOL, hooks: [this.feedbackCallers.hook, allowFeedback] });
+		if (onFeedback && listFeedback) preToolUse.push({ matcher: FEEDBACK_LIST_TOOL, hooks: [allowFeedback] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
 		if (askQuestion) {
@@ -487,7 +488,7 @@ export class ClaudeBackend implements Backend {
 			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
 			options.permissionMode = "auto";
 			const canUseTool: CanUseTool = async (name, input) => {
-				if (name === FEEDBACK_TOOL) return { behavior: "allow", updatedInput: input };
+				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL) return { behavior: "allow", updatedInput: input };
 				const ok = askPermission ? await askPermission({ tool: toolName(name, input), summary: summarize(name, input) }) : true;
 				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
 			};
@@ -527,7 +528,7 @@ const readOnlyBash: HookCallback = async (h) => {
 	};
 };
 
-/** Approves every feedback tool call; registered with matcher FEEDBACK_TOOL. */
+/** Approves every feedback tool call; registered with matchers FEEDBACK_TOOL and FEEDBACK_LIST_TOOL. */
 const allowFeedback: HookCallback = async () => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } });
 
 /** The query's input: user messages we push, each stamped with a uuid so results can be matched to them. */
@@ -625,6 +626,7 @@ export function answerInput(input: Record<string, unknown>, questions: Question[
 function toolName(name: string, input: Record<string, unknown>): string {
 	if (name === "Agent" || name === "Task") return `Agent(${str(input.subagent_type) || "general-purpose"})`;
 	if (name === FEEDBACK_TOOL) return "Feedback";
+	if (name === FEEDBACK_LIST_TOOL) return "List feedback";
 	return name;
 }
 
@@ -644,6 +646,7 @@ function summarize(name: string, input: Record<string, unknown>): string {
 		WebSearch: "query",
 		SubagentHandback: "message",
 		[FEEDBACK_TOOL]: "title",
+		[FEEDBACK_LIST_TOOL]: "query",
 	};
 	let s = key[name] ? str(input[key[name]]) : "";
 	if (!s) s = Object.values(input).map(str).find(Boolean) ?? "";
