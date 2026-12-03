@@ -91,6 +91,11 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * default: the note for the builder and planner, none for the read-only simplifier.
 	 */
 	taskNote?: string | false;
+	/**
+	 * How long, in milliseconds, a turn whose prompts are all answered waits for background tasks still running.
+	 * When it runs out the remaining tasks are stopped and the turn ends. Undefined waits for them indefinitely.
+	 */
+	taskWaitMs?: number;
 }
 
 /** The note put in front of each prompt for these options; "" for none. */
@@ -256,6 +261,7 @@ export class ClaudeBackend implements Backend {
 		// so the tasks, end when it closes) and the model's replies to their notifications still belong to it.
 		let waiting = false;
 		let idle = false; // the CLI said it is idle since the last result
+		let waitUntil: number | undefined; // when waiting on tasks stops (taskWaitMs), from the first wait
 		const emitContext = (used: number) => {
 			this.contextUsed = used;
 			onEvent({ type: "context", used, size: this.window ?? contextWindow(this.model), ...(tokens && { tokens }), ...(categories && { categories }) });
@@ -270,7 +276,8 @@ export class ClaudeBackend implements Backend {
 		try {
 			const it = q[Symbol.asyncIterator]();
 			while (true) {
-				const next: IteratorResult<SDKMessage> | "settled" = await nextMessage(it, waiting && !tasks.running() ? (idle ? 0 : TASK_SETTLE_MS) : undefined);
+				const cap = waitUntil === undefined ? undefined : Math.max(0, waitUntil - Date.now());
+				const next: IteratorResult<SDKMessage> | "settled" = await nextMessage(it, !waiting ? undefined : tasks.running() ? cap : idle ? 0 : TASK_SETTLE_MS);
 				if (next === "settled") return { text, stopReason: "end_turn", costUsd };
 				if (next.done) break;
 				const msg: SDKMessage = next.value;
@@ -398,6 +405,7 @@ export class ClaudeBackend implements Backend {
 						// Background tasks still running: keep reading. When one settles the CLI wakes the model,
 						// which may reply (and take steers) before this turn is over.
 						waiting = tasks.running() > 0;
+						if (waiting && this.opts.taskWaitMs !== undefined) waitUntil ??= Date.now() + this.opts.taskWaitMs;
 						if (waiting) continue;
 						return { text, stopReason: msg.stop_reason ?? "end_turn", costUsd };
 					}

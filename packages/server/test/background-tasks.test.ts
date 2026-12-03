@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent } from "@zolbooo/ouroboros-protocol/types";
-import { ClaudeBackend, nextMessage } from "../src/backends/claude.ts";
+import { ClaudeBackend, type ClaudeBackendOptions, nextMessage } from "../src/backends/claude.ts";
 import { TaskTracker } from "../src/backends/tasks.ts";
 import { Session } from "../src/session.ts";
 import { FakeBackend } from "./fake-backend.ts";
@@ -90,8 +90,8 @@ class Scripted extends ClaudeBackend {
 	q?: ScriptedQuery;
 	ready!: Promise<void>;
 	private onReady!: () => void;
-	constructor() {
-		super({ role: "builder", cwd: import.meta.dir, model: "claude-opus-5-5", readOnly: false, yolo: true });
+	constructor(extra: Partial<ClaudeBackendOptions> = {}) {
+		super({ role: "builder", cwd: import.meta.dir, model: "claude-opus-5-5", readOnly: false, yolo: true, ...extra });
 		this.ready = new Promise((r) => (this.onReady = r));
 	}
 	protected override startQuery(prompt: AsyncIterable<SDKUserMessage>, _options: Options): Query {
@@ -195,4 +195,15 @@ test("stopTask with a message stops the subagent first, then sends the message t
 	expect(users.at(-1)).toMatchObject({ text: "look at the session tokens instead", source: "steer" });
 	finish();
 	await chat;
+});
+
+test("taskWaitMs stops tasks still running when it runs out and ends the turn", async () => {
+	const b = new Scripted({ taskWaitMs: 30 });
+	const events: AgentEvent[] = [];
+	const turn = b.send("build", (e) => events.push(e));
+	await b.ready;
+	b.q!.push(text("starting"), started("t1"), started("t2"), result);
+	const r = await turn;
+	expect(r.stopReason).toBe("end_turn");
+	expect(events.filter((e) => e.type === "task" && (e as { status: string }).status === "stopped")).toHaveLength(2);
 });
