@@ -85,6 +85,15 @@ details.tool > summary::before { margin-top: 0; }
 .notice, .info, .turnEnd { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .info { text-align: center; }
 .error { color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.limit { border: 1px solid var(--line-strong); border-left: 3px solid var(--plan); border-radius: 10px; padding: 10px 14px; background: var(--raised); font-size: 13.5px; }
+.limitTitle { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.limitTitle svg { width: 15px; height: 15px; color: var(--plan); flex: none; }
+.limitReason { color: var(--text-soft); margin-top: 4px; overflow-wrap: anywhere; }
+.limitHint { color: var(--muted); margin-top: 6px; }
+.limitHint strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.limitRaw { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.limitRaw summary { cursor: pointer; width: fit-content; }
+.limitRaw pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
 .phase { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 12.5px; margin-block: 22px !important; }
 .phase::before, .phase::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .phase.end { color: var(--text-soft); font-variant-numeric: tabular-nums; }

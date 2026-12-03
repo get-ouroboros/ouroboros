@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, IMAGE_TYPES, type ImageAttachment, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type SessionEvent } from "@zolbooo/ouroboros-protocol";
+import { type AgentEvent, IMAGE_TYPES, type ImageAttachment, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, baseLabel, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
@@ -1145,9 +1145,29 @@ export function renderEvent(e: SessionEvent): void {
 			else appendAll(e.role, () => el("div", css.info, e.text));
 			break;
 		case "error":
-			appendAll(e.role, () => el("div", css.error, e.message));
+			appendAll(e.role, () => errorView(e.message));
 			break;
 	}
+}
+
+/** An error line; usage-limit errors get a calm card with the reset time and the raw text tucked away. */
+function errorView(message: string): HTMLElement {
+	const limit = parseLimitError(message);
+	if (!limit) return el("div", css.error, message);
+	const card = el("div", css.limit);
+	card.setAttribute("role", "status");
+	const head = card.appendChild(el("div", css.limitTitle));
+	head.append(icon({ d: "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11ZM8 5v3.2l2 1.3" }), el("span", null, limit.backend ? `${cap(limit.backend)} usage limit reached` : "Usage limit reached"));
+	if (limit.reason) card.appendChild(el("div", css.limitReason, limit.reason));
+	const reset = limit.resetAt
+		? `Resets at ${new Date(limit.resetAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}${limit.resetAt > Date.now() ? ` (in ${resetIn(limit.resetAt - Date.now())})` : ""}`
+		: limit.resetText && `Resets ${limit.resetText}`;
+	const hint = card.appendChild(el("div", css.limitHint));
+	if (reset) hint.appendChild(el("strong", null, reset));
+	hint.append(`${reset ? " · " : ""}Wait for the reset, or switch to another model to keep going.`);
+	const raw = card.appendChild(el("details", css.limitRaw));
+	raw.append(el("summary", null, "Details"), el("pre", null, message));
+	return card;
 }
 
 /** Working mark: a small ouroboros, a snake chasing its tail around a faint ring. */
