@@ -4,7 +4,7 @@ import { type AgentEvent, IMAGE_TYPES, type ImageAttachment, imageMimeType, inpu
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, baseLabel, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
-import { paneRoles, roleLabel, store } from "./store.ts";
+import { paneRoles, primaryRole, roleLabel, store } from "./store.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -1089,7 +1089,8 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		}
 		case "phase":
-			appendAll(undefined, () => el("div", css.phase, cap(e.text)));
+			// The opening build is the builder's alone: in the simplifier pane it would head nothing.
+			appendAll(e.text === "build" ? primaryRole() : undefined, () => el("div", css.phase, cap(e.text)));
 			break;
 		case "loop-end": {
 			const cost = e.costUsd != null ? ` · ${money(e.costUsd)}` : "";
