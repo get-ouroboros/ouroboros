@@ -1,5 +1,5 @@
-// Left sidebar: the sessions this server runs, grouped by folder when some run in folders inside the launch
-// directory (the root). Click one to switch to it; "Open folder…" starts one in another folder.
+// Left sidebar: the sessions this server runs, under one heading per folder (the launch directory, the root, always
+// shows); each heading's "+" starts a session there. Click one to switch to it; "Open folder…" starts one elsewhere.
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
@@ -8,17 +8,14 @@ import { send, sessionId, switchSession } from "./connection.ts";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
-import { groupSessions, openFolderDialog, workspaceLabel } from "./workspaces.ts";
+import { groupSessions, openFolderDialog } from "./workspaces.ts";
 
 let list: HTMLUListElement;
 let nav: HTMLElement;
 let toggle: HTMLButtonElement;
-let newButton: HTMLButtonElement;
 let folderButton: HTMLButtonElement;
 /** The launch directory, once a sessions message has brought it. */
 let root: string | undefined;
-/** Where the top "New session" button starts one: the shown session's folder. */
-let newCwd: string | undefined;
 let badge: HTMLElement;
 const collapsedPref = pref("sidebar", "open", ["open", "collapsed"]);
 const narrow = matchMedia("(max-width: 640px)");
@@ -143,10 +140,6 @@ export function initSidebar() {
 	nav = $("sessions");
 	nav.className = s.sidebar;
 	if (collapsedPref.get() === "collapsed") nav.classList.add(s.collapsed!);
-	newButton = el("button", s.new, "New session");
-	newButton.type = "button";
-	newButton.title = "Start another session in the same working directory";
-	newButton.addEventListener("click", () => send({ type: "newSession", cwd: newCwd }));
 	folderButton = el("button", s.new, "Open folder…");
 	folderButton.type = "button";
 	folderButton.title = "Start a session in a folder inside the launch directory";
@@ -155,7 +148,7 @@ export function initSidebar() {
 		if (root !== undefined) openFolderDialog(root);
 	});
 	list = el("ul", s.list);
-	nav.append(newButton, folderButton, list);
+	nav.append(folderButton, list);
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
@@ -245,28 +238,24 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 	const ordered = groups.flatMap((g) => g.sessions);
 	const at = ordered.findIndex((x) => x.id === current);
 	const fallback = at < 0 ? undefined : (ordered[at + 1] ?? ordered[at - 1])?.id;
-	const shown = ordered[at];
-	newCwd = root === undefined ? undefined : (shown?.cwd ?? root);
-	newButton.title = root !== undefined && newCwd ? `Start another session in ${workspaceLabel(root, newCwd)}` : "Start another session in the same working directory";
 	const item = (x: SessionSummary) => sessionItem(x, current, next.length > 1, x.id === current ? fallback : undefined);
 	closeMenu();
-	if (root === undefined || (groups.length === 1 && groups[0]!.cwd === root)) list.replaceChildren(...ordered.map(item));
-	else
-		list.replaceChildren(
-			...groups.map((g) => {
-				const li = el("li", s.group);
-				const head = li.appendChild(el("div", s.groupHead));
-				const label = head.appendChild(el("h3", s.groupLabel, g.label));
-				label.title = g.cwd;
-				const add = head.appendChild(el("button", `${ui.ghost} ${s.groupAdd}`));
-				add.type = "button";
-				add.title = `New session in ${g.label}`;
-				add.setAttribute("aria-label", `New session in ${g.label}`);
-				add.append(icon("plus"));
-				add.addEventListener("click", () => send({ type: "newSession", cwd: g.cwd }));
-				if (g.sessions.length) li.appendChild(el("ul", s.groupList)).append(...g.sessions.map(item));
-				return li;
-			}),
-		);
+	// Each folder (or, without a root, the server's one directory) gets a heading with a "+" to start a session there.
+	list.replaceChildren(
+		...groups.map((g) => {
+			const li = el("li", s.group);
+			const head = li.appendChild(el("div", s.groupHead));
+			const label = head.appendChild(el("h3", s.groupLabel, g.label || "Current directory"));
+			if (g.cwd) label.title = g.cwd;
+			const add = head.appendChild(el("button", `${ui.ghost} ${s.groupAdd}`));
+			add.type = "button";
+			add.title = g.label ? `New session in ${g.label}` : "New session";
+			add.setAttribute("aria-label", add.title);
+			add.append(icon("plus"));
+			add.addEventListener("click", () => send({ type: "newSession", cwd: g.cwd || undefined }));
+			if (g.sessions.length) li.appendChild(el("ul", s.groupList)).append(...g.sessions.map(item));
+			return li;
+		}),
+	);
 	syncCurrentPick();
 }

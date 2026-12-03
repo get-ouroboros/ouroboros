@@ -1,4 +1,4 @@
-/* Sessions sidebar: new-session and open-folder buttons, then sessions (under folder headings when grouped): then one row per session (busy dot, name, close);
+/* Sessions sidebar: the open-folder button, then one heading per folder (name and a "+" new-session button) over one row per session (busy dot, name, menu);
    the current session's entry also lists its subagents. */
 .sidebar {
 	display: flex; flex-direction: column; gap: 10px; width: 248px; min-height: 0; padding: 12px 10px;
@@ -10,9 +10,8 @@
 .sidebar.collapsed { width: 0; padding-inline: 0; border-right-color: transparent; visibility: hidden; }
 .sidebar.ready.collapsed { transition: width 0.24s var(--ease), padding 0.24s var(--ease), border-color 0.24s, visibility 0s 0.24s; }
 .new { text-align: left; background: var(--raised); }
-.list { list-style: none; margin: 0 0 auto; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.list { list-style: none; margin: 0 0 auto; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .group { display: flex; flex-direction: column; min-width: 0; }
-.group + .group { margin-top: 8px; }
 .groupHead { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
 .groupLabel { flex: 1; min-width: 0; margin: 0; padding: 2px 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .groupAdd { flex: none; padding: 3px; border-radius: 6px; color: var(--muted); display: grid; place-items: center; }
