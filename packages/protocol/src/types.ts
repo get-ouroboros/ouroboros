@@ -385,7 +385,7 @@ export type ClientMessage = { id?: string } & (
 	| { type: "newSession"; cwd?: string; prompt?: string }
 	/** List the subdirectories of path (relative to the workspace root, default the root); replies { type: "dirs" } & DirListing. */
 	| { type: "listDirs"; path?: string }
-	/** Close a session (not the last one), including the one this client shows. */
+	/** Close a session, including the one this client shows; closing the last one opens a fresh one in its directory. */
 	| { type: "closeSession"; id: string }
 	/** Stop a running background task (by its task event id) of the role's running turn. With message, then send it
 	 *  to the role's main agent (mid-turn, like steer) behind a note naming the stopped task (e.g. a subagent). */
@@ -416,6 +416,8 @@ export interface SessionSummary {
 	tasks?: number;
 	/** Set while an agent waits on the user: an unanswered question (preferred) or permission request. */
 	waiting?: "question" | "permission";
+	/** Set until the session's first turn starts. */
+	empty?: true;
 }
 
 /** Reply to listDirs. path: "/"-separated, relative to root ("" is the root itself), canonical (symlinks resolved). */

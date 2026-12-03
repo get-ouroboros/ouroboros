@@ -34,10 +34,10 @@ export class SessionManager {
 		if (!build) throw new Error("New sessions are not available.");
 		if (this.entries.has(id)) throw new Error(`Session ${id} already exists.`);
 		const session = build(id, () => this.peerNote(id), cwd);
-		let key = this.keyOf(session);
+		let key = this.keyOf(id, session);
 		const unsub = session.subscribe((e) => {
 			if (e.type !== "state" && e.type !== "permission" && e.type !== "question" && e.type !== "permission-resolved" && e.type !== "question-resolved") return;
-			const next = this.keyOf(session);
+			const next = this.keyOf(id, session);
 			if (next === key) return;
 			key = next;
 			this.emit({ type: "changed", id });
@@ -80,14 +80,15 @@ export class SessionManager {
 	}
 
 	list(): SessionSummary[] {
-		return this.all().map(({ id, session: s }) => ({ id, cwd: s.cwd, title: s.title, lastTask: s.lastTask, busy: s.busy, busyPrimary: s.busyPrimary, planning: s.planningNow, planReady: s.planReady, ...(s.runningTasks && { tasks: s.runningTasks }), waiting: s.waiting }));
+		return this.all().map(({ id, session }) => ({ id, ...session.summary() }));
 	}
 
-	/** Closes a session's backends and drops it; the last one can't be closed. */
+	/** Closes a session's backends and drops it. Closing the last one first opens a fresh, empty session in its
+	 *  directory, so there is always one to show. */
 	async close(id: string): Promise<ManagedSession> {
 		const e = this.entries.get(id);
 		if (!e) throw new Error(`No session ${id}.`);
-		if (this.entries.size === 1) throw new Error("The last session can't be closed.");
+		if (this.entries.size === 1) this.add(this.newId(), undefined, e.session.cwd);
 		this.entries.delete(id);
 		e.unsub();
 		this.emit({ type: "removed", id });
@@ -125,8 +126,8 @@ export class SessionManager {
 		);
 	}
 
-	private keyOf(s: Session) {
-		return JSON.stringify([s.title, s.lastTask, s.busy, s.busyPrimary, s.planningNow, s.planReady, s.runningTasks, s.waiting]);
+	private keyOf(id: string, s: Session) {
+		return JSON.stringify({ id, ...s.summary() });
 	}
 
 	private emit(e: ManagerEvent) {

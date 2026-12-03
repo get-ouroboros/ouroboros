@@ -70,7 +70,14 @@ test("newSession creates a session, routes its client's messages to it, and broa
 	for (let i = 0; i < 50 && !builders.get(id)!.closed; i++) await Bun.sleep(10);
 	expect(builders.get(id)!.closed).toBe(true);
 	c.sock.send(JSON.stringify({ type: "closeSession", id: first.id }));
-	expect((await c.waitFor((m) => m.type === "rejected")).message).toMatch(/last session/);
+	// Closing the last session leaves a fresh, empty one in its directory, and a new message there works.
+	const fresh = await c.waitFor((m) => m.type === "sessions" && m.sessions.length === 1 && m.sessions[0].id !== first.id);
+	const z = await connect(fresh.sessions[0].id);
+	z.sock.send(JSON.stringify({ type: "chat", role: "builder", text: "after close" }));
+	expect(await z.waitFor((m) => m.type === "turn-end" && m.role === "builder")).toBeTruthy();
+	expect(await z.waitFor((m) => m.type === "sessions" && m.sessions[0].title === "T after close")).toBeTruthy();
+	expect(c.msgs.some((m) => m.type === "rejected")).toBe(false);
+	z.sock.close();
 	for (const x of [a, b, c]) x.sock.close();
 });
 
@@ -194,6 +201,17 @@ test("the session list reports a session waiting on a permission answer, and bro
 	await manager.close(id);
 });
 
+test("closing the last session replaces it with a fresh one in the same directory", async () => {
+	const m = new SessionManager((id, peers, cwd = "/tmp/default") => peerSession(id, peers, cwd, `only-${id}`), () => `o${++seq}`);
+	m.add("first", undefined, "/tmp/only");
+	await m.close("first");
+	const list = m.list();
+	expect(list).toHaveLength(1);
+	expect(list[0]!.id).not.toBe("first");
+	expect(list[0]!.cwd).toBe("/tmp/only");
+	await m.closeAll();
+});
+
 test("newSession with a prompt sends it to the new session's primary agent", async () => {
 	const a = await connect();
 	a.sock.send(JSON.stringify({ type: "newSession", prompt: "hello" }));
@@ -203,4 +221,13 @@ test("newSession with a prompt sends it to the new session's primary agent", asy
 	expect(a.msgs.some((m) => m.type === "rejected")).toBe(false);
 	a.sock.send(JSON.stringify({ type: "closeSession", id }));
 	a.sock.close();
+});
+
+test("a session is listed as empty until its first turn starts", async () => {
+	const m = new SessionManager((id, peers) => peerSession(id, peers, "/tmp/empty", `empty-${id}`), () => `e${++seq}`);
+	const { session } = m.create();
+	expect(m.list()[0]!.empty).toBe(true);
+	await session.chat("builder", "hello");
+	expect(m.list()[0]!.empty).toBeUndefined();
+	await m.closeAll();
 });

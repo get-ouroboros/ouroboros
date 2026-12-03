@@ -358,11 +358,7 @@ function createPane(role: Role) {
 			// "/exit": close this session, as the sidebar's "Close session" does.
 			if (text === "/exit") {
 				p.input.value = "";
-				if (!(await closeCurrentSession())) {
-					p.input.value = text;
-					flash("This is the only session, so it can't be closed.");
-				}
-				return;
+				return closeCurrentSession();
 			}
 			// "/new": open a new session in this folder; "/new <prompt>" sends the prompt as its first message.
 			const newCmd = /^\/new(?:\s+([\s\S]*))?$/.exec(text);

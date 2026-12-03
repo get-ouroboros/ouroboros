@@ -5,7 +5,7 @@ import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, isValidRounds, type ImageAttachment, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, isValidRounds, type ImageAttachment, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
 export type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState };
 
@@ -418,13 +418,26 @@ export class Session {
 		};
 	}
 
-	private emitState() {
-		this.emit({ type: "state", state: this.snapshot() });
+	/** The session's sidebar entry, less its id. */
+	summary(): Omit<SessionSummary, "id"> {
+		return {
+			cwd: this.o.cwd,
+			title: this.title,
+			lastTask: this.lastTask,
+			busy: this.busy,
+			// Whether the primary agent is the one running (or none is), for the sidebar's indicator colour.
+			busyPrimary: this.running[this.primary] !== undefined || !this.panes.some((r) => this.running[r] !== undefined),
+			planning: this.planningNow,
+			planReady: this.plan !== undefined,
+			...(this.runningTasks && { tasks: this.runningTasks }),
+			waiting: this.waiting,
+			// turnSeq is restored from saved turns and never reset, so log trimming can't make a session look empty.
+			...(this.turnSeq === 0 && { empty: true as const }),
+		};
 	}
 
-	/** Whether the primary agent is the one running (or none is), for the sidebar's indicator colour. */
-	get busyPrimary(): boolean {
-		return this.running[this.primary] !== undefined || !this.panes.some((r) => this.running[r] !== undefined);
+	private emitState() {
+		this.emit({ type: "state", state: this.snapshot() });
 	}
 
 	/** Whether the planner is the agent running now, for the sidebar's indicator colour. */
@@ -435,11 +448,6 @@ export class Session {
 	/** What the agents wait on the user for: an unanswered question (shown first) or permission request. */
 	get waiting(): "question" | "permission" | undefined {
 		return this.questions.size ? "question" : this.permissions.size ? "permission" : undefined;
-	}
-
-	/** Whether a finished plan is waiting to be built. */
-	get planReady(): boolean {
-		return this.plan !== undefined;
 	}
 
 	get busy(): boolean {

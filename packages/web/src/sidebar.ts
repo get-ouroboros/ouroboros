@@ -33,9 +33,9 @@ function closeMenu(refocus = false) {
 }
 
 /**
- * The row's "⋯" button and its dropdown: Copy session ID, and Close session when `canClose` (see `closeSession`).
+ * The row's "⋯" button and its dropdown: Copy session ID, and Close session (see `closeSession`).
  */
-function sessionMenu(session: SessionSummary, name: string, canClose: boolean): HTMLElement {
+function sessionMenu(session: SessionSummary, name: string): HTMLElement {
 	const wrap = el("div", s.menuWrap);
 	const trigger = wrap.appendChild(el("button", `${ui.ghost} ${s.rowAction}`));
 	trigger.type = "button";
@@ -69,16 +69,14 @@ function sessionMenu(session: SessionSummary, name: string, canClose: boolean): 
 		openMenu = { trigger, menu };
 		copy.focus();
 	});
-	if (canClose) {
-		const close = menu.appendChild(el("button", s.menuItem));
-		close.type = "button";
-		close.setAttribute("role", "menuitem");
-		close.append(icon("cross"), el("span", null, "Close session"));
-		close.addEventListener("click", () => {
-			closeMenu();
-			void closeSession(session);
-		});
-	}
+	const close = menu.appendChild(el("button", s.menuItem));
+	close.type = "button";
+	close.setAttribute("role", "menuitem");
+	close.append(icon("cross"), el("span", null, "Close session"));
+	close.addEventListener("click", () => {
+		closeMenu();
+		void closeSession(session);
+	});
 	menu.addEventListener("keydown", (e) => {
 		if (e.key !== "Escape") return;
 		e.stopPropagation();
@@ -189,7 +187,7 @@ export function setRoleAgents(role: Role, content: HTMLElement | null) {
 }
 
 /** One session's entry. */
-function sessionItem(x: SessionSummary, current: string | undefined, canClose: boolean): HTMLLIElement {
+function sessionItem(x: SessionSummary, current: string | undefined): HTMLLIElement {
 	const li = el("li", s.item);
 	const row = li.appendChild(el("div", s.row));
 	const name = x.title ?? x.lastTask?.trim().split("\n", 1)[0] ?? "New session";
@@ -216,12 +214,13 @@ function sessionItem(x: SessionSummary, current: string | undefined, canClose: b
 		syncCurrentPick();
 		if (x.id !== current) switchSession(x.id);
 	});
-	row.append(pick, sessionMenu(x, name, canClose));
+	row.append(pick, sessionMenu(x, name));
 	if (x.id === current) li.append(agents);
 	return li;
 }
 
-/** The session on show and the neighbour closing it moves to (none when it is the only session), as of the last render. */
+/** The session on show and the neighbour closing it moves to (none when it is the only session: the server then opens a
+ *  fresh one in its directory), as of the last render. */
 let onShow: { session: SessionSummary; fallback?: string } | undefined;
 
 /** Close a session, confirming first if it is working; closing the one on show moves to its neighbour. */
@@ -233,17 +232,18 @@ async function closeSession(session: SessionSummary) {
 	if (fallback) switchSession(fallback);
 }
 
-/** Close the session on show (the composer's /exit). False when it is the only session, so can't be closed. */
-export async function closeCurrentSession(): Promise<boolean> {
-	if (!onShow?.fallback) return false;
-	await closeSession(onShow.session);
-	return true;
+/** Close the session on show (the composer's /exit). */
+export async function closeCurrentSession(): Promise<void> {
+	if (onShow) await closeSession(onShow.session);
 }
 
 /** Start a session in the folder of the one on show (the composer's /new), with an optional first message. */
 export function newSessionHere(prompt?: string) {
 	send({ type: "newSession", cwd: (root !== undefined && onShow?.session.cwd) || undefined, ...(prompt && { prompt }) });
 }
+
+/** A lone session with nothing in it yet (what closing the last session leaves): listed as no sessions. */
+const isBlankOnly = (xs: SessionSummary[]) => xs.length === 1 && !!xs[0]!.empty;
 
 export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 	// The session on show was closed elsewhere: move to the first one.
@@ -254,13 +254,14 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 	root = nextRoot;
 	for (const x of next) seenFolders.add(x.cwd);
 	folderButton.hidden = root === undefined;
-	const groups = groupSessions(next, root, seenFolders);
+	const groups = groupSessions(isBlankOnly(next) ? [] : next, root, seenFolders);
 	// Display order, for the neighbour to fall back to when the shown session is closed.
 	const ordered = groups.flatMap((g) => g.sessions);
 	const at = ordered.findIndex((x) => x.id === current);
 	const fallback = at < 0 ? undefined : (ordered[at + 1] ?? ordered[at - 1])?.id;
-	onShow = at < 0 ? undefined : { session: ordered[at]!, fallback };
-	const item = (x: SessionSummary) => sessionItem(x, current, next.length > 1);
+	const shown = next.find((x) => x.id === current);
+	onShow = shown && { session: shown, fallback };
+	const item = (x: SessionSummary) => sessionItem(x, current);
 	closeMenu();
 	// Each folder (or, without a root, the server's one directory) gets a heading with a "+" to start a session there.
 	list.replaceChildren(
