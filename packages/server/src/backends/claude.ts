@@ -578,6 +578,8 @@ export class ClaudeBackend implements Backend {
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
 		if (readOnly) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBash] });
+		// The Agent tool also offers built-in and user-defined agents, which may edit files; allow only the reviewer.
+		if (reviewers) preToolUse.push({ matcher: "^(Agent|Task)$", hooks: [reviewerOnly] });
 		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
 		// A hook, not a bare allowedTools entry, approves the feedback tool: allowedTools would shadow canUseTool
 		// (the SDK warns CLAUDE_SDK_CAN_USE_TOOL_SHADOWED), and a hook's allow holds in every permission mode.
@@ -594,7 +596,7 @@ export class ClaudeBackend implements Backend {
 				return {
 					hookSpecificOutput: answers
 						? { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: answerInput(input, questions, answers) }
-						: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The user dismissed the question." },
+						: deny("The user dismissed the question."),
 				};
 			};
 			preToolUse.push({ matcher: "AskUserQuestion", hooks: [hook], timeout: 7 * 24 * 3600 });
@@ -662,14 +664,20 @@ const readOnlyBash: HookCallback = async (h) => {
 	return {
 		hookSpecificOutput: isReadOnlyCommand(command)
 			? { hookEventName: "PreToolUse", permissionDecision: "allow" }
-			: {
-					hookEventName: "PreToolUse",
-					permissionDecision: "deny",
-					permissionDecisionReason:
-						`Read-only agents may run only read-only git commands (${GIT_READ.join(", ")}) and GitHub CLI commands (gh ${GH_READ.join(", gh ")}; \`gh api\` only as a GET, without -X, -f, -F or --input), optionally chained with &&, || or ;, without pipes, redirects, quotes, backslashes or braces. Use Read, Grep and Glob for everything else.`,
-				},
+			: deny(
+					`Read-only agents may run only read-only git commands (${GIT_READ.join(", ")}) and GitHub CLI commands (gh ${GH_READ.join(", gh ")}; \`gh api\` only as a GET, without -X, -f, -F or --input), optionally chained with &&, || or ;, without pipes, redirects, quotes, backslashes or braces. Use Read, Grep and Glob for everything else.`,
+				),
 	};
 };
+
+/** Denies Agent calls for any subagent type but the read-only reviewer. */
+export const reviewerOnly: HookCallback = async (h) => {
+	const type = (h as { tool_input?: { subagent_type?: unknown } }).tool_input?.subagent_type;
+	return type === "reviewer" ? {} : { hookSpecificOutput: deny('Only `reviewer` subagents may be spawned here: call Agent with subagent_type "reviewer".') };
+};
+
+/** A PreToolUse hook's output denying the call, with the reason the model sees. */
+const deny = (reason: string) => ({ hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason });
 
 /** Approves calls to the harness's own MCP tools (feedback, feedback list, questions). */
 const allowOwnTool: HookCallback = async () => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } });

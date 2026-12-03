@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { FeedbackInput, FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
-import { ClaudeBackend, isReadOnlyCommand, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
@@ -46,11 +46,12 @@ test("the read-only simplifier may spawn read-only reviewer subagents; the plann
 	expect(simplifier.tools).toEqual(["Read", "Grep", "Glob", "Bash", "Agent"]);
 	expect(Object.keys(simplifier.agents ?? {})).toEqual(["reviewer"]);
 	expect(simplifier.agents!.reviewer!.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
-	expect(simplifier.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(true);
 	expect(appendOf(simplifier)).toContain("`reviewer` subagents");
+	expect(simplifier.hooks?.PreToolUse?.find((m) => m.matcher === "^(Agent|Task)$")?.hooks).toEqual([reviewerOnly]);
 	const planner = new Probe({ ...base, role: "planner", readOnly: true }).options();
 	expect(planner.tools).not.toContain("Agent");
 	expect(planner.agents).toBeUndefined();
+	expect(planner.hooks?.PreToolUse?.some((m) => m.matcher === "^(Agent|Task)$")).toBeFalsy();
 	const side = new Probe({ ...base, readOnly: true, side: true }).options();
 	expect(side.tools).not.toContain("Agent");
 	expect(side.agents).toBeUndefined();
@@ -192,4 +193,11 @@ test("read-only agents may run only read-only git or gh commands, alone or chain
 	const o = new Probe({ ...base, role: "simplifier", readOnly: true }).options();
 	expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(true);
 	expect(new Probe(base).options().hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBeFalsy();
+});
+
+test("reviewerOnly lets reviewer subagents through and denies every other type", async () => {
+	const call = (subagent_type?: string) => reviewerOnly({ tool_input: { subagent_type } } as never, undefined, { signal: new AbortController().signal });
+	expect(await call("reviewer")).toEqual({});
+	for (const t of ["general-purpose", "Explore", "implementer", undefined])
+		expect((await call(t)) as unknown).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
 });
