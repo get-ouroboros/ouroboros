@@ -97,6 +97,32 @@ test("WebSocket upgrade needs a same-origin Origin, the right Host, and the toke
 	expect(() => startServer({ session, port: 0, host: "evil.com" })).toThrow();
 });
 
+test("remote: the proxy's HTTPS name is accepted with an https Origin, and nothing looser", async () => {
+	const remote = startServer({ session, port: 0, token: "secret", webDir, remote: { hostname: "mac.example.ts.net" } });
+	try {
+		const p = remote.port;
+		const name = `mac.example.ts.net:${p}`;
+		const local = `http://127.0.0.1:${p}`;
+		const get = (path: string, h: Record<string, string>) => fetch(`${local}${path}`, { headers: upgradeHeaders(h) });
+		expect(remote.remoteUrl).toBe(`https://${name}/?token=secret`);
+		expect(server.remoteUrl).toBeUndefined();
+		expect((await get("/ws?token=secret", { Host: name, Origin: `https://${name}` })).status).toBe(101);
+		expect((await get("/ws?token=secret", { Host: name, Origin: `http://${name}` })).status).toBe(403);
+		expect((await get("/ws?token=secret", { Host: name, Origin: local })).status).toBe(403);
+		expect((await get("/ws?token=secret", { Host: `127.0.0.1:${p}`, Origin: `https://${name}` })).status).toBe(403);
+		expect((await get("/ws?token=secret", { Host: "mac.example.ts.net:1", Origin: "https://mac.example.ts.net:1" })).status).toBe(403);
+		expect((await get("/ws?token=secret", { Host: `other.example.ts.net:${p}`, Origin: `https://other.example.ts.net:${p}` })).status).toBe(403);
+		expect((await get("/ws?token=wrong", { Host: name, Origin: `https://${name}` })).status).toBe(401);
+		const page = await fetch(`${local}/`, { headers: { Host: name } });
+		expect(page.status).not.toBe(403);
+		expect(page.headers.get("content-security-policy")).toContain(`wss://${name}`);
+		expect((await fetch(`${base}/`, { headers: { Host: `mac.example.ts.net:${server.port}` } })).status).toBe(403);
+	} finally {
+		remote.stop();
+	}
+	expect(() => startServer({ session, port: 0, remote: { hostname: "a.b; script-src *" } })).toThrow();
+});
+
 test("a connected client gets replay + state, live events, and rejections", async () => {
 	await session.chat("builder", "before connect");
 	const { sock, waitFor } = await connect();

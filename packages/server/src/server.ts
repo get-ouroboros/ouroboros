@@ -1,4 +1,4 @@
-// Localhost-only HTTP + WebSocket server for the web UI.
+// HTTP + WebSocket server for the web UI, bound to 127.0.0.1; optionally also reached through a local HTTPS reverse proxy.
 
 import { compiled } from "./compiled.ts";
 import type { FeedbackStore } from "./feedback.ts";
@@ -47,6 +47,9 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	onMessage?: (msg: M, ctx: MessageContext) => boolean | Promise<boolean>;
 	/** Called for each client after its replay, state, sessions, settings and feedback messages; `send` writes to that client only. */
 	onConnect?: (send: (msg: unknown) => void, ctx: { sessionId: string; session: Session }) => void;
+	/** Also serve the page at https://<hostname>:<port> (the server's own port), for a TLS-terminating reverse proxy
+	 *  in front of this loopback server, e.g. `tailscale serve`. The proxy must pass the Host header through. */
+	remote?: { hostname: string };
 }
 
 /** What an `onMessage` handler gets besides the message. */
@@ -65,8 +68,14 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, webDir, appName, onMessage, onConnect }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, webDir, appName, onMessage, onConnect, remote }: ServerOptions<M>) {
 	if (!/^[a-z0-9-]+\.localhost$/.test(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
+	const remoteHost = remote?.hostname.toLowerCase();
+	// It goes into the CSP header, so only a plain DNS name is accepted.
+	if (remoteHost !== undefined && !/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(remoteHost)) {
+		throw new Error(`Invalid remote hostname "${remote!.hostname}": expected a DNS name.`);
+	}
+	const remoteAuthority = (p: number) => (p === 443 ? remoteHost : `${remoteHost}:${p}`);
 	const sessions = given ?? new SessionManager();
 	if (!given) {
 		if (!single) throw new Error("startServer needs sessions or a session.");
@@ -84,13 +93,15 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			// DNS-rebinding guard: only loopback names reach the page. The random .localhost name is the one
 			// printed; 127.0.0.1 and localhost stay accepted so persisted UI state (drafts, preferences in
 			// localStorage) can still be reached on a stable origin.
+			// With `remote`, the proxy's HTTPS name is accepted too (the proxy only listens on the tailnet/loopback side).
 			const reqHost = req.headers.get("host") ?? "";
-			if (reqHost !== `${host}:${srv.port}` && reqHost !== `127.0.0.1:${srv.port}` && reqHost !== `localhost:${srv.port}`) {
+			const proxied = remoteHost !== undefined && reqHost === remoteAuthority(srv.port!);
+			if (!proxied && reqHost !== `${host}:${srv.port}` && reqHost !== `127.0.0.1:${srv.port}` && reqHost !== `localhost:${srv.port}`) {
 				return new Response("Forbidden: unexpected Host header\n", { status: 403 });
 			}
 			const url = new URL(req.url);
 			if (url.pathname === "/ws") {
-				if (req.headers.get("origin") !== `http://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
+				if (req.headers.get("origin") !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
 				if (url.searchParams.get("token") !== token) return new Response("Unauthorized: bad token\n", { status: 401 });
 				const id = sessions.get(url.searchParams.get("session")).id;
 				return srv.upgrade(req, { data: { id } }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
@@ -109,7 +120,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			const path = compiled ? compiled.web[file] : webDir && `${webDir}/${file}`;
 			const body = path ? Bun.file(path) : undefined;
 			const headers = {
-				"Content-Security-Policy": `default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws://${host}; frame-ancestors 'none'`,
+				"Content-Security-Policy": `default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws://${host}${remoteHost !== undefined ? ` wss://${remoteAuthority(srv.port!)}` : ""}; frame-ancestors 'none'`,
 				"Cache-Control": "no-store",
 				"X-Content-Type-Options": "nosniff",
 			};
@@ -207,6 +218,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		host,
 		token,
 		url: `http://${host}:${server.port}/?token=${token}`,
+		/** The page through the HTTPS reverse proxy, when `remote` is set. */
+		remoteUrl: remoteHost !== undefined ? `https://${remoteAuthority(server.port!)}/?token=${token}` : undefined,
 		/** Sends a message to every connected client, whatever session it shows. */
 		publish<M extends { type: string }>(msg: M) {
 			server.publish(GLOBAL_TOPIC, JSON.stringify(msg));
@@ -256,6 +269,8 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.steer(m.role, String(m.text ?? ""), m.images, m.to);
 		case "sendNow":
 			return session.sendNow(m.role);
+		case "edit":
+			return session.edit(m.role, String(m.mid ?? ""), String(m.text ?? ""));
 		case "cancelSteer":
 			return session.cancelSteer(m.role, String(m.id ?? ""));
 		case "loop":
