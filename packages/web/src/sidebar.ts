@@ -18,7 +18,7 @@ let folderButton: HTMLButtonElement;
 /** The launch directory, once a sessions message has brought it. */
 let root: string | undefined;
 /** Folders that have had a session since the root was set, so closing a folder's last session keeps its heading. */
-let seenFolders: string[] = [];
+const seenFolders = new Set<string>();
 const collapsedPref = pref("sidebar", "open", ["open", "collapsed"]);
 const narrow = matchMedia("(max-width: 640px)");
 /** The open session menu (at most one), with its trigger. */
@@ -229,9 +229,9 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 	if (sessionId && next.length && !next.some((x) => x.id === sessionId)) return switchSession(next[0]!.id);
 	// The session shown: the one in the URL (known to be listed by now), else the server's default (the first).
 	const current = sessionId ?? next[0]?.id;
-	if (nextRoot !== root) seenFolders = [];
+	if (nextRoot !== root) seenFolders.clear();
 	root = nextRoot;
-	for (const x of next) if (!seenFolders.includes(x.cwd)) seenFolders.push(x.cwd);
+	for (const x of next) seenFolders.add(x.cwd);
 	folderButton.hidden = root === undefined;
 	const groups = groupSessions(next, root, seenFolders);
 	// Display order, for the neighbour to fall back to when the shown session is closed.

@@ -29,22 +29,14 @@ export interface SessionGroup {
  * first appearance. `known` folders (seen earlier) keep their group, in their order, even once their last session is
  * closed. Without a root: a single group with every session.
  */
-export function groupSessions(sessions: SessionSummary[], root?: string, known: readonly string[] = []): SessionGroup[] {
+export function groupSessions(sessions: SessionSummary[], root?: string, known: Iterable<string> = []): SessionGroup[] {
 	if (root === undefined) return [{ cwd: "", label: "", sessions: [...sessions] }];
 	const groups = new Map<string, SessionGroup>();
-	const rootKey = trimEnd(root);
-	groups.set(rootKey, { cwd: root, label: workspaceLabel(root, root), sessions: [] });
-	for (const cwd of known) {
+	for (const cwd of [root, ...known, ...sessions.map((x) => x.cwd)]) {
 		const key = trimEnd(cwd);
 		if (!groups.has(key)) groups.set(key, { cwd, label: workspaceLabel(root, cwd), sessions: [] });
 	}
-	for (const x of sessions) {
-		const cwd = x.cwd;
-		const key = trimEnd(cwd);
-		let g = groups.get(key);
-		if (!g) groups.set(key, (g = { cwd, label: workspaceLabel(root, cwd), sessions: [] }));
-		g.sessions.push(x);
-	}
+	for (const x of sessions) groups.get(trimEnd(x.cwd))!.sessions.push(x);
 	return [...groups.values()];
 }
 
