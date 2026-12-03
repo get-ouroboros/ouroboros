@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { FeedbackInput, FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
-import { ClaudeBackend, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+import { ClaudeBackend, isReadOnlyCommand, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
@@ -36,7 +36,7 @@ test("onFeedback turns on the harness feedback server, pre-allows its tool and a
 	expect(probe.options().mcpServers?.harness).not.toBe(o.mcpServers?.harness);
 
 	const planner = new Probe({ ...base, role: "planner", readOnly: true, onFeedback: () => {} }).options();
-	expect(planner.tools).toEqual(["Read", "Grep", "Glob"]);
+	expect(planner.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
 	expect(planner.mcpServers?.harness).toBeDefined();
 	expect(appendOf(planner)).toContain(FEEDBACK_NOTE);
 });
@@ -141,4 +141,14 @@ test("compileEntrySource embeds web files with paths relative to the out file", 
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("read-only agents may run only single read-only git commands", () => {
+	for (const c of ["git diff", "git diff HEAD~1 -- src", "git --no-pager log --oneline -5", "git status --short", "git show abc:file.ts"])
+		expect(isReadOnlyCommand(c)).toBe(true);
+	for (const c of ["rm -rf x", "git commit -m x", "git diff > f", "git diff && rm x", "git diff --output=f", "git log $(rm x)", "git grep -O x", "git diff; ls"])
+		expect(isReadOnlyCommand(c)).toBe(false);
+	const o = new Probe({ ...base, role: "simplifier", readOnly: true }).options();
+	expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(true);
+	expect(new Probe(base).options().hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBeFalsy();
 });

@@ -49,6 +49,7 @@ const BUILDER_APPEND =
 
 const SIMPLIFIER_APPEND =
 	"You are a reviewer. Read the code and suggest concrete simplifications, but never edit files: " +
+	"use Bash only for read-only git commands such as `git diff` and `git log` to see what changed. " +
 	"your output is suggestions for another agent to apply. " +
 	"Always print your full review in the chat reply; never save it to a file.";
 
@@ -449,7 +450,7 @@ export class ClaudeBackend implements Backend {
 			settingSources: ["user", "project", "local"],
 			systemPrompt: { type: "preset", preset: "claude_code", append: onFeedback ? `${append}\n\n${FEEDBACK_NOTE}` : append },
 		};
-		if (readOnly) options.tools = ["Read", "Grep", "Glob", ...(askQuestion && this.role === "planner" ? ["AskUserQuestion"] : [])];
+		if (readOnly) options.tools = ["Read", "Grep", "Glob", "Bash", ...(askQuestion && this.role === "planner" ? ["AskUserQuestion"] : [])];
 		else options.agents = { implementer: IMPLEMENTER };
 		if (onFeedback) {
 			// A fresh server per query: an SDK server instance is bound to the query that connects it.
@@ -457,6 +458,8 @@ export class ClaudeBackend implements Backend {
 		}
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
+		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
+		if (readOnly) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBash] });
 		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
 		// A hook, not a bare allowedTools entry, approves the feedback tool: allowedTools would shadow canUseTool
 		// (the SDK warns CLAUDE_SDK_CAN_USE_TOOL_SHADOWED), and a hook's allow holds in every permission mode.
@@ -495,6 +498,32 @@ export class ClaudeBackend implements Backend {
 		return final;
 	}
 }
+
+// Single git subcommands that only read. No shell operators, so nothing can be chained, piped or redirected.
+const READ_ONLY_GIT = /^git(?: --no-pager)? (?:diff|log|show|status|blame|ls-files|rev-parse|merge-base|shortlog|grep)(?:\s[^;&|<>`$()\n]*)?$/;
+// Flags that make an otherwise read-only git subcommand write a file.
+const GIT_WRITE_FLAG = /(?:^|\s)(?:--output(?:=|\s|$)|-o\b|--ext-diff\b|--textconv\b|-O)/;
+
+/** True for a Bash command a read-only agent may run: one read-only git subcommand, e.g. `git diff HEAD~1 -- src`. */
+export function isReadOnlyCommand(command: string): boolean {
+	const c = command.trim();
+	return READ_ONLY_GIT.test(c) && !GIT_WRITE_FLAG.test(c);
+}
+
+/** Lets read-only agents run read-only git commands without a prompt and denies every other Bash command. */
+const readOnlyBash: HookCallback = async (h) => {
+	const command = String((h as { tool_input?: { command?: unknown } }).tool_input?.command ?? "");
+	return {
+		hookSpecificOutput: isReadOnlyCommand(command)
+			? { hookEventName: "PreToolUse", permissionDecision: "allow" }
+			: {
+					hookEventName: "PreToolUse",
+					permissionDecision: "deny",
+					permissionDecisionReason:
+						"Read-only agents may run only a single read-only git command (diff, log, show, status, blame, ls-files, rev-parse, merge-base, shortlog, grep) without shell operators. Use Read, Grep and Glob for everything else.",
+				},
+	};
+};
 
 /** Approves every feedback tool call; registered with matcher FEEDBACK_TOOL. */
 const allowFeedback: HookCallback = async () => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } });
