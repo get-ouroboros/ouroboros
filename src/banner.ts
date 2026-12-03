@@ -371,10 +371,10 @@ export const printError = (msg: string) => console.error(tagged("1;31", "✖ err
 export const printWarning = (msg: string) => console.warn(tagged("1;33", "▲ warning", msg));
 /** A dim status line on stdout, e.g. "Shutting down…". */
 export const printStatus = (msg: string) => console.log(`  ${styler(process.stdout)("2", msg)}`);
-/** The resume hint: how to continue session `id`, with the command in bold. */
-export const printResumeCommand = (id: string) => {
+/** The resume hint: how to continue workspace `id` (`count` sessions), with the command in bold. */
+export const printResumeCommand = (id: string, count: number) => {
 	const style = styler(process.stdout);
-	console.log(`  ${style("2", "To resume this session:")} ${style("1;36", `ouroboros --resume ${id}`)}`);
+	console.log(`  ${style("2", `To resume this ${count > 1 ? "workspace" : "session"}:`)} ${style("1;36", `ouroboros --resume ${id}`)}`);
 };
 
 /** The help text with section headings in bold and flags in cyan. */

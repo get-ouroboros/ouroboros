@@ -3,7 +3,7 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, parseAgyEffort, parseModelSpec, type SavedSession } from "@zolbooo/ouroboros-server";
+import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, parseAgyEffort, parseModelSpec, type SavedSession, type SavedWorkspace } from "@zolbooo/ouroboros-server";
 
 export const DEFAULT_PORT = 4317;
 
@@ -26,8 +26,9 @@ Options:
   --cwd <dir>                  launch directory: the first session runs here, and folders inside it can be opened as workspaces
   --port <n>                   port on 127.0.0.1, reached via a random .localhost name (default ${DEFAULT_PORT}, or a free port if taken)
   --remote                     also serve the page to your tailnet over HTTPS via \`tailscale serve\` (for a phone); prints a QR code
-  -r, --resume <id>            resume a saved session (both agents' conversations, models,
-                               cwd and Loop on/off); the id is printed when ouroboros exits
+  -r, --resume <id>            resume a saved workspace (every session of a launch: agents'
+                               conversations, models, cwd and Loop on/off) or a single saved
+                               session; the id is printed when ouroboros exits
   --yolo                       skip permission prompts
   --no-open                    don't open the browser
   -v, --version                print the version and exit
@@ -61,12 +62,18 @@ export interface CliConfig {
 	task: string;
 	/** Loop on/off the launch starts with: on, or the resumed session's saved value. */
 	loopEnabled: boolean;
-	/** The saved session being resumed. */
+	/** The saved session being resumed (a resumed workspace's primary session). */
 	resume?: SavedSession;
+	/** The launch's workspace id: the resumed workspace's, else undefined (index.ts makes a new one). */
+	workspace?: string;
+	/** A resumed workspace's other sessions. */
+	resumeMore: SavedSession[];
+	/** Problems with a resumed workspace's sessions that were skipped. */
+	warnings: string[];
 }
 
 /** Flags given explicitly override the resumed session's settings. */
-export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession): CliConfig {
+export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession, loadWorkspace: (id: string) => SavedWorkspace | undefined = () => undefined): CliConfig {
 	let args;
 	try {
 		args = parseArgs({
@@ -95,18 +102,33 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "", loopEnabled: true };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "", loopEnabled: true, resumeMore: [], warnings: [] };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
 
 	let saved: SavedSession | undefined;
+	let workspace: SavedWorkspace | undefined;
+	const resumeMore: SavedSession[] = [];
+	const warnings: string[] = [];
 	if (v.resume !== undefined) {
 		if (!isValidId(v.resume)) throw new CliError(`--resume: invalid session id "${v.resume}"`);
 		try {
-			saved = loadSaved(v.resume);
+			// Not a workspace: a plain session id (sessions saved before workspaces had ids).
+			workspace = loadWorkspace(v.resume);
+			if (!workspace) saved = loadSaved(v.resume);
 		} catch (e) {
 			throw new CliError(`--resume: ${(e as Error).message}`);
 		}
+		for (const id of workspace?.sessions ?? []) {
+			try {
+				const s = loadSaved(id);
+				if (!saved) saved = s;
+				else resumeMore.push(s);
+			} catch (e) {
+				warnings.push(`skipped session ${id}: ${(e as Error).message}`);
+			}
+		}
+		if (!saved) throw new CliError(`--resume: workspace "${v.resume}" has no sessions that can be resumed`);
 	}
 
 	const builderSpec = v["builder-model"] ?? saved?.roles.builder?.spec ?? `${DEFAULTS.builder.kind}:${DEFAULTS.builder.model}`;
@@ -163,5 +185,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		task: positionals.join(" ").trim(),
 		loopEnabled: saved?.loopEnabled !== false,
 		resume: saved,
+		workspace: workspace?.id,
+		resumeMore,
+		warnings,
 	};
 }

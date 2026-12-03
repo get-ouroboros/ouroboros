@@ -22,6 +22,8 @@ export {
 } from "./loop.ts";
 export {
 	SessionStore,
+	saveWorkspace,
+	loadWorkspace,
 	loadSaved,
 	loadHistory,
 	newSessionId,
@@ -34,6 +36,7 @@ export {
 	type SavedRole,
 	type SavedRoles,
 	type SavedSession,
+	type SavedWorkspace,
 } from "./persist.ts";
 export { SettingsStore, DEFAULT_SETTINGS, settingsPath, parseSettings } from "./settings.ts";
 export { FeedbackStore, feedbackPath, parseFeedbackInput } from "./feedback.ts";

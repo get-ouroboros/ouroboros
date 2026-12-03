@@ -197,5 +197,35 @@ export class SessionStore {
 	}
 }
 
+/** A launch's saved sessions, resumed together by one id: <sessionsDir>/<id>.workspace.json. */
+export interface SavedWorkspace {
+	id: string;
+	/** Member session ids, the primary (first) session first. */
+	sessions: string[];
+	updatedAt: string;
+}
+
+/** The saved workspace with `id`, or undefined when there is none; throws for an invalid id or a malformed file. */
+export function loadWorkspace(id: string, dir = sessionsDir()): SavedWorkspace | undefined {
+	if (!isValidId(id)) throw new Error(`invalid workspace id "${id}"`);
+	let text: string;
+	try {
+		text = readFileSync(join(dir, `${id}.workspace.json`), "utf8");
+	} catch {
+		return undefined;
+	}
+	const w = JSON.parse(text) as SavedWorkspace;
+	if (!w || !Array.isArray(w.sessions) || !w.sessions.length || !w.sessions.every((s) => typeof s === "string" && isValidId(s)))
+		throw new Error(`saved workspace "${id}" is malformed`);
+	return { ...w, id };
+}
+
+/** Writes the launch's workspace file: its open, started sessions' ids, primary first. */
+export function saveWorkspace(id: string, sessions: string[], dir = sessionsDir()) {
+	mkdirSync(dir, { recursive: true });
+	const data: SavedWorkspace = { id, sessions, updatedAt: new Date().toISOString() };
+	writeAtomic(join(dir, `${id}.workspace.json`), data, "\t");
+}
+
 /** The command that resumes a saved session; `appName` is the executable's name. */
 export const resumeHint = (id: string, appName = "ouroboros") => `To resume this session: ${appName} --resume ${id}`;

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BackendOptions, loadHistory, loadSaved, parseModelSpec, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
+import { type BackendOptions, loadHistory, loadSaved, loadWorkspace, saveWorkspace, parseModelSpec, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
 import { FakeBackend } from "../packages/server/test/fake-backend.ts";
 import { CliError, parseCli } from "../src/cli.ts";
 
@@ -260,4 +260,44 @@ test("SessionStore: writes the workspace root", () => {
 	const store = new SessionStore({ id: "w1", cwd: "/w/pkg", root: "/w", rounds: 2, roles: { builder: { spec: "claude:m" } } }, dir);
 	store.setSessionId("builder", "x");
 	expect(JSON.parse(readFileSync(join(dir, "w1.json"), "utf8")).root).toBe("/w");
+});
+
+test("saveWorkspace / loadWorkspace: round-trip, missing file, invalid id", () => {
+	const dir = tmp();
+	expect(loadWorkspace("w1", dir)).toBeUndefined();
+	saveWorkspace("w1", ["a1", "b1"], dir);
+	expect(loadWorkspace("w1", dir)).toMatchObject({ id: "w1", sessions: ["a1", "b1"] });
+	expect(() => loadWorkspace("../x", dir)).toThrow(/invalid workspace id/);
+});
+
+test("parseCli: --resume <workspace id> resumes the primary session and lists the others", () => {
+	const root = tmp();
+	const sub = join(root, "sub");
+	mkdirSync(sub);
+	const sessions: Record<string, SavedSession> = {
+		p1: { ...saved(root), id: "p1", root },
+		e1: { ...saved(sub), id: "e1", root, rounds: 2 },
+	};
+	const load = (id: string) => {
+		if (!sessions[id]) throw new Error(`no saved session "${id}"`);
+		return sessions[id];
+	};
+	const loadWs = (id: string) => {
+		if (id !== "w1") return undefined;
+		return { id: "w1", sessions: ["p1", "gone", "e1"], updatedAt: "" };
+	};
+	const c = parseCli(["--resume", "w1"], load, loadWs);
+	expect(c.workspace).toBe("w1");
+	expect(c.resume?.id).toBe("p1");
+	expect(c.cwd).toBe(root);
+	expect(c.rounds).toBe(4);
+	expect(c.resumeMore.map((s) => s.id)).toEqual(["e1"]);
+	expect(c.warnings).toEqual([expect.stringMatching(/gone/)]);
+
+	// A plain session id still works.
+	const d = parseCli(["--resume", "e1"], load, loadWs);
+	expect(d.workspace).toBeUndefined();
+	expect(d.resume?.id).toBe("e1");
+	expect(d.resumeMore).toEqual([]);
+	expect(() => parseCli(["--resume", "nope"], load, loadWs)).toThrow(/no saved session "nope"/);
 });

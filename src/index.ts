@@ -10,6 +10,9 @@ import {
 	generateTitle,
 	loadHistory,
 	loadSaved,
+	loadWorkspace,
+	resolveWorkspace,
+	type SavedSession,
 	newSessionId,
 	parseModelSpec,
 	type SavedHistory,
@@ -19,6 +22,7 @@ import {
 	SettingsStore,
 	startServer,
 	WakeLock,
+	saveWorkspace,
 } from "@zolbooo/ouroboros-server";
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
@@ -34,7 +38,7 @@ function fail(msg: string): never {
 
 let cfg: CliConfig;
 try {
-	cfg = parseCli(Bun.argv.slice(2), (id) => loadSaved(id));
+	cfg = parseCli(Bun.argv.slice(2), (id) => loadSaved(id), (id) => loadWorkspace(id));
 } catch (e) {
 	if (e instanceof CliError) fail(e.message);
 	throw e;
@@ -73,6 +77,8 @@ if (cfg.resume) {
 	}
 }
 
+for (const w of cfg.warnings) printWarning(`--resume: ${w}`);
+
 const safeSave = (fn: () => void) => {
 	try {
 		fn();
@@ -82,20 +88,37 @@ const safeSave = (fn: () => void) => {
 };
 const onNotice = printWarning;
 
+/** A session's models, efforts, rounds and finish mode: the launch's flags, or a resumed workspace session's saved ones. */
+type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "planner" | "rounds" | "finish">;
+
+/** The settings a resumed workspace's other session starts with: its own saved models, efforts, rounds and finish. */
+function savedSettings(saved: SavedSession): SessionSettings {
+	const role = (r: "builder" | "simplifier") => (saved.roles[r] ? { spec: saved.roles[r].spec, effort: saved.roles[r].effort } : cfg[r]);
+	const p = saved.roles.planner;
+	return {
+		builder: role("builder"),
+		simplifier: role("simplifier"),
+		// The default planner keeps its fallback chain; another saved model doesn't.
+		planner: p ? { spec: p.spec, effort: p.effort, explicit: p.spec === cfg.planner.spec ? cfg.planner.explicit : true } : cfg.planner,
+		rounds: saved.rounds ?? cfg.rounds,
+		finish: saved.finish ?? cfg.finish,
+	};
+}
+
 /**
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resumeIds` are the
- * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume.
+ * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume. `opts` are its models and loop settings (default: the launch's flags).
  */
-function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory) {
+function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory, opts: SessionSettings = cfg) {
 	const store = new SessionStore({
 		id,
 		cwd: dir,
 		root: cwd,
-		rounds: cfg.rounds,
-		finish: cfg.finish,
+		rounds: opts.rounds,
+		finish: opts.finish,
 		yolo: cfg.yolo,
 		loopEnabled: settings.get().loopEnabled,
-		roles: { builder: { ...cfg.builder, sessionId: resume.builder }, simplifier: { ...cfg.simplifier, sessionId: resume.simplifier }, planner: { spec: cfg.planner.spec, effort: cfg.planner.effort, sessionId: resume.planner } },
+		roles: { builder: { ...opts.builder, sessionId: resume.builder }, simplifier: { ...opts.simplifier, sessionId: resume.simplifier }, planner: { spec: opts.planner.spec, effort: opts.planner.effort, sessionId: resume.planner } },
 	});
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
@@ -109,7 +132,10 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 				yolo: cfg.yolo,
 				readOnly: o.role !== "builder",
 				resumeSessionId,
-				onSessionId: (sid) => safeSave(() => store.setSessionId(o.role, sid)),
+				onSessionId: (sid) => safeSave(() => {
+					store.setSessionId(o.role, sid);
+					saveWorkspaceFile();
+				}),
 				onNotice,
 				// A failed save throws, so the agent is told its feedback was not recorded.
 				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd: dir }),
@@ -118,11 +144,11 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		},
 		parseSpec: parseModelSpec,
 		cwd: dir,
-		builder: cfg.builder,
-		simplifier: cfg.simplifier,
-		planner: cfg.planner,
-		rounds: cfg.rounds,
-		finish: cfg.finish,
+		builder: opts.builder,
+		simplifier: opts.simplifier,
+		planner: opts.planner,
+		rounds: opts.rounds,
+		finish: opts.finish,
 		yolo: cfg.yolo,
 		generateTitle,
 		restore,
@@ -141,8 +167,10 @@ const resumed = AGENT_ROLES.filter((r) => resumeIds[r]);
 const settings = new SettingsStore(undefined, { loopEnabled: cfg.loopEnabled });
 const feedback = new FeedbackStore();
 const wakeLock = new WakeLock(settings.get());
-// Every session's store, including closed sessions', so all of them are flushed and listed on exit.
+// Every session's store, including closed sessions', so all of them are flushed on exit.
 const stores = new Map<string, SessionStore>();
+// The launch's one resume id: a resumed workspace keeps its id, so exiting again prints the same command.
+const workspaceId = cfg.workspace ?? newSessionId();
 let awake = settings.get();
 settings.subscribe((s) => {
 	// Only keep-awake changes reach the wake lock; a Loop toggle would otherwise retry caffeinate and lid sleep.
@@ -153,19 +181,51 @@ settings.subscribe((s) => {
 });
 process.on("exit", () => wakeLock.dispose());
 const sessions = new SessionManager(buildSession, newSessionId, cwd);
+// The open sessions that have started, primary first (closed sessions are no longer in the manager).
+const workspaceSessions = () => sessions.all().map((e) => e.id).filter((id) => stores.get(id)?.started);
+const saveWorkspaceFile = () =>
+	safeSave(() => {
+		const ids = workspaceSessions();
+		if (ids.length) saveWorkspace(workspaceId, ids);
+	});
 sessions.subscribe((e) => {
-	if (e.type === "removed") safeSave(() => stores.get(e.id)?.flushHistory());
+	if (e.type === "removed") {
+		safeSave(() => stores.get(e.id)?.flushHistory());
+		// A session the user closed is no longer part of the workspace.
+		saveWorkspaceFile();
+	}
 	// Busy while any session is.
 	wakeLock.setBusy(sessions.busy);
 });
 const first = sessions.add(cfg.resume?.id ?? newSessionId(), (id, peers) => buildSession(id, peers, cfg.sessionCwd, resumeIds, cfg.resume ? loadHistory(cfg.resume.id) : undefined));
+// A resumed workspace's other sessions, each with its own saved models and conversations.
+for (const saved of cfg.resumeMore) {
+	try {
+		const dir = resolveWorkspace(cwd, saved.cwd).cwd;
+		const opts = savedSettings(saved);
+		const ids: Partial<Record<AgentRole, string>> = {};
+		for (const role of AGENT_ROLES) {
+			const sid = saved.roles[role]?.sessionId;
+			if (!sid) continue;
+			if (saved.cwd !== dir) printWarning(`session ${saved.id}'s directory moved; its ${role} starts a new conversation.`);
+			else ids[role] = sid;
+		}
+		sessions.add(saved.id, (id, peers) => buildSession(id, peers, dir, ids, loadHistory(saved.id), opts));
+	} catch (e) {
+		printWarning(`--resume: skipped session ${saved.id}: ${(e as Error).message}`);
+	}
+}
 const flushHistory = () => {
 	for (const store of stores.values()) safeSave(() => store.flushHistory());
+	saveWorkspaceFile();
 };
 const printResumeHint = () => {
-	for (const store of stores.values()) if (store.started) printResumeCommand(store.id);
+	const n = workspaceSessions().length;
+	if (n) printResumeCommand(workspaceId, n);
 };
-if (cfg.resume) {
+if (cfg.workspace) {
+	printStatus(`Resuming workspace ${workspaceId} (${sessions.all().length} session${sessions.all().length === 1 ? "" : "s"}).`);
+} else if (cfg.resume) {
 	printStatus(`Resuming session ${first.id}${resumed.length ? ` (${resumed.join(" and ")})` : ""}.`);
 }
 
