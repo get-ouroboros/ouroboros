@@ -22,7 +22,7 @@ import {
 } from "@zolbooo/ouroboros-server";
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
-import { printBanner } from "./banner.ts";
+import { formatRunning, printBanner } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
 
 function fail(msg: string): never {
@@ -187,7 +187,7 @@ try {
 	fail(isPortTaken(e) ? `port ${cfg.port} is already in use; pick another with --port` : (e as Error).message);
 }
 
-console.log(`ouroboros is running in ${cwd}\nOpen ${server.url}\nPress Ctrl+C to quit.`);
+console.log(formatRunning(cwd, server.url));
 if (cfg.open && process.platform === "darwin") Bun.spawn(["open", server.url], { stdout: "ignore", stderr: "ignore" });
 
 let quitting = false;

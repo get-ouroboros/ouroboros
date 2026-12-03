@@ -319,3 +319,20 @@ export function printBanner(): void {
 	const size = Math.min(DEFAULT_SIZE, (process.stdout.columns ?? 80) - 4);
 	console.log(`${render(detectColors(), size)}\n`);
 }
+
+/** The "running" lines printed once the server is up: the working directory and the URL to open. */
+export function formatRunning(cwd: string, url: string): string {
+	const color = process.stdout.isTTY && detectColors() !== mono;
+	const style = (sgr: string, text: string) => (color ? `\x1b[${sgr}m${text}\x1b[0m` : text);
+	const home = process.env.HOME;
+	const dir = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
+	const label = (text: string) => style("2", text.padEnd(10));
+	return [
+		`  ${style("1;32", "●")} ${style("1", "ouroboros is running")}`,
+		"",
+		`  ${label("Directory")}${style("1", dir)}`,
+		`  ${label("Open")}${style("1;4;36", url)}`,
+		"",
+		`  ${style("2", "Press Ctrl+C to quit.")}`,
+	].join("\n");
+}
