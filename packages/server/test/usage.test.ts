@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { pace, parseAgyUsage, parseClaudeUsage, resetIn, trajectory, type Usage, usageText, WINDOW_MS } from "@zolbooo/ouroboros-protocol/usage";
+import { pace, parseAgyUsage, parseLimitError, parseClaudeUsage, resetIn, trajectory, type Usage, usageText, WINDOW_MS } from "@zolbooo/ouroboros-protocol/usage";
 
 const NOW = Date.parse("2026-12-02T10:00:00Z");
 const H = 3600_000;
@@ -151,5 +151,23 @@ describe("per-model (Fable) pace", () => {
 		const u = parseClaudeUsage(r, "claude-opus-5-5")!;
 		expect(trajectory(u, NOW)).toEqual({ level: "ok", text: "on pace" });
 		expect(trajectory({ windows: u.groups!.find((g) => g.name === "Fable")!.windows }, NOW)!.level).toBe("limit");
+	});
+});
+
+describe("parseLimitError", () => {
+	test("agy quota error becomes a short reason with reset", () => {
+		const msg = 'agy: agy failed: error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14m35s.\nAGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14m35s.","status":"RESOURCE_EXHAUSTED","error_code":429}';
+		expect(parseLimitError(msg)).toEqual({ backend: "agy", reason: "Individual quota reached. Please upgrade your subscription to increase your limits.", resetText: "in 14m35s" });
+	});
+
+	test("claude limit messages", () => {
+		expect(parseLimitError("Claude turn failed: Claude AI usage limit reached|1700000000")).toEqual({ backend: undefined, reason: "Claude AI usage limit reached", resetAt: 1_700_000_000_000 });
+		expect(parseLimitError("Claude turn failed: You've hit your limit · resets 5pm (Europe/London)")).toEqual({ backend: undefined, reason: "You've hit your limit", resetText: "5pm (Europe/London)" });
+		expect(parseLimitError("Quota exceeded. Resets in 5 minutes.")).toMatchObject({ reason: "Quota exceeded.", resetText: "in 5 minutes" });
+	});
+
+	test("other errors are not limit errors", () => {
+		expect(parseLimitError("Claude turn failed: ENOENT no such file")).toBeUndefined();
+		expect(parseLimitError("context limit exceeded (429 tokens)")).toBeUndefined();
 	});
 });

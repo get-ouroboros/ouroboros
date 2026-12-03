@@ -197,3 +197,28 @@ export function trajectory(u: Usage, now = Date.now()): { level: PaceLevel; text
 	if (p.level === "ahead") return { level: "ahead", text: `${pre}ahead: ~${Math.round(p.projected * 100)}% by reset` };
 	return { level: "ok", text: "on pace" };
 }
+
+/** A backend error caused by an exhausted usage limit / quota / rate limit, in a form fit for people. */
+export interface LimitError {
+	/** Backend that reported it, from the "name: " prefix, when present. */
+	backend?: string;
+	/** The provider's own sentence, without codes, JSON or wrapper prefixes. */
+	reason: string;
+	/** When it resets: an epoch ms if known exactly, else the provider's wording, ready to show ("in 14m35s", "5pm"). */
+	resetAt?: number;
+	resetText?: string;
+}
+
+const LIMIT_RE = /RESOURCE_EXHAUSTED|rate[ _-]?limit|quota (?:reached|exceeded|exhausted)|usage limit|hit your (?:usage )?limit|insufficient_quota|too many requests/i;
+
+/** Recognises limit errors in an error message; undefined for any other error. */
+export function parseLimitError(message: string): LimitError | undefined {
+	if (!LIMIT_RE.test(message)) return undefined;
+	const backend = /^([\w.-]+):\s/.exec(message)?.[1];
+	const reason = message.split("\n")[0]!.replace(/^(?:[\w.-]+(?: turn)? failed:\s*|[\w.-]+:\s*)+/i, "").trim();
+	// Claude Code's "Claude AI usage limit reached|<epoch seconds>".
+	const epoch = /\|(\d{9,})$/.exec(reason);
+	if (epoch) return { backend, reason: reason.slice(0, epoch.index), resetAt: Number(epoch[1]) * 1000 };
+	const reset = /\s*(?:[·,]\s*)?resets? (?:at )?([^.·]+)\.?$/i.exec(reason);
+	return reset ? { backend, reason: reason.slice(0, reset.index), resetText: reset[1]!.trim() } : { backend, reason };
+}
