@@ -63,23 +63,28 @@ export function reviewPrompt(round: number, task: string | undefined, builderMes
 	const message = `The builder's latest message:\n<builder_message>\n${builderMessage?.trim() || "(none available)"}\n</builder_message>`;
 	const format = `Reply with a short numbered list. For each item give the file, what to change, and why. Write the whole review directly in your chat reply: do not save it to a file, plan, artifact or document, and do not create or edit any files yourself; the builder will make the changes. If nothing is worth changing, reply with exactly ${NO_SUGGESTIONS}.`;
 	const criteria = `Suggest concrete simplifications that keep the behaviour the same: removing code, abstractions, options or files that aren't needed, merging duplicated logic, deleting dead code, or using a plainly simpler approach. Only include changes that are clearly worth making.`;
-	if (round > 1) {
-		return [
+	// The structure rules of the deslop-please linter (https://github.com/deterministic-machines/deslop-please).
+	const structure = [
+		`Also review the structure of the code the builder touched, by one idea: deep modules with narrow interfaces, so a caller only needs to know the interface. Look for:`,
+		`- module cycle: modules that use each other.`,
+		`- tangle: types or modules that know each other without forming a module cycle, such as a module and its child module.`,
+		`- field leak: a type's fields read or written by code outside the type, in several places.`,
+		`- shallow module: a module whose callers use most of its functions, so its interface hides little.`,
+		`Fix these from first principles, not with mechanical moves that only hide them (a getter per field or a re-export). For a module cycle or tangle, work out the intended layers of abstraction and which module belongs at which layer. For a field leak or shallow module, ask why the fields or functions exist and how they are used, and whether that use can go behind a narrow interface; treat the leaks of one type together rather than one at a time. For each structural suggestion, add a small text diagram of the structure before and after.`,
+	].join("\n");
+	const head = round > 1
+		? [
 			`The builder has applied (or declined, with reasons) your earlier suggestions.`,
 			message,
 			`Now do a fresh, full simplification review of the current code, as if seeing it for the first time. Don't just check whether your earlier suggestions were applied: the changes may have exposed new opportunities, and earlier rounds likely missed some. Re-read the changed files and the code around them (git diff against the starting point, if this is a git repository). Don't repeat a suggestion the builder declined unless its reason is wrong.`,
-			criteria,
-			format,
-		].join("\n\n");
-	}
-	return [
-		`You are reviewing work that another agent, the builder, did in this working directory.`,
-		task ? `The task it was given:\n<task>\n${task.trim()}\n</task>` : `The builder's task isn't restated here; infer it from the code and its message.`,
-		message,
-		`Don't rely on that summary. Inspect the actual files and the diff (git status / git diff, if this is a git repository) yourself.`,
-		criteria,
-		format,
-	].join("\n\n");
+		]
+		: [
+			`You are reviewing work that another agent, the builder, did in this working directory.`,
+			task ? `The task it was given:\n<task>\n${task.trim()}\n</task>` : `The builder's task isn't restated here; infer it from the code and its message.`,
+			message,
+			`Don't rely on that summary. Inspect the actual files and the diff (git status / git diff, if this is a git repository) yourself.`,
+		];
+	return [...head, criteria, structure, format].join("\n\n");
 }
 
 export function applyPrompt(suggestions: string): string {
