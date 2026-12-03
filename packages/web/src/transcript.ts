@@ -1,10 +1,10 @@
 // Renders session events into each pane's transcript.
 
 import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type SessionEvent } from "@zolbooo/ouroboros-protocol";
-import { send, sessionId, token } from "./connection.ts";
+import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, baseLabel, type Pane, panes, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
-import { paneRoles, roleLabel } from "./store.ts";
+import { paneRoles, roleLabel, store } from "./store.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -683,10 +683,12 @@ function userBubble(text: string): HTMLElement {
 }
 
 /**
- * Edit a user message in place of its bubble: Send resends the edited text as a new message (routed as the
- * composer would, text only), Cancel or Escape puts the bubble back. The composer's draft is left alone.
+ * Edit a user message in place of its bubble. A chat message the server can rewind to (mid) is replaced: the server
+ * drops it and everything after it, rewinds the agent and sends the new text (see rewindPane). Any other message
+ * (steers, answers, older history) is resent as a new message, routed as the composer would (text only). Cancel or
+ * Escape puts the bubble back. The composer's draft is left alone.
  */
-function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTMLElement, edit: HTMLButtonElement) {
+function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTMLElement, edit: HTMLButtonElement, mid?: string) {
 	if (!bubble.isConnected) return; // already being edited
 	const form = el("form", css.userEdit);
 	const input = form.appendChild(el("textarea"));
@@ -711,7 +713,17 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 	form.addEventListener("submit", (ev) => {
 		ev.preventDefault();
 		const t = input.value.trim();
-		if (t && sendMessage(role, t)) close(false);
+		if (!t) return;
+		if (!mid) {
+			if (sendMessage(role, t)) close(false);
+			return;
+		}
+		if (ok.disabled) return;
+		// Rewinding under a running turn would race the agent still writing to its conversation.
+		if (store.state?.busy) return flash("Stop the running turn before editing a message.");
+		if (t === text) return close(true);
+		send({ type: "edit", role, mid, text: t });
+		close(false);
 	});
 	// Escape cancels, and is handled here so it doesn't also count towards Escape-twice-to-stop.
 	form.addEventListener("keydown", (ev) => {
@@ -737,12 +749,14 @@ function userMessage(e: UserEvent): HTMLElement {
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
 	// The bubble, with images above it, Copy/Edit actions under it and, for a steer, a quiet status line.
 	const wrap = el("div", `${css.userWrap} ${css.msg}`);
+	const mid = e.source === "chat" ? e.mid : undefined;
 	if (images) wrap.append(images);
 	if (e.text) {
 		const bubble = userBubble(e.text);
-		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit));
+		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit, mid));
 		wrap.append(bubble, actions);
 	}
+	if (mid) wrap.dataset.mid = mid;
 	if (e.source !== "steer") return wrap;
 	wrap.id = `steer-${e.role}-${e.id}`;
 	if (e.to) {
@@ -869,6 +883,29 @@ function questionCard(e: Extract<SessionEvent, { type: "question" }>) {
 	dismiss.onclick = () => send({ type: "question", id: e.id });
 	(card as HTMLElement & { questions?: Question[] }).questions = e.questions;
 	return card;
+}
+
+/** An edited message's rewind: remove it and everything after it from the pane, with the turns, tools and
+ *  subagents (and their sidebar card) that went with them. The server then sends the new message. */
+function rewindPane(p: Pane, mid: string) {
+	const from = [...p.log.children].find((c) => c instanceof HTMLElement && c.dataset.mid === mid);
+	if (!from) return;
+	// Leave any subagent view first, so its window is back inside the transcript before it goes.
+	for (const t of p.turns.values()) if (t.agents?.selected) selectSubagent(p.role, t.agents, undefined);
+	while (from.nextSibling) from.nextSibling.remove();
+	from.remove();
+	let cardGone = false;
+	for (const [n, t] of p.turns) {
+		if (t.box.isConnected) continue;
+		if (t.agents) cardGone = true;
+		p.turns.delete(n);
+	}
+	for (const [id, d] of p.tools) if (!d.row.isConnected) p.tools.delete(id);
+	for (const [id, sub] of p.subagents) if (!sub.root.isConnected) p.subagents.delete(id);
+	// The sidebar shows the latest turn's subagents; that turn is gone, so is its list.
+	if (cardGone) setRoleAgents(p.role, null);
+	setContext(p.role, undefined);
+	touched();
 }
 
 export function clearPane(p: Pane) {
@@ -1020,6 +1057,9 @@ export function renderEvent(e: SessionEvent): void {
 		}
 		case "cleared":
 			clearPane(panes[e.role]);
+			break;
+		case "rewound":
+			rewindPane(panes[e.role], e.mid);
 			break;
 		case "info":
 			if (e.setting) settingNote(e.role, e.setting, e.text);

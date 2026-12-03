@@ -1,4 +1,6 @@
 import {
+	forkSession,
+	getSessionMessages,
 	query,
 	type AgentDefinition,
 	type CanUseTool,
@@ -18,6 +20,8 @@ import { type AgentEvent, type Backend, type BackendOptions, type Effort, type F
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
+
+type UUID = ReturnType<typeof crypto.randomUUID>;
 
 const STATIC_MODELS = ["claude-mythos-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
@@ -102,6 +106,8 @@ export class ClaudeBackend implements Backend {
 	private contextUsed?: number; // last context count emitted
 	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
 	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> }; onCancel: () => void } | undefined;
+	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(). */
+	private nextPromptId?: UUID;
 	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
 	private feedbackCallers = new FeedbackCallers(); // which subagent, if any, made each feedback call
 
@@ -175,11 +181,16 @@ export class ClaudeBackend implements Backend {
 		let ended = false;
 		let partial = "";
 		const startSession = this.sessionId;
+		// The checkpoint's uuid goes on the first attempt's prompt only: a retry may land in the same session.
+		let promptId = this.nextPromptId;
+		this.nextPromptId = undefined;
 		const work = runWithFallback(
 			this.model,
 			this.fallbacks,
 			(model, produced) => {
 				this.model = model;
+				const id = promptId;
+				promptId = undefined;
 				return this.runQuery(
 					prompt,
 					(e) => {
@@ -190,6 +201,7 @@ export class ClaudeBackend implements Backend {
 					},
 					images,
 					onCancel,
+					id,
 				);
 			},
 			(from, to) => {
@@ -211,11 +223,11 @@ export class ClaudeBackend implements Backend {
 		return Promise.race([work, stopped]);
 	}
 
-	private async runQuery(prompt: string, onEvent: (e: AgentEvent) => void, images: ImageAttachment[] | undefined, onCancel: () => void): Promise<TurnResult> {
+	private async runQuery(prompt: string, onEvent: (e: AgentEvent) => void, images: ImageAttachment[] | undefined, onCancel: () => void, promptId?: UUID): Promise<TurnResult> {
 		const abort = new AbortController();
 		// Streaming input, so steer() can push messages into the live query.
 		const input = new InputStream();
-		input.push(taskNoteFor(this.opts) + prompt, undefined, images);
+		input.push(taskNoteFor(this.opts) + prompt, undefined, images, undefined, promptId);
 		const options = this.buildOptions(abort);
 		const q = query({ prompt: input.messages(), options });
 		const run = { abort, cancelled: false, input, q, onCancel };
@@ -406,6 +418,27 @@ export class ClaudeBackend implements Backend {
 		});
 	}
 
+	/** The session as it is now and the uuid the next prompt will carry (the CLI keeps it as the entry's uuid). */
+	checkpoint(): string {
+		this.nextPromptId = crypto.randomUUID();
+		return JSON.stringify({ s: this.sessionId ?? null, u: this.nextPromptId });
+	}
+
+	/** Forks the checkpoint's session up to the entry before its prompt and continues the fork; the original session
+	 *  is left untouched, so earlier checkpoints stay valid. A prompt that opened its session just resets. */
+	async rewind(checkpoint: string): Promise<void> {
+		const cp = JSON.parse(checkpoint) as { s: string | null; u: string };
+		if (!cp.s) return this.reset();
+		const messages = await getSessionMessages(cp.s, { dir: this.opts.cwd, includeSystemMessages: true });
+		const i = messages.findIndex((m) => m.uuid === cp.u);
+		if (i < 0) throw new Error("That message is not in the agent's saved conversation, so it cannot be edited.");
+		if (i === 0) return this.reset();
+		const { sessionId } = await forkSession(cp.s, { dir: this.opts.cwd, upToMessageId: messages[i - 1]!.uuid });
+		this.sessionId = sessionId;
+		this.opts.onSessionId?.(sessionId);
+		this.contextUsed = undefined;
+	}
+
 	async reset(): Promise<void> {
 		this.sessionId = undefined;
 		this.opts.onSessionId?.(undefined);
@@ -540,8 +573,7 @@ export class InputStream {
 	/** Callbacks for pushed messages the model has not consumed yet, by uuid. */
 	private watchers = new Map<string, (delivered: boolean) => void>();
 
-	push(text: string, priority?: SDKUserMessage["priority"], images?: ImageAttachment[], onDelivered?: (delivered: boolean) => void): string {
-		const uuid = crypto.randomUUID();
+	push(text: string, priority?: SDKUserMessage["priority"], images?: ImageAttachment[], onDelivered?: (delivered: boolean) => void, uuid: UUID = crypto.randomUUID()): string {
 		this.pending.add(uuid);
 		if (onDelivered) this.watchers.set(uuid, onDelivered);
 		this.queue.push({ type: "user", message: { role: "user", content: userContent(text, images) }, parent_tool_use_id: null, uuid, ...(priority && { priority }) });

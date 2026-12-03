@@ -178,6 +178,8 @@ export class Session {
 	/** Steers the backend could not take mid-turn; prepended to the role's next prompt. */
 	private steerQueue: Record<string, { id: string; text: string; images?: ImageAttachment[] }[]> = {};
 	private steerSeq = 0;
+	/** Last id given to an editable chat message (SessionEvent mid). */
+	private msgSeq = 0;
 	/** Set by sendNow: the interrupted chat turn is followed by one carrying the queued steers. */
 	private sendNowPending: Record<string, boolean> = {};
 	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes. */
@@ -299,6 +301,7 @@ export class Session {
 				this.questionSeq = Math.max(this.questionSeq, seq(e.id));
 			} else if (e.type === "permission-resolved" || e.type === "question-resolved") pending.delete(e.id);
 			else if (e.type === "user" && e.source === "steer") this.steerSeq = Math.max(this.steerSeq, seq(e.id));
+			else if (e.type === "user" && e.source === "chat" && e.mid) this.msgSeq = Math.max(this.msgSeq, seq(e.mid));
 			else if (e.type === "agent" && e.event.type === "tool") {
 				if (e.event.input !== undefined || e.event.output !== undefined) this.detailed.push(e);
 				const path = isReadTool(e.event.name) ? inputPath(e.event.input) : undefined;
@@ -545,7 +548,9 @@ export class Session {
 			this.assertIdle(agent);
 		}
 		const role = this.paneOf(agent);
-		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }) });
+		// A message to the pane's own agent can be edited later: note where its conversation stood before it.
+		const checkpoint = agent === role ? this.backends[agent]!.checkpoint?.() : undefined;
+		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint }) });
 		if (role === this.primary) this.requestTitle(text);
 		await run(images);
 	}
@@ -575,6 +580,43 @@ export class Session {
 
 	get cwd(): string {
 		return this.o.cwd;
+	}
+
+	/**
+	 * Replaces an earlier chat message of the role: its agent is rewound to just before the message, the message and
+	 * everything after it leave the role's transcript (and the saved history), and text is sent in its place (with
+	 * the original images). The role must be idle: rewinding a conversation the agent is still writing to would race it.
+	 */
+	async edit(role: Role, mid: string, text: string): Promise<void> {
+		this.assertPane(role);
+		if (!text.trim()) throw new Error("Empty message.");
+		this.assertIdle(role);
+		const old = this.log.find((e) => e.type === "user" && e.source === "chat" && e.role === role && e.mid === mid);
+		if (old?.type !== "user" || old.source !== "chat" || !old.checkpoint) throw new Error("That message can no longer be edited.");
+		const b = this.backends[role]!;
+		if (!b.rewind) throw new Error(`The ${role}'s backend cannot rewind its conversation.`);
+		await b.rewind(old.checkpoint);
+		this.assertIdle(role);
+		const i = this.log.indexOf(old);
+		if (i < 0) throw new Error("That message can no longer be edited.");
+		// Later events of other panes stay; role-less ones (loop phases, notes for every pane) go, except the
+		// resolutions of other panes' prompts.
+		const keep = (e: SessionEvent) => ("role" in e && e.role !== undefined ? e.role !== role : e.type === "permission-resolved" || e.type === "question-resolved");
+		this.log = [...this.log.slice(0, i), ...this.log.slice(i + 1).filter(keep)];
+		this.detailed = this.detailed.filter((e) => this.log.includes(e));
+		this.steerQueue[role] = [];
+		this.interrupted = undefined;
+		delete this.peersSeen[role];
+		if (role === this.primary) {
+			this.clearPlan();
+			this.planning = false;
+			this.lastBuilderText = undefined;
+		}
+		// Live clients only: the log no longer holds the message, so a replay needs no marker.
+		const rewound: SessionEvent = { type: "rewound", role, mid };
+		for (const fn of this.listeners) fn(rewound);
+		this.emitState();
+		await this.chat(role, text, old.images);
 	}
 
 	/** Prepends the peer-session note when it changed since the role last saw it. */

@@ -64,7 +64,9 @@ export interface SessionState {
 /** Everything the page renders. JSON-serialisable. */
 export type SessionEvent =
 	| { type: "state"; state: SessionState }
-	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[] }
+	/** mid: set when the message can be edited (see the "edit" client message); checkpoint: the server's opaque
+	 *  rewind point for it (Backend.checkpoint). */
+	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[]; mid?: string; checkpoint?: string }
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
 	 *  places it among that turn's output at this point rather than after the whole turn. tracked: injected, and a
@@ -91,6 +93,8 @@ export type SessionEvent =
 	/** answers is undefined when the user dismissed the questions (or they were cancelled). */
 	| { type: "question-resolved"; id: string; answers?: QuestionAnswer[] }
 	| { type: "cleared"; role: Role }
+	/** The role's chat message mid and everything after it in the role's transcript were removed (an edit). */
+	| { type: "rewound"; role: Role; mid: string }
 	| { type: "info"; role?: Role; text: string; /** Set on model/effort change notes: "model:<role>" or "effort:<role>". */ setting?: string }
 	| { type: "error"; role?: Role; message: string };
 

@@ -232,6 +232,11 @@ export interface Backend {
 	usage?(): Promise<Usage | undefined>;
 	/** The backend's current session id, if it has one (Claude: the SDK session to resume or fork). */
 	currentSessionId?(): string | undefined;
+	/** Marks the point just before the next send(): an opaque token rewind() can return the conversation to
+	 *  (dropping that send's prompt and everything after it). Absent when the backend cannot rewind. */
+	checkpoint?(): string;
+	/** Return the conversation to a checkpoint() taken earlier; the next send() continues from there. */
+	rewind?(checkpoint: string): Promise<void>;
 	/** Drop the conversation; the next send() starts a fresh one. */
 	reset(): Promise<void>;
 	close(): Promise<void>;
@@ -279,6 +284,9 @@ export type ClientMessage = { id?: string } & (
 	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; to?: SteerTarget }
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
 	| { type: "sendNow"; role: Role }
+	/** Replace an earlier chat message (by its SessionEvent mid) with text: the role's transcript and agent are
+	 *  rewound to just before it, then text is sent as the next turn. The role must be idle. */
+	| { type: "edit"; role: Role; mid: string; text: string }
 	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
 	| { type: "cancelSteer"; role: Role; id: string }
 	| { type: "loop"; task?: string; images?: ImageAttachment[] }
