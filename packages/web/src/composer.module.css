@@ -25,10 +25,22 @@
 	padding: 4px 4px 6px 0;
 	font-size: 15px;
 	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	position: relative;
 	field-sizing: content;
 	min-height: 1.5em;
 	max-height: 30vh;
 }
+/* a leading slash command is highlighted: the textarea's own text goes transparent over a mirror that paints it */
+.field { position: relative; }
+.mirror {
+	position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+	padding: 4px 4px 6px 0; font-size: 15px; line-height: 1.5;
+	white-space: pre-wrap; overflow-wrap: break-word; color: var(--text);
+}
+.composer textarea.hasCmd { color: transparent; caret-color: var(--text); }
+.cmdMark { color: var(--clay); background: color-mix(in srgb, var(--clay) 12%, transparent); border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--clay) 12%, transparent); }
 .composer textarea::placeholder { color: var(--muted); }
 /* One row: Send and Stop never wrap; the pickers, toggles and select shrink (ellipsis) instead. */
 .bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; margin-left: -6px; }

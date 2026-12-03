@@ -159,7 +159,7 @@ const paneHtml = () => `
 	<form class="${c.composer}" data-q="form">
 		<div class="${c.escHint}" data-q="escHint" role="status" hidden>Press Esc again to stop</div>
 		<ul class="${c.cmdMenu}" role="listbox" aria-label="Commands" data-q="menu" hidden></ul>
-		<textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea>
+		<div class="${c.field}"><div class="${c.mirror}" data-q="mirror" aria-hidden="true"></div><textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea></div>
 		<div class="${c.bar}" data-q="bar">
 			<span class="${c.pickerWrap}">
 				<button type="button" class="${c.picker}" data-q="picker" aria-haspopup="dialog" aria-expanded="false"></button>
@@ -355,6 +355,7 @@ function createPane(role: Role) {
 			// Already checked before taking the attachments, so they're never lost to a late refusal.
 			routeMessage(p, text, images);
 		});
+		initCommandHighlight(input, q("mirror"));
 		const menu = initCommandMenu(p, q("menu"));
 		p.input.addEventListener("keydown", (ev) => {
 			if (menu(ev)) return;
@@ -539,6 +540,38 @@ function initEscapeStop() {
 		hint.hidden = false;
 		armed = { pane, hint, timer: setTimeout(disarm, ESC_WINDOW_MS) };
 	});
+}
+
+/** A leading known command, e.g. "/btw" in "/btw why?": the part the composer highlights. */
+export function commandPrefix(text: string): string {
+	const m = /^\/\S+(?=\s|$)/.exec(text);
+	return m && COMMANDS.some((cmd) => cmd.name === m[0]) ? m[0] : "";
+}
+
+/** Paints the textarea's text in a mirror behind it, with a leading command highlighted. Catches every
+ * write to `value` too (drafts, Resend, btw), not just typing. */
+function initCommandHighlight(input: HTMLTextAreaElement, mirror: HTMLElement) {
+	const sync = () => {
+		const v = input.value;
+		const cmd = commandPrefix(v);
+		input.classList.toggle(c.hasCmd!, !!cmd);
+		if (!cmd) return mirror.replaceChildren();
+		// A trailing newline needs a character after it or the mirror is a line short.
+		mirror.replaceChildren(el("mark", c.cmdMark, cmd), `${v.slice(cmd.length)}\u200b`);
+		mirror.scrollTop = input.scrollTop;
+	};
+	const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
+	Object.defineProperty(input, "value", {
+		configurable: true,
+		get: () => desc.get!.call(input),
+		set: (v: string) => {
+			desc.set!.call(input, v);
+			sync();
+		},
+	});
+	input.addEventListener("input", sync);
+	input.addEventListener("scroll", () => (mirror.scrollTop = input.scrollTop));
+	sync();
 }
 
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
