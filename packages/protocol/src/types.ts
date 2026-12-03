@@ -343,7 +343,7 @@ export interface DirListing {
 export interface GlobalSettings {
 	/** Keep the Mac awake while any agent turn or loop is running. */
 	preventSleep: boolean;
-	/** Let the Mac sleep when its display (lid) is closed, even while awake for a task. Off needs root (pmset). */
+	/** Let the Mac sleep when its display (lid) is closed, even while awake for a task. */
 	allowClosedDisplaySleep: boolean;
 	/** The user's last model/effort pick per agent role, applied to new sessions. */
 	models?: ModelPrefs;
@@ -369,7 +369,7 @@ export type ModelPrefs = Partial<Record<AgentRole, ModelPick>>;
 export interface WakeLockStatus {
 	/** A caffeinate assertion is held. */
 	awake: boolean;
-	/** Closed-display sleep is disabled through pmset. */
+	/** Closed-display sleep is disabled (IOPMrootDomain clamshell state). */
 	lidSleepBlocked: boolean;
 	/** Why a requested behavior isn't in effect, if it isn't. */
 	notice?: string;

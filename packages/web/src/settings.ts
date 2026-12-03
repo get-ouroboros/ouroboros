@@ -16,7 +16,7 @@ const OPTIONS: { key: "preventSleep" | "allowClosedDisplaySleep"; label: string;
 	{
 		key: "allowClosedDisplaySleep",
 		label: "Allow system sleep when display is closed",
-		hint: "Turn off to stay awake with the lid closed too. That needs passwordless `sudo pmset`.",
+		hint: "Turn off to stay awake with the lid closed too.",
 	},
 ];
 

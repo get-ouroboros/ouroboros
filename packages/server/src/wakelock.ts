@@ -1,6 +1,8 @@
-// Keeps the Mac awake while agents work, like Amphetamine: `caffeinate` while busy, and optionally
-// `pmset disablesleep` (root, best-effort via `sudo -n`) so a closed lid doesn't sleep it either.
+// Keeps the Mac awake while agents work, like Amphetamine: `caffeinate` while busy, and optionally the
+// IOPMrootDomain clamshell-sleep switch so a closed lid doesn't sleep it either. That switch needs no root:
+// it's the same unprivileged IOKit user-client call Amphetamine makes.
 
+import { dlopen, FFIType } from "bun:ffi";
 import type { GlobalSettings, WakeLockStatus } from "@zolbooo/ouroboros-protocol/types";
 
 interface Child {
@@ -10,48 +12,69 @@ interface Child {
 export interface WakeLockDeps {
 	/** Starts a long-running process (caffeinate). */
 	spawn(cmd: string[]): Child;
-	/** Runs a command to completion; resolves to its exit code. */
-	run(cmd: string[]): Promise<number>;
-	/** Synchronous variant for process exit. */
-	runSync(cmd: string[]): number;
+	/** Disables (true) or restores (false) sleep on lid close; returns an IOReturn (0 = success). May throw. */
+	setLidSleepDisabled(disabled: boolean): number;
+	/** Calls fn every ms milliseconds; returns a cancel function. */
+	every(ms: number, fn: () => void): () => void;
 	platform: string;
 	pid: number;
 }
 
-export const defaultDeps = (): WakeLockDeps => ({
-	spawn: (cmd) => Bun.spawn(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }),
-	run: async (cmd) => {
-		try {
-			return await Bun.spawn(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-		} catch {
-			return 127;
-		}
-	},
-	runSync: (cmd) => {
-		try {
-			return Bun.spawnSync(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exitCode;
-		} catch {
-			return 127;
-		}
-	},
-	platform: process.platform,
-	pid: process.pid,
-});
+/** IOPMrootDomain user-client selector, from XNU iokit/IOKit/pwr_mgt/IOPMLibDefs.h. */
+const kPMSetClamshellSleepState = 12;
 
-export const PMSET_NOTICE =
-	"Keeping the Mac awake with the display closed needs permission to run `sudo pmset` without a password; " +
-	"the Mac may still sleep when the lid closes. Allow it with a sudoers rule for /usr/bin/pmset, or turn on \"Allow system sleep when display is closed\".";
+function openRootDomain(): (disabled: boolean) => number {
+	const sys = dlopen("/usr/lib/libSystem.B.dylib", { mach_task_self: { args: [], returns: FFIType.u32 } });
+	const io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", {
+		IOServiceMatching: { args: [FFIType.ptr], returns: FFIType.ptr },
+		IOServiceGetMatchingService: { args: [FFIType.u32, FFIType.ptr], returns: FFIType.u32 },
+		IOServiceOpen: { args: [FFIType.u32, FFIType.u32, FFIType.u32, FFIType.ptr], returns: FFIType.i32 },
+		IOConnectCallScalarMethod: {
+			args: [FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr],
+			returns: FFIType.i32,
+		},
+		IOObjectRelease: { args: [FFIType.u32], returns: FFIType.i32 },
+	});
+	// IOServiceGetMatchingService consumes the matching dictionary.
+	const service = io.symbols.IOServiceGetMatchingService(0, io.symbols.IOServiceMatching(Buffer.from("IOPMrootDomain\0")));
+	if (!service) throw new Error("IOPMrootDomain not found");
+	const conn = new Uint32Array(1);
+	const kr = io.symbols.IOServiceOpen(service, sys.symbols.mach_task_self(), 0, conn);
+	io.symbols.IOObjectRelease(service);
+	if (kr !== 0) throw new Error(`IOServiceOpen failed (0x${(kr >>> 0).toString(16)})`);
+	const input = new BigUint64Array(1);
+	return (disabled) => {
+		input[0] = disabled ? 1n : 0n;
+		return io.symbols.IOConnectCallScalarMethod(conn[0]!, kPMSetClamshellSleepState, input, 1, null, null);
+	};
+}
 
-const pmset = (on: boolean) => ["sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", on ? "1" : "0"];
+export const defaultDeps = (): WakeLockDeps => {
+	let setter: ((disabled: boolean) => number) | undefined;
+	return {
+		spawn: (cmd) => Bun.spawn(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }),
+		setLidSleepDisabled: (disabled) => (setter ??= openRootDomain())(disabled),
+		every: (ms, fn) => {
+			const t = setInterval(fn, ms);
+			t.unref();
+			return () => clearInterval(t);
+		},
+		platform: process.platform,
+		pid: process.pid,
+	};
+};
+
+export const LID_NOTICE = "Could not keep the Mac awake with the display closed; it may still sleep when the lid closes.";
+
+const REASSERT_MS = 10_000;
 
 export class WakeLock {
 	private busy = false;
 	private child?: Child;
 	private lidBlocked = false;
 	private notice?: string;
+	private cancelReassert?: () => void;
 	private listeners = new Set<(s: WakeLockStatus) => void>();
-	/** Serializes pmset calls so on/off can't interleave. */
-	private chain = Promise.resolve();
 
 	constructor(
 		private settings: GlobalSettings,
@@ -80,18 +103,16 @@ export class WakeLock {
 		return () => this.listeners.delete(fn);
 	}
 
-	/** Settles pending pmset changes (tests). */
-	idle() {
-		return this.chain;
-	}
-
 	/** Drop everything now (process exit): kill caffeinate, re-enable lid sleep. */
 	dispose() {
 		this.busy = false;
 		this.child?.kill();
 		this.child = undefined;
+		this.stopReassert();
 		if (this.lidBlocked) {
-			this.deps.runSync(pmset(false));
+			try {
+				this.deps.setLidSleepDisabled(false);
+			} catch {}
 			this.lidBlocked = false;
 		}
 	}
@@ -101,9 +122,23 @@ export class WakeLock {
 		for (const l of this.listeners) l(s);
 	}
 
+	private stopReassert() {
+		this.cancelReassert?.();
+		this.cancelReassert = undefined;
+	}
+
+	private setLid(disabled: boolean): boolean {
+		try {
+			return this.deps.setLidSleepDisabled(disabled) === 0;
+		} catch {
+			return false;
+		}
+	}
+
 	private apply() {
 		if (this.deps.platform !== "darwin") return;
 		const want = this.busy && this.settings.preventSleep;
+		// Order: caffeinate starts before lid sleep is disabled, and is killed before it's restored.
 		if (want && !this.child) {
 			// -i: no idle sleep; -s: no system sleep on AC power; -w: exits with us even if we're killed.
 			try {
@@ -117,15 +152,19 @@ export class WakeLock {
 		}
 		const wantLid = want && !this.settings.allowClosedDisplaySleep;
 		if (wantLid !== this.lidBlocked) {
-			this.lidBlocked = wantLid; // optimistic, so repeat calls don't queue duplicates
-			this.chain = this.chain.then(async () => {
-				const code = await this.deps.run(pmset(wantLid));
-				if (code !== 0 && wantLid) {
-					this.lidBlocked = false;
-					this.notice = PMSET_NOTICE;
+			if (wantLid) {
+				if (this.setLid(true)) {
+					this.lidBlocked = true;
+					// Something else (another app, pmset) may flip it back; keep re-asserting while we hold it.
+					this.cancelReassert = this.deps.every(REASSERT_MS, () => void this.setLid(true));
+				} else {
+					this.notice = LID_NOTICE;
 				}
-				this.emit();
-			});
+			} else {
+				this.stopReassert();
+				this.setLid(false);
+				this.lidBlocked = false;
+			}
 		}
 		this.emit();
 	}
