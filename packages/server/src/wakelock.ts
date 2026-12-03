@@ -108,13 +108,7 @@ export class WakeLock {
 		this.busy = false;
 		this.child?.kill();
 		this.child = undefined;
-		this.stopReassert();
-		if (this.lidBlocked) {
-			try {
-				this.deps.setLidSleepDisabled(false);
-			} catch {}
-			this.lidBlocked = false;
-		}
+		if (this.lidBlocked) this.releaseLid();
 	}
 
 	private emit() {
@@ -122,9 +116,11 @@ export class WakeLock {
 		for (const l of this.listeners) l(s);
 	}
 
-	private stopReassert() {
+	private releaseLid() {
 		this.cancelReassert?.();
 		this.cancelReassert = undefined;
+		this.setLid(false);
+		this.lidBlocked = false;
 	}
 
 	private setLid(disabled: boolean): boolean {
@@ -161,9 +157,7 @@ export class WakeLock {
 					this.notice = LID_NOTICE;
 				}
 			} else {
-				this.stopReassert();
-				this.setLid(false);
-				this.lidBlocked = false;
+				this.releaseLid();
 			}
 		}
 		this.emit();
