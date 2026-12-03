@@ -313,6 +313,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "listDirs"; path?: string }
 	/** Close a session (not the last one), including the one this client shows. */
 	| { type: "closeSession"; id: string }
+	/** Delete a feedback entry by its id; every client then gets the updated { type: "feedback" } list. */
+	| { type: "deleteFeedback"; feedbackId: string }
 );
 
 /** One session in the sidebar list: { type: "sessions", sessions, root? } is broadcast to every client on connect and

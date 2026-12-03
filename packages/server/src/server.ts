@@ -165,7 +165,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				// Every direct reply echoes the request id, unless it carries an `id` of its own.
 				const reply = (msg: unknown) => send(withId(msg, reqId));
-				handle(sessions, ws.data.id, settings, onMessage, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				handle(sessions, ws.data.id, settings, feedback, onMessage, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -227,7 +227,7 @@ const withId = (msg: unknown, id: string | undefined) =>
 /** A `rejected` message for an error, echoing the request id when there is one. */
 const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e instanceof Error ? e.message : String(e), ...(id !== undefined && { id }) });
 
-async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, onMessage: ServerOptions<never>["onMessage"], m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, onMessage: ServerOptions<never>["onMessage"], m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	if (m.type === "newSession") {
 		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
@@ -236,6 +236,11 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 	if (m.type === "listDirs") {
 		if (m.path !== undefined && typeof m.path !== "string") throw new Error("path must be a string.");
 		return reply({ type: "dirs", ...sessions.dirs(m.path) });
+	}
+	if (m.type === "deleteFeedback") {
+		if (!feedback) throw new Error("This server keeps no feedback.");
+		if (typeof m.feedbackId !== "string" || !feedback.remove(m.feedbackId)) throw new Error("No such feedback entry.");
+		return;
 	}
 	if (m.type === "closeSession") {
 		await sessions.close(String(m.id));

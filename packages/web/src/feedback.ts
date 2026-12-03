@@ -2,6 +2,7 @@
 // Created on the first `feedback` message, so a server without a feedback store shows no button.
 
 import type { FeedbackEntry } from "@zolbooo/ouroboros-protocol";
+import { send } from "./connection.ts";
 import { $, el } from "./dom.ts";
 import { addPanel, type Panel } from "./extend.ts";
 import { renderRich } from "./markdown.ts";
@@ -49,7 +50,13 @@ export function feedbackMeta(e: FeedbackEntry): string {
 function entry(e: FeedbackEntry): HTMLElement {
 	const article = el("article", s.entry);
 	const head = article.appendChild(el("div", s.head));
-	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title));
+	const del = el("button", s.delete, "Delete");
+	del.type = "button";
+	del.title = "Delete this entry";
+	del.onclick = () => {
+		if (confirm(`Delete feedback "${e.title}"?`)) send({ type: "deleteFeedback", feedbackId: e.id });
+	};
+	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), del);
 	const line = article.appendChild(el("div", s.meta, feedbackMeta(e)));
 	if (e.cwd) {
 		const dir = line.appendChild(el("span", null, ` · ${e.cwd.split("/").filter(Boolean).at(-1) ?? e.cwd}`));

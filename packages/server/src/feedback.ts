@@ -1,6 +1,6 @@
 // Feedback agents file about the harness itself, one JSON line per entry in ~/.ouroboros/feedback.jsonl.
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FEEDBACK_CATEGORIES, FEEDBACK_LIMITS, type FeedbackEntry, type FeedbackInput, type FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
 import { appHome, envPrefix } from "./persist.ts";
@@ -49,7 +49,7 @@ function readEntry(v: FeedbackEntry): FeedbackEntry {
 }
 
 export class FeedbackStore {
-	private listeners = new Set<(e: FeedbackEntry) => void>();
+	private listeners = new Set<() => void>();
 
 	constructor(readonly path = feedbackPath()) {}
 
@@ -72,18 +72,13 @@ export class FeedbackStore {
 		};
 		mkdirSync(dirname(this.path), { recursive: true });
 		appendFileSync(this.path, `${JSON.stringify(entry)}\n`);
-		for (const l of this.listeners) l(entry);
+		for (const l of this.listeners) l();
 		return entry;
 	}
 
 	/** The newest `limit` entries, oldest first. Re-reads the file each call: other processes append to it too. */
 	list(limit = 100): FeedbackEntry[] {
-		let text: string;
-		try {
-			text = readFileSync(this.path, "utf8");
-		} catch {
-			return []; // missing or unreadable
-		}
+		const text = this.read();
 		const entries: FeedbackEntry[] = [];
 		for (const line of text.split("\n")) {
 			if (!line.trim()) continue;
@@ -97,7 +92,35 @@ export class FeedbackStore {
 		return limit > 0 ? entries.slice(-limit) : [];
 	}
 
-	subscribe(fn: (e: FeedbackEntry) => void): () => void {
+	/** Removes the entry with this id from the file and notifies subscribers. Returns whether one was
+	 *  found. Rewrites the file through a temporary one, so a reader never sees it half-written. */
+	remove(id: string): boolean {
+		const lines = this.read().split("\n").filter((l) => l.trim());
+		const kept = lines.filter((l) => {
+			try {
+				return JSON.parse(l)?.id !== id;
+			} catch {
+				return true; // a broken line: keep it
+			}
+		});
+		if (kept.length === lines.length) return false;
+		const tmp = `${this.path}.${process.pid}.tmp`;
+		writeFileSync(tmp, kept.map((l) => `${l}\n`).join(""));
+		renameSync(tmp, this.path);
+		for (const l of this.listeners) l();
+		return true;
+	}
+
+	/** The file's text; "" when it is missing or unreadable. */
+	private read(): string {
+		try {
+			return readFileSync(this.path, "utf8");
+		} catch {
+			return "";
+		}
+	}
+
+	subscribe(fn: () => void): () => void {
 		this.listeners.add(fn);
 		return () => this.listeners.delete(fn);
 	}

@@ -20,18 +20,18 @@ const report: FeedbackReport = { category: "bug", title: "Grep failed", details:
 
 test("add appends an entry that list reads back, creating the directory, and notifies subscribers", () => {
 	const store = new FeedbackStore(tmpFile());
-	const seen: FeedbackEntry[] = [];
-	const off = store.subscribe((e) => seen.push(e));
+	let calls = 0;
+	const off = store.subscribe(() => calls++);
 	const entry = store.add({ ...report, suggestion: "  Add a timeout flag. ", sessionId: "s1", cwd: "/work" });
 	expect(entry).toMatchObject({ ...report, suggestion: "Add a timeout flag.", sessionId: "s1", cwd: "/work" });
 	expect(entry.id).toMatch(/^[0-9a-f]{12}$/);
 	expect(Number.isNaN(Date.parse(entry.at))).toBe(false);
-	expect(seen).toEqual([entry]);
+	expect(calls).toBe(1);
 	expect(store.list()).toEqual([entry]);
 	expect(new FeedbackStore(store.path).list()).toEqual([entry]);
 	off();
 	store.add(report);
-	expect(seen).toHaveLength(1);
+	expect(calls).toBe(1);
 });
 
 test("parseFeedbackInput trims, puts the title on one line, cuts long fields and drops an empty suggestion", () => {
@@ -225,4 +225,17 @@ describe("list_feedback", () => {
 		expect(ok.isError).toBeUndefined();
 		expect((ok.content[0] as { text: string }).text).toContain("[id1]");
 	});
+});
+
+test("remove drops only the entry with that id, notifies subscribers, and reports a missing id", () => {
+	const store = new FeedbackStore(tmpFile());
+	const a = store.add({ ...report, title: "A" });
+	const b = store.add({ ...report, title: "B" });
+	let calls = 0;
+	store.subscribe(() => calls++);
+	expect(store.remove(a.id)).toBe(true);
+	expect(store.list()).toEqual([b]);
+	expect(calls).toBe(1);
+	expect(store.remove(a.id)).toBe(false);
+	expect(calls).toBe(1);
 });
