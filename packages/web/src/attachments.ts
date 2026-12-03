@@ -30,8 +30,17 @@ function readBase64(file: File): Promise<ImageAttachment> {
 
 const hasFiles = (ev: DragEvent) => !!ev.dataTransfer?.types.includes("Files");
 
-/** Wire attachments into a composer form: thumbnails go before `input`, the attach button into `bar` at `before`. */
-export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElement, bar: HTMLElement, before: Element | null): Attachments {
+/**
+ * Wire attachments into a composer form: thumbnails go before `input`, the attach button into `bar` at `before`.
+ * Images dropped anywhere on `zone` (the whole chat pane, say) are attached; the form highlights while dragging.
+ */
+export function initAttachments(
+	form: HTMLFormElement,
+	input: HTMLTextAreaElement,
+	bar: HTMLElement,
+	before: Element | null,
+	zone: HTMLElement = form,
+): Attachments {
 	let items: Item[] = [];
 	const thumbs = el("div", s.thumbs);
 	thumbs.hidden = true;
@@ -101,16 +110,16 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 		add(files);
 	});
 
-	form.addEventListener("dragover", (ev) => {
+	zone.addEventListener("dragover", (ev) => {
 		if (!hasFiles(ev)) return;
 		ev.preventDefault();
 		ev.dataTransfer!.dropEffect = "copy";
 		form.classList.add(s.dragging);
 	});
-	form.addEventListener("dragleave", (ev) => {
-		if (!form.contains(ev.relatedTarget as Node | null)) form.classList.remove(s.dragging);
+	zone.addEventListener("dragleave", (ev) => {
+		if (!zone.contains(ev.relatedTarget as Node | null)) form.classList.remove(s.dragging);
 	});
-	form.addEventListener("drop", (ev) => {
+	zone.addEventListener("drop", (ev) => {
 		form.classList.remove(s.dragging);
 		if (!hasFiles(ev)) return;
 		ev.preventDefault();
@@ -129,7 +138,7 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 	};
 }
 
-/** A file dropped outside a composer would make the browser navigate to it. */
+/** A file dropped outside a chat pane would make the browser navigate to it. */
 export function guardPageDrops() {
 	for (const type of ["dragover", "drop"] as const) {
 		window.addEventListener(type, (ev) => {

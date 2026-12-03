@@ -280,7 +280,7 @@ function createPane(role: Role) {
 			finish: q("finish"),
 			loopToggle: q("loopToggle"),
 			loopSwitch: q("loopSwitch"),
-			attachments: initAttachments(form, input, q("bar"), q("spacer")),
+			attachments: initAttachments(form, input, q("bar"), q("spacer"), root),
 			stick: true,
 			turns: new Map(),
 			tools: new Map(),
