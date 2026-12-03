@@ -59,9 +59,12 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 		"commit you made.",
 	pr:
 		"The loop is finished. Open a pull request with the changes: if you are on the default branch, create a feature " +
-		"branch first. Stage only the changes made in this session " +
-		"(never stage or revert changes you didn't make, since other sessions may share the directory) and commit them with a concise message (imperative summary of at most 72 characters, " +
-		"optional body; follow any commit conventions of the repository or user), push the branch with -u, and open the " +
+		"branch first. Commit the changes made in this session as a series of independent, atomic commits, each with one " +
+		"clearly separated concern: group related changes, stage them per commit (e.g. `git add -p` or by path), and give " +
+		"each its own concise message (imperative summary of at most 72 characters, optional body). Use a single commit " +
+		"when the changes form one concern. Every commit should make sense on its own. Stage only changes made in this " +
+		"session; never stage or revert changes you didn't make, since other sessions may share the directory. Follow any " +
+		"commit conventions of the repository or user. Push the branch with -u, and open the " +
 		"pull request with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, " +
 		"stop and say which step failed and why.",
 	custom:
