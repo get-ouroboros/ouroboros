@@ -71,3 +71,15 @@ test("model picks are validated and merge per role and field", () => {
 	expect(store.get().models).toEqual(want);
 	expect(new SettingsStore(path).get().models).toEqual(want);
 });
+
+test("loop prefs are validated and merge per field", () => {
+	const path = tmpFile();
+	const store = new SettingsStore(path);
+	store.update({ loop: { enabled: false, rounds: 3, finish: "pr" } });
+	store.update({ loop: { rounds: 21, finish: "bogus", enabled: "yes" } });
+	store.update({ loop: { rounds: 1.5 } });
+	store.update({ loop: { rounds: 0 } });
+	const want = { enabled: false, rounds: 0, finish: "pr" } as const;
+	expect(store.get().loop).toEqual(want);
+	expect(new SettingsStore(path).get().loop).toEqual(want);
+});

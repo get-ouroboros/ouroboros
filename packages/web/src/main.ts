@@ -9,7 +9,7 @@ import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { renderFeedback } from "./feedback.ts";
-import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
+import { createPanes, migrateLegacyLoop, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { applyModelPrefs, expectNewSession, isFresh, migrateLegacyPrefs } from "./modelPrefs.ts";
 import { initSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions } from "./sidebar.ts";
@@ -121,8 +121,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "settings": {
 			store.settings = m.settings;
 			migrateLegacyPrefs(m.settings);
+			migrateLegacyLoop(m.settings);
 			applyModelPrefs();
 			renderSettings(m);
+			renderPanes();
 			break;
 		}
 		case "feedback":

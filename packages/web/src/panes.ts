@@ -1,13 +1,13 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { type AgentRole, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, type ImageAttachment, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type AgentRole, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, type Finish, formatTokens, type GlobalSettings, type ImageAttachment, type LoopPrefs, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
 import { $, cap, el, icon, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, store } from "./store.ts";
+import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, storageKey, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
@@ -19,7 +19,9 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/clear", hint: "Reset both agents (same as /new)" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 ];
-const loopPref = pref("loopMode", "on", ["on", "off"]);
+/** Where older versions kept Loop on/off in this browser; read until the settings arrive, then moved into them. */
+const LEGACY_LOOP_KEY = "loopMode";
+const loopPref = pref(LEGACY_LOOP_KEY, "on", ["on", "off"]);
 const planPref = pref("planMode", "off", ["on", "off"]);
 
 export interface Turn {
@@ -121,10 +123,25 @@ export const primaryPane = (): Pane | undefined => {
 };
 /** The panes on show, in order. */
 const shownPanes = () => paneRoles().flatMap((r) => (panes[r] ? [panes[r]] : []));
-let loopMode = loopPref.get() === "on";
 let planMode = planPref.get() === "on";
 /** Loop and Plan as they apply: off when the session doesn't have the feature, whatever the preference says. */
-const loopOn = () => loopMode && hasFeature("loop");
+const loopOn = () => loopMode() && hasFeature("loop");
+/** Loop on/off from the global settings, else (before they arrive, or never set) the legacy browser pref. */
+const loopMode = () => store.settings?.loop?.enabled ?? loopPref.get() === "on";
+
+/** Sends a loop pref to the global settings (merged per field) and keeps the local copy in step. */
+function saveLoopPref(patch: LoopPrefs) {
+	if (store.settings) store.settings = { ...store.settings, loop: { ...store.settings.loop, ...patch } };
+	send({ type: "setSettings", settings: { loop: patch } });
+}
+
+/** Moves Loop on/off saved in localStorage by older versions into the settings (if they lack it), then forgets it. */
+export function migrateLegacyLoop(settings: GlobalSettings) {
+	const k = storageKey(LEGACY_LOOP_KEY);
+	const v = localStorage.getItem(k);
+	localStorage.removeItem(k);
+	if (settings.loop?.enabled === undefined && (v === "on" || v === "off")) saveLoopPref({ enabled: v === "on" });
+}
 const planOn = () => planMode && hasFeature("plan");
 
 /** The builder composer's Plan toggle, its popover (switch plus the planner's model picker), and the
@@ -186,8 +203,8 @@ const paneHtml = () => `
 	</form>`;
 
 function setLoop(on: boolean) {
-	loopMode = on;
-	loopPref.set(on ? "on" : "off");
+	if (store.settings) saveLoopPref({ enabled: on });
+	else loopPref.set(on ? "on" : "off");
 	renderPanes();
 }
 
@@ -389,7 +406,7 @@ function initPrimaryControls(b: Pane) {
 	bindPopoverDismiss(b.loopToggle, loopPop);
 	// Off: a click turns the loop on and shows its settings. On: a click opens the settings; a second click turns it off.
 	b.loopToggle.addEventListener("click", () => {
-		if (!loopMode) setLoop(true);
+		if (!loopMode()) setLoop(true);
 		else if (!loopPop.hidden) {
 			setLoop(false);
 			return closePopover(b.loopToggle, loopPop);
@@ -403,8 +420,16 @@ function initPrimaryControls(b: Pane) {
 	b.review.addEventListener("click", () => send({ type: "loop" }));
 	const continueLoop = b.continueLoop;
 	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
-	b.rounds.addEventListener("change", () => send({ type: "setRounds", rounds: Number(b.rounds.value) }));
-	b.finish.addEventListener("change", () => send({ type: "setFinish", finish: b.finish.value as Finish }));
+	b.rounds.addEventListener("change", () => {
+		const rounds = Number(b.rounds.value);
+		send({ type: "setRounds", rounds });
+		saveLoopPref({ rounds });
+	});
+	b.finish.addEventListener("change", () => {
+		const finish = b.finish.value as Finish;
+		send({ type: "setFinish", finish });
+		saveLoopPref({ finish });
+	});
 }
 
 /** The Plan toggle (same behaviour as Loop's), the planner's model picker in its popover, and Build this plan. */

@@ -71,10 +71,15 @@ export function expectNewSession() {
 /** Whether a session state looks unused (no title or task yet, nothing running). */
 export const isFresh = (s: SessionState) => !s.title && !s.lastTask && !s.busy;
 
-/** Applies the stored picks to the current session once its state, the model list and the settings are known. */
+/** Applies the stored picks (and loop prefs) to the current session once its state, the model list and the settings are known. */
 export function applyModelPrefs() {
 	const { state, models, settings } = store;
 	if (!pending || !state || !settings || !Object.keys(models).length) return;
 	pending = false;
 	for (const m of prefCommands(settings.models ?? {}, state, models)) send(m);
+	// Sessions without the loop feature have no rounds and reject setRounds/setFinish.
+	if (state.rounds == null) return;
+	const { rounds, finish } = settings.loop ?? {};
+	if (rounds != null && rounds !== state.rounds) send({ type: "setRounds", rounds });
+	if (finish && finish !== state.finish) send({ type: "setFinish", finish });
 }

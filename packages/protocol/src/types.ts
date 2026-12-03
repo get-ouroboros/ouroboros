@@ -347,6 +347,15 @@ export interface GlobalSettings {
 	allowClosedDisplaySleep: boolean;
 	/** The user's last model/effort pick per agent role, applied to new sessions. */
 	models?: ModelPrefs;
+	/** The user's last loop choices, applied to new sessions. */
+	loop?: LoopPrefs;
+}
+
+/** Remembered loop on/off, review rounds and finish mode. */
+export interface LoopPrefs {
+	enabled?: boolean;
+	rounds?: number;
+	finish?: Finish;
 }
 
 /** A remembered model ("<kind>:<model>") and/or effort for one role. */
