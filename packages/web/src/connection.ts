@@ -35,7 +35,8 @@ export interface ConnectionHandlers {
 export function connect(h: ConnectionHandlers) {
 	handlers = h;
 	const sess = sessionId ? `&session=${encodeURIComponent(sessionId)}` : "";
-	ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token ?? "")}${sess}`);
+	const scheme = location.protocol === "https:" ? "wss" : "ws";
+	ws = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(token ?? "")}${sess}`);
 	ws.onopen = () => {
 		retries = 0;
 		$("conn").textContent = "";
