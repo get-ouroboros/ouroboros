@@ -53,9 +53,9 @@ function entry(e: FeedbackEntry): HTMLElement {
 	const head = article.appendChild(el("div", s.head));
 	const del = el("button", s.delete, "Delete");
 	del.type = "button";
-	del.title = "Delete this entry";
-	del.onclick = async () => {
-		const yes = await confirmDialog({ title: `Delete feedback "${e.title}"?`, body: "This can't be undone.", confirmLabel: "Delete" });
+	del.title = "Delete this entry (Shift-click to skip confirmation)";
+	del.onclick = async (ev) => {
+		const yes = ev.shiftKey || (await confirmDialog({ title: `Delete feedback "${e.title}"?`, body: "This can't be undone.", confirmLabel: "Delete" }));
 		if (yes) send({ type: "deleteFeedback", feedbackId: e.id });
 	};
 	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), del);
