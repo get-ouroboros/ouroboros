@@ -787,6 +787,10 @@ function summarize(name: string, input: Record<string, unknown>): string {
 		[FEEDBACK_LIST_TOOL]: "query",
 	};
 	let s = key[name] ? str(input[key[name]]) : "";
+	if (name === "Grep" && s) {
+		const scope = [input.glob, input.type, input.path].map(str).filter(Boolean).join(" ");
+		if (scope) s = `${s} in ${scope}`;
+	}
 	if (!s) s = Object.values(input).map(str).find(Boolean) ?? "";
 	s = s.replace(/\s+/g, " ").trim();
 	return s.length > 100 ? `${s.slice(0, 99)}…` : s;
