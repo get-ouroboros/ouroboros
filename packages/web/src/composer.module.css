@@ -159,3 +159,14 @@
 	stroke-dasharray: var(--pct) 100;
 	transition: stroke-dasharray 0.4s var(--ease), stroke 0.25s;
 }
+
+/* Resend a message with another model/effort: a small card under the message's actions. */
+.resendForm {
+	display: grid; gap: 6px; min-width: 14rem; max-width: min(22rem, calc(100vw - 32px)); padding: 8px;
+	background: var(--raised); color: var(--text);
+	border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-focus);
+	animation: pickIn 0.18s var(--ease) both;
+}
+.resendRow { display: grid; grid-template-columns: 3.5rem 1fr; align-items: center; gap: 8px; font-size: 0.85em; color: var(--muted); }
+.resendRow select { min-width: 0; font: inherit; color: var(--text); }
+.resendBar { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }

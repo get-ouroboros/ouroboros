@@ -82,6 +82,22 @@ test("same-kind model change keeps the backend; cross-kind replaces it", async (
 	expect(created[4]!.opts?.effort).toBe("low");
 });
 
+test("chat can switch model and effort before sending (resend with other settings)", async () => {
+	const { session, builder, events } = setup();
+	await session.chat("builder", "again", undefined, { spec: "claude:sonnet", effort: "max" });
+	expect(builder.getModel()).toBe("sonnet");
+	expect(builder.getEffort()).toBe("max");
+	expect(builder.prompts).toEqual(["again"]);
+	const kinds = events.filter((e) => e.type === "info" || e.type === "user").map((e) => e.type);
+	expect(kinds).toEqual(["info", "info", "user"]);
+	// Unchanged settings send no notes.
+	events.length = 0;
+	await session.chat("builder", "once more", undefined, { spec: "claude:sonnet", effort: "max" });
+	expect(events.some((e) => e.type === "info")).toBe(false);
+	await expect(session.chat("builder", " ", undefined, { spec: "claude:opus" })).rejects.toThrow(/Empty/);
+	expect(builder.getModel()).toBe("sonnet");
+});
+
 test("effort errors from the backend surface; rounds are validated", async () => {
 	const { session } = setup();
 	await expect(session.setEffort("simplifier", "high")).rejects.toThrow(/agy model id/);

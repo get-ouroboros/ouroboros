@@ -567,8 +567,16 @@ export class Session {
 		}
 	}
 
-	async chat(role: Role, text: string, rawImages?: unknown): Promise<void> {
+	/** with: a model spec and/or effort to switch the role to first (a resend with other settings). */
+	async chat(role: Role, text: string, rawImages?: unknown, with_?: { spec?: string; effort?: Effort }): Promise<void> {
 		this.assertPane(role);
+		if (with_?.spec !== undefined || with_?.effort !== undefined) {
+			if (!text.trim() && !parseImages(rawImages)) throw new Error("Empty message.");
+			this.assertIdle(role);
+			const b = this.backends[role]!;
+			if (with_.spec !== undefined && with_.spec.trim() !== `${b.kind}:${b.getModel()}`) await this.setModel(role, with_.spec);
+			if (with_.effort !== undefined && with_.effort !== this.backends[role]!.getEffort()) await this.setEffort(role, with_.effort);
+		}
 		return this.acceptChat(role, text, rawImages, (images) => this.chatTurn(role, text, images));
 	}
 

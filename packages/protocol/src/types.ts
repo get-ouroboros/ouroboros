@@ -317,7 +317,8 @@ export interface SteerTarget {
 
 /** Any client message may also carry a client-supplied request `id` (see above). */
 export type ClientMessage = { id?: string } & (
-	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[] }
+	/** spec/effort: switch the role's model and/or effort (as setModel/setEffort would) before sending. */
+	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[]; spec?: string; effort?: Effort }
 	/** to: a subagent of the role the message is meant for; the role's main agent is asked to forward it. */
 	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; to?: SteerTarget }
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */

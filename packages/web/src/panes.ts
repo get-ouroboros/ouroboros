@@ -662,6 +662,7 @@ export function renderPanes() {
 		p.input.placeholder = placeholder(role, busy);
 		p.send.disabled = !online || (!busy && inLoop);
 		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-edit-send]")) btn.disabled = p.send.disabled;
+		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-resend]")) btn.disabled = resendLocked(role);
 		const locked = !online || busy || inLoop;
 		p.reset.disabled = locked;
 		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
@@ -1113,4 +1114,92 @@ export function sendMessage(role: Role, text: string): boolean {
 	if (!p || p.send.disabled) return false;
 	routeMessage(p, text);
 	return true;
+}
+
+/** Resend a message with another model and effort: a model select (agy effort siblings merged, as in the picker)
+ *  and an effort select, prefilled with the role's current choice. Sends a chat that switches first; done() runs
+ *  once sent or cancelled. */
+export function resendForm(role: Role, text: string, images: ImageAttachment[] | undefined, done: () => void): HTMLFormElement {
+	const r = store.state?.roles[role];
+	const current = r?.spec ?? "";
+	const form = el("form", c.resendForm);
+	form.setAttribute("aria-label", "Resend with another model");
+	const model = el("select");
+	model.setAttribute("aria-label", "Model");
+	const effort = el("select");
+	effort.setAttribute("aria-label", "Effort");
+	// Each option's value is a spec; for agy, one sibling's (its effort comes from the effort select).
+	const seen = new Set<string>();
+	const add = (parent: HTMLElement, spec: string, label: string) => {
+		const key = agyBase(spec) ?? spec;
+		if (seen.has(key)) return;
+		seen.add(key);
+		const o = parent.appendChild(el("option", null, label));
+		o.value = key === agyBase(current) ? current : spec;
+	};
+	for (const [kind, list] of Object.entries(store.models)) {
+		if (!list?.length) continue;
+		const group = model.appendChild(el("optgroup"));
+		group.label = KIND_LABEL[kind] ?? kind;
+		for (const m of list) {
+			const spec = `${kind}:${m.id}`;
+			add(group, spec, agyBase(spec) ? baseLabel(spec) : m.name || m.id);
+		}
+	}
+	if (current) add(model, current, baseLabel(current));
+	model.value = current;
+	const fillEfforts = () => {
+		const spec = model.value;
+		const prev = effort.value || (r?.effortSupported ? r.effort : undefined) || "";
+		effort.replaceChildren(...effortsFor(spec).map((e) => Object.assign(el("option", null, e), { value: e })));
+		effort.disabled = !hasEffort(spec);
+		if (effort.disabled) effort.replaceChildren(Object.assign(el("option", null, "n/a"), { value: "" }));
+		else effort.value = effortsFor(spec).includes(prev as Effort) ? prev : (parseAgyEffort(spec.slice(4))?.effort ?? effortsFor(spec)[0]!);
+	};
+	model.addEventListener("change", fillEfforts);
+	fillEfforts();
+	const bar = el("div", c.resendBar);
+	const cancel = bar.appendChild(el("button", ui.ghost, "Cancel"));
+	cancel.type = "button";
+	cancel.addEventListener("click", done);
+	const ok = bar.appendChild(el("button", ui.primary, "Resend"));
+	ok.type = "submit";
+	ok.disabled = resendLocked(role);
+	form.append(resendRow("Model", model), resendRow("Effort", effort), bar);
+	form.addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		if (resendLocked(role)) return;
+		const spec = model.value;
+		const e = effort.disabled ? undefined : (effort.value as Effort);
+		const base = agyBase(spec);
+		const p = panes[role];
+		if (p) pinLog(p);
+		send({
+			type: "chat",
+			role,
+			text,
+			...(images?.length && { images }),
+			...(base ? { spec: e ? `${base}-${e}` : spec } : { spec, ...(e && { effort: e }) }),
+		});
+		done();
+	});
+	form.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape") return;
+		ev.preventDefault();
+		ev.stopPropagation();
+		done();
+	});
+	return form;
+}
+
+function resendRow(label: string, field: HTMLSelectElement): HTMLLabelElement {
+	const l = el("label", c.resendRow, label);
+	l.append(field);
+	return l;
+}
+
+/** Resend changes the model, which needs the role idle: off when offline, mid-turn or in a loop, like the picker. */
+export function resendLocked(role: Role): boolean {
+	const state = store.state;
+	return !isOnline() || !state?.roles[role] || state.roles[role].turn != null || !!state.loop;
 }

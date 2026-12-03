@@ -264,7 +264,10 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 	const session = entry.session;
 	switch (m.type) {
 		case "chat":
-			return session.chat(m.role, String(m.text ?? ""), m.images);
+			return session.chat(m.role, String(m.text ?? ""), m.images, {
+				...(typeof m.spec === "string" && m.spec.trim() && { spec: m.spec }),
+				...(m.effort !== undefined && { effort: m.effort }),
+			});
 		case "steer":
 			return session.steer(m.role, String(m.text ?? ""), m.images, m.to);
 		case "sendNow":

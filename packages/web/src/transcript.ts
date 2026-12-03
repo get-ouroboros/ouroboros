@@ -1,9 +1,9 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type SessionEvent } from "@zolbooo/ouroboros-protocol";
+import { type AgentEvent, IMAGE_TYPES, type ImageAttachment, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type SessionEvent } from "@zolbooo/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
-import { type AgentCard, baseLabel, type Pane, panes, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
+import { type AgentCard, baseLabel, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { paneRoles, roleLabel, store } from "./store.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
@@ -472,7 +472,7 @@ function replyMessage(id: string, text: string): HTMLElement {
 }
 
 /** Hover actions under a message: Copy (its raw markdown) and, for the user's messages, Edit (in place). */
-function msgActions(text: () => string, onEdit?: (edit: HTMLButtonElement) => void): HTMLElement {
+function msgActions(text: () => string, onEdit?: (edit: HTMLButtonElement) => void, onResend?: (resend: HTMLButtonElement) => void): HTMLElement {
 	const bar = el("div", css.msgActions);
 	const copy = bar.appendChild(el("button", css.msgAction));
 	copy.type = "button";
@@ -499,6 +499,16 @@ function msgActions(text: () => string, onEdit?: (edit: HTMLButtonElement) => vo
 		edit.setAttribute("aria-label", "Edit message");
 		edit.append(icon("edit"));
 		edit.addEventListener("click", () => onEdit(edit));
+	}
+	if (onResend) {
+		const resend = bar.appendChild(el("button", css.msgAction));
+		resend.type = "button";
+		resend.title = "Resend with another model or effort";
+		resend.setAttribute("aria-label", "Resend with another model");
+		resend.setAttribute("aria-haspopup", "dialog");
+		resend.dataset.resend = "";
+		resend.append(icon({ d: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M12.5 1.5v3h-3" }));
+		resend.addEventListener("click", () => onResend(resend));
 	}
 	return bar;
 }
@@ -777,6 +787,29 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 	input.setSelectionRange(input.value.length, input.value.length);
 }
 
+/** Toggle the resend card under a message's actions; it closes on send, Cancel, Escape or a click outside. */
+function openResend(role: Role, text: string, images: ImageAttachment[] | undefined, actions: HTMLElement, btn: HTMLButtonElement) {
+	const open = actions.nextElementSibling;
+	if (open instanceof HTMLFormElement) return close(false);
+	let form: HTMLFormElement | undefined;
+	function close(refocus: boolean) {
+		const f = form ?? (actions.nextElementSibling as HTMLFormElement);
+		f.remove();
+		btn.setAttribute("aria-expanded", "false");
+		document.removeEventListener("pointerdown", outside, true);
+		if (refocus) btn.focus();
+	}
+	const outside = (ev: PointerEvent) => {
+		if (!form!.contains(ev.target as Node) && !btn.contains(ev.target as Node)) close(false);
+	};
+	form = resendForm(role, text, images, () => close(true));
+	actions.after(form);
+	btn.setAttribute("aria-expanded", "true");
+	document.addEventListener("pointerdown", outside, true);
+	form.querySelector("select")?.focus();
+	touched();
+}
+
 function userMessage(e: UserEvent): HTMLElement {
 	const shots = "images" in e ? e.images : undefined;
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
@@ -786,7 +819,9 @@ function userMessage(e: UserEvent): HTMLElement {
 	if (images) wrap.append(images);
 	if (e.text) {
 		const bubble = userBubble(e.text);
-		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit, mid));
+		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, shots, actions, btn) : undefined;
+		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit, mid), resend);
+		if (resend) actions.querySelector<HTMLButtonElement>("[data-resend]")!.disabled = resendLocked(e.role);
 		wrap.append(bubble, actions);
 	}
 	if (mid) wrap.dataset.mid = mid;
