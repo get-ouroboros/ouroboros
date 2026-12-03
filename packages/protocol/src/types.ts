@@ -124,7 +124,7 @@ export interface PermissionRequest {
 export const FEEDBACK_CATEGORIES = ["limitation", "bug", "friction", "improvement"] as const;
 export type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number];
 /** Longest stored text per field; longer text is cut. */
-export const FEEDBACK_LIMITS = { title: 200, details: 4000, suggestion: 2000 } as const;
+export const FEEDBACK_LIMITS = { title: 200, details: 4000, suggestion: 2000, subagent: 100, subagentModel: 100 } as const;
 
 /** What an agent files about the harness itself (not about the user's project). */
 export interface FeedbackInput {
@@ -136,9 +136,18 @@ export interface FeedbackInput {
 
 /** A FeedbackInput plus who filed it; what a backend hands to BackendOptions.onFeedback. */
 export interface FeedbackReport extends FeedbackInput {
+	/** The session's agent (for a subagent's entry, the agent that started it). */
 	role: AgentRole;
 	kind: BackendKind;
+	/** The session agent's model (for a subagent's entry too; see subagentModel). */
 	model: string;
+	/** Set when a subagent filed the entry rather than the session's own agent: its type (`subagent_type`, e.g.
+	 *  "implementer" or "general-purpose"). Claude only. */
+	subagent?: string;
+	/** The subagent's model, when known: the model its own replies reported, else its agent definition's model when
+	 *  that names one (an alias such as "opus" is kept as is). Unset when neither is known (e.g. a definition with
+	 *  no model or "inherit", before the subagent's first reply was seen). */
+	subagentModel?: string;
 }
 
 /** A stored entry (one line of feedback.jsonl). at: ISO time. */

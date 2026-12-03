@@ -13,7 +13,7 @@ import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@zolbooo/ouroboros-protocol/context";
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
-import { FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, feedbackServer } from "./feedback-tool.ts";
+import { FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
@@ -64,7 +64,14 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * turn (model listing and usage lookups) and false for every turn's query (after the default options are built).
 	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
 	 * default is to use them unchanged. A turn's options may already hold `mcpServers` and `allowedTools` (the
-	 * feedback tool): merge into them rather than replace them.
+	 * feedback tool) and `hooks.PreToolUse` (the feedback tool's hook, which tells which subagent filed an entry, and
+	 * the AskUserQuestion hook): merge into them rather than replace them. The `agents` you return are the ones a
+	 * subagent's feedback entry takes its model from.
+	 *
+	 * With the feedback tool on, the default `systemPrompt` (the claude_code preset) has FEEDBACK_NOTE appended,
+	 * which tells the agent the tool exists and when to use it. Replacing `systemPrompt` drops that note: the agent
+	 * keeps the tool but the prompt no longer mentions it, so append FEEDBACK_NOTE (exported by this package) to your
+	 * own prompt.
 	 */
 	configure?: (options: Options, ctx: { idle: boolean; side: boolean }) => Options;
 	/** This backend is a /btw side chat (the factory's `side` option); reported to `configure`. */
@@ -95,6 +102,7 @@ export class ClaudeBackend implements Backend {
 	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
 	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> }; onCancel: () => void } | undefined;
 	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
+	private feedbackCallers = new FeedbackCallers(); // which subagent, if any, made each feedback call
 
 	constructor(protected opts: ClaudeBackendOptions) {
 		this.role = opts.role;
@@ -263,6 +271,7 @@ export class ClaudeBackend implements Backend {
 							emitContext(used);
 						}
 					} else if (msg.parent_tool_use_id) {
+						this.feedbackCallers.seen(msg.agent_id, msg.message.model);
 						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext, subagentEffort(options.agents, subTypes.get(msg.parent_tool_use_id), this.effort));
 						if (ev) onEvent(ev);
 					}
@@ -405,17 +414,19 @@ export class ClaudeBackend implements Backend {
 		await this.interrupt();
 	}
 
-	/** Hands feedback to onFeedback once per distinct entry; the text returned is the tool's result. */
-	protected async submitFeedback(input: FeedbackInput): Promise<string> {
+	/** Hands feedback to onFeedback once per distinct entry; the text returned is the tool's result. `from`: the
+	 *  subagent that filed it, if one did. The same category, title and details count as a repeat whoever files them. */
+	protected async submitFeedback(input: FeedbackInput, from?: FeedbackSubagent): Promise<string> {
 		const key = JSON.stringify([input.category, input.title, input.details]);
 		if (this.feedbackSeen.has(key)) return "Already recorded.";
-		await this.opts.onFeedback!({ ...input, role: this.role, kind: this.kind, model: this.model });
+		await this.opts.onFeedback!({ ...input, role: this.role, kind: this.kind, model: this.model, ...from });
 		this.feedbackSeen.add(key);
 		return "Feedback recorded. Continue with your task.";
 	}
 
 	protected buildOptions(abort: AbortController): Options {
 		const { readOnly, yolo, cwd, askPermission, askQuestion, onFeedback } = this.opts;
+		let agents: Options["agents"]; // this query's agent definitions, after configure
 		const append = this.role === "planner" ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
 		const options: Options = {
 			cwd,
@@ -440,10 +451,13 @@ export class ClaudeBackend implements Backend {
 		else options.agents = { implementer: IMPLEMENTER };
 		if (onFeedback) {
 			// A fresh server per query: an SDK server instance is bound to the query that connects it.
-			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i) => this.submitFeedback(i)) };
+			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents))) };
 			options.allowedTools = [FEEDBACK_TOOL];
 		}
 
+		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
+		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
+		if (onFeedback) preToolUse.push({ matcher: FEEDBACK_TOOL, hooks: [this.feedbackCallers.hook] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
 		if (askQuestion) {
@@ -457,8 +471,9 @@ export class ClaudeBackend implements Backend {
 						: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The user dismissed the question." },
 				};
 			};
-			options.hooks = { PreToolUse: [{ matcher: "AskUserQuestion", hooks: [hook], timeout: 7 * 24 * 3600 }] };
+			preToolUse.push({ matcher: "AskUserQuestion", hooks: [hook], timeout: 7 * 24 * 3600 });
 		}
+		if (preToolUse.length) options.hooks = { PreToolUse: preToolUse };
 		if (yolo) {
 			options.permissionMode = "bypassPermissions";
 			options.allowDangerouslySkipPermissions = true;
@@ -472,7 +487,9 @@ export class ClaudeBackend implements Backend {
 			};
 			options.canUseTool = canUseTool;
 		}
-		return this.opts.configure?.(options, { idle: false, side: !!this.opts.side }) ?? options;
+		const final = this.opts.configure?.(options, { idle: false, side: !!this.opts.side }) ?? options;
+		agents = final.agents;
+		return final;
 	}
 }
 

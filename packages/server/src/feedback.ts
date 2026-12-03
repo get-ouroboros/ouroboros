@@ -32,10 +32,21 @@ export function parseFeedbackInput(v: unknown): FeedbackInput {
 	};
 }
 
+/** `v` as a one-line label cut to `max`; "" when it is not text or is blank. */
+const label = (v: unknown, max: number) => (typeof v === "string" ? cut(v.trim().replace(/\s+/g, " "), max) : "");
+
 const isEntry = (v: unknown): v is FeedbackEntry => {
 	const o = v as Record<string, unknown> | null;
 	return !!o && typeof o === "object" && ["id", "at", "title", "details"].every((k) => typeof o[k] === "string");
 };
+
+/** A stored line's entry, with a subagent or subagentModel that is not text (or a model without a subagent) dropped.
+ *  Lines written before these fields existed lack them and load as the session agent's. */
+function readEntry(v: FeedbackEntry): FeedbackEntry {
+	const { subagent, subagentModel, ...rest } = v;
+	if (typeof subagent !== "string" || !subagent) return rest;
+	return { ...rest, subagent, ...(typeof subagentModel === "string" && subagentModel && { subagentModel }) };
+}
 
 export class FeedbackStore {
 	private listeners = new Set<(e: FeedbackEntry) => void>();
@@ -45,6 +56,8 @@ export class FeedbackStore {
 	/** Checks and appends an entry, notifies subscribers, and returns it. Filesystem errors throw. */
 	add(report: FeedbackReport & { sessionId?: string; cwd?: string }): FeedbackEntry {
 		const { role, kind, model, sessionId, cwd } = report;
+		const subagent = label(report.subagent, FEEDBACK_LIMITS.subagent);
+		const subagentModel = subagent && label(report.subagentModel, FEEDBACK_LIMITS.subagentModel);
 		const entry: FeedbackEntry = {
 			id: crypto.randomUUID().replaceAll("-", "").slice(0, 12),
 			at: new Date().toISOString(),
@@ -52,6 +65,8 @@ export class FeedbackStore {
 			role,
 			kind,
 			model,
+			...(subagent && { subagent }),
+			...(subagentModel && { subagentModel }),
 			...(sessionId && { sessionId }),
 			...(cwd && { cwd }),
 		};
@@ -74,7 +89,7 @@ export class FeedbackStore {
 			if (!line.trim()) continue;
 			try {
 				const v: unknown = JSON.parse(line);
-				if (isEntry(v)) entries.push(v);
+				if (isEntry(v)) entries.push(readEntry(v));
 			} catch {
 				// a broken line: skip it
 			}

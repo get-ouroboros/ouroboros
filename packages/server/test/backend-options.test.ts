@@ -67,6 +67,38 @@ test("submitFeedback reports role, kind and model, records a repeat once, and le
 	expect(await flaky.feedback(input)).toMatch(/recorded/); // a failed entry is not counted as recorded
 });
 
+const addRecon: ClaudeBackendOptions["configure"] = (o) => ({ ...o, agents: { ...o.agents, recon: { description: "", prompt: "", model: "haiku" } } });
+
+test("a feedback call from a subagent is filed under it, with the model of its definition after configure", async () => {
+	const seen: FeedbackReport[] = [];
+	const o = new Probe({ ...base, onFeedback: (r) => void seen.push(r), askQuestion: async () => undefined, configure: addRecon }).options();
+	// Both PreToolUse hooks: the feedback tool's (notes the caller) and AskUserQuestion's.
+	expect(o.hooks?.PreToolUse?.map((m) => m.matcher)).toEqual([FEEDBACK_TOOL, "AskUserQuestion"]);
+	const hook = o.hooks!.PreToolUse![0]!.hooks[0]!;
+	// The tool's handler as the in-process MCP server runs it (extra._meta carries the CLI's tool_use id).
+	type Tools = Record<string, { handler: (a: unknown, e: unknown) => Promise<unknown> }>;
+	const tools = (o.mcpServers!.harness as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;
+	const call = (input: FeedbackInput, id: string) => tools.submit_feedback!.handler(input, { _meta: { "claudecode/toolUseId": id } });
+	const pre = (input: FeedbackInput, id: string, sub: Record<string, string> = {}) =>
+		hook({ hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/t", cwd: "/w", tool_name: FEEDBACK_TOOL, tool_input: input, tool_use_id: id, ...sub }, id, { signal: new AbortController().signal });
+
+	const a: FeedbackInput = { category: "bug", title: "A", details: "a" };
+	const b: FeedbackInput = { category: "bug", title: "B", details: "b" };
+	const c: FeedbackInput = { category: "bug", title: "C", details: "c" };
+	await pre(a, "t1", { agent_id: "x1", agent_type: "recon" });
+	await pre(b, "t2", { agent_id: "x2", agent_type: "implementer" });
+	await pre(c, "t3");
+	await call(a, "t1");
+	await call(b, "t2");
+	await call(c, "t3");
+	const who = { role: "builder", kind: "claude", model: "claude-opus-5-5" } as const;
+	expect(seen).toEqual([
+		{ ...a, ...who, subagent: "recon", subagentModel: "haiku" },
+		{ ...b, ...who, subagent: "implementer", subagentModel: "opus" },
+		{ ...c, ...who },
+	]);
+});
+
 test("configure rewrites the turn options with idle: false; side reflects the side-chat option", () => {
 	const seen: { idle: boolean; side: boolean }[] = [];
 	const configure: ClaudeBackendOptions["configure"] = (opts, ctx) => {

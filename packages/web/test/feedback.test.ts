@@ -7,7 +7,7 @@ g.document ??= { title: "Ouroboros" };
 g.location ??= { search: "", href: "http://localhost/" };
 const { mock } = await import("bun:test");
 mock.module("../src/connection.ts", () => ({ send: () => {} }));
-const { unseenCount } = await import("../src/feedback.ts");
+const { feedbackMeta, unseenCount } = await import("../src/feedback.ts");
 
 const entry = (at: string): FeedbackEntry => ({
 	id: at,
@@ -35,5 +35,19 @@ describe("unseenCount", () => {
 	test("all seen counts none", () => {
 		expect(unseenCount(entries, "2026-01-03T00:00:00.000Z")).toBe(0);
 		expect(unseenCount([], "")).toBe(0);
+	});
+});
+
+describe("feedbackMeta", () => {
+	const at = "2026-01-01T00:00:00.000Z";
+	const time = new Date(at).toLocaleString();
+
+	test("the session agent's entry shows its role and model", () => {
+		expect(feedbackMeta(entry(at))).toBe(`Builder · claude:m · ${time}`);
+	});
+
+	test("a subagent's entry names it after the role, with its own model or else the session's", () => {
+		expect(feedbackMeta({ ...entry(at), subagent: "implementer", subagentModel: "opus" })).toBe(`Builder › implementer · claude:opus · ${time}`);
+		expect(feedbackMeta({ ...entry(at), subagent: "recon" })).toBe(`Builder › recon · claude:m · ${time}`);
 	});
 });

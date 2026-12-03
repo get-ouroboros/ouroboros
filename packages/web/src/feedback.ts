@@ -38,12 +38,19 @@ function markSeen() {
 	panel?.setBadge(undefined);
 }
 
+/** An entry's meta line: "Builder · claude:<model> · <time>", or for a subagent's entry "Builder › implementer ·
+ *  claude:<subagent's model> · <time>", the session's model standing in when the subagent's is unknown. */
+export function feedbackMeta(e: FeedbackEntry): string {
+	const who = e.subagent ? `${roleLabel(e.role)} › ${e.subagent}` : roleLabel(e.role);
+	const model = (e.subagent && e.subagentModel) || e.model;
+	return [who, `${e.kind}:${model}`, new Date(e.at).toLocaleString()].join(" · ");
+}
+
 function entry(e: FeedbackEntry): HTMLElement {
 	const article = el("article", s.entry);
 	const head = article.appendChild(el("div", s.head));
 	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title));
-	const meta = [roleLabel(e.role), `${e.kind}:${e.model}`, new Date(e.at).toLocaleString()];
-	const line = article.appendChild(el("div", s.meta, meta.join(" · ")));
+	const line = article.appendChild(el("div", s.meta, feedbackMeta(e)));
 	if (e.cwd) {
 		const dir = line.appendChild(el("span", null, ` · ${e.cwd.split("/").filter(Boolean).at(-1) ?? e.cwd}`));
 		dir.title = e.cwd;
@@ -58,7 +65,8 @@ function entry(e: FeedbackEntry): HTMLElement {
 
 export function renderFeedback(m: FeedbackMessage) {
 	if (!panel) {
-		panel = addPanel({ id: "feedback", label: "Feedback", title: "Feedback agents filed about the harness", onOpen: markSeen });
+		// Docked so wide windows keep the composer in view beside it.
+		panel = addPanel({ id: "feedback", label: "Feedback", title: "Feedback agents filed about the harness", mode: "docked", onOpen: markSeen });
 		panel.footer.classList.add(s.footer!);
 		// Lives at the bottom of the sessions sidebar, just above Settings, rather than in the header.
 		$("sessions").insertBefore(panel.button, $("settings-open"));

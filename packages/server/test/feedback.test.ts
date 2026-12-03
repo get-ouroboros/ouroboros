@@ -1,10 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FEEDBACK_LIMITS, type FeedbackEntry, type FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
 import { FeedbackStore, feedbackPath, parseFeedbackInput } from "../src/feedback.ts";
-import { feedbackTool } from "../src/backends/feedback-tool.ts";
+import { FEEDBACK_TOOL, FeedbackCallers, feedbackTool, toolUseIdOf } from "../src/backends/feedback-tool.ts";
 
 const dirs: string[] = [];
 const tmpFile = () => {
@@ -91,8 +91,103 @@ test("the feedback tool returns submit's text, and an error result (never a thro
 	const input = { category: "bug" as const, title: "t", details: "d", suggestion: undefined };
 	const ok = await feedbackTool(async (i) => `got ${i.title}`).handler(input, {});
 	expect(ok).toEqual({ content: [{ type: "text", text: "got t" }] });
+	const ids: (string | undefined)[] = [];
+	const withId = feedbackTool(async (_, id) => (ids.push(id), "ok"));
+	await withId.handler(input, { _meta: { "claudecode/toolUseId": "toolu_1" } });
+	await withId.handler(input, {});
+	expect(ids).toEqual(["toolu_1", undefined]);
 	const bad = await feedbackTool(async () => {
 		throw new Error("disk full");
 	}).handler(input, {});
 	expect(bad).toEqual({ content: [{ type: "text", text: "Feedback not recorded: disk full" }], isError: true });
+});
+
+test("toolUseIdOf reads the CLI's tool_use id from the handler's extra._meta", () => {
+	expect(toolUseIdOf({ _meta: { "claudecode/toolUseId": "toolu_9" } })).toBe("toolu_9");
+	for (const extra of [undefined, null, {}, { _meta: {} }, { _meta: { "claudecode/toolUseId": 3 } }, { _meta: { "claudecode/toolUseId": "" } }]) expect(toolUseIdOf(extra)).toBeUndefined();
+});
+
+const run = (c: FeedbackCallers, h: object) => c.hook(h as never, undefined, { signal: new AbortController().signal });
+
+describe("FeedbackCallers", () => {
+	const input = { category: "bug" as const, title: "t", details: "d" };
+	const hookInput = (id: string, extra: Record<string, unknown> = {}, toolInput: unknown = input) => ({
+		hook_event_name: "PreToolUse",
+		session_id: "s",
+		transcript_path: "/t",
+		cwd: "/w",
+		tool_name: FEEDBACK_TOOL,
+		tool_input: toolInput,
+		tool_use_id: id,
+		...extra,
+	});
+	const agents = { implementer: { description: "", prompt: "", model: "opus" }, plain: { description: "", prompt: "" }, heir: { description: "", prompt: "", model: "inherit" } };
+
+	test("a call noted from a subagent's hook is that subagent's, matched by tool_use id; the hook decides nothing", async () => {
+		const c = new FeedbackCallers();
+		expect(await run(c, hookInput("a", { agent_id: "ag1", agent_type: "implementer" }))).toEqual({});
+		await run(c, hookInput("b")); // the session's own call, same input
+		expect(c.subagentOf(input, "b", agents)).toBeUndefined();
+		expect(c.subagentOf(input, "a", agents)).toEqual({ subagent: "implementer", subagentModel: "opus" });
+		expect(c.subagentOf(input, "a", agents)).toBeUndefined(); // consumed
+	});
+
+	test("without a tool_use id the input matches, oldest first", async () => {
+		const c = new FeedbackCallers();
+		await run(c, hookInput("a", { agent_id: "ag1", agent_type: "recon" }));
+		await run(c, hookInput("b", { agent_id: "ag2", agent_type: "implementer" }));
+		await run(c, hookInput("c", {}, { ...input, title: "other" }));
+		expect(c.subagentOf({ ...input, title: "other" }, undefined, agents)).toBeUndefined();
+		expect(c.subagentOf(input, undefined, agents)).toEqual({ subagent: "recon" });
+		expect(c.subagentOf(input, "unknown-id", agents)).toEqual({ subagent: "implementer", subagentModel: "opus" });
+		expect(c.subagentOf(input, undefined, agents)).toBeUndefined();
+	});
+
+	test("agent_type without agent_id is the session's own agent (--agent), and other tools are ignored", async () => {
+		const c = new FeedbackCallers();
+		await run(c, hookInput("a", { agent_type: "implementer" }));
+		await run(c, { ...hookInput("b", { agent_id: "ag1", agent_type: "recon" }), tool_name: "Bash" });
+		expect(c.subagentOf(input, "a", agents)).toBeUndefined();
+		expect(c.subagentOf(input, "b", agents)).toBeUndefined();
+	});
+
+	test("the model a subagent's replies reported wins; else a definition's concrete model; inherit or none leave it unset", async () => {
+		const c = new FeedbackCallers();
+		c.seen("ag1", "claude-sonnet-5-5");
+		c.seen("ag2", "<synthetic>");
+		const cases: [string, string, string | undefined][] = [
+			["ag1", "implementer", "claude-sonnet-5-5"],
+			["ag2", "implementer", "opus"],
+			["ag3", "plain", undefined],
+			["ag4", "heir", undefined],
+			["ag5", "general-purpose", undefined],
+		];
+		for (const [agentId, type, model] of cases) {
+			await run(c, hookInput(agentId, { agent_id: agentId, agent_type: type }));
+			expect(c.subagentOf(input, agentId, agents)).toEqual({ subagent: type, ...(model && { subagentModel: model }) });
+		}
+		await run(c, hookInput("x", { agent_id: "ag6", agent_type: "implementer" }));
+		expect(c.subagentOf(input, "x", undefined)).toEqual({ subagent: "implementer" });
+	});
+});
+
+test("a subagent's fields are stored and read back; old lines without them still load", () => {
+	const store = new FeedbackStore(tmpFile());
+	const old = { id: "old1", at: "2026-01-01T00:00:00.000Z", ...report };
+	mkdirSync(dirname(store.path), { recursive: true });
+	appendFileSync(store.path, `${JSON.stringify(old)}\n`);
+	const sub = store.add({ ...report, subagent: " implementer ", subagentModel: "opus" });
+	expect(sub).toMatchObject({ subagent: "implementer", subagentModel: "opus" });
+	const bare = store.add({ ...report, subagent: "recon" });
+	expect(bare).not.toHaveProperty("subagentModel");
+	const noSub = store.add({ ...report, subagent: "  ", subagentModel: "opus" });
+	expect(noSub).not.toHaveProperty("subagent");
+	expect(noSub).not.toHaveProperty("subagentModel");
+	const long = store.add({ ...report, subagent: "x".repeat(500), subagentModel: "m".repeat(500) });
+	expect(long.subagent).toHaveLength(FEEDBACK_LIMITS.subagent);
+	expect(long.subagentModel).toHaveLength(FEEDBACK_LIMITS.subagentModel);
+	appendFileSync(store.path, `${JSON.stringify({ ...old, id: "bad", subagent: 7, subagentModel: "x" })}\n`);
+	const list = new FeedbackStore(store.path).list();
+	expect(list.slice(0, 5)).toEqual([old, sub, bare, noSub, long]);
+	expect(list[5]).toEqual({ ...old, id: "bad" });
 });
