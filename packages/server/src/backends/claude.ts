@@ -49,8 +49,8 @@ const BUILDER_APPEND =
 
 const SIMPLIFIER_APPEND =
 	"You are a reviewer. Read the code and suggest concrete simplifications, but never edit files: " +
-	"use Bash only for read-only git commands such as `git diff` and `git log` to see what changed. " +
 	"your output is suggestions for another agent to apply. " +
+	"Use Bash only for read-only git commands such as `git diff` and `git log` to see what changed. " +
 	"Always print your full review in the chat reply; never save it to a file.";
 
 const PLANNER_APPEND =
@@ -499,15 +499,17 @@ export class ClaudeBackend implements Backend {
 	}
 }
 
-// Single git subcommands that only read. No shell operators, so nothing can be chained, piped or redirected.
-const READ_ONLY_GIT = /^git(?: --no-pager)? (?:diff|log|show|status|blame|ls-files|rev-parse|merge-base|shortlog|grep)(?:\s[^;&|<>`$()\n]*)?$/;
-// Flags that make an otherwise read-only git subcommand write a file.
-const GIT_WRITE_FLAG = /(?:^|\s)(?:--output(?:=|\s|$)|-o\b|--ext-diff\b|--textconv\b|-O)/;
+// Git subcommands that only read. Read-only agents may run one, with no shell operators, so nothing can be chained,
+// piped or redirected.
+const GIT_READ = ["diff", "log", "show", "status", "blame", "ls-files", "rev-parse", "merge-base", "shortlog"];
+const READ_ONLY_GIT = new RegExp(`^git(?: --no-pager)? (?:${GIT_READ.join("|")})(?: [^;&|<>\`$()\\n]*)?$`);
+// Flags that make an otherwise read-only git subcommand write a file or run an external program.
+const GIT_UNSAFE_FLAG = /(?:^|\s)(?:--output(?:=|\s|$)|--ext-diff\b|--textconv\b)/;
 
 /** True for a Bash command a read-only agent may run: one read-only git subcommand, e.g. `git diff HEAD~1 -- src`. */
 export function isReadOnlyCommand(command: string): boolean {
 	const c = command.trim();
-	return READ_ONLY_GIT.test(c) && !GIT_WRITE_FLAG.test(c);
+	return READ_ONLY_GIT.test(c) && !GIT_UNSAFE_FLAG.test(c);
 }
 
 /** Lets read-only agents run read-only git commands without a prompt and denies every other Bash command. */
@@ -520,7 +522,7 @@ const readOnlyBash: HookCallback = async (h) => {
 					hookEventName: "PreToolUse",
 					permissionDecision: "deny",
 					permissionDecisionReason:
-						"Read-only agents may run only a single read-only git command (diff, log, show, status, blame, ls-files, rev-parse, merge-base, shortlog, grep) without shell operators. Use Read, Grep and Glob for everything else.",
+						`Read-only agents may run only a single read-only git command (${GIT_READ.join(", ")}) without shell operators. Use Read, Grep and Glob for everything else.`,
 				},
 	};
 };
