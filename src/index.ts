@@ -10,6 +10,7 @@ import {
 	generateTitle,
 	loadHistory,
 	loadSaved,
+	type ServerAddress,
 	loadWorkspace,
 	resolveWorkspace,
 	newSessionId,
@@ -179,6 +180,8 @@ const wakeLock = new WakeLock(settings.get());
 const stores = new Map<string, SessionStore>();
 // The launch's one resume id: a resumed workspace keeps its id, so exiting again prints the same command.
 const workspaceId = cfg.workspace ?? newSessionId();
+// The page's address, saved with the workspace so --resume reopens the same URL.
+let serverAddress: ServerAddress | undefined;
 let awake = settings.get();
 settings.subscribe((s) => {
 	// Only keep-awake changes reach the wake lock; a Loop toggle would otherwise retry caffeinate and lid sleep.
@@ -194,7 +197,7 @@ const workspaceSessions = () => sessions.all().map((e) => e.id).filter((id) => s
 const saveWorkspaceFile = () =>
 	safeSave(() => {
 		const ids = workspaceSessions();
-		if (ids.length) saveWorkspace(workspaceId, ids);
+		if (ids.length) saveWorkspace(workspaceId, ids, undefined, serverAddress);
 	});
 sessions.subscribe((e) => {
 	if (e.type === "removed") {
@@ -255,6 +258,8 @@ const serve = (p: number) =>
 	startServer({
 		sessions,
 		port: p,
+		host: cfg.server?.host,
+		token: cfg.server?.token,
 		settings,
 		wakeLock,
 		feedback,
@@ -280,6 +285,9 @@ try {
 	printResumeHint();
 	fail(isPortTaken(e) ? `port ${cfg.port} is already in use; pick another with --port` : (e as Error).message);
 }
+
+serverAddress = { host: server.host, port: server.port, token: server.token };
+saveWorkspaceFile();
 
 let quitting = false;
 let proxy: Awaited<ReturnType<typeof startServe>> | undefined;

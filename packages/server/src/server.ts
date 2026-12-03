@@ -354,6 +354,22 @@ function parseAnswers(v: unknown): QuestionAnswer[] | undefined {
 const ADJECTIVES = ["brave", "calm", "clever", "eager", "fancy", "gentle", "happy", "jolly", "kind", "lively", "lucky", "merry", "nimble", "proud", "quiet", "rapid", "shiny", "silly", "swift", "witty"];
 const NOUNS = ["otter", "badger", "falcon", "fox", "heron", "koala", "lemur", "lynx", "marten", "moose", "newt", "owl", "panda", "puffin", "raven", "seal", "tiger", "walrus", "wombat", "yak"];
 
+/** Where a launch serves its page: `http://<host>:<port>/?token=<token>`. Saved so --resume reopens the same URL. */
+export interface ServerAddress {
+	host: string;
+	port: number;
+	token: string;
+}
+
+const isLocalHost = (host: string) => /^[a-z0-9-]+\.localhost$/.test(host);
+export const isValidPort = (p: number) => Number.isInteger(p) && p >= 1 && p <= 65535;
+
+/** A usable saved address: one startServer accepts. */
+export function isServerAddress(x: unknown): x is ServerAddress {
+	const a = x as ServerAddress;
+	return !!a && typeof a === "object" && typeof a.host === "string" && isLocalHost(a.host) && isValidPort(a.port) && typeof a.token === "string" && !!a.token;
+}
+
 /** A fresh readable `<adjective>-<noun>-<n>.localhost` name; browsers and Bun resolve *.localhost to loopback. */
 export function randomLocalhost() {
 	const pick = (words: string[]) => words[crypto.getRandomValues(new Uint32Array(1))[0]! % words.length];

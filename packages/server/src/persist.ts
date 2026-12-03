@@ -93,8 +93,8 @@ export function loadHistory(id: string, dir = sessionsDir()): SavedHistory | und
 	}
 }
 
-const writeAtomic = (file: string, data: unknown, space?: string) => {
-	writeFileSync(`${file}.tmp`, JSON.stringify(data, null, space));
+const writeAtomic = (file: string, data: unknown, space?: string, mode?: number) => {
+	writeFileSync(`${file}.tmp`, JSON.stringify(data, null, space), mode === undefined ? undefined : { mode });
 	renameSync(`${file}.tmp`, file);
 };
 
@@ -203,6 +203,8 @@ export interface SavedWorkspace {
 	id: string;
 	/** Member session ids, the primary (first) session first. */
 	sessions: string[];
+	/** The launch's page address (a ServerAddress), stored as-is; the CLI checks it before reusing it. */
+	server?: unknown;
 	updatedAt: string;
 }
 
@@ -222,10 +224,11 @@ export function loadWorkspace(id: string, dir = sessionsDir()): SavedWorkspace |
 }
 
 /** Writes the launch's workspace file: its open, started sessions' ids, primary first. */
-export function saveWorkspace(id: string, sessions: string[], dir = sessionsDir()) {
+export function saveWorkspace(id: string, sessions: string[], dir = sessionsDir(), server?: unknown) {
 	mkdirSync(dir, { recursive: true });
-	const data: SavedWorkspace = { id, sessions, updatedAt: new Date().toISOString() };
-	writeAtomic(join(dir, `${id}.workspace.json`), data, "\t");
+	const data: SavedWorkspace = { id, sessions, server, updatedAt: new Date().toISOString() };
+	// It may hold the page's token: readable by the user only.
+	writeAtomic(join(dir, `${id}.workspace.json`), data, "\t", 0o600);
 }
 
 /** The command that resumes a saved session; `appName` is the executable's name. */

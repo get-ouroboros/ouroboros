@@ -3,7 +3,7 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, isValidRounds, parseAgyEffort, parseModelSpec, type SavedSession, type SavedWorkspace } from "@zolbooo/ouroboros-server";
+import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, isValidRounds, parseAgyEffort, parseModelSpec, isServerAddress, isValidPort, type ServerAddress, type SavedSession, type SavedWorkspace } from "@zolbooo/ouroboros-server";
 
 export const DEFAULT_PORT = 4317;
 
@@ -66,6 +66,8 @@ export interface CliConfig {
 	resume?: SavedSession;
 	/** The launch's workspace id: the resumed workspace's, else undefined (index.ts makes a new one). */
 	workspace?: string;
+	/** A resumed workspace's page address (host, port, token), reused so its URL stays the same. */
+	server?: ServerAddress;
 	/** A resumed workspace's other sessions. */
 	resumeMore: SavedSession[];
 	/** Problems with a resumed workspace's sessions that were skipped. */
@@ -156,8 +158,10 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	if (!isValidRounds(rounds)) throw new CliError("--rounds must be a whole number from 0 to 20");
 	const finish = (v.finish ?? saved?.finish ?? DEFAULTS.finish) as Finish;
 	if (!FINISHES.includes(finish)) throw new CliError(`--finish must be one of ${FINISHES.join(", ")}`);
-	const port = Number(v.port ?? DEFAULT_PORT);
-	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new CliError("--port must be a port number");
+	// An unusable saved address is ignored: the launch gets a fresh one.
+	const address = isServerAddress(workspace?.server) ? workspace.server : undefined;
+	const port = Number(v.port ?? address?.port ?? DEFAULT_PORT);
+	if (!isValidPort(port)) throw new CliError("--port must be a port number");
 	let cwd = resolve(v.cwd ?? saved?.cwd ?? process.cwd());
 	let sessionCwd = cwd;
 	// A workspace session reopens under its launch directory, so the other workspaces stay available.
@@ -188,6 +192,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		loopEnabled: saved?.loopEnabled !== false,
 		resume: saved,
 		workspace: workspace?.id,
+		server: address,
 		resumeMore,
 		warnings,
 		flags: {

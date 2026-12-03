@@ -262,11 +262,24 @@ test("SessionStore: writes the workspace root", () => {
 	expect(JSON.parse(readFileSync(join(dir, "w1.json"), "utf8")).root).toBe("/w");
 });
 
+test("parseCli --resume: reuses a workspace's saved address, ignores a bad one, --port wins", () => {
+	const server = { host: "calm-otter-1.localhost", port: 4321, token: "t0k" };
+	const ws = (srv: unknown) => () => ({ id: "w1", sessions: ["s1"], server: srv, updatedAt: "" });
+	const good = parseCli(["--resume", "w1"], () => saved(process.cwd()), ws(server));
+	expect(good.server).toEqual(server);
+	expect(good.port).toBe(4321);
+	expect(parseCli(["--resume", "w1", "--port", "5000"], () => saved(process.cwd()), ws(server)).port).toBe(5000);
+	const bad = parseCli(["--resume", "w1"], () => saved(process.cwd()), ws({ ...server, host: "evil.com" }));
+	expect(bad.server).toBeUndefined();
+	expect(bad.port).not.toBe(4321);
+});
+
 test("saveWorkspace / loadWorkspace: round-trip, missing file, invalid id", () => {
 	const dir = tmp();
 	expect(loadWorkspace("w1", dir)).toBeUndefined();
-	saveWorkspace("w1", ["a1", "b1"], dir);
-	expect(loadWorkspace("w1", dir)).toMatchObject({ id: "w1", sessions: ["a1", "b1"] });
+	const server = { host: "calm-otter-1.localhost", port: 4321, token: "t0k" };
+	saveWorkspace("w1", ["a1", "b1"], dir, server);
+	expect(loadWorkspace("w1", dir)).toMatchObject({ id: "w1", sessions: ["a1", "b1"], server });
 	expect(() => loadWorkspace("../x", dir)).toThrow(/invalid workspace id/);
 });
 
