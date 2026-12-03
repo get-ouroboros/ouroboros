@@ -196,6 +196,19 @@ export interface FeedbackEntry extends FeedbackReport {
 	cwd?: string;
 }
 
+/** A question an agent left for the user with the submit_question tool; shown once the loop (or turn) finishes. */
+export interface OutstandingQuestion {
+	question: string;
+	/** Why the agent asks, or what it assumed meanwhile. */
+	context?: string;
+	/** Possible answers the agent suggests. */
+	options?: string[];
+	/** The session's agent that asked (for a subagent's question, the agent that started it). */
+	role: AgentRole;
+	/** Set when a subagent asked rather than the session's own agent: its type. */
+	subagent?: string;
+}
+
 /** A multiple-choice question an agent asks the user (Claude's AskUserQuestion). */
 export interface Question {
 	question: string;
@@ -244,6 +257,9 @@ export interface BackendOptions {
 	/** Reads the feedback already filed. Giving it (with onFeedback) adds a list_feedback tool so agents can check for
 	 *  an existing entry before filing a new one (Claude only). */
 	listFeedback?: () => FeedbackEntry[] | Promise<FeedbackEntry[]>;
+	/** Called when the agent (or a subagent) queues a question for the user with submit_question. Giving it turns the
+	 *  tool on (Claude only). */
+	onOutstandingQuestion?: (q: OutstandingQuestion) => void;
 }
 
 export interface Backend {

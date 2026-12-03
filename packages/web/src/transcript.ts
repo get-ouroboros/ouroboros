@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, IMAGE_TYPES, type ImageAttachment, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type Question, type QuestionAnswer, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
+import { type AgentEvent, IMAGE_TYPES, type ImageAttachment, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, baseLabel, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
@@ -810,6 +810,24 @@ function openResend(role: Role, text: string, images: ImageAttachment[] | undefi
 	touched();
 }
 
+/** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. */
+function outstandingQuestions(qs: OutstandingQuestion[]): HTMLElement {
+	const box = el("div", css.outstanding);
+	box.append(el("div", css.outstandingTitle, `Outstanding question${qs.length === 1 ? "" : "s"} (${qs.length})`));
+	const list = box.appendChild(el("ol", css.outstandingList));
+	for (const q of qs) {
+		const li = list.appendChild(el("li"));
+		li.append(el("div", css.outstandingQ, q.question));
+		li.append(el("div", css.outstandingWho, `Asked by ${q.subagent ? `${q.subagent} (subagent of the ${q.role})` : `the ${q.role}`}`));
+		if (q.context) li.append(el("div", css.outstandingContext, q.context));
+		if (q.options?.length) {
+			const ul = li.appendChild(el("ul", css.outstandingOptions));
+			for (const o of q.options) ul.append(el("li", null, o));
+		}
+	}
+	return box;
+}
+
 function userMessage(e: UserEvent): HTMLElement {
 	const shots = "images" in e ? e.images : undefined;
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
@@ -1098,6 +1116,9 @@ export function renderEvent(e: SessionEvent): void {
 			appendAll(undefined, () => el("div", `${css.phase} ${css.end}`, `Loop finished: ${why} (${e.rounds} round${e.rounds === 1 ? "" : "s"})${cost}`));
 			break;
 		}
+		case "outstanding-questions":
+			append(e.role, outstandingQuestions(e.questions));
+			break;
 		case "permission":
 			append(e.role, permissionCard(e));
 			break;

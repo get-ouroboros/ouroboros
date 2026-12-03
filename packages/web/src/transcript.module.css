@@ -293,3 +293,11 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .agentLabel { display: inline-block; font-size: 11.5px; font-weight: 500; letter-spacing: 0.02em; color: var(--clay); border: 1px solid color-mix(in srgb, var(--clay) 40%, transparent); border-radius: 999px; padding: 1px 8px; }
 /* a tool call started with run_in_background */
 .bgBadge { flex: none; font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+
+.outstanding { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; background: var(--raised); }
+.outstandingTitle { font-weight: 600; margin-bottom: 6px; }
+.outstandingList { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
+.outstandingQ { white-space: pre-wrap; overflow-wrap: anywhere; }
+.outstandingWho { color: var(--muted); font-size: 12px; }
+.outstandingContext { color: var(--text-soft); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+.outstandingOptions { margin: 4px 0 0; padding-left: 18px; color: var(--text-soft); }

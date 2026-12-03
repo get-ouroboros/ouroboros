@@ -17,6 +17,7 @@ import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage"
 import { runWithFallback } from "./fallback.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
+import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
 import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
@@ -121,6 +122,8 @@ export class ClaudeBackend implements Backend {
 	private nextPromptId?: UUID;
 	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
 	private feedbackCallers = new FeedbackCallers(); // which subagent, if any, made each feedback call
+	/** The submit_question tool, when onOutstandingQuestion is given. */
+	private questions?: ReturnType<typeof questionTools>;
 	private agentTypes = new Map<string, string>(); // subagent agent_id -> its subagent_type, for permission prompts
 
 	constructor(protected opts: ClaudeBackendOptions) {
@@ -128,6 +131,8 @@ export class ClaudeBackend implements Backend {
 		this.model = opts.model;
 		this.fallbacks = [...(opts.fallbackModels ?? [])];
 		this.effort = opts.effort;
+		const onQuestion = opts.onOutstandingQuestion;
+		if (onQuestion) this.questions = questionTools((q) => onQuestion({ ...q, role: this.role }));
 		this.sessionId = opts.resumeSessionId;
 	}
 
@@ -517,7 +522,8 @@ export class ClaudeBackend implements Backend {
 	protected buildOptions(abort: AbortController): Options {
 		const { readOnly, yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		let agents: Options["agents"]; // this query's agent definitions, after configure
-		const append = this.role === "planner" ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
+		const base = this.role === "planner" ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
+		const append = this.questions ? `${base}\n\n${QUESTION_NOTE}` : base;
 		const options: Options = {
 			cwd,
 			pathToClaudeCodeExecutable: claudeExecutable(),
@@ -540,6 +546,7 @@ export class ClaudeBackend implements Backend {
 			// A fresh server per query: an SDK server instance is bound to the query that connects it.
 			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents)), listFeedback) };
 		}
+		if (this.questions) options.mcpServers = { ...options.mcpServers, [QUESTION_SERVER]: this.questions.server() };
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
@@ -547,8 +554,9 @@ export class ClaudeBackend implements Backend {
 		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
 		// A hook, not a bare allowedTools entry, approves the feedback tool: allowedTools would shadow canUseTool
 		// (the SDK warns CLAUDE_SDK_CAN_USE_TOOL_SHADOWED), and a hook's allow holds in every permission mode.
-		if (onFeedback) preToolUse.push({ matcher: FEEDBACK_TOOL, hooks: [this.feedbackCallers.hook, allowFeedback] });
-		if (onFeedback && listFeedback) preToolUse.push({ matcher: FEEDBACK_LIST_TOOL, hooks: [allowFeedback] });
+		if (onFeedback) preToolUse.push({ matcher: FEEDBACK_TOOL, hooks: [this.feedbackCallers.hook, allowOwnTool] });
+		if (onFeedback && listFeedback) preToolUse.push({ matcher: FEEDBACK_LIST_TOOL, hooks: [allowOwnTool] });
+		if (this.questions) preToolUse.push({ matcher: QUESTION_TOOL, hooks: [this.questions.hook, allowOwnTool] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
 		if (askQuestion) {
@@ -572,7 +580,7 @@ export class ClaudeBackend implements Backend {
 			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
 			options.permissionMode = "auto";
 			const canUseTool: CanUseTool = async (name, input, opts) => {
-				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL) return { behavior: "allow", updatedInput: input };
+				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL) return { behavior: "allow", updatedInput: input };
 				const ok = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
 				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
 			};
@@ -636,8 +644,8 @@ const readOnlyBash: HookCallback = async (h) => {
 	};
 };
 
-/** Approves every feedback tool call; registered with matchers FEEDBACK_TOOL and FEEDBACK_LIST_TOOL. */
-const allowFeedback: HookCallback = async () => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } });
+/** Approves calls to the harness's own MCP tools (feedback, feedback list, questions). */
+const allowOwnTool: HookCallback = async () => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } });
 
 /** The query's input: user messages we push, each stamped with a uuid so results can be matched to them. */
 export class InputStream {
@@ -754,6 +762,7 @@ function toolName(name: string, input: Record<string, unknown>): string {
 	if (kind) return `Agent(${kind})`;
 	if (name === FEEDBACK_TOOL) return "Feedback";
 	if (name === FEEDBACK_LIST_TOOL) return "List feedback";
+	if (name === QUESTION_TOOL) return "Question";
 	return name;
 }
 
@@ -793,6 +802,7 @@ function summarize(name: string, input: Record<string, unknown>): string {
 		SubagentHandback: "message",
 		[FEEDBACK_TOOL]: "title",
 		[FEEDBACK_LIST_TOOL]: "query",
+		[QUESTION_TOOL]: "question",
 	};
 	let s = key[name] ? str(input[key[name]]) : "";
 	if (name === "Grep" && s) {

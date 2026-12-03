@@ -5,7 +5,7 @@ import { runLoop, type LoopResume } from "./loop.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, isValidRounds, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, isValidRounds, type ImageAttachment, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
 export type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState };
 
@@ -35,7 +35,7 @@ const isResetCommand = (text: string) => ["/new", "/clear"].includes(text.trim()
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "forkSession" | "fallbackModels">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "forkSession" | "fallbackModels" | "onOutstandingQuestion">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -181,6 +181,8 @@ export class Session {
 	private steerQueue: Record<string, { id: string; text: string; images?: ImageAttachment[]; plain?: boolean }[]> = {};
 	/** Messages sent with /after: each role gets them as a turn of its own once the loop (or its running turn) ends. */
 	private afterQueue: Record<string, { id: string; text: string; images?: ImageAttachment[] }[]> = {};
+	/** Questions agents queued with submit_question; emitted once the loop (or the turn, with no loop) ends. */
+	private outstanding: OutstandingQuestion[] = [];
 	private steerSeq = 0;
 	/** Last id given to an editable chat message (SessionEvent mid). */
 	private msgSeq = 0;
@@ -457,6 +459,7 @@ export class Session {
 			effort: kind === "claude" ? effort : undefined,
 			askPermission: (req) => this.askPermission(this.paneOf(role), req),
 			askQuestion: (questions) => this.askQuestion(this.paneOf(role), questions),
+			onOutstandingQuestion: (q) => void this.outstanding.push(q),
 		});
 	}
 
@@ -630,7 +633,19 @@ export class Session {
 		if ((stopReason !== "cancelled" || now) && !this.loopCtl && this.running[role] === undefined && this.steerQueue[role]!.length) {
 			await this.chatTurn(agent, "");
 		}
+		this.flushQuestions();
 		await this.flushAfter(role, stopReason === "cancelled");
+	}
+
+	/** Emit the questions agents queued, one event per pane, once no loop and no turn is running. */
+	private flushQuestions(): void {
+		if (this.busy || !this.outstanding.length) return;
+		const byPane = new Map<Role, OutstandingQuestion[]>();
+		for (const q of this.outstanding.splice(0)) {
+			const role = this.paneOf(q.role);
+			byPane.set(role, [...(byPane.get(role) ?? []), q]);
+		}
+		for (const [role, questions] of byPane) this.emit({ type: "outstanding-questions", role, questions });
 	}
 
 	/** Deliver the role's /after messages: as a turn of their own, or, when the user stopped the work, as queued
@@ -931,6 +946,7 @@ export class Session {
 			this.loopCtl = undefined;
 			this.emitState();
 		}
+		this.flushQuestions();
 		await Promise.all(this.panes.map((role) => this.flushAfter(role, ctl.signal.aborted)));
 	}
 
