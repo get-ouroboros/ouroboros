@@ -634,9 +634,9 @@ function placeholder(role: Role, steering: boolean): string {
 	const viewing = panes[role].viewing;
 	if (steering && viewing) return `Message ${viewing.name} (via the ${who})…`;
 	if (steering) return `Message the ${who} while it works…`;
-	if (!primary) return `Ask the ${who} (/new to start fresh)`;
-	if (planOn()) return `What should the ${lowerLabel("planner")} plan? (/new to start fresh)`;
-	return loopOn() ? `What should the ${who} make? (/new to start fresh)` : `Message the ${who} (/new to start fresh)`;
+	if (!primary) return `Ask the ${who}`;
+	if (planOn()) return `What should the ${lowerLabel("planner")} plan?`;
+	return loopOn() ? `What should the ${who} make?` : `Message the ${who}`;
 }
 
 /** Sync controls with the session state. */
