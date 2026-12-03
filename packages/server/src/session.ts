@@ -553,9 +553,10 @@ export class Session {
 		return this.chat(role, note);
 	}
 
-	private assertIdle(agent: AgentRole) {
+	/** duringLoop: also allowed while a loop runs, between the role's turns. */
+	private assertIdle(agent: AgentRole, duringLoop = false) {
 		const role = this.paneOf(agent);
-		if (this.loopCtl) throw new Error("A loop is running. Stop it or wait for it to finish.");
+		if (this.loopCtl && !duringLoop) throw new Error("A loop is running. Stop it or wait for it to finish.");
 		if (this.running[role] !== undefined) throw new Error(`The ${role} is busy.`);
 	}
 
@@ -746,14 +747,14 @@ export class Session {
 
 	/** The role's backend, with queued steers prepended to each prompt (for the loop). images go with the first prompt. */
 	private withSteers(role: Role, images?: ImageAttachment[]): Pick<Backend, "send" | "interrupt"> {
-		const b = this.backends[role]!;
+		// Looked up per call: the simplifier's model can change between loop turns.
 		return {
 			send: (prompt: string, onEvent: (e: AgentEvent) => void) => {
 				const p = this.withNotes(role, prompt, images);
 				images = undefined;
-				return b.send(p.prompt, onEvent, p.images);
+				return this.backends[role]!.send(p.prompt, onEvent, p.images);
 			},
-			interrupt: () => b.interrupt(),
+			interrupt: () => this.backends[role]!.interrupt(),
 		};
 	}
 
@@ -963,7 +964,7 @@ export class Session {
 
 	async setModel(role: AgentRole, spec: string): Promise<void> {
 		const cfg = this.config(role);
-		this.assertIdle(role);
+		this.assertIdle(role, role === SIMPLIFIER);
 		const { kind, model } = this.o.parseSpec(spec.trim());
 		const old = this.backends[role]!;
 		let text: string;
@@ -988,7 +989,7 @@ export class Session {
 	async setEffort(role: AgentRole, effort: Effort): Promise<void> {
 		if (!EFFORTS.includes(effort)) throw new Error(`Unknown effort "${effort}".`);
 		const cfg = this.config(role);
-		this.assertIdle(role);
+		this.assertIdle(role, role === SIMPLIFIER);
 		await this.backends[role]!.setEffort(effort);
 		this.emit({ type: "info", role: this.paneOf(role), text: `${role === this.paneOf(role) ? "Effort" : `${cfg.label} effort`} set to ${effort}.`, setting: `effort:${role}` });
 		this.emitState();

@@ -699,7 +699,8 @@ export function renderPanes() {
 		const locked = !online || busy || inLoop;
 		p.reset.disabled = locked;
 		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
-		p.picker.disabled = locked || !!p.viewing;
+		// The loop's simplifier can change model between its turns.
+		p.picker.disabled = (role === "simplifier" ? !online || busy : locked) || !!p.viewing;
 		if (p.picker.disabled) closePicker(p);
 		const label = baseLabel(r.spec);
 		const sub = p.viewing;
