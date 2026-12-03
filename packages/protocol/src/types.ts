@@ -303,21 +303,35 @@ export type ClientMessage = { id?: string } & (
 	| { type: "btw"; role: Role; text: string }
 	/** Close the role's side chat and discard its backend. */
 	| { type: "btwClose"; role: Role }
-	/** Start another session in the same directory; replies { type: "sessionCreated", id }. */
-	| { type: "newSession" }
+	/** Start another session; replies { type: "sessionCreated", id }. cwd is the workspace root or a directory inside
+	 *  it, absolute or relative to the root (default: the root). */
+	| { type: "newSession"; cwd?: string }
+	/** List the subdirectories of path (relative to the workspace root, default the root); replies { type: "dirs" } & DirListing. */
+	| { type: "listDirs"; path?: string }
 	/** Close a session (not the last one), including the one this client shows. */
 	| { type: "closeSession"; id: string }
 );
 
-/** One session in the sidebar list: { type: "sessions", sessions } is broadcast to every client on connect and
- *  whenever a session is added, removed, retitled or starts or stops working. */
+/** One session in the sidebar list: { type: "sessions", sessions, root? } is broadcast to every client on connect and
+ *  whenever a session is added, removed, retitled or starts or stops working. root is present when the server has a
+ *  workspace root (sessions can then run in directories inside it). */
 export interface SessionSummary {
 	id: string;
+	/** The session's absolute working directory. */
+	cwd: string;
 	title?: string;
 	lastTask?: string;
 	busy: boolean;
 	/** Whether the agent working now is the primary one (false: another pane's agent, e.g. the simplifier). */
 	busyPrimary?: boolean;
+}
+
+/** Reply to listDirs. path: "/"-separated, relative to root ("" is the root itself), canonical (symlinks resolved). */
+export interface DirListing {
+	root: string;
+	path: string;
+	dirs: string[];
+	truncated?: boolean;
 }
 
 /** Global settings that apply across sessions (~/.ouroboros/settings.json; see settings.ts). */

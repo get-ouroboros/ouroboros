@@ -18,6 +18,8 @@ export interface SavedRole {
 export interface SavedSession {
 	id: string;
 	cwd: string;
+	/** The launch directory (workspace root) the session's cwd was opened in; absent when saved before workspaces. */
+	root?: string;
 	/** Loop settings; absent when the session has no loop. */
 	rounds?: number;
 	finish?: Finish;

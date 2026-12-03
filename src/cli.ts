@@ -3,7 +3,7 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, isValidId, parseAgyEffort, parseModelSpec, type SavedSession } from "@zolbooo/ouroboros-server";
+import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, parseAgyEffort, parseModelSpec, type SavedSession } from "@zolbooo/ouroboros-server";
 
 export const DEFAULT_PORT = 4317;
 
@@ -23,7 +23,7 @@ Options:
   --planner-effort <level>     same, for the planner (default ${DEFAULTS.planner.effort})
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
   --finish <commit|multi|pr|custom>  deliver a finished loop as a commit, atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
-  --cwd <dir>                  working directory for both agents (default: current directory)
+  --cwd <dir>                  launch directory: the first session runs here, and folders inside it can be opened as workspaces
   --port <n>                   port on 127.0.0.1, reached via a random .localhost name (default ${DEFAULT_PORT}, or a free port if taken)
   -r, --resume <id>            resume a saved session (both agents' conversations, models and
                                cwd); the id is printed when ouroboros exits
@@ -47,7 +47,10 @@ export interface CliConfig {
 	port: number;
 	/** --port was given: don't fall back to a free port. */
 	portExplicit: boolean;
+	/** The launch directory (workspace root). */
 	cwd: string;
+	/** The first session's directory: cwd, or a directory inside it when resuming a workspace session. */
+	sessionCwd: string;
 	yolo: boolean;
 	open: boolean;
 	task: string;
@@ -83,7 +86,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, cwd: "", yolo: false, open: true, task: "" };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "" };
 	if (v.help) return { ...base, help: true };
 
 	let saved: SavedSession | undefined;
@@ -121,7 +124,15 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	if (!FINISHES.includes(finish)) throw new CliError(`--finish must be one of ${FINISHES.join(", ")}`);
 	const port = Number(v.port ?? DEFAULT_PORT);
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new CliError("--port must be a port number");
-	const cwd = resolve(v.cwd ?? saved?.cwd ?? process.cwd());
+	let cwd = resolve(v.cwd ?? saved?.cwd ?? process.cwd());
+	let sessionCwd = cwd;
+	// A workspace session reopens under its launch directory, so the other workspaces stay available.
+	if (v.cwd === undefined && typeof saved?.root === "string") {
+		try {
+			sessionCwd = resolveWorkspace(saved.root, saved.cwd).cwd;
+			cwd = resolve(saved.root);
+		} catch {}
+	}
 	if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new CliError(`--cwd ${cwd} is not a directory`);
 
 	return {
@@ -134,6 +145,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		port,
 		portExplicit: v.port !== undefined,
 		cwd,
+		sessionCwd,
 		yolo: !!(v.yolo ?? saved?.yolo),
 		open: !v["no-open"],
 		task: positionals.join(" ").trim(),

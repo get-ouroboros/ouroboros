@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BackendOptions, loadHistory, loadSaved, parseModelSpec, resumeHint, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
@@ -215,4 +215,25 @@ test("restoring closes turns, permission prompts and questions left open by a cr
 	]);
 	expect(s.snapshot().busy).toBe(false);
 	await s.close();
+});
+
+test("parseCli: a resumed workspace session reopens under its root", () => {
+	const root = tmp();
+	const sub = join(root, "pkg");
+	mkdirSync(sub);
+	const c = parseCli(["-r", "abc123"], () => ({ ...saved(sub), root }));
+	expect(c.cwd).toBe(root);
+	expect(c.sessionCwd).toBe(sub);
+	const d = parseCli(["-r", "abc123"], () => saved(sub));
+	expect([d.cwd, d.sessionCwd]).toEqual([sub, sub]);
+	const other = tmp();
+	const e = parseCli(["-r", "abc123", "--cwd", other], () => ({ ...saved(sub), root }));
+	expect([e.cwd, e.sessionCwd]).toEqual([other, other]);
+});
+
+test("SessionStore: writes the workspace root", () => {
+	const dir = tmp();
+	const store = new SessionStore({ id: "w1", cwd: "/w/pkg", root: "/w", rounds: 2, roles: { builder: { spec: "claude:m" } } }, dir);
+	store.setSessionId("builder", "x");
+	expect(JSON.parse(readFileSync(join(dir, "w1.json"), "utf8")).root).toBe("/w");
 });

@@ -1,17 +1,19 @@
 // The sessions a process serves: id -> session, plus the peer note each one's agents
-// get about the others working in the same directory.
+// get about the others working in the same or overlapping directories.
 
 import { newSessionId } from "./persist.ts";
 import type { Session } from "./session.ts";
-import type { SessionSummary } from "@zolbooo/ouroboros-protocol/types";
+import { sep } from "node:path";
+import type { DirListing, SessionSummary } from "@zolbooo/ouroboros-protocol/types";
+import { listDirs, resolveWorkspace } from "./workspace.ts";
 
 export interface ManagedSession {
 	id: string;
 	session: Session;
 }
 
-/** Builds a session with the given id; `peers` is its SessionOptions.peers. */
-export type SessionBuilder = (id: string, peers: () => string | undefined) => Session;
+/** Builds a session with the given id; `peers` is its SessionOptions.peers, `cwd` its directory (default: the builder's). */
+export type SessionBuilder = (id: string, peers: () => string | undefined, cwd?: string) => Session;
 
 export type ManagerEvent = { type: "added" | "removed" | "changed"; id: string };
 
@@ -19,17 +21,19 @@ export class SessionManager {
 	private entries = new Map<string, ManagedSession & { unsub: () => void }>();
 	private listeners = new Set<(e: ManagerEvent) => void>();
 
-	/** `build` makes the sessions created by create(); without it only add() works. */
+	/** `build` makes the sessions created by create(); without it only add() works. `root` is the workspace root:
+	 *  with it, create() and dirs() can open directories inside it. */
 	constructor(
 		private build?: SessionBuilder,
 		private newId: () => string = newSessionId,
+		readonly root?: string,
 	) {}
 
 	/** Adds a session built by `build` (default: the manager's builder) under `id`. */
-	add(id: string, build: SessionBuilder | undefined = this.build): ManagedSession {
+	add(id: string, build: SessionBuilder | undefined = this.build, cwd?: string): ManagedSession {
 		if (!build) throw new Error("New sessions are not available.");
 		if (this.entries.has(id)) throw new Error(`Session ${id} already exists.`);
-		const session = build(id, () => this.peerNote(id));
+		const session = build(id, () => this.peerNote(id), cwd);
 		let key = this.keyOf(session);
 		const unsub = session.subscribe((e) => {
 			if (e.type !== "state") return;
@@ -44,8 +48,20 @@ export class SessionManager {
 		return entry;
 	}
 
-	create(): ManagedSession {
-		return this.add(this.newId());
+	/** A new session in `path` (inside the root, absolute or relative to it), or the builder's default directory. */
+	create(path?: string): ManagedSession {
+		if (path === undefined) return this.add(this.newId());
+		return this.add(this.newId(), undefined, resolveWorkspace(this.requireRoot(), path).cwd);
+	}
+
+	/** The subdirectories of `path` inside the root. */
+	dirs(path?: string): DirListing {
+		return listDirs(this.requireRoot(), path);
+	}
+
+	private requireRoot(): string {
+		if (this.root === undefined) throw new Error("Workspaces are not available.");
+		return this.root;
 	}
 
 	/** The session with `id`, or the first one when it is missing or unknown. */
@@ -64,7 +80,7 @@ export class SessionManager {
 	}
 
 	list(): SessionSummary[] {
-		return this.all().map(({ id, session: s }) => ({ id, title: s.title, lastTask: s.lastTask, busy: s.busy, busyPrimary: s.busyPrimary }));
+		return this.all().map(({ id, session: s }) => ({ id, cwd: s.cwd, title: s.title, lastTask: s.lastTask, busy: s.busy, busyPrimary: s.busyPrimary }));
 	}
 
 	/** Closes a session's backends and drops it; the last one can't be closed. */
@@ -92,12 +108,17 @@ export class SessionManager {
 	peerNote(id: string): string | undefined {
 		const self = this.entries.get(id);
 		if (!self) return undefined;
-		const peers = this.all().filter((e) => e.id !== id && e.session.cwd === self.session.cwd && (e.session.busy || e.session.title || e.session.lastTask));
+		const cwd = self.session.cwd;
+		const peers = this.all().filter((e) => e.id !== id && overlaps(e.session.cwd, cwd) && (e.session.busy || e.session.title || e.session.lastTask));
 		if (!peers.length) return undefined;
-		const lines = peers.map(({ session: s }) => `- ${oneLine(s.title ?? s.lastTask ?? "Untitled session")} (${s.busy ? "busy" : "idle"})`);
+		const same = peers.every((e) => e.session.cwd === cwd);
+		const lines = peers.map(
+			({ session: s }) => `- ${oneLine(s.title ?? s.lastTask ?? "Untitled session")} (${s.busy ? "busy" : "idle"}${s.cwd === cwd ? "" : `, in ${s.cwd}`})`,
+		);
 		// Tagged as context so the listed tasks aren't read as part of (or instead of) the user's request that follows.
 		return (
-			"<system-reminder>\nOther agent sessions are working in this same directory concurrently:\n" +
+			"<system-reminder>\n" +
+			(same ? "Other agent sessions are working in this same directory concurrently:\n" : "Other agent sessions are working in this directory or ones that overlap it concurrently:\n") +
 			lines.join("\n") +
 			"\nCoordinate: avoid editing files they are likely touching, don't revert or commit changes you didn't make, and stage only your own files when committing. " +
 			"Their tasks are listed for context only; your task is the user's message below.\n</system-reminder>"
@@ -112,6 +133,10 @@ export class SessionManager {
 		for (const fn of this.listeners) fn(e);
 	}
 }
+
+/** Whether one directory is, is inside, or contains the other. */
+const overlaps = (a: string, b: string) => inside(a, b) || inside(b, a);
+const inside = (x: string, y: string) => x === y || x.startsWith(y.endsWith(sep) ? y : y + sep);
 
 const oneLine = (text: string) => {
 	const line = text.trim().split("\n", 1)[0]!.trim();

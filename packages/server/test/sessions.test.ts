@@ -1,4 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
 import { SessionManager } from "../src/sessions.ts";
@@ -28,11 +31,10 @@ const manager = new SessionManager(
 );
 const first = manager.create();
 const server = startServer({ sessions: manager, port: 0, token: "secret" });
-const base = `http://${server.host}:${server.port}`;
 afterAll(() => server.stop());
 
-async function connect(session?: string) {
-	const sock = new WebSocket(`ws://${server.host}:${server.port}/ws?token=secret${session ? `&session=${session}` : ""}`, { headers: { Origin: base } } as unknown as string[]);
+async function connect(session?: string, srv: { host: string; port: number } = server) {
+	const sock = new WebSocket(`ws://${srv.host}:${srv.port}/ws?token=secret${session ? `&session=${session}` : ""}`, { headers: { Origin: `http://${srv.host}:${srv.port}` } } as unknown as string[]);
 	const msgs: any[] = [];
 	const waitFor = async (pred: (m: any) => boolean) => {
 		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);
@@ -72,23 +74,24 @@ test("newSession creates a session, routes its client's messages to it, and broa
 	for (const x of [a, b, c]) x.sock.close();
 });
 
+const peerSession = (id: string, peers: () => string | undefined, cwd: string, key = id) =>
+	new Session({
+		create: (kind, o) => {
+			const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+			if (o.role === "builder") builders.set(key, b);
+			return b;
+		},
+		parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
+		cwd,
+		builder: { spec: "claude:opus" },
+		simplifier: { spec: "agy:gemini" },
+		rounds: 1,
+		generateTitle: async (text) => text,
+		peers,
+	});
+
 test("the peer note is prepended once, and again only when the peers' status changes", async () => {
-	const m = new SessionManager((id, peers) =>
-		new Session({
-			create: (kind, o) => {
-				const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
-				if (o.role === "builder") builders.set(`p-${id}`, b);
-				return b;
-			},
-			parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
-			cwd: "/tmp/peers",
-			builder: { spec: "claude:opus" },
-			simplifier: { spec: "agy:gemini" },
-			rounds: 1,
-			generateTitle: async (text) => text,
-			peers,
-		}),
-	);
+	const m = new SessionManager((id, peers) => peerSession(id, peers, "/tmp/peers", `p-${id}`));
 	const a = m.add("a");
 	const b = m.add("b");
 	const ab = builders.get("p-a")!;
@@ -110,5 +113,60 @@ test("the peer note is prepended once, and again only when the peers' status cha
 	expect(ab.prompts[3]).toContain("- fix the parser (busy)");
 	await b.session.stop();
 	await running;
+	await m.closeAll();
+});
+
+test("workspaces: newSession in a directory inside the root, listDirs, and rejections", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-ws-"));
+	mkdirSync(join(root, "sub"));
+	mkdirSync(join(root, "zed"));
+	const wm = new SessionManager((id, peers, cwd = root) => peerSession(id, peers, cwd, `w-${id}`), () => `w${++seq}`, root);
+	wm.create();
+	const srv = startServer({ sessions: wm, port: 0, token: "secret" });
+	try {
+		const a = await connect(undefined, srv);
+		const list = await a.waitFor((m) => m.type === "sessions");
+		expect(list.root).toBe(root);
+		expect(list.sessions[0].cwd).toBe(root);
+		a.sock.send(JSON.stringify({ type: "newSession", cwd: "sub" }));
+		const { id } = await a.waitFor((m) => m.type === "sessionCreated");
+		expect(await a.waitFor((m) => m.type === "sessions" && m.sessions.some((s: any) => s.id === id && s.cwd === join(root, "sub")))).toBeTruthy();
+		const b = await connect(id, srv);
+		expect((await b.waitFor((m) => m.type === "state")).state.cwd).toBe(join(root, "sub"));
+
+		a.sock.send(JSON.stringify({ type: "newSession", cwd: "../x", id: "r1" }));
+		expect((await a.waitFor((m) => m.type === "rejected" && m.id === "r1")).message).toBeTruthy();
+		a.sock.send(JSON.stringify({ type: "listDirs", id: "d1" }));
+		expect(await a.waitFor((m) => m.type === "dirs")).toEqual({ type: "dirs", id: "d1", root, path: "", dirs: ["sub", "zed"] });
+		for (const x of [a, b]) x.sock.close();
+	} finally {
+		srv.stop();
+		await wm.closeAll();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a manager without a root rejects workspaces", () => {
+	expect(() => manager.create("sub")).toThrow("Workspaces are not available.");
+	expect(() => manager.dirs()).toThrow("Workspaces are not available.");
+});
+
+test("the peer note lists sessions in overlapping directories, with where they are", async () => {
+	const m = new SessionManager((id, peers, cwd = "/repo") => peerSession(id, peers, cwd, `o-${id}`), undefined, "/repo");
+	const parent = m.add("parent");
+	m.add("child", undefined, "/repo/packages/web");
+	m.add("sibling", undefined, "/repo/packages/server");
+	await m.get("child").session.chat("builder", "fix the parser");
+	await m.get("sibling").session.chat("builder", "tune the server");
+	await Bun.sleep(0);
+	const note = m.peerNote("parent")!;
+	expect(note).toContain("Other agent sessions are working in this directory or ones that overlap it concurrently:");
+	expect(note).toContain("- fix the parser (idle, in /repo/packages/web)");
+	expect(note).toContain("- tune the server (idle, in /repo/packages/server)");
+	await parent.session.chat("builder", "build");
+	await Bun.sleep(0);
+	const childNote = m.peerNote("child")!;
+	expect(childNote).toContain("- build (idle, in /repo)");
+	expect(childNote).not.toContain("tune the server");
 	await m.closeAll();
 });

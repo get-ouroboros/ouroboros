@@ -50,7 +50,7 @@ if (cfg.resume) {
 	for (const role of AGENT_ROLES) {
 		const saved = cfg.resume.roles[role];
 		if (!saved?.sessionId) continue;
-		if (cfg.resume.cwd !== cwd) console.warn(`ouroboros: --cwd differs from the saved session's; the ${role} starts a new conversation.`);
+		if (cfg.resume.cwd !== cfg.sessionCwd) console.warn(`ouroboros: --cwd differs from the saved session's; the ${role} starts a new conversation.`);
 		else if (parseModelSpec(saved.spec).kind !== parseModelSpec(cfg[role as "builder"].spec).kind)
 			console.warn(`ouroboros: the ${role} now uses a different backend; it starts a new conversation.`);
 		else resumeIds[role] = saved.sessionId;
@@ -67,13 +67,14 @@ const safeSave = (fn: () => void) => {
 const onNotice = (text: string) => console.warn(`ouroboros: ${text}`);
 
 /**
- * Builds a session with its saved-session store (written as it changes) and transcript saving. `resumeIds` are the
+ * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resumeIds` are the
  * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume.
  */
-function buildSession(id: string, peers: () => string | undefined, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory) {
+function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory) {
 	const store = new SessionStore({
 		id,
-		cwd,
+		cwd: dir,
+		root: cwd,
 		rounds: cfg.rounds,
 		finish: cfg.finish,
 		yolo: cfg.yolo,
@@ -81,24 +82,24 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 	});
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
-			if (side) return createBackend(kind, { ...o, cwd, readOnly: true, side, onNotice }, ACP_BACKENDS);
+			if (side) return createBackend(kind, { ...o, cwd: dir, readOnly: true, side, onNotice }, ACP_BACKENDS);
 			// Only the first backend made for a role continues the saved session.
 			const resumeSessionId = resume[o.role];
 			delete resume[o.role];
 			return createBackend(kind, {
 				...o,
-				cwd,
+				cwd: dir,
 				yolo: cfg.yolo,
 				readOnly: o.role !== "builder",
 				resumeSessionId,
 				onSessionId: (sid) => safeSave(() => store.setSessionId(o.role, sid)),
 				onNotice,
 				// A failed save throws, so the agent is told its feedback was not recorded.
-				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd }),
+				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd: dir }),
 			}, ACP_BACKENDS);
 		},
 		parseSpec: parseModelSpec,
-		cwd,
+		cwd: dir,
 		builder: cfg.builder,
 		simplifier: cfg.simplifier,
 		planner: cfg.planner,
@@ -126,13 +127,13 @@ settings.subscribe((s) => wakeLock.setSettings(s));
 process.on("exit", () => wakeLock.dispose());
 // Every session's store, including closed sessions', so all of them are flushed and listed on exit.
 const stores = new Map<string, SessionStore>();
-const sessions = new SessionManager(buildSession);
+const sessions = new SessionManager(buildSession, newSessionId, cwd);
 sessions.subscribe((e) => {
 	if (e.type === "removed") safeSave(() => stores.get(e.id)?.flushHistory());
 	// Busy while any session is.
 	wakeLock.setBusy(sessions.busy);
 });
-const first = sessions.add(cfg.resume?.id ?? newSessionId(), (id, peers) => buildSession(id, peers, resumeIds, cfg.resume ? loadHistory(cfg.resume.id) : undefined));
+const first = sessions.add(cfg.resume?.id ?? newSessionId(), (id, peers) => buildSession(id, peers, cfg.sessionCwd, resumeIds, cfg.resume ? loadHistory(cfg.resume.id) : undefined));
 const flushHistory = () => {
 	for (const store of stores.values()) safeSave(() => store.flushHistory());
 };

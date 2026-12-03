@@ -73,7 +73,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		sessions.add("main", () => single);
 	}
 	let connected = false;
-	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list() });
+	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list(), ...(sessions.root && { root: sessions.root }) });
 	const settingsMsg = () => settings && JSON.stringify({ type: "settings", settings: settings.get(), ...(wakeLock && { status: wakeLock.status() }) });
 	const feedbackMsg = () => feedback && JSON.stringify({ type: "feedback", entries: feedback.list(), path: feedback.path });
 
@@ -229,7 +229,14 @@ const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e in
 
 async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, onMessage: ServerOptions<never>["onMessage"], m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
-	if (m.type === "newSession") return reply({ type: "sessionCreated", id: sessions.create().id });
+	if (m.type === "newSession") {
+		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
+		return reply({ type: "sessionCreated", id: sessions.create(m.cwd).id });
+	}
+	if (m.type === "listDirs") {
+		if (m.path !== undefined && typeof m.path !== "string") throw new Error("path must be a string.");
+		return reply({ type: "dirs", ...sessions.dirs(m.path) });
+	}
 	if (m.type === "closeSession") {
 		await sessions.close(String(m.id));
 		return;
