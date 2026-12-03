@@ -359,8 +359,9 @@ export type ClientMessage = { id?: string } & (
 	| { type: "listDirs"; path?: string }
 	/** Close a session (not the last one), including the one this client shows. */
 	| { type: "closeSession"; id: string }
-	/** Stop a running background task (by its task event id) of the role's running turn. */
-	| { type: "stopTask"; role: Role; taskId: string }
+	/** Stop a running background task (by its task event id) of the role's running turn. With message, then send it
+	 *  to the role's main agent (mid-turn, like steer) behind a note naming the stopped task (e.g. a subagent). */
+	| { type: "stopTask"; role: Role; taskId: string; message?: string }
 	/** Delete a feedback entry by its id; every client then gets the updated { type: "feedback" } list. */
 	| { type: "deleteFeedback"; feedbackId: string }
 );

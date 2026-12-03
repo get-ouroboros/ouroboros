@@ -284,7 +284,7 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 		case "handOver":
 			return session.handOver();
 		case "stopTask":
-			return session.stopTask(m.role, String(m.taskId ?? ""));
+			return session.stopTask(m.role, String(m.taskId ?? ""), typeof m.message === "string" ? m.message : undefined);
 		case "continueLoop":
 			return session.continueLoop();
 		case "setModel":

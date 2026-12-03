@@ -131,7 +131,8 @@ test("a turn closes once its tasks settled and the CLI is idle, without a later 
 	expect((await turn).stopReason).toBe("end_turn");
 });
 
-test("the session counts running background tasks, forwards stops and drops them when the turn ends", async () => {
+/** A session over fake backends, and its builder's backend. */
+function newSession() {
 	const created: FakeBackend[] = [];
 	const session = new Session({
 		create: (kind, o) => {
@@ -144,7 +145,11 @@ test("the session counts running background tasks, forwards stops and drops them
 		builder: { spec: "claude:opus" },
 		simplifier: { spec: "agy:gemini" },
 	});
-	const builder = created[0]!;
+	return { session, builder: created[0]! };
+}
+
+test("the session counts running background tasks, forwards stops and drops them when the turn ends", async () => {
+	const { session, builder } = newSession();
 	const stopped: string[] = [];
 	(builder as unknown as { stopTask(id: string): Promise<void> }).stopTask = async (id) => void stopped.push(id);
 	let finish!: () => void;
@@ -162,4 +167,32 @@ test("the session counts running background tasks, forwards stops and drops them
 	finish();
 	await chat;
 	expect(session.runningTasks).toBe(0);
+});
+
+test("stopTask with a message stops the subagent first, then sends the message to the main agent behind a note", async () => {
+	const { session, builder } = newSession();
+	const stopped: string[] = [];
+	(builder as unknown as { stopTask(id: string): Promise<void> }).stopTask = async (id) => {
+		expect(builder.steered).toEqual([]);
+		stopped.push(id);
+	};
+	let finish!: () => void;
+	builder.replies.push(async (_p, onEvent) => {
+		onEvent({ type: "task", id: "a1", status: "running", kind: "local_agent", description: "Explore auth flow" });
+		await new Promise<void>((r) => (finish = r));
+		return { text: "ok", stopReason: "end_turn" };
+	});
+	const users: { text?: string; source?: string }[] = [];
+	session.subscribe((e) => void (e.type === "user" && users.push(e as { text?: string; source?: string })));
+	const chat = session.chat("builder", "go");
+	await tick();
+	await session.stopTask("builder", "a1", "  look at the session tokens instead  ");
+	expect(stopped).toEqual(["a1"]);
+	expect(builder.steered).toHaveLength(1);
+	expect(builder.steered[0]).toStartWith('[The user stopped your subagent "Explore auth flow"');
+	expect(builder.steered[0]).toEndWith("\n\nlook at the session tokens instead");
+	// The transcript shows the user's own words.
+	expect(users.at(-1)).toMatchObject({ text: "look at the session tokens instead", source: "steer" });
+	finish();
+	await chat;
 });

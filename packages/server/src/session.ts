@@ -163,8 +163,8 @@ export class Session {
 	private plan?: { text: string; turn: number };
 	private running: Record<string, number | undefined> = {};
 	private lastTurn: Record<string, number> = {};
-	/** Background tasks running now (task id -> its pane role); a turn's tasks end with it. */
-	private bgTasks = new Map<string, Role>();
+	/** Background tasks running now (task id -> its pane role and description); a turn's tasks end with it. */
+	private bgTasks = new Map<string, { role: Role; description: string }>();
 	private turnSeq = 0;
 	private loopCtl?: AbortController;
 	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
@@ -470,7 +470,7 @@ export class Session {
 		const turn = this.running[role];
 		if (turn === undefined) return;
 		this.running[role] = undefined;
-		for (const [id, r] of this.bgTasks) if (r === role) this.bgTasks.delete(id);
+		for (const [id, t] of this.bgTasks) if (t.role === role) this.bgTasks.delete(id);
 		if (role === this.primary && this.planning) {
 			if (result.text.trim() && result.stopReason !== "cancelled" && result.stopReason !== "error") this.plan = { text: result.text, turn };
 		} else if (role === this.primary && result.text.trim()) this.lastBuilderText = result.text;
@@ -519,7 +519,7 @@ export class Session {
 		this.emit({ type: "agent", role, turn: this.running[role] ?? this.lastTurn[role], event });
 		if (event.type === "task") {
 			const had = this.bgTasks.size;
-			if (event.status === "running") this.bgTasks.set(event.id, role);
+			if (event.status === "running") this.bgTasks.set(event.id, { role, description: event.description });
 			else this.bgTasks.delete(event.id);
 			if (this.bgTasks.size !== had) this.emitState();
 		}
@@ -530,13 +530,22 @@ export class Session {
 		return this.bgTasks.size;
 	}
 
-	/** Stop a running background task of the role's turn; its final task event follows. */
-	async stopTask(role: Role, taskId: string): Promise<void> {
+	/** Stop a running background task of the role's turn; its final task event follows. With a message (for a
+	 *  stopped subagent), the message then goes to the role's main agent like a composer message, behind a note naming
+	 *  the stopped task. */
+	async stopTask(role: Role, taskId: string, message?: string): Promise<void> {
 		this.assertPane(role);
-		if (this.bgTasks.get(taskId) !== role) throw new Error("That task is no longer running.");
+		const task = this.bgTasks.get(taskId);
+		if (task?.role !== role) throw new Error("That task is no longer running.");
 		const b = this.active(role);
 		if (!b.stopTask) throw new Error(`The ${role}'s backend can't stop tasks.`);
+		const text = message?.trim();
 		await b.stopTask(taskId);
+		if (!text) return;
+		const note = stoppedNote(task.description || taskId, text);
+		// The turn usually keeps running (the model is told the task stopped); if it ended meanwhile, start one.
+		if (this.running[role] !== undefined) return this.steer(role, text, undefined, undefined, note);
+		return this.chat(role, note);
 	}
 
 	private assertIdle(agent: AgentRole) {
@@ -667,7 +676,7 @@ export class Session {
 	}
 
 	/** Send a message to a role whose turn is running: injected if the backend can, else queued for its next prompt. */
-	async steer(role: Role, text: string, rawImages?: unknown, rawTo?: unknown): Promise<void> {
+	async steer(role: Role, text: string, rawImages?: unknown, rawTo?: unknown, prompt?: string): Promise<void> {
 		this.assertPane(role);
 		const images = parseImages(rawImages);
 		const to = parseSteerTarget(rawTo);
@@ -680,7 +689,7 @@ export class Session {
 		const b = this.active(role);
 		const extra = { ...(images && { images }), ...(to && { to }) };
 		// The backend gets the forwarding request; the transcript keeps the user's own words.
-		const prompt = to ? forwardNote(to, text) : text;
+		prompt ??= to ? forwardNote(to, text) : text;
 		const steered = b.steer ? await b.steer(prompt, images).catch(() => false as const) : false;
 		if (steered) {
 			const tracked = typeof steered === "object";
@@ -1139,4 +1148,9 @@ export function forwardNote(to: SteerTarget, text: string): string {
 	if (to.agentId)
 		return `[The user sent this message to your subagent ${to.name} (agentId ${to.agentId}). Forward it to them with SendMessage, verbatim, unless it is clearly meant for you.]\n\n${body}`;
 	return `[The user sent this message to your subagent ${to.name}, which has no agentId yet (it may still be running in the foreground). Pass it on to them verbatim (e.g. with SendMessage) as soon as you can, unless it is clearly meant for you.]\n\n${body}`;
+}
+
+/** The note before a message sent with "Stop & message", so the main agent knows which subagent was stopped. */
+export function stoppedNote(description: string, text: string): string {
+	return `[The user stopped your subagent "${description}" and sent this message about it. It did not finish; act on the message (for example, run it again with new instructions).]\n\n${text}`;
 }
