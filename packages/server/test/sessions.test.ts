@@ -193,3 +193,14 @@ test("the session list reports a session waiting on a permission answer, and bro
 	unsub();
 	await manager.close(id);
 });
+
+test("newSession with a prompt sends it to the new session's primary agent", async () => {
+	const a = await connect();
+	a.sock.send(JSON.stringify({ type: "newSession", prompt: "hello" }));
+	const { id } = await a.waitFor((m) => m.type === "sessionCreated");
+	for (let i = 0; i < 100 && !builders.get(id)?.prompts.length; i++) await Bun.sleep(10);
+	expect(builders.get(id)!.prompts.join("\n")).toContain("hello");
+	expect(a.msgs.some((m) => m.type === "rejected")).toBe(false);
+	a.sock.send(JSON.stringify({ type: "closeSession", id }));
+	a.sock.close();
+});

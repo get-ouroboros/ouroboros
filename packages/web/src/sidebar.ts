@@ -240,6 +240,11 @@ export async function closeCurrentSession(): Promise<boolean> {
 	return true;
 }
 
+/** Start a session in the folder of the one on show (the composer's /new), with an optional first message. */
+export function newSessionHere(prompt?: string) {
+	send({ type: "newSession", cwd: (root !== undefined && onShow?.session.cwd) || undefined, ...(prompt && { prompt }) });
+}
+
 export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 	// The session on show was closed elsewhere: move to the first one.
 	if (sessionId && next.length && !next.some((x) => x.id === sessionId)) return switchSession(next[0]!.id);

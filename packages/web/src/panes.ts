@@ -11,14 +11,14 @@ import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabe
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
-import { closeCurrentSession } from "./sidebar.ts";
+import { closeCurrentSession, newSessionHere } from "./sidebar.ts";
 import { request } from "./extend.ts";
 import tr from "./transcript.module.css";
 
 /** REPL commands offered by the composer's autocomplete. */
 const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
-	{ name: "/new", hint: "Reset both agents" },
-	{ name: "/clear", hint: "Reset both agents (same as /new)" },
+	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
+	{ name: "/clear", hint: "Reset both agents" },
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
@@ -363,6 +363,13 @@ function createPane(role: Role) {
 					flash("This is the only session, so it can't be closed.");
 				}
 				return;
+			}
+			// "/new": open a new session in this folder; "/new <prompt>" sends the prompt as its first message.
+			const newCmd = /^\/new(?:\s+([\s\S]*))?$/.exec(text);
+			if (newCmd) {
+				if (!isOnline()) return;
+				p.input.value = "";
+				return newSessionHere(newCmd[1]?.trim());
 			}
 			if (text === "/plan" && role === primaryRole()) {
 				if (!hasFeature("plan")) return flash("This session has no plan mode.");

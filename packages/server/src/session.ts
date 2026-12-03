@@ -29,8 +29,8 @@ const PLANNER = "planner";
 const SIMPLIFIER = "simplifier";
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** /new and its alias /clear reset both agents. */
-const isResetCommand = (text: string) => ["/new", "/clear"].includes(text.trim());
+/** /clear resets both agents (/new opens a new session in the web client instead). */
+const isResetCommand = (text: string) => text.trim() === "/clear";
 
 
 export type BackendFactory = (

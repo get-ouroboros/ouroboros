@@ -262,7 +262,12 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	if (m.type === "newSession") {
 		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
-		return reply({ type: "sessionCreated", id: sessions.create(m.cwd).id });
+		if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
+		const { id: newId, session: s } = sessions.create(m.cwd);
+		reply({ type: "sessionCreated", id: newId });
+		// "/new <prompt>": the new session's first message.
+		if (m.prompt) return s.chat(s.primary, m.prompt);
+		return;
 	}
 	if (m.type === "listDirs") {
 		if (m.path !== undefined && typeof m.path !== "string") throw new Error("path must be a string.");

@@ -259,11 +259,11 @@ test("reset and close", async () => {
 	expect(builder.closed && simplifier.closed).toBe(true);
 });
 
-test("/new resets both agents and clears their history", async () => {
+test("/clear resets both agents and clears their history", async () => {
 	const { session, builder, simplifier, events } = setup();
 	await session.chat("builder", "hi");
 	await session.chat("simplifier", "hey");
-	await session.chat("builder", "  /new ");
+	await session.chat("builder", "  /clear ");
 	expect([builder.resets, simplifier.resets]).toEqual([1, 1]);
 	expect(events).toContainEqual({ type: "cleared", role: "builder" });
 	expect(events).toContainEqual({ type: "cleared", role: "simplifier" });
@@ -496,7 +496,7 @@ test("questions are broadcast, answerable, dismissable, and dismissed on stop", 
 	expect(() => session.answerQuestion(req.id, undefined)).toThrow();
 });
 
-test("titles the session once from the first builder message, and clears it on /new", async () => {
+test("titles the session once from the first builder message, and clears it on /clear", async () => {
 	const asked: string[] = [];
 	const { session } = setup(undefined, async (text) => (asked.push(text), "Generated title"));
 	await session.chat("simplifier", "not a task");
@@ -505,7 +505,7 @@ test("titles the session once from the first builder message, and clears it on /
 	await Bun.sleep(0);
 	expect(asked).toEqual(["build the thing"]);
 	expect(session.snapshot().title).toBe("Generated title");
-	await session.chat("builder", "/new");
+	await session.chat("builder", "/clear");
 	expect(session.snapshot().title).toBeUndefined();
 });
 
@@ -641,7 +641,7 @@ test("reset resets the planner and drops its plan", async () => {
 	const { session, planner } = setup();
 	planner.replies = ["Plan: do X"];
 	await session.planChat("add X");
-	await session.planChat("/new");
+	await session.planChat("/clear");
 	expect(planner.resets).toBe(1);
 	expect(session.snapshot().planner!.planTurn).toBeUndefined();
 	// The next message starts a fresh plan.

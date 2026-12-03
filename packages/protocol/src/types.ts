@@ -380,8 +380,9 @@ export type ClientMessage = { id?: string } & (
 	/** Serve the page to the tailnet (like --remote); replies { type: "remoteEnabled", url } or { ..., error }. */
 	| { type: "enableRemote" }
 	/** Start another session; replies { type: "sessionCreated", id }. cwd is the workspace root or a directory inside
-	 *  it, absolute or relative to the root (default: the root). */
-	| { type: "newSession"; cwd?: string }
+	 *  it, absolute or relative to the root (default: the root). prompt is sent to the new session's main agent as its
+	 *  first message. */
+	| { type: "newSession"; cwd?: string; prompt?: string }
 	/** List the subdirectories of path (relative to the workspace root, default the root); replies { type: "dirs" } & DirListing. */
 	| { type: "listDirs"; path?: string }
 	/** Close a session (not the last one), including the one this client shows. */
