@@ -336,8 +336,7 @@ export function qrCode(url: string): string | undefined {
 
 /** The "running" lines printed once the server is up: the working directory and the URL to open, plus the phone URL and its QR code with --remote. */
 export function formatRunning(cwd: string, url: string, remote?: { url: string; qr?: string }): string {
-	const color = process.stdout.isTTY && detectColors() !== mono;
-	const style = (sgr: string, text: string) => (color ? `\x1b[${sgr}m${text}\x1b[0m` : text);
+	const style = styler(process.stdout);
 	const home = process.env.HOME;
 	const dir = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
 	const label = (text: string) => style("2", text.padEnd(10));
@@ -357,4 +356,31 @@ export function formatRunning(cwd: string, url: string, remote?: { url: string; 
 		"",
 		`  ${style("2", "Press Ctrl+C to quit.")}`,
 	].join("\n");
+}
+
+/** An SGR styler for a stream: plain text unless it is a terminal with colors on. */
+function styler(stream: NodeJS.WriteStream): (sgr: string, text: string) => string {
+	const color = stream.isTTY && detectColors() !== mono;
+	return (sgr, text) => (color ? `\x1b[${sgr}m${text}\x1b[0m` : text);
+}
+
+const tagged = (sgr: string, tag: string, msg: string) => `${styler(process.stderr)(sgr, tag)} ${msg}`;
+/** Print an error to stderr with a red "error" tag. */
+export const printError = (msg: string) => console.error(tagged("1;31", "✖ error", msg));
+/** Print a warning to stderr with a yellow "warning" tag. */
+export const printWarning = (msg: string) => console.warn(tagged("1;33", "▲ warning", msg));
+/** A dim status line on stdout, e.g. "Shutting down…". */
+export const printStatus = (msg: string) => console.log(`  ${styler(process.stdout)("2", msg)}`);
+/** The resume hint: how to continue session `id`, with the command in bold. */
+export const printResumeCommand = (id: string) => {
+	const style = styler(process.stdout);
+	console.log(`  ${style("2", "To resume this session:")} ${style("1;36", `ouroboros --resume ${id}`)}`);
+};
+
+/** The help text with section headings in bold and flags in cyan. */
+export function formatHelp(help: string): string {
+	const style = styler(process.stdout);
+	return help
+		.replace(/^(Usage|Options):/gm, (h) => style("1", h))
+		.replace(/^(  )(-\S.*?)(?=  )/gm, (_, pad: string, flag: string) => pad + style("36", flag));
 }

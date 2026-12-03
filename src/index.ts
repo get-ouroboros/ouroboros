@@ -12,7 +12,6 @@ import {
 	loadSaved,
 	newSessionId,
 	parseModelSpec,
-	resumeHint,
 	type SavedHistory,
 	Session,
 	SessionManager,
@@ -23,12 +22,12 @@ import {
 } from "@zolbooo/ouroboros-server";
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
-import { formatRunning, printBanner, qrCode } from "./banner.ts";
+import { formatHelp, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
 import { findTailscale, startServe, tailscaleHostname } from "./tailscale.ts";
 
 function fail(msg: string): never {
-	console.error(`ouroboros: ${msg}`);
+	printError(msg);
 	process.exit(2);
 }
 
@@ -41,7 +40,7 @@ try {
 }
 printBanner();
 if (cfg.help) {
-	console.log(HELP);
+	console.log(formatHelp(HELP));
 	process.exit(0);
 }
 // --remote: check Tailscale can serve HTTPS before starting anything.
@@ -62,9 +61,9 @@ if (cfg.resume) {
 	for (const role of AGENT_ROLES) {
 		const saved = cfg.resume.roles[role];
 		if (!saved?.sessionId) continue;
-		if (cfg.resume.cwd !== cfg.sessionCwd) console.warn(`ouroboros: --cwd differs from the saved session's; the ${role} starts a new conversation.`);
+		if (cfg.resume.cwd !== cfg.sessionCwd) printWarning(`--cwd differs from the saved session's; the ${role} starts a new conversation.`);
 		else if (parseModelSpec(saved.spec).kind !== parseModelSpec(cfg[role as "builder"].spec).kind)
-			console.warn(`ouroboros: the ${role} now uses a different backend; it starts a new conversation.`);
+			printWarning(`the ${role} now uses a different backend; it starts a new conversation.`);
 		else resumeIds[role] = saved.sessionId;
 	}
 }
@@ -73,10 +72,10 @@ const safeSave = (fn: () => void) => {
 	try {
 		fn();
 	} catch (e) {
-		console.warn(`ouroboros: could not save the session: ${(e as Error).message}`);
+		printWarning(`could not save the session: ${(e as Error).message}`);
 	}
 };
-const onNotice = (text: string) => console.warn(`ouroboros: ${text}`);
+const onNotice = printWarning;
 
 /**
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resumeIds` are the
@@ -151,10 +150,10 @@ const flushHistory = () => {
 	for (const store of stores.values()) safeSave(() => store.flushHistory());
 };
 const printResumeHint = () => {
-	for (const store of stores.values()) if (store.started) console.log(resumeHint(store.id));
+	for (const store of stores.values()) if (store.started) printResumeCommand(store.id);
 };
 if (cfg.resume) {
-	console.log(`Resuming session ${first.id}${resumed.length ? ` (${resumed.join(" and ")})` : ""}.`);
+	printStatus(`Resuming session ${first.id}${resumed.length ? ` (${resumed.join(" and ")})` : ""}.`);
 }
 
 // Crashes: say how to resume before exiting.
@@ -162,7 +161,7 @@ let crashed = false;
 const crash = (e: unknown) => {
 	if (crashed) process.exit(1);
 	crashed = true;
-	console.error(`ouroboros: crashed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+	printError(`crashed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
 	flushHistory();
 	printResumeHint();
 	process.exit(1);
@@ -181,7 +180,7 @@ const serve = (p: number) =>
 		webDir,
 		remote: tailscale && { hostname: tailscale.hostname },
 		onFirstConnect: () => {
-			if (task) first.session.startLoop(task).catch((e) => console.error(`ouroboros: ${(e as Error).message}`));
+			if (task) first.session.startLoop(task).catch((e) => printError((e as Error).message));
 		},
 	});
 
@@ -213,7 +212,7 @@ if (tailscale) {
 	}
 	process.on("exit", () => proxy?.stop());
 	void proxy.exited.then(() => {
-		if (!quitting) console.warn("ouroboros: tailscale serve exited; the Phone URL no longer works.");
+		if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
 	});
 }
 
@@ -227,7 +226,8 @@ async function quit() {
 		process.exit(130);
 	}
 	quitting = true;
-	console.log("\nShutting down…");
+	console.log();
+	printStatus("Shutting down…");
 	server.stop();
 	proxy?.stop();
 	await sessions.closeAll();

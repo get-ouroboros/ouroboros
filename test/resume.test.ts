@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BackendOptions, loadHistory, loadSaved, parseModelSpec, resumeHint, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
+import { type BackendOptions, loadHistory, loadSaved, parseModelSpec, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
 import { FakeBackend } from "../packages/server/test/fake-backend.ts";
 import { CliError, parseCli } from "../src/cli.ts";
 
@@ -101,7 +101,6 @@ test("SessionStore: writes only once started, round-trips through loadSaved", ()
 	const t = JSON.parse(readFileSync(join(dir, "s1.json"), "utf8")) as SavedSession;
 	expect(t.roles.builder!.sessionId).toBeUndefined();
 	expect(t.roles.simplifier!.sessionId).toBe("a-9");
-	expect(resumeHint("s1")).toBe("To resume this session: ouroboros --resume s1");
 });
 
 test("SessionStore: the planner's model, effort and session id are saved and resumed", () => {
