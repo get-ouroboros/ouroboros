@@ -269,6 +269,10 @@ const REPORT_PREVIEW_CHARS = 140;
  *  "Agent(implementer)". */
 const subagentTypeOf = (e: ToolEvent): string | undefined => e.subagentType ?? /^Agent\((.+)\)$/.exec(e.name)?.[1];
 
+/** Whether the subagent has a row in the sidebar: its card is still the one set in the sidebar slot (a replaced card has
+ *  no parent). Not isConnected: during replay on page load the sidebar is not yet in the document. */
+const inSidebar = (sub: Subagent | undefined) => !!sub?.item?.closest(`.${css.agents}`)?.parentElement;
+
 /** A subagent's inline block: a header (status, name, task, report preview) over a scrollable window of its transcript. */
 function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 	const p = panes[role];
@@ -1116,7 +1120,10 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
 			else if (a.type === "context") setContext(e.role, a);
-			else if (a.type === "task") taskEvent(panes[e.role], a);
+			// A background subagent listed in the sidebar is shown there, not in the task strip too.
+			else if (a.type === "task") {
+				if (!inSidebar(panes[e.role].subagents.get(a.toolId ?? ""))) taskEvent(panes[e.role], a);
+			}
 			else if (a.type === "notice") {
 				const t = turnBox(e.role, e.turn);
 				t.box.append(enter(el("div", css.notice, a.text)));
