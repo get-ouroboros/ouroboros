@@ -543,9 +543,9 @@ function initEscapeStop() {
 }
 
 /** A leading known command, e.g. "/btw" in "/btw why?": the part the composer highlights. */
-export function commandPrefix(text: string): string {
-	const m = /^\/\S+(?=\s|$)/.exec(text);
-	return m && COMMANDS.some((cmd) => cmd.name === m[0]) ? m[0] : "";
+function commandPrefix(text: string): string {
+	const word = text.split(/\s/, 1)[0]!;
+	return COMMANDS.some((cmd) => cmd.name === word) ? word : "";
 }
 
 /** Paints the textarea's text in a mirror behind it, with a leading command highlighted. Catches every
@@ -562,16 +562,14 @@ function initCommandHighlight(input: HTMLTextAreaElement, mirror: HTMLElement) {
 	};
 	const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
 	Object.defineProperty(input, "value", {
-		configurable: true,
-		get: () => desc.get!.call(input),
-		set: (v: string) => {
+		...desc,
+		set(v: string) {
 			desc.set!.call(input, v);
 			sync();
 		},
 	});
 	input.addEventListener("input", sync);
 	input.addEventListener("scroll", () => (mirror.scrollTop = input.scrollTop));
-	sync();
 }
 
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */

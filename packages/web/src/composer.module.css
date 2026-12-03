@@ -22,11 +22,6 @@
 	outline: 0;
 	background: transparent;
 	resize: none;
-	padding: 4px 4px 6px 0;
-	font-size: 15px;
-	line-height: 1.5;
-	white-space: pre-wrap;
-	overflow-wrap: break-word;
 	position: relative;
 	field-sizing: content;
 	min-height: 1.5em;
@@ -36,9 +31,9 @@
 .field { position: relative; }
 .mirror {
 	position: absolute; inset: 0; overflow: hidden; pointer-events: none;
-	padding: 4px 4px 6px 0; font-size: 15px; line-height: 1.5;
-	white-space: pre-wrap; overflow-wrap: break-word; color: var(--text);
 }
+/* shared text metrics: the highlight only lines up while these match */
+.composer textarea, .mirror { padding: 4px 4px 6px 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; }
 .composer textarea.hasCmd { color: transparent; caret-color: var(--text); }
 .cmdMark { color: var(--clay); background: color-mix(in srgb, var(--clay) 12%, transparent); border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--clay) 12%, transparent); }
 .composer textarea::placeholder { color: var(--muted); }
