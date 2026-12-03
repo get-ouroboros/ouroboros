@@ -162,11 +162,13 @@ test("compileEntrySource embeds web files with paths relative to the out file", 
 	}
 });
 
-test("read-only agents may run only single read-only git or gh commands", () => {
+test("read-only agents may run only read-only git or gh commands, alone or chained", () => {
 	for (const c of ["git diff", "git diff HEAD~1 -- src", "git --no-pager log --oneline -5", "git status --short", "git show abc:file.ts"])
 		expect(isReadOnlyCommand(c)).toBe(true);
-	for (const c of ["rm -rf x", "git commit -m x", "git diff > f", "git diff && rm x", "git diff --output=f", "git log $(rm x)", "git grep -O x", "git diff; ls", "git diff\nrm -rf x", "git diff --ext-diff", 'git diff "--output=f"', "git diff --out''put=f", "git diff \\--output=f", "git diff --{output=f,stat}"])
+	for (const c of ["rm -rf x", "git commit -m x", "git diff > f", "git diff && rm x", "git diff &&", "git diff & rm x", "git diff | sh", "git status && git diff --output=f", "git status || rm x", "git status &&& git diff", "git diff --output=f", "git log $(rm x)", "git grep -O x", "git diff; ls", "git diff\nrm -rf x", "git diff --ext-diff", 'git diff "--output=f"', "git diff --out''put=f", "git diff \\--output=f", "git diff --{output=f,stat}"])
 		expect(isReadOnlyCommand(c)).toBe(false);
+	for (const c of ["git status --short && git diff -- packages/protocol packages/server/src/session.ts", "git status&&git diff", "git log -3 ; git diff || gh pr view 12"])
+		expect(isReadOnlyCommand(c)).toBe(true);
 	for (const c of ["gh api repos/o/r/pulls/1/reviews/2", "gh api repos/o/r/pulls/1/comments --paginate -q .[].body", "gh pr view 12 --comments", "gh pr diff 12"])
 		expect(isReadOnlyCommand(c)).toBe(true);
 	for (const c of ["gh api -X POST repos/o/r/issues", "gh api repos/o/r/issues -f title=x", "gh api -if x repos/o/r", "gh api --input f repos/o/r", "gh api --method=DELETE repos/o/r", "gh pr merge 1", "gh pr view 1 --web", "gh pr view 1 -cw", "gh pr view 1; rm x", "gh api graphql -F query=x"])
