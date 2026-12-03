@@ -59,6 +59,8 @@ const SVG = "http://www.w3.org/2000/svg";
 const ICONS = {
 	check: "M3.5 8.5l3 3 6-7",
 	cross: "M4 4l8 8M12 4l-8 8",
+	plus: "M8 3.5v9M3.5 8h9",
+	folder: "M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z",
 	send: "M8 13V3.5M3.5 7.5L8 3l4.5 4.5",
 	stop: "M4.5 4.5h7v7h-7z",
 	loop: "M3 8a5 5 0 0 1 8.6-3.5L13 6M13 2.5V6H9.5M13 8a5 5 0 0 1-8.6 3.5L3 10M3 13.5V10h3.5",

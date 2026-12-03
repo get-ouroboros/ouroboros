@@ -133,7 +133,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "sessions":
 			syncDrafts(m.sessions.map((x) => x.id));
-			renderSessions(m.sessions);
+			renderSessions(m.sessions, m.root);
+			break;
+		case "dirs":
+			// The reply to a listDirs request; its promise (extend.ts request) consumes it.
 			break;
 		case "sessionCreated":
 			expectNewSession();

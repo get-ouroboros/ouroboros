@@ -1,4 +1,5 @@
-// Left sidebar: the sessions this server runs (all in one working directory). Click one to switch to it.
+// Left sidebar: the sessions this server runs, grouped by folder when some run in folders inside the launch
+// directory (the root). Click one to switch to it; "Open folder…" starts one in another folder.
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
@@ -7,10 +8,17 @@ import { send, sessionId, switchSession } from "./connection.ts";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
+import { groupSessions, openFolderDialog, workspaceLabel } from "./workspaces.ts";
 
 let list: HTMLUListElement;
 let nav: HTMLElement;
 let toggle: HTMLButtonElement;
+let newButton: HTMLButtonElement;
+let folderButton: HTMLButtonElement;
+/** The launch directory, once a sessions message has brought it. */
+let root: string | undefined;
+/** Where the top "New session" button starts one: the shown session's folder. */
+let newCwd: string | undefined;
 let badge: HTMLElement;
 const collapsedPref = pref("sidebar", "open", ["open", "collapsed"]);
 const narrow = matchMedia("(max-width: 640px)");
@@ -135,12 +143,19 @@ export function initSidebar() {
 	nav = $("sessions");
 	nav.className = s.sidebar;
 	if (collapsedPref.get() === "collapsed") nav.classList.add(s.collapsed!);
-	const newButton = el("button", s.new, "New session");
+	newButton = el("button", s.new, "New session");
 	newButton.type = "button";
 	newButton.title = "Start another session in the same working directory";
-	newButton.addEventListener("click", () => send({ type: "newSession" }));
+	newButton.addEventListener("click", () => send({ type: "newSession", cwd: newCwd }));
+	folderButton = el("button", s.new, "Open folder…");
+	folderButton.type = "button";
+	folderButton.title = "Start a session in a folder inside the launch directory";
+	folderButton.hidden = true;
+	folderButton.addEventListener("click", () => {
+		if (root !== undefined) openFolderDialog(root);
+	});
 	list = el("ul", s.list);
-	nav.append(newButton, list);
+	nav.append(newButton, folderButton, list);
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
@@ -193,36 +208,65 @@ export function setRunningAgents(role: Role, n: number) {
 	toggle.setAttribute("aria-label", total ? `Sessions (${total} subagent${total === 1 ? "" : "s"} running)` : "Sessions");
 }
 
-export function renderSessions(next: SessionSummary[]) {
+/** One session's entry; `fallback` is where closing it moves to when it is on show. */
+function sessionItem(x: SessionSummary, current: string | undefined, canClose: boolean, fallback?: string): HTMLLIElement {
+	const li = el("li", s.item);
+	const row = li.appendChild(el("div", s.row));
+	const name = x.title ?? x.lastTask?.trim().split("\n", 1)[0] ?? "New session";
+	const pick = el("button", s.pick);
+	pick.type = "button";
+	pick.title = name;
+	if (x.id === current) pick.setAttribute("aria-current", "true");
+	const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}`);
+	dot.setAttribute("aria-hidden", "true");
+	if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
+	pick.append(dot, el("span", s.name, name));
+	if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
+	// Re-clicking the current session folds or unfolds its subagent list.
+	pick.addEventListener("click", () => {
+		agents.hidden = x.id === current ? !agents.hidden : false;
+		syncCurrentPick();
+		if (x.id !== current) switchSession(x.id);
+	});
+	row.append(pick, sessionMenu(x, name, canClose, fallback));
+	if (x.id === current) li.append(agents);
+	return li;
+}
+
+export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 	// The session on show was closed elsewhere: move to the first one.
 	if (sessionId && next.length && !next.some((x) => x.id === sessionId)) return switchSession(next[0]!.id);
 	// The session shown: the one in the URL (known to be listed by now), else the server's default (the first).
 	const current = sessionId ?? next[0]?.id;
+	root = nextRoot;
+	folderButton.hidden = root === undefined;
+	const groups = groupSessions(next, root);
+	// Display order, for the neighbour to fall back to when the shown session is closed.
+	const ordered = groups.flatMap((g) => g.sessions);
+	const at = ordered.findIndex((x) => x.id === current);
+	const fallback = at < 0 ? undefined : (ordered[at + 1] ?? ordered[at - 1])?.id;
+	const shown = ordered[at];
+	newCwd = root === undefined ? undefined : (shown?.cwd ?? root);
+	newButton.title = root !== undefined && newCwd ? `Start another session in ${workspaceLabel(root, newCwd)}` : "Start another session in the same working directory";
+	const item = (x: SessionSummary) => sessionItem(x, current, next.length > 1, x.id === current ? fallback : undefined);
 	closeMenu();
-	list.replaceChildren(
-		...next.map((x, i) => {
-			const li = el("li", s.item);
-			const row = li.appendChild(el("div", s.row));
-			const name = x.title ?? x.lastTask?.trim().split("\n", 1)[0] ?? "New session";
-			const pick = el("button", s.pick);
-			pick.type = "button";
-			pick.title = name;
-			if (x.id === current) pick.setAttribute("aria-current", "true");
-			const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}`);
-			dot.setAttribute("aria-hidden", "true");
-			if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
-			pick.append(dot, el("span", s.name, name));
-			if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
-			// Re-clicking the current session folds or unfolds its subagent list.
-			pick.addEventListener("click", () => {
-				agents.hidden = x.id === current ? !agents.hidden : false;
-				syncCurrentPick();
-				if (x.id !== current) switchSession(x.id);
-			});
-			row.append(pick, sessionMenu(x, name, next.length > 1, x.id === current ? (next[i + 1] ?? next[i - 1])?.id : undefined));
-			if (x.id === current) li.append(agents);
-			return li;
-		}),
-	);
+	if (root === undefined || (groups.length === 1 && groups[0]!.cwd === root)) list.replaceChildren(...ordered.map(item));
+	else
+		list.replaceChildren(
+			...groups.map((g) => {
+				const li = el("li", s.group);
+				const head = li.appendChild(el("div", s.groupHead));
+				const label = head.appendChild(el("h3", s.groupLabel, g.label));
+				label.title = g.cwd;
+				const add = head.appendChild(el("button", `${ui.ghost} ${s.groupAdd}`));
+				add.type = "button";
+				add.title = `New session in ${g.label}`;
+				add.setAttribute("aria-label", `New session in ${g.label}`);
+				add.append(icon("plus"));
+				add.addEventListener("click", () => send({ type: "newSession", cwd: g.cwd }));
+				if (g.sessions.length) li.appendChild(el("ul", s.groupList)).append(...g.sessions.map(item));
+				return li;
+			}),
+		);
 	syncCurrentPick();
 }
