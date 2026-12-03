@@ -1,0 +1,74 @@
+// Feedback panel: what agents filed about the harness, newest first, with a header badge for entries not yet seen.
+// Created on the first `feedback` message, so a server without a feedback store shows no button.
+
+import type { FeedbackEntry } from "@zolbooo/ouroboros-protocol";
+import { el } from "./dom.ts";
+import { addPanel, type Panel } from "./extend.ts";
+import { renderRich } from "./markdown.ts";
+import { roleLabel, storageKey } from "./store.ts";
+import s from "./feedback.module.css";
+
+export interface FeedbackMessage {
+	type: "feedback";
+	entries: FeedbackEntry[];
+	path?: string;
+}
+
+/** Entries filed after `seen` (an ISO time; "" counts all). */
+export const unseenCount = (entries: FeedbackEntry[], seen: string) => entries.filter((e) => e.at > seen).length;
+
+const SEEN_KEY = "ouroboros.feedbackSeen";
+let panel: Panel | undefined;
+let latest: FeedbackEntry[] = [];
+
+function readSeen(): string {
+	try {
+		return localStorage.getItem(storageKey(SEEN_KEY)) ?? "";
+	} catch {
+		return "";
+	}
+}
+
+/** Records the newest entry as seen and clears the badge. */
+function markSeen() {
+	const newest = latest.at(-1)?.at;
+	try {
+		if (newest && newest > readSeen()) localStorage.setItem(storageKey(SEEN_KEY), newest);
+	} catch {}
+	panel?.setBadge(undefined);
+}
+
+function entry(e: FeedbackEntry): HTMLElement {
+	const article = el("article", s.entry);
+	const head = article.appendChild(el("div", s.head));
+	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title));
+	const meta = [roleLabel(e.role), `${e.kind}:${e.model}`, new Date(e.at).toLocaleString()];
+	const line = article.appendChild(el("div", s.meta, meta.join(" · ")));
+	if (e.cwd) {
+		const dir = line.appendChild(el("span", null, ` · ${e.cwd.split("/").filter(Boolean).at(-1) ?? e.cwd}`));
+		dir.title = e.cwd;
+	}
+	renderRich(article.appendChild(el("div", s.details)), e.details);
+	if (e.suggestion) {
+		article.append(el("div", s.label, "Suggestion"));
+		renderRich(article.appendChild(el("div", s.details)), e.suggestion);
+	}
+	return article;
+}
+
+export function renderFeedback(m: FeedbackMessage) {
+	if (!panel) {
+		panel = addPanel({ id: "feedback", label: "Feedback", title: "Feedback agents filed about the harness", onOpen: markSeen });
+		panel.footer.classList.add(s.footer!);
+	}
+	latest = m.entries;
+	panel.body.replaceChildren(
+		...(m.entries.length
+			? m.entries.toReversed().map(entry)
+			: [el("p", s.empty, "No feedback yet. Agents file an entry when the harness gets in their way.")]),
+	);
+	panel.footer.textContent = m.path ? `Saved in ${m.path}` : "";
+	if (panel.isOpen) return markSeen();
+	const n = unseenCount(m.entries, readSeen());
+	panel.setBadge(n ? String(n) : undefined, `${n} new`);
+}

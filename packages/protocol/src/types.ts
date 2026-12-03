@@ -121,6 +121,34 @@ export interface PermissionRequest {
 	summary: string;
 }
 
+export const FEEDBACK_CATEGORIES = ["limitation", "bug", "friction", "improvement"] as const;
+export type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number];
+/** Longest stored text per field; longer text is cut. */
+export const FEEDBACK_LIMITS = { title: 200, details: 4000, suggestion: 2000 } as const;
+
+/** What an agent files about the harness itself (not about the user's project). */
+export interface FeedbackInput {
+	category: FeedbackCategory;
+	title: string;
+	details: string;
+	suggestion?: string;
+}
+
+/** A FeedbackInput plus who filed it; what a backend hands to BackendOptions.onFeedback. */
+export interface FeedbackReport extends FeedbackInput {
+	role: AgentRole;
+	kind: BackendKind;
+	model: string;
+}
+
+/** A stored entry (one line of feedback.jsonl). at: ISO time. */
+export interface FeedbackEntry extends FeedbackReport {
+	id: string;
+	at: string;
+	sessionId?: string;
+	cwd?: string;
+}
+
 /** A multiple-choice question an agent asks the user (Claude's AskUserQuestion). */
 export interface Question {
 	question: string;
@@ -163,6 +191,9 @@ export interface BackendOptions {
 	onSessionId?: (id: string | undefined) => void;
 	/** Warnings meant for the terminal, e.g. a session that could not be resumed. */
 	onNotice?: (text: string) => void;
+	/** Called when the agent files feedback about the harness. Giving it turns the feedback tool on (Claude only);
+	 *  throwing reports the failure to the agent. */
+	onFeedback?: (report: FeedbackReport) => void | Promise<void>;
 }
 
 export interface Backend {
@@ -215,7 +246,8 @@ export const FINISHES: Finish[] = ["commit", "multi", "pr", "custom"];
 
 /** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
  *  client: { type: "replay", events: SessionEvent[] } and { type: "state" } of that session on connect, then every
- *  SessionEvent of it live; { type: "models", id? } and { type: "rejected", message, id? } go only to the sender. Any client
+ *  SessionEvent of it live; { type: "feedback", entries, path } to every client on connect and whenever an agent
+ *  files feedback (only when the server has a feedback store); { type: "models", id? } and { type: "rejected", message, id? } go only to the sender. Any client
  *  message may carry a string `id` (a non-string `id` is rejected); every direct reply to it (models, rejected,
  *  sessionCreated excepted: its `id` is the new session's) echoes that id (for messages whose `id` names a target, such as
  *  closeSession or permission, that is the id echoed). */

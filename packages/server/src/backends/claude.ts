@@ -13,7 +13,8 @@ import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@zolbooo/ouroboros-protocol/context";
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
-import { type AgentEvent, type Backend, type BackendOptions, type Effort, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, feedbackServer } from "./feedback-tool.ts";
+import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
@@ -62,7 +63,8 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * Adjust the Claude Agent SDK options before each query starts. `idle` is true for the queries that never run a
 	 * turn (model listing and usage lookups) and false for every turn's query (after the default options are built).
 	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
-	 * default is to use them unchanged.
+	 * default is to use them unchanged. A turn's options may already hold `mcpServers` and `allowedTools` (the
+	 * feedback tool): merge into them rather than replace them.
 	 */
 	configure?: (options: Options, ctx: { idle: boolean; side: boolean }) => Options;
 	/** This backend is a /btw side chat (the factory's `side` option); reported to `configure`. */
@@ -92,6 +94,7 @@ export class ClaudeBackend implements Backend {
 	private contextUsed?: number; // last context count emitted
 	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
 	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: { interrupt(): Promise<unknown> }; onCancel: () => void } | undefined;
+	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
 
 	constructor(protected opts: ClaudeBackendOptions) {
 		this.role = opts.role;
@@ -402,8 +405,18 @@ export class ClaudeBackend implements Backend {
 		await this.interrupt();
 	}
 
+	/** Hands feedback to onFeedback once per distinct entry; the text returned is the tool's result. */
+	protected async submitFeedback(input: FeedbackInput): Promise<string> {
+		const key = JSON.stringify([input.category, input.title, input.details]);
+		if (this.feedbackSeen.has(key)) return "Already recorded.";
+		await this.opts.onFeedback!({ ...input, role: this.role, kind: this.kind, model: this.model });
+		this.feedbackSeen.add(key);
+		return "Feedback recorded. Continue with your task.";
+	}
+
 	protected buildOptions(abort: AbortController): Options {
-		const { readOnly, yolo, cwd, askPermission, askQuestion } = this.opts;
+		const { readOnly, yolo, cwd, askPermission, askQuestion, onFeedback } = this.opts;
+		const append = this.role === "planner" ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
 		const options: Options = {
 			cwd,
 			pathToClaudeCodeExecutable: claudeExecutable(),
@@ -421,10 +434,15 @@ export class ClaudeBackend implements Backend {
 			// turn end before its work is done.
 			env: { ...process.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
 			settingSources: ["user", "project", "local"],
-			systemPrompt: { type: "preset", preset: "claude_code", append: this.role === "planner" ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND },
+			systemPrompt: { type: "preset", preset: "claude_code", append: onFeedback ? `${append}\n\n${FEEDBACK_NOTE}` : append },
 		};
 		if (readOnly) options.tools = ["Read", "Grep", "Glob", ...(askQuestion && this.role === "planner" ? ["AskUserQuestion"] : [])];
 		else options.agents = { implementer: IMPLEMENTER };
+		if (onFeedback) {
+			// A fresh server per query: an SDK server instance is bound to the query that connects it.
+			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i) => this.submitFeedback(i)) };
+			options.allowedTools = [FEEDBACK_TOOL];
+		}
 
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
@@ -448,6 +466,7 @@ export class ClaudeBackend implements Backend {
 			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
 			options.permissionMode = "auto";
 			const canUseTool: CanUseTool = async (name, input) => {
+				if (name === FEEDBACK_TOOL) return { behavior: "allow", updatedInput: input };
 				const ok = askPermission ? await askPermission({ tool: toolName(name, input), summary: summarize(name, input) }) : true;
 				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
 			};
@@ -534,6 +553,7 @@ export function answerInput(input: Record<string, unknown>, questions: Question[
 
 function toolName(name: string, input: Record<string, unknown>): string {
 	if (name === "Agent" || name === "Task") return `Agent(${str(input.subagent_type) || "general-purpose"})`;
+	if (name === FEEDBACK_TOOL) return "Feedback";
 	return name;
 }
 
@@ -552,6 +572,7 @@ function summarize(name: string, input: Record<string, unknown>): string {
 		WebFetch: "url",
 		WebSearch: "query",
 		SubagentHandback: "message",
+		[FEEDBACK_TOOL]: "title",
 	};
 	let s = key[name] ? str(input[key[name]]) : "";
 	if (!s) s = Object.values(input).map(str).find(Boolean) ?? "";

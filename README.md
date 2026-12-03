@@ -76,6 +76,10 @@ Assistant text streams in smoothly: incoming text is buffered and revealed a few
 
 The transcript is kept in memory (bounded), so reloading the page or opening a second tab shows it again. The transcript is not written to disk (only the session ids used by `--resume` are).
 
+### Feedback
+
+Claude agents (builder, simplifier and planner, but not /btw side chats) have a `submit_feedback` tool (`mcp__harness__submit_feedback`) for reporting problems with the harness itself rather than with your project: a missing or failing tool, a confusing or contradictory instruction, a permission that blocked legitimate work, or a concrete improvement. Each entry has a category (limitation, bug, friction or improvement), a title, details and an optional suggestion. The builder's `implementer` subagents inherit the tool, and their entries are recorded under the parent's role. The tool never raises a permission prompt, and the agent carries on with its task after filing. The **Feedback** header button opens a panel listing the entries and shows a badge when new ones arrive. Entries are saved locally to `~/.ouroboros/feedback.jsonl` (one JSON object per line, shared by every ouroboros process) and are never sent anywhere. Antigravity agents cannot file feedback yet.
+
 ## How the loop works
 
 1. The builder gets the task.
@@ -95,6 +99,7 @@ The transcript is kept in memory (bounded), so reloading the page or opening a s
 - `OUROBOROS_HOME`: the base directory for saved sessions and settings, instead of `~/.ouroboros`. Embedders get the same `<APP>_HOME` convention from `appHome(appName)`.
 - `OUROBOROS_SESSIONS_DIR`: where saved sessions for `--resume` go, instead of `<home>/sessions`.
 - `OUROBOROS_SETTINGS_FILE`: the global settings file, instead of `<home>/settings.json`.
+- `OUROBOROS_FEEDBACK_FILE`: where agents' harness feedback is appended, instead of `<home>/feedback.jsonl`.
 - `OUROBOROS_DEBUG`: set to show backend debug output, including the ACP server's stderr.
 
 ## Packages
@@ -157,7 +162,9 @@ console.log(server.url);
 
 `createBackend` builds Claude backends itself; other kinds come from the registry passed as its third argument (`ACP_BACKENDS` registers `agy`). A Claude-only app can leave out `@zolbooo/ouroboros-acp` and pass `kinds: ["claude"]` to `Session`. For a single-file executable, pass `servers: ACP_SERVERS` to `writeCompileEntry` (from `@zolbooo/ouroboros-server/compile-entry`) to embed the ACP server, as `scripts/compile-entry.ts` does.
 
-See `src/index.ts` for the full setup (saved sessions, settings, the wake lock and titles). Without `webDir` the server still runs its WebSocket API, but `/` answers that the web UI is not built.
+To turn on the agents' feedback tool, pass `onFeedback: (report) => void feedback.add({ ...report, sessionId, cwd })` in the non-side branch of `create` (with `const feedback = new FeedbackStore()`), and `feedback` to `startServer` so the page lists the entries. A fork's `configure` sees the tool in `mcpServers` and `allowedTools`; merge into them rather than replace them.
+
+See `src/index.ts` for the full setup (saved sessions, settings, feedback, the wake lock and titles). Without `webDir` the server still runs its WebSocket API, but `/` answers that the web UI is not built.
 
 To build a custom UI, depend on `@zolbooo/ouroboros-web` and `vite`, and import the modules you want from `@zolbooo/ouroboros-web/src/*` (for example `@zolbooo/ouroboros-web/src/main.ts`). Copy `@zolbooo/ouroboros-web/index.html` as a starting point: the modules look up the elements with the ids `top`, `modes`, `flash`, `conn`, `cwd`, `sessions` and `panes`. Each UI module wires itself to the page when first imported, so import it once per page. Build with Vite and pass the output directory as `webDir`. The types the page and server exchange are in `@zolbooo/ouroboros-protocol`.
 

@@ -1,6 +1,7 @@
 // Localhost-only HTTP + WebSocket server for the web UI.
 
 import { compiled } from "./compiled.ts";
+import type { FeedbackStore } from "./feedback.ts";
 import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
 import type { SettingsStore } from "./settings.ts";
@@ -32,6 +33,8 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** Global settings and the wake lock they drive; the page can view and change them. */
 	settings?: SettingsStore;
 	wakeLock?: WakeLock;
+	/** Feedback agents filed about the harness; the page lists it. */
+	feedback?: FeedbackStore;
 	/** Directory of the built web UI (index.html and assets/), e.g. `webDir` from @zolbooo/ouroboros-web. Unused when compiled. */
 	webDir?: string;
 	/** Product name shown as the page title (default "Ouroboros"). */
@@ -42,7 +45,7 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 * The message is only checked to have a string `type`; declaring a narrower M is the handler's claim.
 	 */
 	onMessage?: (msg: M, ctx: MessageContext) => boolean | Promise<boolean>;
-	/** Called for each client after its replay, state, sessions and settings messages; `send` writes to that client only. */
+	/** Called for each client after its replay, state, sessions, settings and feedback messages; `send` writes to that client only. */
 	onConnect?: (send: (msg: unknown) => void, ctx: { sessionId: string; session: Session }) => void;
 }
 
@@ -62,7 +65,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, webDir, appName, onMessage, onConnect }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, webDir, appName, onMessage, onConnect }: ServerOptions<M>) {
 	if (!/^[a-z0-9-]+\.localhost$/.test(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	const sessions = given ?? new SessionManager();
 	if (!given) {
@@ -72,6 +75,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	let connected = false;
 	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list() });
 	const settingsMsg = () => settings && JSON.stringify({ type: "settings", settings: settings.get(), ...(wakeLock && { status: wakeLock.status() }) });
+	const feedbackMsg = () => feedback && JSON.stringify({ type: "feedback", entries: feedback.list(), path: feedback.path });
 
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
@@ -135,6 +139,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				ws.send(sessionsMsg());
 				const sm = settingsMsg();
 				if (sm) ws.send(sm);
+				const fm = feedbackMsg();
+				if (fm) ws.send(fm);
 				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session });
 				ws.subscribe(topic(id));
 				ws.subscribe(GLOBAL_TOPIC);
@@ -191,6 +197,10 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		}),
 		settings?.subscribe(publishSettings),
 		wakeLock?.subscribe(publishSettings),
+		feedback?.subscribe(() => {
+			const fm = feedbackMsg();
+			if (fm) server.publish(GLOBAL_TOPIC, fm);
+		}),
 	];
 	return {
 		port: server.port!,

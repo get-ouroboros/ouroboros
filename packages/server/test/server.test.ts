@@ -1,4 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FeedbackStore } from "../src/feedback.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
 import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
@@ -31,9 +35,9 @@ const upgradeHeaders = (extra: Record<string, string>) => ({
 	...extra,
 });
 
-/** An open, authorised client socket and a poller over the messages it has received. */
-async function connect() {
-	const sock = new WebSocket(`ws://${server.host}:${server.port}/ws?token=secret`, { headers: { Origin: base } } as unknown as string[]);
+/** An open, authorised client socket (of `srv`, default the shared server) and a poller over the messages it has received. */
+async function connect(srv: { host: string; port: number } = server) {
+	const sock = new WebSocket(`ws://${srv.host}:${srv.port}/ws?token=secret`, { headers: { Origin: `http://${srv.host}:${srv.port}` } } as unknown as string[]);
 	const msgs: any[] = [];
 	const waitFor = async (pred: (m: any) => boolean) => {
 		for (let i = 0; i < 100 && !msgs.some(pred); i++) await Bun.sleep(10);
@@ -41,7 +45,7 @@ async function connect() {
 	};
 	sock.onmessage = (m) => msgs.push(JSON.parse(String(m.data)));
 	await new Promise((r) => (sock.onopen = r));
-	return { sock, waitFor };
+	return { sock, msgs, waitFor };
 }
 
 const built = await Bun.file(`${webDir}/index.html`).exists();
@@ -169,4 +173,27 @@ test("plan messages reach the planner; only setModel/setEffort may address it by
 	sock.send(JSON.stringify({ type: "buildPlan" }));
 	expect(await waitFor((m) => m.type === "info" && m.text === "Plan handed to the builder.")).toBeTruthy();
 	sock.close();
+});
+
+test("a server with a feedback store sends its entries on connect and on every new entry; one without sends none", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-feedback-"));
+	const store = new FeedbackStore(join(dir, "feedback.jsonl"));
+	const fbServer = startServer({ session, port: 0, token: "secret", feedback: store });
+	try {
+		const { sock, waitFor } = await connect(fbServer);
+		expect(await waitFor((m) => m.type === "feedback")).toEqual({ type: "feedback", entries: [], path: store.path });
+		const entry = store.add({ category: "bug", title: "Grep failed", details: "It timed out.", role: "builder", kind: "claude", model: "opus" });
+		const live = await waitFor((m) => m.type === "feedback" && m.entries.length === 1);
+		expect(live.entries).toEqual([entry]);
+		sock.close();
+
+		const plain = await connect();
+		await plain.waitFor((m) => m.type === "state");
+		await Bun.sleep(20);
+		expect(plain.msgs.some((m) => m.type === "feedback")).toBe(false);
+		plain.sock.close();
+	} finally {
+		fbServer.stop();
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

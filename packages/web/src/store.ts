@@ -1,6 +1,7 @@
 // Shared client state: what the server last told us, plus persisted UI preferences.
 
 import { type BackendKind, type BtwEvent, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type SessionSummary } from "@zolbooo/ouroboros-protocol";
+import type { FeedbackMessage } from "./feedback.ts";
 import type { SettingsMessage } from "./settings.ts";
 
 export { EFFORTS, ROLES } from "@zolbooo/ouroboros-protocol";
@@ -15,7 +16,8 @@ export type ServerMessage =
 	| { type: "rejected"; message: string; id?: string }
 	| { type: "sessions"; sessions: SessionSummary[] }
 	| { type: "sessionCreated"; id: string }
-	| SettingsMessage;
+	| SettingsMessage
+	| FeedbackMessage;
 
 export const store = {
 	state: null as SessionState | null,

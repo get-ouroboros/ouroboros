@@ -5,6 +5,7 @@ import {
 	AGENT_ROLES,
 	type AgentRole,
 	createBackend,
+	FeedbackStore,
 	generateTitle,
 	loadHistory,
 	loadSaved,
@@ -92,6 +93,8 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 				resumeSessionId,
 				onSessionId: (sid) => safeSave(() => store.setSessionId(o.role, sid)),
 				onNotice,
+				// A failed save throws, so the agent is told its feedback was not recorded.
+				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd }),
 			}, ACP_BACKENDS);
 		},
 		parseSpec: parseModelSpec,
@@ -117,6 +120,7 @@ function buildSession(id: string, peers: () => string | undefined, resume: Parti
 
 const resumed = AGENT_ROLES.filter((r) => resumeIds[r]);
 const settings = new SettingsStore();
+const feedback = new FeedbackStore();
 const wakeLock = new WakeLock(settings.get());
 settings.subscribe((s) => wakeLock.setSettings(s));
 process.on("exit", () => wakeLock.dispose());
@@ -159,6 +163,7 @@ const serve = (p: number) =>
 		port: p,
 		settings,
 		wakeLock,
+		feedback,
 		webDir,
 		onFirstConnect: () => {
 			if (task) first.session.startLoop(task).catch((e) => console.error(`ouroboros: ${(e as Error).message}`));

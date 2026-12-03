@@ -2,13 +2,18 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
+import type { FeedbackInput, FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
 import { ClaudeBackend, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+import { FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
 
 class Probe extends ClaudeBackend {
 	options(): Options {
 		return this.buildOptions(new AbortController());
+	}
+	feedback(input: FeedbackInput): Promise<string> {
+		return this.submitFeedback(input);
 	}
 }
 const base: ClaudeBackendOptions = { role: "builder", cwd: import.meta.dir, model: "claude-opus-5-5", readOnly: false };
@@ -17,6 +22,49 @@ test("buildOptions is unchanged without configure", () => {
 	const o = new Probe(base).options();
 	expect(o.settingSources).toEqual(["user", "project", "local"]);
 	expect(o.model).toBe("claude-opus-5-5");
+});
+
+const appendOf = (o: Options) => (o.systemPrompt as { append?: string }).append ?? "";
+
+test("onFeedback turns on the harness feedback server, pre-allows its tool and adds the note; a fresh server each query", () => {
+	const probe = new Probe({ ...base, onFeedback: () => {} });
+	const o = probe.options();
+	expect(o.mcpServers?.harness).toBeDefined();
+	expect(o.allowedTools).toContain(FEEDBACK_TOOL);
+	expect(appendOf(o)).toContain(FEEDBACK_NOTE);
+	expect(probe.options().mcpServers?.harness).not.toBe(o.mcpServers?.harness);
+
+	const planner = new Probe({ ...base, role: "planner", readOnly: true, onFeedback: () => {} }).options();
+	expect(planner.tools).toEqual(["Read", "Grep", "Glob"]);
+	expect(planner.mcpServers?.harness).toBeDefined();
+	expect(appendOf(planner)).toContain(FEEDBACK_NOTE);
+});
+
+test("without onFeedback there is no feedback server, allowed tool or note", () => {
+	for (const opts of [base, { ...base, role: "planner" as const, readOnly: true }]) {
+		const o = new Probe(opts).options();
+		expect(o.mcpServers).toBeUndefined();
+		expect(o.allowedTools).toBeUndefined();
+		expect(appendOf(o)).not.toContain(FEEDBACK_NOTE);
+		expect(appendOf(o)).toBe(appendOf(new Probe({ ...opts, onFeedback: () => {} }).options()).split(`\n\n${FEEDBACK_NOTE}`)[0]!);
+	}
+});
+
+test("submitFeedback reports role, kind and model, records a repeat once, and lets a failure through", async () => {
+	const seen: FeedbackReport[] = [];
+	const probe = new Probe({ ...base, onFeedback: (r) => void seen.push(r) });
+	const input: FeedbackInput = { category: "friction", title: "Slow", details: "Grep took a minute." };
+	expect(await probe.feedback(input)).toMatch(/recorded/);
+	expect(await probe.feedback({ ...input })).toBe("Already recorded.");
+	expect(seen).toEqual([{ ...input, role: "builder", kind: "claude", model: "claude-opus-5-5" }]);
+
+	let fail = true;
+	const flaky = new Probe({ ...base, onFeedback: () => {
+		if (fail) throw new Error("disk full");
+	} });
+	await expect(flaky.feedback(input)).rejects.toThrow("disk full");
+	fail = false;
+	expect(await flaky.feedback(input)).toMatch(/recorded/); // a failed entry is not counted as recorded
 });
 
 test("configure rewrites the turn options with idle: false; side reflects the side-chat option", () => {

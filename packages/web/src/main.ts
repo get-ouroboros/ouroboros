@@ -8,6 +8,7 @@ import { renderBtw } from "./btw.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
+import { renderFeedback } from "./feedback.ts";
 import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { applyModelPrefs, expectNewSession, isFresh } from "./modelPrefs.ts";
 import { initSettings, renderSettings } from "./settings.ts";
@@ -119,6 +120,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "settings":
 			renderSettings(m);
+			break;
+		case "feedback":
+			renderFeedback(m);
 			break;
 		case "rejected":
 			flash(m.message);
