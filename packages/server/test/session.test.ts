@@ -717,3 +717,51 @@ test("listModels probes only SessionOptions.kinds, and a factory that refuses a 
 	expect(Object.keys(await make().listModels())).toEqual(["claude"]);
 	expect(probed).toEqual([["agy", "gemini-4-neon-medium"]]);
 });
+
+test("/after waits for the running turn, then goes as a plain turn of its own", async () => {
+	const { session, simplifier, events } = setup();
+	let finish!: () => void;
+	simplifier.replies = [() => new Promise((r) => (finish = () => r({ text: "done", stopReason: "end_turn" }))), "ok"];
+	const running = session.chat("simplifier", "review");
+	await session.after("simplifier", "now write tests");
+	expect(events.find((e) => e.type === "user" && e.source === "steer")).toMatchObject({ queued: true, after: true });
+	expect(simplifier.prompts).toEqual(["review"]);
+	finish();
+	await running;
+	expect(simplifier.prompts).toEqual(["review", "now write tests"]);
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("/after waits for the whole loop, not the role's next loop prompt", async () => {
+	const { session, builder, events } = setup();
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	builder.replies = [async () => (await gate, { text: "built", stopReason: "end_turn" })];
+	const loop = session.startLoop("make it");
+	await session.after("builder", "then bump the version");
+	release();
+	await loop;
+	expect(events.some((e) => e.type === "loop-end")).toBe(true);
+	expect(builder.prompts.at(-1)).toBe("then bump the version");
+	expect(builder.prompts.slice(0, -1).some((p) => p.includes("then bump the version"))).toBe(false);
+});
+
+test("/after on a stopped turn waits for the next prompt; it can be cancelled", async () => {
+	const { session, simplifier, events } = setup();
+	simplifier.replies = ["hang", "ok"];
+	const running = session.chat("simplifier", "review");
+	await session.after("simplifier", "later");
+	await session.stop();
+	await running;
+	expect(simplifier.prompts).toEqual(["review"]);
+	const id = (events.find((e) => e.type === "user" && e.source === "steer") as { id: string }).id;
+	session.cancelSteer("simplifier", id);
+	await session.chat("simplifier", "hi");
+	expect(simplifier.prompts).toEqual(["review", "hi"]);
+});
+
+test("/after with nothing running is a normal chat message", async () => {
+	const { session, simplifier } = setup();
+	await session.after("simplifier", "hello");
+	expect(simplifier.prompts).toEqual(["hello"]);
+});

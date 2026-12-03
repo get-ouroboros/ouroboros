@@ -837,14 +837,16 @@ function userMessage(e: UserEvent): HTMLElement {
 	if (e.queued) {
 		const meta = wrap.appendChild(el("div", css.steerMeta));
 		wrap.classList.add(css.queued);
-		meta.append(el("span", null, "Queued for when this turn ends"));
-		const now = meta.appendChild(el("button", css.sendNow, "Send now"));
-		now.type = "button";
-		now.title = "Stop the current turn and send this right away";
-		now.onclick = () => {
-			now.disabled = true;
-			send({ type: "sendNow", role: e.role });
-		};
+		meta.append(el("span", null, e.after ? "Queued for after the loop or turn finishes" : "Queued for when this turn ends"));
+		if (!e.after) {
+			const now = meta.appendChild(el("button", css.sendNow, "Send now"));
+			now.type = "button";
+			now.title = "Stop the current turn and send this right away";
+			now.onclick = () => {
+				now.disabled = true;
+				send({ type: "sendNow", role: e.role });
+			};
+		}
 		const cancel = meta.appendChild(el("button", css.cancelSteer, "\u00d7"));
 		cancel.type = "button";
 		cancel.title = "Cancel this message";

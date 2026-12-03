@@ -19,6 +19,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/clear", hint: "Reset both agents (same as /new)" },
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
+	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 ];
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
 const loopPref = pref("loopMode", "on", ["on", "off"]);
@@ -362,6 +363,17 @@ function createPane(role: Role) {
 			} catch (e) {
 				p.input.value ||= text;
 				return flash(e instanceof Error ? e.message : String(e));
+			}
+			// "/after message": waits for the loop (or the running turn) to end, then goes as a turn of its own.
+			const after = /^\/after(?:\s+([\s\S]*))?$/.exec(text);
+			if (after) {
+				const body = after[1]?.trim() ?? "";
+				if (!body && !images.length) {
+					p.input.value = text;
+					return flash("Type a message after /after.");
+				}
+				pinLog(p);
+				return send({ type: "after", role, text: body, ...(images.length && { images }) });
 			}
 			// Already checked before taking the attachments, so they're never lost to a late refusal.
 			routeMessage(p, text, images);

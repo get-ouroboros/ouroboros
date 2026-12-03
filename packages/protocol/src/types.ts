@@ -321,6 +321,9 @@ export type ClientMessage = { id?: string } & (
 	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[]; spec?: string; effort?: Effort }
 	/** to: a subagent of the role the message is meant for; the role's main agent is asked to forward it. */
 	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; to?: SteerTarget }
+	/** Queue a message for the role to get as a turn of its own once the loop (or its running turn) ends; sent at
+	 *  once as a chat message when nothing is running. */
+	| { type: "after"; role: Role; text: string; images?: ImageAttachment[] }
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
 	| { type: "sendNow"; role: Role }
 	/** Replace an earlier chat message (by its SessionEvent mid) with text: the role's transcript and agent are

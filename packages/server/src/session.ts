@@ -178,7 +178,9 @@ export class Session {
 	private log: SessionEvent[] = [];
 	private detailed: SessionEvent[] = []; // logged tool events that still carry input/output
 	/** Steers the backend could not take mid-turn; prepended to the role's next prompt. */
-	private steerQueue: Record<string, { id: string; text: string; images?: ImageAttachment[] }[]> = {};
+	private steerQueue: Record<string, { id: string; text: string; images?: ImageAttachment[]; plain?: boolean }[]> = {};
+	/** Messages sent with /after: each role gets them as a turn of its own once the loop (or its running turn) ends. */
+	private afterQueue: Record<string, { id: string; text: string; images?: ImageAttachment[] }[]> = {};
 	private steerSeq = 0;
 	/** Last id given to an editable chat message (SessionEvent mid). */
 	private msgSeq = 0;
@@ -224,6 +226,7 @@ export class Session {
 		for (const r of this.panes) {
 			this.lastTurn[r] = 0;
 			this.steerQueue[r] = [];
+			this.afterQueue[r] = [];
 			this.sendNowPending[r] = false;
 		}
 		for (const cfg of this.roleDefs) {
@@ -481,12 +484,17 @@ export class Session {
 		} else if (role === this.primary && result.text.trim()) this.lastBuilderText = result.text;
 		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd });
 		this.emitState();
-		if (this.usageTimer) void this.refreshUsage(role === this.primary && this.planning ? PLANNER : role);
+		if (this.usageTimer) void this.refreshUsage(this.agentOf(role));
 	}
 
 	/** The backend running (or that last ran) the role's pane turns: the planner's after a plan-mode turn. */
 	private active(role: Role): Backend {
-		return role === this.primary && this.planning ? this.backends[PLANNER]! : this.backends[role]!;
+		return this.backends[this.agentOf(role)]!;
+	}
+
+	/** The agent running the role's pane turns: the planner in the primary pane during plan mode. */
+	private agentOf(role: Role): AgentRole {
+		return role === this.primary && this.planning ? PLANNER : role;
 	}
 
 	// --- usage ---
@@ -622,6 +630,17 @@ export class Session {
 		if ((stopReason !== "cancelled" || now) && !this.loopCtl && this.running[role] === undefined && this.steerQueue[role]!.length) {
 			await this.chatTurn(agent, "");
 		}
+		await this.flushAfter(role, stopReason === "cancelled");
+	}
+
+	/** Deliver the role's /after messages: as a turn of their own, or, when the user stopped the work, as queued
+	 *  steers for the role's next prompt. */
+	private async flushAfter(role: Role, stopped: boolean): Promise<void> {
+		if (this.loopCtl || this.running[role] !== undefined) return;
+		const items = this.afterQueue[role]!.splice(0);
+		if (!items.length) return;
+		this.steerQueue[role]!.push(...items.map((n) => ({ ...n, plain: !stopped })));
+		if (!stopped) await this.chatTurn(this.agentOf(role), "");
 	}
 
 	get cwd(): string {
@@ -651,6 +670,7 @@ export class Session {
 		this.log = [...this.log.slice(0, i), ...this.log.slice(i + 1).filter(keep)];
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));
 		this.steerQueue[role] = [];
+		this.afterQueue[role] = [];
 		this.interrupted = undefined;
 		delete this.peersSeen[role];
 		if (role === this.primary) {
@@ -680,7 +700,7 @@ export class Session {
 		if (notes.length) {
 			this.emit({ type: "steer-delivered", role, ids: notes.map((n) => n.id), ...this.turnOf(role) });
 			const head = notes
-				.map((n) => `Note from the user, sent while you were working:\n${n.text || "(images only)"}${n.images ? ` [${n.images.length} image${n.images.length === 1 ? "" : "s"} attached]` : ""}`)
+				.map((n) => (n.plain ? n.text : `Note from the user, sent while you were working:\n${n.text || "(images only)"}${n.images ? ` [${n.images.length} image${n.images.length === 1 ? "" : "s"} attached]` : ""}`))
 				.join("\n\n");
 			const all = [...notes.flatMap((n) => n.images ?? []), ...(images ?? [])];
 			prompt = prompt ? `${head}\n\n${prompt}` : head;
@@ -697,7 +717,7 @@ export class Session {
 		text = text.trim();
 		if (!text && !images) throw new Error("Empty message.");
 		if (this.running[role] === undefined) throw new Error(`The ${role} is not working; send a normal message.`);
-		const agent: AgentRole = role === this.primary && this.planning ? PLANNER : role;
+		const agent = this.agentOf(role);
 		if (images) await this.checkImages(agent, images);
 		const id = `s${++this.steerSeq}`;
 		const b = this.active(role);
@@ -718,6 +738,22 @@ export class Session {
 		if (!this.loopCtl && this.running[role] === undefined) await this.chatTurn(agent, "");
 	}
 
+	/** /after: queue a message for the role to get as a turn of its own once the loop (or its running turn) ends.
+	 *  Sent at once as a chat message when nothing is running. */
+	async after(role: Role, text: string, rawImages?: unknown): Promise<void> {
+		this.assertPane(role);
+		const images = parseImages(rawImages);
+		text = text.trim();
+		if (!text && !images) throw new Error("Empty message.");
+		if (!this.loopCtl && this.running[role] === undefined) return this.chat(role, text, images);
+		if (images) await this.checkImages(this.agentOf(role), images);
+		const id = `s${++this.steerSeq}`;
+		this.afterQueue[role]!.push({ id, text, ...(images && { images }) });
+		this.emit({ type: "user", role, text, source: "steer", id, queued: true, after: true, ...this.turnOf(role), ...(images && { images }) });
+		// The work may have ended while the images were checked.
+		await this.flushAfter(role, false);
+	}
+
 	/** { turn } for the role's running turn, or nothing when it is idle. */
 	private turnOf(role: Role): { turn?: number } {
 		const turn = this.running[role];
@@ -728,10 +764,9 @@ export class Session {
 	 *  in the agent's input and can't be withdrawn. */
 	cancelSteer(role: Role, id: string): void {
 		this.assertPane(role);
-		const queue = this.steerQueue[role]!;
-		const i = queue.findIndex((n) => n.id === id);
-		if (i < 0) throw new Error("That message was already sent.");
-		queue.splice(i, 1);
+		const queue = [this.steerQueue[role]!, this.afterQueue[role]!].find((q) => q.some((n) => n.id === id));
+		if (!queue) throw new Error("That message was already sent.");
+		queue.splice(queue.findIndex((n) => n.id === id), 1);
 		this.emit({ type: "steer-cancelled", role, id });
 	}
 
@@ -740,7 +775,7 @@ export class Session {
 		this.assertPane(role);
 		if (this.loopCtl) throw new Error("A loop is running; queued messages go with the role's next loop prompt.");
 		if (!this.steerQueue[role]!.length) throw new Error("Nothing is waiting to be sent.");
-		if (this.running[role] === undefined) return this.chatTurn(role === this.primary && this.planning ? PLANNER : role, "");
+		if (this.running[role] === undefined) return this.chatTurn(this.agentOf(role), "");
 		this.sendNowPending[role] = true;
 		await this.active(role).interrupt();
 	}
@@ -896,6 +931,7 @@ export class Session {
 			this.loopCtl = undefined;
 			this.emitState();
 		}
+		await Promise.all(this.panes.map((role) => this.flushAfter(role, ctl.signal.aborted)));
 	}
 
 	/** Stop the loop's simplifier at once and hand what it wrote so far to the builder; the loop carries on. */
@@ -1018,6 +1054,7 @@ export class Session {
 			await this.btwClose(r);
 			await this.backends[r]!.reset();
 			this.steerQueue[r] = [];
+			this.afterQueue[r] = [];
 			delete this.peersSeen[r];
 			if (r === this.primary) {
 				for (const a of this.agentIds.filter((x) => this.paneOf(x) !== x)) {

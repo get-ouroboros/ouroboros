@@ -70,8 +70,9 @@ export type SessionEvent =
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
 	 *  places it among that turn's output at this point rather than after the whole turn. tracked: injected, and a
-	 *  steer-delivered (injected) or steer-undelivered event will follow once the backend knows its fate. */
-	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; to?: SteerTarget; tracked?: boolean }
+	 *  steer-delivered (injected) or steer-undelivered event will follow once the backend knows its fate. after: sent
+	 *  with /after; it waits for the loop (or the running turn) to end and then goes as a turn of its own. */
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; to?: SteerTarget; tracked?: boolean; after?: boolean }
 	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
 	/** Steers the model has received: queued ones handed to the backend (turn is the turn that carries them; they
