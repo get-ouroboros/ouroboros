@@ -300,4 +300,8 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .outstandingQ { white-space: pre-wrap; overflow-wrap: anywhere; }
 .outstandingWho { color: var(--muted); font-size: 12px; }
 .outstandingContext { color: var(--text-soft); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
-.outstandingOptions { margin: 4px 0 0; padding-left: 18px; color: var(--text-soft); }
+.outstandingOptions { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; color: var(--text-soft); }
+.outstandingPick { font-size: 13px; padding: 3px 10px; border-radius: 999px; }
+.outstandingPick:hover:not(:disabled) { border-color: var(--clay); }
+.outstandingAnswer { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; resize: vertical; field-sizing: content; }
+.outstanding .permActions { margin-top: 12px; }

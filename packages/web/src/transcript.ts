@@ -811,20 +811,50 @@ function openResend(role: Role, text: string, images: ImageAttachment[] | undefi
 }
 
 /** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. */
-function outstandingQuestions(qs: OutstandingQuestion[]): HTMLElement {
-	const box = el("div", css.outstanding);
+function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElement {
+	const box = el("form", css.outstanding);
 	box.append(el("div", css.outstandingTitle, `Outstanding question${qs.length === 1 ? "" : "s"} (${qs.length})`));
 	const list = box.appendChild(el("ol", css.outstandingList));
-	for (const q of qs) {
+	const answers = qs.map((q) => {
 		const li = list.appendChild(el("li"));
 		li.append(el("div", css.outstandingQ, q.question));
 		li.append(el("div", css.outstandingWho, `Asked by ${q.subagent ? `${q.subagent} (subagent of the ${q.role})` : `the ${q.role}`}`));
 		if (q.context) li.append(el("div", css.outstandingContext, q.context));
+		const answer = el("textarea", css.outstandingAnswer);
+		answer.rows = 1;
+		answer.placeholder = "Your answer (leave empty to skip)";
+		answer.setAttribute("aria-label", `Answer to: ${q.question}`);
 		if (q.options?.length) {
 			const ul = li.appendChild(el("ul", css.outstandingOptions));
-			for (const o of q.options) ul.append(el("li", null, o));
+			for (const o of q.options) {
+				const pick = ul.appendChild(el("li")).appendChild(el("button", css.outstandingPick, o));
+				pick.type = "button";
+				pick.title = "Use this answer";
+				pick.onclick = () => {
+					answer.value = o;
+					answer.focus();
+				};
+			}
 		}
-	}
+		li.append(answer);
+		return answer;
+	});
+	const actions = box.appendChild(el("div", css.permActions));
+	const submit = actions.appendChild(el("button", ui.primary, "Send answers"));
+	submit.type = "submit";
+	box.onsubmit = (ev) => {
+		ev.preventDefault();
+		const parts = qs.flatMap((q, i) => {
+			const a = answers[i]!.value.trim();
+			return a ? [`> ${q.question.replace(/\n/g, "\n> ")}\n\n${a}`] : [];
+		});
+		if (!parts.length) return flash("Type an answer to at least one question.");
+		const text = `Answers to your outstanding question${parts.length === 1 ? "" : "s"}:\n\n${parts.join("\n\n")}`;
+		if (!sendMessage(role, text)) return flash("Can't send right now.");
+		for (const a of answers) a.disabled = true;
+		for (const b of box.querySelectorAll("button")) b.disabled = true;
+		actions.replaceChildren(el("span", css.allowed, "Answered"));
+	};
 	return box;
 }
 
@@ -1117,7 +1147,7 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		}
 		case "outstanding-questions":
-			append(e.role, outstandingQuestions(e.questions));
+			append(e.role, outstandingQuestions(e.role, e.questions));
 			break;
 		case "permission":
 			append(e.role, permissionCard(e));
