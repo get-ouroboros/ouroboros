@@ -104,7 +104,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 				focused = true;
 				primaryPane()!.input.focus();
 			}
-			placeComposerButtons(primaryPane()?.send);
+			placeComposerButtons(primaryPane()?.send, primaryPane()?.input);
 			notifyState(m.state);
 			break;
 		}

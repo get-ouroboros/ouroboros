@@ -346,13 +346,16 @@ export function addHeaderButton({ id, label, title, icon: iconOpt, primary, onCl
 
 const composerButtons: HTMLButtonElement[] = [];
 let composerSend: HTMLButtonElement | undefined;
+let composerInput: HTMLTextAreaElement | undefined;
 
 /**
- * For main.ts: (re)places the composer buttons just before `send`, the primary pane's Send button, in call order.
+ * For main.ts: (re)places the composer buttons just before `send`, the primary pane's Send button, in call order,
+ * and records the primary pane's input for setComposerText.
  * Called after each state, so the buttons follow the primary pane when panes are made or the primary changes.
  */
-export function placeComposerButtons(sendButton: HTMLButtonElement | undefined) {
+export function placeComposerButtons(sendButton: HTMLButtonElement | undefined, input?: HTMLTextAreaElement) {
 	composerSend = sendButton;
+	composerInput = input;
 	if (!sendButton || !composerButtons.length) return;
 	const inPlace = composerButtons.every((b, i) => b.nextElementSibling === (composerButtons[i + 1] ?? sendButton));
 	if (!inPlace) sendButton.before(...composerButtons);
@@ -476,4 +479,29 @@ export function addPanel({ id, label, title, icon: iconOpt, mode = "overlay", on
 	document.body.append(aside);
 	panels.push(panel);
 	return panel;
+}
+
+export interface ComposerTextOptions {
+	/** Focus the composer, with the caret at the end (default true). */
+	focus?: boolean;
+	/** Keep an existing draft and add the text after it, on a new paragraph (default false: replace the draft). */
+	keepDraft?: boolean;
+}
+
+/**
+ * Puts `text` into the primary pane's composer (replacing the draft unless `keepDraft`), without sending it.
+ * Returns false when there is no composer yet (before the first state).
+ */
+export function setComposerText(text: string, { focus = true, keepDraft = false }: ComposerTextOptions = {}): boolean {
+	const input = composerInput;
+	if (!input) return false;
+	const draft = keepDraft ? input.value.trimEnd() : "";
+	input.value = draft ? `${draft}\n\n${text}` : text;
+	// Lets the pane save the draft and resize, as typing does.
+	input.dispatchEvent(new Event("input", { bubbles: true }));
+	if (focus) {
+		input.focus();
+		input.setSelectionRange(input.value.length, input.value.length);
+	}
+	return true;
 }

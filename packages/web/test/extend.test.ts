@@ -7,7 +7,7 @@ g.location ??= { search: "", href: "http://localhost/" };
 const sent: { type: string; id?: string }[] = [];
 const { mock } = await import("bun:test");
 mock.module("../src/connection.ts", () => ({ send: (m: { type: string; id?: string }) => sent.push(m) }));
-const { addComposerButton, addHeaderButton, addPanel, isPending, placeComposerButtons, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
+const { addComposerButton, addHeaderButton, addPanel, isPending, placeComposerButtons, setComposerText, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
 	await import("../src/extend.ts");
 
 describe("onServerMessage", () => {
@@ -275,6 +275,40 @@ describe("addComposerButton", () => {
 			expect(order(bar2)).toEqual(["send"]);
 		} finally {
 			g.document = saved;
+		}
+	});
+});
+
+describe("setComposerText", () => {
+	test("replaces or appends to the draft, notifies input, and focuses at the end", () => {
+		const g2 = globalThis as unknown as { Event?: unknown };
+		const savedEvent = g2.Event;
+		g2.Event = class { constructor(public type: string) {} };
+		try {
+			placeComposerButtons(undefined, undefined);
+			expect(setComposerText("x")).toBe(false);
+			const events: string[] = [];
+			let focused = false;
+			let caret = -1;
+			const input = {
+				value: "old draft  ",
+				dispatchEvent: (e: { type: string }) => events.push(e.type),
+				focus: () => (focused = true),
+				setSelectionRange: (a: number) => (caret = a),
+			};
+			placeComposerButtons(undefined, input as unknown as HTMLTextAreaElement);
+			expect(setComposerText("finding", { keepDraft: true })).toBe(true);
+			expect(input.value).toBe("old draft\n\nfinding");
+			expect(events).toEqual(["input"]);
+			expect(focused).toBe(true);
+			expect(caret).toBe(input.value.length);
+			focused = false;
+			setComposerText("new", { focus: false });
+			expect(input.value).toBe("new");
+			expect(focused).toBe(false);
+		} finally {
+			g2.Event = savedEvent;
+			placeComposerButtons(undefined, undefined);
 		}
 	});
 });
