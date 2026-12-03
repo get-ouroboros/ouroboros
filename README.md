@@ -18,7 +18,7 @@ bun src/index.ts [options] [task...]
 
 or run `bun link` once and then use `ouroboros`. The server listens on `127.0.0.1` only and prints a URL on a fresh random `.localhost` name, such as `http://brave-otter-42.localhost:4317/?token=…` (another free port if 4317 is taken), which it opens in your browser (macOS). If a task is given as arguments, the loop starts with it as soon as the page connects. Press Ctrl+C in the terminal to quit; both agents are shut down.
 
-One server can run several sessions in the same working directory (see the sessions sidebar below). The first is the one the command line starts (with `--resume` and the task, if given); the others start with the same models, effort, rounds, finish mode and `--yolo`, each with its own saved-session id. The page URL's `session=<id>` parameter picks which one it shows. When several sessions share a directory, each agent's next prompt starts with a short note listing the other sessions (title or last task, busy or idle) and asking it not to touch their files or commit their changes; the note is repeated only when that list changes, and it is not shown in the transcript. On exit every started session's resume command is printed.
+One server can run several sessions, in the launch directory (`--cwd`, default the current directory) or in folders inside it, opened as workspaces (see the sessions sidebar below). The first is the one the command line starts (with `--resume` and the task, if given); the others start with the same models, effort, rounds, finish mode and `--yolo`, each with its own saved-session id. The page URL's `session=<id>` parameter picks which one it shows. When several sessions work in the same or overlapping directories (one inside the other), each agent's next prompt starts with a short note listing the other sessions (title or last task, busy or idle, and their directory when it differs) and asking it not to touch their files or commit their changes; the note is repeated only when that list changes, and it is not shown in the transcript. On exit every started session's resume command is printed.
 
 Once either agent has started a conversation, ouroboros saves each agent's backend session id, model and effort to `~/.ouroboros/sessions/<id>.json` (`OUROBOROS_SESSIONS_DIR` overrides the directory), and on exit, including crashes, prints `To resume this session: ouroboros --resume <id>`. Resuming continues the Claude conversation through the Agent SDK's `resume` option and the Antigravity one through ACP `session/resume` or `session/load`; if the ACP agent supports neither, that agent starts a new conversation with a warning. The web transcript is not restored.
 
@@ -34,16 +34,16 @@ Options:
 | `--planner-effort <level>` | Planner effort, default `high` (on agy, replaces the model id's effort suffix) |
 | `--rounds <n>` | Review/apply rounds per loop, default 2 |
 | `--finish <commit\|multi\|pr\|custom>` | What the builder does when a loop finishes: `commit` (default) commits the changes on the current branch; `multi` commits them as a series of independent, atomic commits, one concern each; `pr` creates a feature branch if on the default branch, commits the changes as atomic commits (or one commit if they form a single concern), pushes and opens a pull request with `gh` (or, after a follow-up message, pushes to the pull request it already opened instead of opening another); `custom` delivers the changes however the task itself says (for example "open a PR against `develop`" or "don't commit"), and does nothing if it doesn't say |
-| `--cwd <dir>` | Working directory for both agents, default the current directory |
+| `--cwd <dir>` | Launch directory, default the current directory: the first session runs here, and folders inside it can be opened as workspaces |
 | `--port <n>` | Port. Without it the server tries 4317 and falls back to a free port if 4317 is taken; with it, the server exits with an error if that port is taken |
-| `-r`, `--resume <id>` | Resume a saved session: both agents' conversations, models, effort, rounds and working directory, plus the finish mode. Flags given alongside override the saved settings; a role whose backend kind or cwd changes starts a new conversation |
+| `-r`, `--resume <id>` | Resume a saved session: both agents' conversations, models, effort, rounds and working directory, plus the finish mode. A session opened in a workspace resumes under its original launch directory, so the other workspaces stay available. Flags given alongside override the saved settings (`--cwd` makes the given directory both the launch directory and the session's); a role whose backend kind or cwd changes starts a new conversation |
 | `--yolo` | Skip permission prompts |
 | `--no-open` | Don't open the browser |
 | `-h`, `--help` | Show help |
 
 ## The page
 
-The left sidebar lists the server's sessions (title, or "New session", with a pulsing dot while one is working; the one on show is highlighted). **New session** starts another in the same directory and switches to it; clicking a session switches to it, and its × button closes it (shutting down its agents). Under the session on show, the sidebar lists its latest turn's top-level subagents for each agent (labelled Builder and Simplifier when both have some): name, task and running/completed/failed status, updated live. Selecting one shows its window in place of that agent's main transcript (switching the view to that agent if needed), and **Main agent** (or the window's back button) switches back. On wide screens the sidebar's hide button collapses it (remembered per browser) and the **Sessions** header button brings it back, with a count of running subagents while any run; on narrow screens the sidebar is a drawer opened from that button.
+The left sidebar lists the server's sessions (title, or "New session", with a pulsing dot while one is working; the one on show is highlighted). Sessions are grouped by directory, each heading with a **+** button that starts another session there. **New session** starts another in the launch directory and **Open folder…** opens a folder browser for starting one in a folder inside it; either switches to the new session. Clicking a session switches to it, and its × button closes it (shutting down its agents). Under the session on show, the sidebar lists its latest turn's top-level subagents for each agent (labelled Builder and Simplifier when both have some): name, task and running/completed/failed status, updated live. Selecting one shows its window in place of that agent's main transcript (switching the view to that agent if needed), and **Main agent** (or the window's back button) switches back. On wide screens the sidebar's hide button collapses it (remembered per browser) and the **Sessions** header button brings it back, with a count of running subagents while any run; on narrow screens the sidebar is a drawer opened from that button.
 
 The header has a view selector: **Builder**, **Simplifier** or **Split** (remembered per browser; Builder by default). While an agent works, a thin animated bar with a status line (thinking, writing, running a tool, waiting on subagents) sits at the bottom of its chat, just above the composer. In single view, a small pulsing dot on the other agent's button shows when it is working. In Split view both conversations show side by side (stacked on narrow screens); when exactly one agent is working its pane widens to about 70%, and when both or neither are working they share the width evenly.
 
@@ -143,17 +143,22 @@ import { createBackend, newSessionId, parseModelSpec, Session, SessionManager, s
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
 
-const sessions = new SessionManager((_id, peers) =>
-	new Session({
-		// Side chats (/btw) and the simplifier and planner run read-only.
-		create: (kind, { side, ...opts }) => createBackend(kind, { ...opts, cwd: process.cwd(), readOnly: side || opts.role !== "builder" }, ACP_BACKENDS),
-		parseSpec: parseModelSpec,
-		cwd: process.cwd(),
-		builder: { spec: "claude:opus" },
-		simplifier: { spec: "agy:gemini-4-neon-medium" },
-		rounds: 3,
-		peers,
-	}),
+const root = process.cwd();
+// The builder's cwd is the session's directory: the root, or a folder inside it opened from the page.
+const sessions = new SessionManager(
+	(_id, peers, cwd = root) =>
+		new Session({
+			// Side chats (/btw) and the simplifier and planner run read-only.
+			create: (kind, { side, ...opts }) => createBackend(kind, { ...opts, cwd, readOnly: side || opts.role !== "builder" }, ACP_BACKENDS),
+			parseSpec: parseModelSpec,
+			cwd,
+			builder: { spec: "claude:opus" },
+			simplifier: { spec: "agy:gemini-4-neon-medium" },
+			rounds: 3,
+			peers,
+		}),
+	newSessionId,
+	root, // without it, sessions can't be opened in other folders
 );
 sessions.add(newSessionId());
 const server = startServer({ sessions, port: 4390, webDir });
