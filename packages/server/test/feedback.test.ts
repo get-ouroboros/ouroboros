@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FEEDBACK_LIMITS, type FeedbackEntry, type FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
 import { FeedbackStore, feedbackPath, parseFeedbackInput } from "../src/feedback.ts";
-import { FEEDBACK_TOOL, FeedbackCallers, LIST_MAX, feedbackListTool, feedbackTool, formatFeedbackList, toolUseIdOf } from "../src/backends/feedback-tool.ts";
+import { FEEDBACK_TOOL, FeedbackCallers, LIST_MAX, feedbackListTool, feedbackTool, formatFeedbackList } from "../src/backends/feedback-tool.ts";
+import { toolUseIdOf } from "../src/backends/tool-callers.ts";
 
 const dirs: string[] = [];
 const tmpFile = () => {
