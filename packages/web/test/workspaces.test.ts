@@ -47,4 +47,10 @@ describe("groupSessions", () => {
 		expect(groups).toHaveLength(1);
 		expect(ids(groups)).toEqual([["a", "b"]]);
 	});
+
+	test("known folders keep an empty group after their last session closes", () => {
+		const groups = groupSessions([session("b", "/r/y")], root, ["/r/x", "/r/y"]);
+		expect(groups.map((x) => x.cwd)).toEqual(["/r", "/r/x", "/r/y"]);
+		expect(ids(groups)).toEqual([[], [], ["b"]]);
+	});
 });
