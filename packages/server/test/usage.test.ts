@@ -137,3 +137,19 @@ describe("resetIn", () => {
 		expect(resetIn(10_000)).toBe("1m");
 	});
 });
+
+describe("per-model (Fable) pace", () => {
+	// Fable: 80% used with 3.5 of 7 days elapsed, so it hits the limit before the reset.
+	const r = { rate_limits: { five_hour: { utilization: 10, resets_at: new Date(NOW + 4 * H).toISOString() }, model_scoped: [{ display_name: "Fable", utilization: 80, resets_at: new Date(NOW + 84 * H).toISOString() }] } };
+
+	test("header pace counts Fable's limit when the model is Fable", () => {
+		const u = parseClaudeUsage(r, "claude-fable-5-2")!;
+		expect(trajectory(u, NOW)).toMatchObject({ level: "limit", text: expect.stringMatching(/^Fable wk limit in ~/) });
+	});
+
+	test("Fable's limit is ignored for other models but paced on its own", () => {
+		const u = parseClaudeUsage(r, "claude-opus-5-5")!;
+		expect(trajectory(u, NOW)).toEqual({ level: "ok", text: "on pace" });
+		expect(trajectory({ windows: u.groups!.find((g) => g.name === "Fable")!.windows }, NOW)!.level).toBe("limit");
+	});
+});

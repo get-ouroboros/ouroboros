@@ -57,8 +57,6 @@ function renderPopover(pop: HTMLElement, u: Usage, provider: string, now = Date.
 	} else {
 		const hasGroups = !!u.groups?.length;
 		const groups: UsageGroup[] = hasGroups ? u.groups! : [{ name: u.label ?? "", windows: u.windows, current: true }];
-		const t = trajectory(u, now);
-		let paced = false;
 		for (const g of groups) {
 			const sec = el("section", s.group);
 			if (g.name) {
@@ -67,10 +65,9 @@ function renderPopover(pop: HTMLElement, u: Usage, provider: string, now = Date.
 				sec.append(h);
 			}
 			for (const w of g.windows) sec.append(row(w, now));
-			if (g.current && t && !paced) {
-				sec.append(el("div", `${s.popPace} ${s[t.level]}`, t.text));
-				paced = true;
-			}
+			// Every limit gets its own pace, so a per-model cap (e.g. Fable's weekly) shows how fast it is filling.
+			const t = trajectory({ windows: g.windows }, now);
+			if (t) sec.append(el("div", `${s.popPace} ${s[t.level]}`, t.text));
 			parts.push(sec);
 		}
 	}

@@ -176,18 +176,24 @@ export function usageText(u: Usage): string {
 	return u.windows.map((w) => `${windowLabel(w.window)} ${Math.round(w.usedFraction * 100)}% used`).join(" · ");
 }
 
-/** The most pressing window's pace as a short label, e.g. "on pace", "ahead: ~130% by reset", "limit in ~40m". */
+/** The most pressing window's pace as a short label, e.g. "on pace", "ahead: ~130% by reset", "limit in ~40m".
+ *  Besides the plan-wide windows, counts the per-model limits (e.g. Fable's weekly cap) of the groups the current
+ *  model uses, naming the group in the label ("Fable wk limit in ~3h"). */
 export function trajectory(u: Usage, now = Date.now()): { level: PaceLevel; text: string } | undefined {
+	// groups[0] is the group u.windows came from; later current groups are per-model limits.
+	const scoped = u.groups?.slice(1).filter((g) => g.current) ?? [];
+	const all = [...u.windows.map((w) => ({ w, group: "" })), ...scoped.flatMap((g) => g.windows.map((w) => ({ w, group: g.name })))];
 	const rank: Record<PaceLevel, number> = { ok: 0, ahead: 1, limit: 2 };
-	let worst: { w: UsageWindow; p: Pace } | undefined;
-	for (const w of u.windows) {
+	let worst: { w: UsageWindow; group: string; p: Pace } | undefined;
+	for (const { w, group } of all) {
 		const p = pace(w, now);
-		if (p && (!worst || rank[p.level] > rank[worst.p.level] || (p.level === worst.p.level && p.projected > worst.p.projected))) worst = { w, p };
+		if (p && (!worst || rank[p.level] > rank[worst.p.level] || (p.level === worst.p.level && p.projected > worst.p.projected))) worst = { w, group, p };
 	}
 	if (!worst) return undefined;
-	const { w, p } = worst;
-	const name = u.windows.length > 1 ? `${windowLabel(w.window)} ` : "";
-	if (p.level === "limit") return { level: "limit", text: p.hitInMs ? `${name}limit in ~${formatDuration(p.hitInMs)}` : `${name}limit reached` };
-	if (p.level === "ahead") return { level: "ahead", text: `${name}ahead: ~${Math.round(p.projected * 100)}% by reset` };
+	const { w, group, p } = worst;
+	const name = [group, all.length > 1 ? windowLabel(w.window) : ""].filter(Boolean).join(" ");
+	const pre = name ? `${name} ` : "";
+	if (p.level === "limit") return { level: "limit", text: p.hitInMs ? `${pre}limit in ~${formatDuration(p.hitInMs)}` : `${pre}limit reached` };
+	if (p.level === "ahead") return { level: "ahead", text: `${pre}ahead: ~${Math.round(p.projected * 100)}% by reset` };
 	return { level: "ok", text: "on pace" };
 }
