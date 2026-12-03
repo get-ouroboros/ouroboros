@@ -147,6 +147,7 @@ const paneHtml = () => `
 	</div>
 	<div class="${s.logWrap}">
 		<div class="${s.log}" role="log" data-q="log"></div>
+		<button type="button" class="${s.toBottom}" data-q="toBottom" aria-label="Scroll to the latest message" title="Scroll to the latest message" hidden></button>
 	</div>
 	<div class="${s.notifyAsk}" data-q="notifyAsk" role="group" aria-label="Notifications" hidden><span>Notify you when work finishes or needs you?</span><button type="button" class="${ui.primary}" data-q="notifyYes">Notify me</button><button type="button" class="${ui.ghost}" data-q="notifyNo">Not now</button></div>
 	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
@@ -291,14 +292,27 @@ function createPane(role: Role) {
 		stopTurn.append(icon("stop"));
 		stopTurn.addEventListener("click", () => send({ type: "stop" }));
 		p.handOver.addEventListener("click", () => send({ type: "handOver" }));
+		// A floating button back to the bottom, shown once the user is more than a screenful above it.
+		const toBottom = q<HTMLButtonElement>("toBottom");
+		toBottom.append(icon({ d: "M8 3v9.5M3.5 8.5L8 13l4.5-4.5" }));
+		const syncToBottom = () => {
+			const away = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight;
+			toBottom.hidden = !p.log.clientHeight || away < p.log.clientHeight;
+			return away;
+		};
+		toBottom.addEventListener("click", () => {
+			p.stick = true;
+			p.log.scrollTo({ top: p.log.scrollHeight, behavior: "smooth" });
+		});
 		p.log.addEventListener("scroll", () => {
-			if (!p.log.clientHeight) return;
-			p.stick = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight < 40;
+			const away = syncToBottom();
+			if (p.log.clientHeight) p.stick = away < 40;
 		});
 		// Follow any growth while pinned to the bottom (images loading, details opening, the log shrinking
 		// as the composer grows), not just appends and stream frames.
 		const resized = new ResizeObserver(() => {
 			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
+			syncToBottom();
 		});
 		resized.observe(p.log);
 		// Each child resizes when anything inside it grows, so watching direct children covers nested changes.
