@@ -54,6 +54,24 @@ function append<T extends Element>(role: Role, node: T): T {
 }
 const appendAll = (role: Role | undefined, make: () => Element) => (role ? [role] : paneRoles()).filter((r) => panes[r]).forEach((r) => append(r, make()));
 
+/** A model/effort change note: shown only once the pane has chat, and replacing an earlier note for the same
+ * setting with no chat since, so repeated picks leave one line. */
+function settingNote(role: Role | undefined, setting: string, text: string) {
+	for (const r of role ? [role] : paneRoles()) {
+		const log = panes[r]?.log;
+		if (!log?.querySelector(`.${css.user}, .${css.turn}`)) continue;
+		for (let n = log.lastElementChild; n instanceof HTMLElement && n.dataset.setting; n = n.previousElementSibling) {
+			if (n.dataset.setting === setting) {
+				n.remove();
+				break;
+			}
+		}
+		const note = el("div", css.info, text);
+		note.dataset.setting = setting;
+		append(r, note);
+	}
+}
+
 function turnBox(role: Role, turn: number): Turn {
 	const p = panes[role];
 	let t = p.turns.get(turn);
@@ -945,7 +963,8 @@ export function renderEvent(e: SessionEvent): void {
 			clearPane(panes[e.role]);
 			break;
 		case "info":
-			appendAll(e.role, () => el("div", css.info, e.text));
+			if (e.setting) settingNote(e.role, e.setting, e.text);
+			else appendAll(e.role, () => el("div", css.info, e.text));
 			break;
 		case "error":
 			appendAll(e.role, () => el("div", css.error, e.message));

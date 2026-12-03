@@ -857,9 +857,10 @@ export class Session {
 		this.assertIdle(role);
 		const { kind, model } = this.o.parseSpec(spec.trim());
 		const old = this.backends[role]!;
+		let text: string;
 		if (kind === old.kind) {
 			await old.setModel(model);
-			this.emit({ type: "info", role: this.paneOf(role), text: `${role === this.paneOf(role) ? "Model" : `${cfg.label} model`} set to ${kind}:${model}.` });
+			text = `${role === this.paneOf(role) ? "Model" : `${cfg.label} model`} set to ${kind}:${model}.`;
 		} else {
 			const effort = kind !== "claude" || role === SIMPLIFIER ? undefined : cfg.effort ?? defaultEffort(role);
 			this.backends[role] = this.make(role, kind, model, effort, false);
@@ -867,8 +868,9 @@ export class Session {
 			else this.interrupted = undefined;
 			if (role === this.primary) this.lastBuilderText = undefined;
 			await old.close().catch(() => {});
-			this.emit({ type: "info", role: this.paneOf(role), text: `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.` });
+			text = `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.`;
 		}
+		this.emit({ type: "info", role: this.paneOf(role), text, setting: `model:${role}` });
 		this.usage[role] = undefined;
 		this.emitState();
 		if (this.usageTimer) void this.refreshUsage(role);
@@ -879,7 +881,7 @@ export class Session {
 		const cfg = this.config(role);
 		this.assertIdle(role);
 		await this.backends[role]!.setEffort(effort);
-		this.emit({ type: "info", role: this.paneOf(role), text: `${role === this.paneOf(role) ? "Effort" : `${cfg.label} effort`} set to ${effort}.` });
+		this.emit({ type: "info", role: this.paneOf(role), text: `${role === this.paneOf(role) ? "Effort" : `${cfg.label} effort`} set to ${effort}.`, setting: `effort:${role}` });
 		this.emitState();
 	}
 

@@ -87,7 +87,7 @@ export type SessionEvent =
 	/** answers is undefined when the user dismissed the questions (or they were cancelled). */
 	| { type: "question-resolved"; id: string; answers?: QuestionAnswer[] }
 	| { type: "cleared"; role: Role }
-	| { type: "info"; role?: Role; text: string }
+	| { type: "info"; role?: Role; text: string; /** Set on model/effort change notes: "model:<role>" or "effort:<role>". */ setting?: string }
 	| { type: "error"; role?: Role; message: string };
 
 /** What the simplifier replies when it has nothing left to suggest; ends the loop (the page hides the bare marker). */
