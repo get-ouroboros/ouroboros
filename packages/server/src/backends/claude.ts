@@ -54,7 +54,8 @@ const BUILDER_APPEND =
 const SIMPLIFIER_APPEND =
 	"You are a reviewer. Read the code and suggest concrete simplifications, but never edit files: " +
 	"your output is suggestions for another agent to apply. " +
-	"Use Bash only for read-only git commands such as `git diff` and `git log` to see what changed. " +
+	"Use Bash only for read-only git commands such as `git diff` and `git log` to see what changed, and read-only " +
+	"`gh` commands such as `gh pr view` and `gh api` (GET only) to read a pull request or review the task links to. " +
 	"Always print your full review in the chat reply; never save it to a file.";
 
 const PLANNER_APPEND =
@@ -535,18 +536,37 @@ export class ClaudeBackend implements Backend {
 
 // Git subcommands that only read. Read-only agents may run one, with no shell operators, so nothing can be chained,
 // piped or redirected, and no quotes, backslashes or braces, which the shell could use to hide a flag from GIT_UNSAFE_FLAG.
+const SAFE_ARGS = `(?: [^;&|<>\`$()'"\\\\{}\\n]*)?$`;
 const GIT_READ = ["diff", "log", "show", "status", "blame", "ls-files", "rev-parse", "merge-base", "shortlog"];
-const READ_ONLY_GIT = new RegExp(`^git(?: --no-pager)? (?:${GIT_READ.join("|")})(?: [^;&|<>\`$()'"\\\\{}\\n]*)?$`);
+const READ_ONLY_GIT = new RegExp(`^git(?: --no-pager)? (?:${GIT_READ.join("|")})${SAFE_ARGS}`);
 // Flags that make an otherwise read-only git subcommand write a file or run an external program.
 const GIT_UNSAFE_FLAG = /(?:^|\s)(?:--output(?:=|\s|$)|--ext-diff\b|--textconv\b)/;
 
-/** True for a Bash command a read-only agent may run: one read-only git subcommand, e.g. `git diff HEAD~1 -- src`. */
-export function isReadOnlyCommand(command: string): boolean {
-	const c = command.trim();
-	return READ_ONLY_GIT.test(c) && !GIT_UNSAFE_FLAG.test(c);
+// GitHub CLI commands that only read, so a reviewer can see the PR or review a task links to. Same character rules
+// as git. `gh api` sends a GET unless given a method or fields, so its flags are allowlisted rather than denylisted
+// (short flags can be bundled, e.g. `-if x` is `-i -f x`).
+const GH_READ = ["pr view", "pr diff", "pr checks", "pr list", "issue view", "issue list", "run view", "run list", "api"];
+const READ_ONLY_GH = new RegExp(`^gh (?:${GH_READ.join("|")})${SAFE_ARGS}`);
+const GH_API_FLAG = /^(?:-[iqH]|--(?:include|paginate|slurp|silent|verbose)|--(?:jq|cache|hostname|header)(?:=.*)?)$/;
+
+function isReadOnlyGh(c: string): boolean {
+	if (!READ_ONLY_GH.test(c)) return false;
+	const flags = c.split(/\s+/).filter((a) => a.startsWith("-"));
+	if (c.startsWith("gh api")) return flags.every((f) => GH_API_FLAG.test(f));
+	// --web (or -w, alone or bundled like -cw) opens a browser; nothing else these subcommands accept writes anything.
+	return !flags.some((f) => /^(?:-[^-]*w|--web)/.test(f));
 }
 
-/** Lets read-only agents run read-only git commands without a prompt and denies every other Bash command. */
+/**
+ * True for a Bash command a read-only agent may run: one read-only git subcommand, e.g. `git diff HEAD~1 -- src`,
+ * or one read-only GitHub CLI command, e.g. `gh api repos/o/r/pulls/1/reviews/2`.
+ */
+export function isReadOnlyCommand(command: string): boolean {
+	const c = command.trim();
+	return (READ_ONLY_GIT.test(c) && !GIT_UNSAFE_FLAG.test(c)) || isReadOnlyGh(c);
+}
+
+/** Lets read-only agents run read-only git and gh commands without a prompt and denies every other Bash command. */
 const readOnlyBash: HookCallback = async (h) => {
 	const command = String((h as { tool_input?: { command?: unknown } }).tool_input?.command ?? "");
 	return {
@@ -556,7 +576,7 @@ const readOnlyBash: HookCallback = async (h) => {
 					hookEventName: "PreToolUse",
 					permissionDecision: "deny",
 					permissionDecisionReason:
-						`Read-only agents may run only a single read-only git command (${GIT_READ.join(", ")}) without shell operators, quotes, backslashes or braces. Use Read, Grep and Glob for everything else.`,
+						`Read-only agents may run only a single read-only git command (${GIT_READ.join(", ")}) or GitHub CLI command (gh ${GH_READ.join(", gh ")}; \`gh api\` only as a GET, without -X, -f, -F or --input) without shell operators, quotes, backslashes or braces. Use Read, Grep and Glob for everything else.`,
 				},
 	};
 };
