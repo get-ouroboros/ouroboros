@@ -62,12 +62,16 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 		ATOMIC_COMMITS +
 		" If the tree is clean or this isn't a git repository, do nothing. Reply with one line per commit you made.",
 	pr:
-		"The loop is finished. Open a pull request with the changes: if you are on the default branch, create a feature " +
-		"branch first. Commit the changes made in this session " +
+		"The loop is finished. Deliver the changes as a pull request. If you already opened a pull request earlier in " +
+		"this conversation and it is still open (check with `gh pr view <number or branch> --json state`), update it " +
+		"instead of opening a new one: switch to its branch if you aren't on it, commit there, push, and don't run " +
+		"`gh pr create`; edit its title or body with `gh pr edit` only if they no longer describe the changes. " +
+		"Otherwise, if you are on the default branch, create a feature branch first. Commit the changes made in this " +
+		"session " +
 		ATOMIC_COMMITS +
-		" Use a single commit when the changes form one concern. Push the branch with -u, and open the pull request " +
-		"with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, stop and say " +
-		"which step failed and why.",
+		" Use a single commit when the changes form one concern. Push the branch with -u and, for a new pull request, " +
+		"open it with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, " +
+		"stop and say which step failed and why.",
 	custom:
 		"The loop is finished. Deliver the changes the way the user's original task (repeated below) asks for, for " +
 		"example a commit, a pull request, or leaving them uncommitted. When committing, stage only " +
