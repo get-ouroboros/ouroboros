@@ -203,6 +203,12 @@ function sessionItem(x: SessionSummary, current: string | undefined, canClose: b
 	if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
 	else if (x.busy ? x.planning : x.planReady) dot.dataset.plan = "";
 	pick.append(dot, el("span", s.name, name));
+	if (x.tasks) {
+		const n = el("span", s.tasks, String(x.tasks));
+		n.title = `${x.tasks} background task${x.tasks === 1 ? "" : "s"} running`;
+		n.setAttribute("aria-label", n.title);
+		pick.append(n);
+	}
 	if (x.busy) pick.append(el("span", s.srOnly, x.planning ? " (planning)" : " (working)"));
 	else if (x.planReady) pick.append(el("span", s.srOnly, " (plan ready)"));
 	// Re-clicking the current session folds or unfolds its subagent list.

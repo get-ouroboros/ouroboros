@@ -1,0 +1,26 @@
+/* background tasks strip above the composer: one row per task, output on expand */
+.strip { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 0 20px 6px; max-width: 44rem; width: 100%; margin-inline: auto; box-sizing: border-box; max-height: 40vh; overflow-y: auto; }
+.head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 2px 0; }
+.head .clear { margin-left: auto; font-size: 12px; color: var(--muted); padding: 0 4px; border-radius: 4px; }
+.head .clear:hover { color: var(--text); }
+.task { border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font-size: 13px; }
+.task > summary { display: flex; align-items: center; gap: 8px; padding: 4px 8px; cursor: pointer; list-style: none; min-width: 0; }
+.task > summary::-webkit-details-marker { display: none; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line-strong); }
+.task[data-status="running"] .dot { background: var(--clay); animation: pulse 1.6s ease-in-out infinite; }
+.task[data-status="completed"] .dot { background: var(--ok); }
+.task[data-status="failed"] .dot { background: var(--danger); }
+.kind { flex: none; color: var(--muted); font-size: 12px; }
+.desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; color: var(--text-soft); }
+.time { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stop { flex: none; font-size: 12px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--text-soft); background: none; }
+.stop:hover { border-color: var(--danger); color: var(--danger); }
+.stop:disabled { opacity: 0.5; }
+.body { padding: 4px 8px 8px; border-top: 1px solid var(--line); }
+.summary { color: var(--text-soft); margin: 0 0 4px; white-space: pre-wrap; }
+.output { margin: 0; padding: 6px 8px; background: var(--sunken); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow-y: auto; }
+.empty { color: var(--muted); font-size: 12px; }
+@keyframes pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) {
+	.task[data-status="running"] .dot { animation: none; }
+}

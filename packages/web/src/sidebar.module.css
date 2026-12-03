@@ -67,3 +67,5 @@
 	.sidebar.ready, .sidebar.ready.collapsed { transition: none; }
 	.dot.busy { animation: none; }
 }
+/* running background tasks of a session */
+.tasks { flex: none; margin-left: auto; min-width: 16px; padding: 0 5px; border-radius: 999px; font-size: 11px; line-height: 16px; text-align: center; color: var(--clay); border: 1px solid color-mix(in srgb, var(--clay) 45%, transparent); }

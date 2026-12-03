@@ -11,6 +11,7 @@ import css from "./transcript.module.css";
 import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { notifyEvent } from "./notify.ts";
+import { clearTasks, endTasks, pruneTasks, taskEvent } from "./tasks.ts";
 import { onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
@@ -209,6 +210,12 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 	}
 	const row = d.row;
 	if (e.input !== undefined) d.input = e.input;
+	// Started with run_in_background: its tool call returns at once and the work goes on as a background task.
+	if ((d.input as { run_in_background?: unknown } | undefined)?.run_in_background === true && !row.querySelector(`:scope > summary .${css.bgBadge}`)) {
+		const badge = el("span", css.bgBadge, "background");
+		badge.title = "Runs in the background; see background tasks above the composer";
+		row.querySelector(`:scope > summary .${css.name}`)!.after(badge);
+	}
 	const sum = row.querySelector<HTMLElement>(`:scope > summary .${css.summary}`)!;
 	// A read shows the file it read, not the bare tool name some backends title it with.
 	const text = (isReadTool(e.name) ? inputPath(d.input) : undefined) ?? e.summary;
@@ -949,6 +956,7 @@ export function clearPane(p: Pane) {
 	p.stick = true;
 	if (p.viewing) viewSubagent(p.role, undefined);
 	setContext(p.role, undefined);
+	clearTasks(p);
 }
 
 /** The status line of the progress indicator above the composer. */
@@ -962,7 +970,7 @@ function progress(role: Role, a: AgentEvent) {
 		else if (a.status === "started") label = isSubagentCall(a) && !a.parentId ? `Running ${a.name.replace(/^(Agent|Task)\((.*)\)$/, "$2")} subagent` : `Running ${a.name}${a.summary ? ` \u00b7 ${a.summary}` : ""}`;
 		else if (running) label = `Waiting on ${running} subagent${running === 1 ? "" : "s"}`;
 		else label = "Working";
-	}
+	} else if (a.type === "task" && a.status === "running") label = `Waiting on background task \u00b7 ${a.description}`;
 	// Replaying history (switching sessions) swaps the label at once instead of sliding it.
 	if (label) setBusyLabel(panes[role].busy, label, replaying);
 }
@@ -1000,6 +1008,7 @@ export function renderEvent(e: SessionEvent): void {
 			steerCancelled(e.role, e.id);
 			break;
 		case "turn-start": {
+			pruneTasks(panes[e.role]);
 			const t = turnBox(e.role, e.turn);
 			// A plan-mode turn in the builder pane: say it is the planner's.
 			if (e.agent === "planner" && !t.box.firstChild) t.box.append(el("div", css.agentLabel, `Planner${e.model ? ` \u00b7 ${baseLabel(e.model)}` : ""}`));
@@ -1022,6 +1031,7 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
 			else if (a.type === "context") setContext(e.role, a);
+			else if (a.type === "task") taskEvent(panes[e.role], a);
 			else if (a.type === "notice") {
 				const t = turnBox(e.role, e.turn);
 				t.box.append(enter(el("div", css.notice, a.text)));
@@ -1032,6 +1042,7 @@ export function renderEvent(e: SessionEvent): void {
 		}
 		case "turn-end": {
 			for (const d of panes[e.role].log.querySelectorAll<HTMLElement>("[data-live]")) delete d.dataset.live;
+			endTasks(panes[e.role]);
 			const bits: string[] = [];
 			if (e.stopReason === "cancelled") bits.push("interrupted");
 			else if (e.stopReason !== "end_turn" && e.stopReason !== "success") bits.push(`stopped: ${e.stopReason}`);
