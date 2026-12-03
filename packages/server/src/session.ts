@@ -41,6 +41,14 @@ export type BackendFactory = (
 	},
 ) => Backend;
 
+/** How the multi-commit and pull request finishes split changes into commits. */
+const ATOMIC_COMMITS =
+	"as a series of independent, atomic commits, each with one clearly separated concern: group related changes, " +
+	"stage them per commit (e.g. `git add -p` or by path), and give each its own concise message (imperative summary " +
+	"of at most 72 characters, optional body). Every commit should make sense on its own. Stage only changes made in " +
+	"this session; never stage or revert changes you didn't make, since other sessions may share the directory. " +
+	"Follow any commit conventions of the repository or user.";
+
 /** The builder's last turn of a finished loop, by finish mode. */
 export const FINISH_PROMPTS: Record<Finish, string> = {
 	commit:
@@ -50,23 +58,16 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 		"and a short body. Follow any commit conventions of the repository or user. If the tree is clean or this isn't " +
 		"a git repository, do nothing. Reply with one line saying what you did.",
 	multi:
-		"The loop is finished. If this is a git repository with uncommitted changes from this session, commit them as a series of " +
-		"independent, atomic commits, each with one clearly separated concern: group related changes, stage them per " +
-		"commit (e.g. `git add -p` or by path), and give each its own concise message (imperative summary of at most 72 " +
-		"characters, optional body). Stage only changes made in this session; never stage or revert changes " +
-		"you didn't make, since other sessions may share the directory. Every commit should make sense on its own. Follow any commit conventions of the " +
-		"repository or user. If the tree is clean or this isn't a git repository, do nothing. Reply with one line per " +
-		"commit you made.",
+		"The loop is finished. If this is a git repository with uncommitted changes from this session, commit them " +
+		ATOMIC_COMMITS +
+		" If the tree is clean or this isn't a git repository, do nothing. Reply with one line per commit you made.",
 	pr:
 		"The loop is finished. Open a pull request with the changes: if you are on the default branch, create a feature " +
-		"branch first. Commit the changes made in this session as a series of independent, atomic commits, each with one " +
-		"clearly separated concern: group related changes, stage them per commit (e.g. `git add -p` or by path), and give " +
-		"each its own concise message (imperative summary of at most 72 characters, optional body). Use a single commit " +
-		"when the changes form one concern. Every commit should make sense on its own. Stage only changes made in this " +
-		"session; never stage or revert changes you didn't make, since other sessions may share the directory. Follow any " +
-		"commit conventions of the repository or user. Push the branch with -u, and open the " +
-		"pull request with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, " +
-		"stop and say which step failed and why.",
+		"branch first. Commit the changes made in this session " +
+		ATOMIC_COMMITS +
+		" Use a single commit when the changes form one concern. Push the branch with -u, and open the pull request " +
+		"with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, stop and say " +
+		"which step failed and why.",
 	custom:
 		"The loop is finished. Deliver the changes the way the user's original task (repeated below) asks for, for " +
 		"example a commit, a pull request, or leaving them uncommitted. When committing, stage only " +
