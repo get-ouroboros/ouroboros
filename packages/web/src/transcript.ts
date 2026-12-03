@@ -5,7 +5,7 @@ import { send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, baseLabel, type Pane, panes, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { paneRoles, roleLabel } from "./store.ts";
-import { setRoleAgents, setRunningAgents } from "./sidebar.ts";
+import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
 import { renderRich } from "./markdown.ts";
@@ -377,7 +377,6 @@ function syncDockItem(role: Role, sub: Subagent, status: string) {
 	const subs = [...panes[role].subagents.values()].filter((x) => x.card === card);
 	const running = subs.filter((x) => x.status === "running").length;
 	card.count.textContent = `${subs.length} \u00b7 ${running ? `${running} running` : "all finished"}`;
-	setRunningAgents(role, running);
 }
 
 function setReportPreview(sub: Subagent, text: string) {
@@ -878,7 +877,6 @@ export function clearPane(p: Pane) {
 	p.tools.clear();
 	p.subagents.clear();
 	setRoleAgents(p.role, null);
-	setRunningAgents(p.role, 0);
 	delete p.log.dataset.view;
 	p.stick = true;
 	if (p.viewing) viewSubagent(p.role, undefined);

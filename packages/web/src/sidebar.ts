@@ -16,7 +16,6 @@ let toggle: HTMLButtonElement;
 let folderButton: HTMLButtonElement;
 /** The launch directory, once a sessions message has brought it. */
 let root: string | undefined;
-let badge: HTMLElement;
 const collapsedPref = pref("sidebar", "open", ["open", "collapsed"]);
 const narrow = matchMedia("(max-width: 640px)");
 /** The open session menu (at most one), with its trigger. */
@@ -91,7 +90,6 @@ function sessionMenu(session: SessionSummary, name: string, canClose: boolean, f
 /** The current session's subagents, kept across re-renders of the session list. */
 const agents = el("div", s.agents);
 const roleSlots: Partial<Record<Role, HTMLElement>> = {};
-const running: Partial<Record<Role, number>> = {};
 /** aria-expanded on the current session's button, only while it has subagents to show. */
 function syncCurrentPick() {
 	const pick = list?.querySelector<HTMLElement>(`.${s.pick}[aria-current]`);
@@ -158,8 +156,6 @@ export function initSidebar() {
 	toggle.type = "button";
 	toggle.setAttribute("aria-controls", "sessions");
 	toggle.append(icon("sidebar"), el("span", null, "Sessions"));
-	badge = toggle.appendChild(el("span", s.badge));
-	badge.hidden = true;
 	toggle.addEventListener("click", () => setShown(!isShown()));
 	$("top").prepend(toggle);
 	nav.addEventListener("click", (e) => {
@@ -190,15 +186,6 @@ export function setRoleAgents(role: Role, content: HTMLElement | null) {
 	const shown = Object.values(roleSlots).filter((x) => !x!.hidden);
 	agents.dataset.both = String(shown.length > 1);
 	syncCurrentPick();
-}
-
-/** How many of a role's listed subagents are running, for the badge on the header button. */
-export function setRunningAgents(role: Role, n: number) {
-	running[role] = n;
-	const total = Object.values(running).reduce((sum: number, x) => sum + (x ?? 0), 0);
-	badge.hidden = total === 0;
-	badge.textContent = String(total);
-	toggle.setAttribute("aria-label", total ? `Sessions (${total} subagent${total === 1 ? "" : "s"} running)` : "Sessions");
 }
 
 /** One session's entry; `fallback` is where closing it moves to when it is on show. */
