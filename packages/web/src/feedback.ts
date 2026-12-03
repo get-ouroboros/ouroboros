@@ -3,6 +3,7 @@
 
 import type { FeedbackEntry } from "@zolbooo/ouroboros-protocol";
 import { send } from "./connection.ts";
+import { confirmDialog } from "./confirm.ts";
 import { $, el } from "./dom.ts";
 import { addPanel, type Panel } from "./extend.ts";
 import { renderRich } from "./markdown.ts";
@@ -53,8 +54,9 @@ function entry(e: FeedbackEntry): HTMLElement {
 	const del = el("button", s.delete, "Delete");
 	del.type = "button";
 	del.title = "Delete this entry";
-	del.onclick = () => {
-		if (confirm(`Delete feedback "${e.title}"?`)) send({ type: "deleteFeedback", feedbackId: e.id });
+	del.onclick = async () => {
+		const yes = await confirmDialog({ title: `Delete feedback "${e.title}"?`, body: "This can't be undone.", confirmLabel: "Delete" });
+		if (yes) send({ type: "deleteFeedback", feedbackId: e.id });
 	};
 	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), del);
 	const line = article.appendChild(el("div", s.meta, feedbackMeta(e)));

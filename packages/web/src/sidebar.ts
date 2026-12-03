@@ -5,6 +5,7 @@
 
 import type { Role, SessionSummary } from "@zolbooo/ouroboros-protocol";
 import { send, sessionId, switchSession } from "./connection.ts";
+import { confirmDialog } from "./confirm.ts";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
@@ -72,9 +73,9 @@ function sessionMenu(session: SessionSummary, name: string, canClose: boolean, f
 		close.type = "button";
 		close.setAttribute("role", "menuitem");
 		close.append(icon("cross"), el("span", null, "Close session"));
-		close.addEventListener("click", () => {
+		close.addEventListener("click", async () => {
 			closeMenu();
-			if (session.busy && !confirm("This session is working. Stop and close it?")) return;
+			if (session.busy && !(await confirmDialog({ title: "Stop and close this session?", body: "This session is still working. Closing it stops the current turn.", confirmLabel: "Stop and close" }))) return;
 			send({ type: "closeSession", id: session.id });
 			if (fallback) switchSession(fallback);
 		});

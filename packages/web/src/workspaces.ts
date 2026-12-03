@@ -57,7 +57,7 @@ let current: DirListing | undefined;
 let seq = 0;
 
 function build(): HTMLDialogElement {
-	const d = el("dialog", s.dialog);
+	const d = el("dialog", ui.dialog);
 	d.setAttribute("aria-labelledby", "folder-title");
 	const h = el("h2", null, "Open folder");
 	h.id = "folder-title";
