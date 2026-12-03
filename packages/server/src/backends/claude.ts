@@ -500,9 +500,9 @@ export class ClaudeBackend implements Backend {
 }
 
 // Git subcommands that only read. Read-only agents may run one, with no shell operators, so nothing can be chained,
-// piped or redirected.
+// piped or redirected, and no quotes, backslashes or braces, which the shell could use to hide a flag from GIT_UNSAFE_FLAG.
 const GIT_READ = ["diff", "log", "show", "status", "blame", "ls-files", "rev-parse", "merge-base", "shortlog"];
-const READ_ONLY_GIT = new RegExp(`^git(?: --no-pager)? (?:${GIT_READ.join("|")})(?: [^;&|<>\`$()\\n]*)?$`);
+const READ_ONLY_GIT = new RegExp(`^git(?: --no-pager)? (?:${GIT_READ.join("|")})(?: [^;&|<>\`$()'"\\\\{}\\n]*)?$`);
 // Flags that make an otherwise read-only git subcommand write a file or run an external program.
 const GIT_UNSAFE_FLAG = /(?:^|\s)(?:--output(?:=|\s|$)|--ext-diff\b|--textconv\b)/;
 
@@ -522,7 +522,7 @@ const readOnlyBash: HookCallback = async (h) => {
 					hookEventName: "PreToolUse",
 					permissionDecision: "deny",
 					permissionDecisionReason:
-						`Read-only agents may run only a single read-only git command (${GIT_READ.join(", ")}) without shell operators. Use Read, Grep and Glob for everything else.`,
+						`Read-only agents may run only a single read-only git command (${GIT_READ.join(", ")}) without shell operators, quotes, backslashes or braces. Use Read, Grep and Glob for everything else.`,
 				},
 	};
 };

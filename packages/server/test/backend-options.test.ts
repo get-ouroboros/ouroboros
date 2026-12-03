@@ -146,7 +146,7 @@ test("compileEntrySource embeds web files with paths relative to the out file", 
 test("read-only agents may run only single read-only git commands", () => {
 	for (const c of ["git diff", "git diff HEAD~1 -- src", "git --no-pager log --oneline -5", "git status --short", "git show abc:file.ts"])
 		expect(isReadOnlyCommand(c)).toBe(true);
-	for (const c of ["rm -rf x", "git commit -m x", "git diff > f", "git diff && rm x", "git diff --output=f", "git log $(rm x)", "git grep -O x", "git diff; ls", "git diff\nrm -rf x", "git diff --ext-diff"])
+	for (const c of ["rm -rf x", "git commit -m x", "git diff > f", "git diff && rm x", "git diff --output=f", "git log $(rm x)", "git grep -O x", "git diff; ls", "git diff\nrm -rf x", "git diff --ext-diff", 'git diff "--output=f"', "git diff --out''put=f", "git diff \\--output=f", "git diff --{output=f,stat}"])
 		expect(isReadOnlyCommand(c)).toBe(false);
 	const o = new Probe({ ...base, role: "simplifier", readOnly: true }).options();
 	expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(true);
