@@ -30,7 +30,8 @@ test("onFeedback turns on the harness feedback server, pre-allows its tool and a
 	const probe = new Probe({ ...base, onFeedback: () => {} });
 	const o = probe.options();
 	expect(o.mcpServers?.harness).toBeDefined();
-	expect(o.allowedTools).toContain(FEEDBACK_TOOL);
+	expect(o.allowedTools).toBeUndefined();
+	expect(o.hooks?.PreToolUse?.find((m) => m.matcher === FEEDBACK_TOOL)?.hooks).toHaveLength(2);
 	expect(appendOf(o)).toContain(FEEDBACK_NOTE);
 	expect(probe.options().mcpServers?.harness).not.toBe(o.mcpServers?.harness);
 
@@ -44,7 +45,7 @@ test("without onFeedback there is no feedback server, allowed tool or note", () 
 	for (const opts of [base, { ...base, role: "planner" as const, readOnly: true }]) {
 		const o = new Probe(opts).options();
 		expect(o.mcpServers).toBeUndefined();
-		expect(o.allowedTools).toBeUndefined();
+		expect(o.hooks?.PreToolUse?.some((m) => m.matcher === FEEDBACK_TOOL)).toBeFalsy();
 		expect(appendOf(o)).not.toContain(FEEDBACK_NOTE);
 		expect(appendOf(o)).toBe(appendOf(new Probe({ ...opts, onFeedback: () => {} }).options()).split(`\n\n${FEEDBACK_NOTE}`)[0]!);
 	}

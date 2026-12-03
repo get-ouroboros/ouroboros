@@ -63,8 +63,8 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * Adjust the Claude Agent SDK options before each query starts. `idle` is true for the queries that never run a
 	 * turn (model listing and usage lookups) and false for every turn's query (after the default options are built).
 	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
-	 * default is to use them unchanged. A turn's options may already hold `mcpServers` and `allowedTools` (the
-	 * feedback tool) and `hooks.PreToolUse` (the feedback tool's hook, which tells which subagent filed an entry, and
+	 * default is to use them unchanged. A turn's options may already hold `mcpServers` (the feedback tool) and
+	 * `hooks.PreToolUse` (the feedback tool's hooks, which approve it and tell which subagent filed an entry, and
 	 * the AskUserQuestion hook): merge into them rather than replace them. The `agents` you return are the ones a
 	 * subagent's feedback entry takes its model from.
 	 *
@@ -452,12 +452,13 @@ export class ClaudeBackend implements Backend {
 		if (onFeedback) {
 			// A fresh server per query: an SDK server instance is bound to the query that connects it.
 			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents))) };
-			options.allowedTools = [FEEDBACK_TOOL];
 		}
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
-		if (onFeedback) preToolUse.push({ matcher: FEEDBACK_TOOL, hooks: [this.feedbackCallers.hook] });
+		// A hook, not a bare allowedTools entry, approves the feedback tool: allowedTools would shadow canUseTool
+		// (the SDK warns CLAUDE_SDK_CAN_USE_TOOL_SHADOWED), and a hook's allow holds in every permission mode.
+		if (onFeedback) preToolUse.push({ matcher: FEEDBACK_TOOL, hooks: [this.feedbackCallers.hook, allowFeedback] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
 		if (askQuestion) {
@@ -492,6 +493,9 @@ export class ClaudeBackend implements Backend {
 		return final;
 	}
 }
+
+/** Approves every feedback tool call; registered with matcher FEEDBACK_TOOL. */
+const allowFeedback: HookCallback = async () => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } });
 
 /** The query's input: user messages we push, each stamped with a uuid so results can be matched to them. */
 export class InputStream {
