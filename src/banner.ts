@@ -334,14 +334,14 @@ export function qrCode(url: string): string | undefined {
 	return lines.map((l) => `\x1b[97;40m${l}\x1b[0m`).join("\n");
 }
 
-/** The "running" lines printed once the server is up: the working directory and the URL to open, plus the phone URL and its QR code with --remote. */
-export function formatRunning(cwd: string, url: string, remote?: { url: string; qr?: string }): string {
+/** The "running" lines printed once the server is up: the version, the working directory and the URL to open, plus the phone URL and its QR code with --remote. */
+export function formatRunning(cwd: string, url: string, version: string, remote?: { url: string; qr?: string }): string {
 	const style = styler(process.stdout);
 	const home = process.env.HOME;
 	const dir = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
 	const label = (text: string) => style("2", text.padEnd(10));
 	return [
-		`  ${style("1;32", "●")} ${style("1", "ouroboros is running")}`,
+		`  ${style("1;32", "●")} ${style("1", "ouroboros is running")} ${style("2", `v${version}`)}`,
 		"",
 		`  ${label("Directory")}${style("1", dir)}`,
 		`  ${label("Open")}${style("1;4;36", url)}`,

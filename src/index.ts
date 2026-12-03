@@ -24,6 +24,7 @@ import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
 import { formatHelp, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
+import { VERSION } from "./version.ts";
 import { findTailscale, startServe, tailscaleHostname } from "./tailscale.ts";
 
 function fail(msg: string): never {
@@ -37,6 +38,10 @@ try {
 } catch (e) {
 	if (e instanceof CliError) fail(e.message);
 	throw e;
+}
+if (cfg.version) {
+	console.log(`ouroboros ${VERSION}`);
+	process.exit(0);
 }
 printBanner();
 if (cfg.help) {
@@ -216,7 +221,7 @@ if (tailscale) {
 	});
 }
 
-console.log(formatRunning(cwd, server.url, server.remoteUrl ? { url: server.remoteUrl, qr: qrCode(server.remoteUrl) } : undefined));
+console.log(formatRunning(cwd, server.url, VERSION, server.remoteUrl ? { url: server.remoteUrl, qr: qrCode(server.remoteUrl) } : undefined));
 if (cfg.open && process.platform === "darwin") Bun.spawn(["open", server.url], { stdout: "ignore", stderr: "ignore" });
 
 async function quit() {

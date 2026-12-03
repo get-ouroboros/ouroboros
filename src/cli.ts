@@ -30,6 +30,7 @@ Options:
                                cwd); the id is printed when ouroboros exits
   --yolo                       skip permission prompts
   --no-open                    don't open the browser
+  -v, --version                print the version and exit
   -h, --help                   show this help
 
 Model specs: claude:<id>, agy:<id>, or a bare id (gemini-* goes to agy, anything else to claude).
@@ -39,6 +40,7 @@ export class CliError extends Error {}
 
 export interface CliConfig {
 	help: boolean;
+	version: boolean;
 	builder: { spec: string; effort?: Effort };
 	simplifier: { spec: string; effort?: Effort };
 	/** explicit: set by --planner-model, which turns off the default model's fallback chain. */
@@ -83,6 +85,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				resume: { type: "string", short: "r" },
 				yolo: { type: "boolean" },
 				"no-open": { type: "boolean" },
+				version: { type: "boolean", short: "v" },
 				help: { type: "boolean", short: "h" },
 			},
 		});
@@ -91,7 +94,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	}
 	const { values: v, positionals } = args;
 	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "" };
-	if (v.help) return { ...base, help: true };
+	if (v.help) return { ...base, help: true, version: false };
+	if (v.version) return { ...base, help: false, version: true };
 
 	let saved: SavedSession | undefined;
 	if (v.resume !== undefined) {
@@ -141,6 +145,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 
 	return {
 		help: false,
+		version: false,
 		builder,
 		simplifier,
 		planner,

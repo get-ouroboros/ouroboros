@@ -44,6 +44,7 @@ test("parseCli: defaults and --help", () => {
 	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of commit, multi, pr, custom/);
 	expect(c.resume).toBeUndefined();
 	expect(parseCli(["-h"], noLoad).help).toBe(true);
+	expect(parseCli(["-v"], noLoad).version).toBe(true);
 });
 
 test("parseCli: --resume / -r loads the saved session, explicit flags win", () => {
