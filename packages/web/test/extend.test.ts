@@ -6,7 +6,7 @@ g.document ??= { title: "Ouroboros" };
 g.location ??= { search: "", href: "http://localhost/" };
 const sent: { type: string; id?: string }[] = [];
 const { mock } = await import("bun:test");
-mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, send: (m: { type: string; id?: string }) => sent.push(m) }));
+mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: (m: { type: string; id?: string }) => sent.push(m) }));
 const { addComposerButton, addHeaderButton, addPanel, isPending, placeComposerButtons, setComposerText, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
 	await import("../src/extend.ts");
 

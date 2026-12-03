@@ -5,7 +5,7 @@ import type { SessionSummary } from "@zolbooo/ouroboros-protocol";
 const g = globalThis as Record<string, unknown>;
 g.document ??= { title: "Ouroboros" };
 g.location ??= { search: "", href: "http://localhost/" };
-mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, send: () => {} }));
+mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: () => {} }));
 const { groupSessions, workspaceLabel } = await import("../src/workspaces.ts");
 
 const session = (id: string, cwd = "/r"): SessionSummary => ({ id, busy: false, cwd });
