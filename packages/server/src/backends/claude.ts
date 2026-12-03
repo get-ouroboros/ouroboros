@@ -42,6 +42,21 @@ const IMPLEMENTER: AgentDefinition = {
 	model: "opus",
 };
 
+const READ_ONLY_TOOLS = ["Read", "Grep", "Glob", "Bash"];
+
+// The simplifier's subagent: reviews one slice of the codebase. The session's PreToolUse hooks (the read-only Bash
+// check) apply to it as well.
+const REVIEWER: AgentDefinition = {
+	description:
+		"Reviews one slice of the codebase for simplifications, read-only: give it the files or area to cover and " +
+		"what to look for. It reports concrete suggestions and never edits files.",
+	prompt:
+		"You are a reviewer. Read the slice of code you are given and find concrete simplifications: duplication, " +
+		"dead code, needless indirection, code that could reuse an existing helper. Never edit files. Stay within " +
+		"your slice. Report each suggestion with its file and line and the change to make.",
+	tools: READ_ONLY_TOOLS,
+};
+
 // Put in front of each prompt to the builder and planner. Without it, a request like "when sending a message to a
 // subagent, show it in the main agent UI" reads as an instruction about the agent's own behavior: the agent acts it
 // out, or treats it as a preference and invents a different task. In tests, a line in the system prompt didn't stop
@@ -63,6 +78,11 @@ const SIMPLIFIER_APPEND =
 	"`gh` commands such as `gh pr view` and `gh api` (GET only) to read a pull request or review the task links to; " +
 	"you may chain several with `&&`, but pipes, redirects and quotes are not allowed. " +
 	"Always print your full review in the chat reply; never save it to a file.";
+
+const REVIEWERS_NOTE =
+	"After reading enough of the codebase to see its shape, you may split a large review into slices (by package, " +
+	"module or concern) and spawn read-only `reviewer` subagents with the Agent tool to check them in parallel; " +
+	"review what they report and merge it into one review. Skip subagents for a small change.";
 
 const PLANNER_APPEND =
 	"You are a planner. Investigate the code and write an implementation plan for another agent, but never edit " +
@@ -522,7 +542,11 @@ export class ClaudeBackend implements Backend {
 	protected buildOptions(abort: AbortController): Options {
 		const { readOnly, yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		let agents: Options["agents"]; // this query's agent definitions, after configure
-		const base = this.role === "planner" ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
+		const planner = this.role === "planner";
+		// The simplifier (not a /btw side chat, also read-only) may split its review among reviewer subagents.
+		const reviewers = readOnly && !planner && !this.opts.side;
+		const role = planner ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
+		const base = reviewers ? `${role} ${REVIEWERS_NOTE}` : role;
 		const append = this.questions ? `${base}\n\n${QUESTION_NOTE}` : base;
 		const options: Options = {
 			cwd,
@@ -540,8 +564,11 @@ export class ClaudeBackend implements Backend {
 			settingSources: ["user", "project", "local"],
 			systemPrompt: { type: "preset", preset: "claude_code", append: onFeedback ? `${append}\n\n${FEEDBACK_NOTE}${listFeedback ? ` ${FEEDBACK_LIST_NOTE}` : ""}` : append },
 		};
-		if (readOnly) options.tools = ["Read", "Grep", "Glob", "Bash", ...(askQuestion && this.role === "planner" ? ["AskUserQuestion"] : [])];
-		else options.agents = { implementer: IMPLEMENTER };
+		if (!readOnly) options.agents = { implementer: IMPLEMENTER };
+		else {
+			options.tools = [...READ_ONLY_TOOLS, ...(reviewers ? ["Agent"] : []), ...(askQuestion && planner ? ["AskUserQuestion"] : [])];
+			if (reviewers) options.agents = { reviewer: REVIEWER };
+		}
 		if (onFeedback) {
 			// A fresh server per query: an SDK server instance is bound to the query that connects it.
 			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents)), listFeedback) };

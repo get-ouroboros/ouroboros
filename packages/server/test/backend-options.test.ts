@@ -41,6 +41,22 @@ test("onFeedback turns on the harness feedback server, pre-allows its tool and a
 	expect(appendOf(planner)).toContain(FEEDBACK_NOTE);
 });
 
+test("the read-only simplifier may spawn read-only reviewer subagents; the planner may not", () => {
+	const simplifier = new Probe({ ...base, role: "simplifier", readOnly: true }).options();
+	expect(simplifier.tools).toEqual(["Read", "Grep", "Glob", "Bash", "Agent"]);
+	expect(Object.keys(simplifier.agents ?? {})).toEqual(["reviewer"]);
+	expect(simplifier.agents!.reviewer!.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
+	expect(simplifier.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(true);
+	expect(appendOf(simplifier)).toContain("`reviewer` subagents");
+	const planner = new Probe({ ...base, role: "planner", readOnly: true }).options();
+	expect(planner.tools).not.toContain("Agent");
+	expect(planner.agents).toBeUndefined();
+	const side = new Probe({ ...base, readOnly: true, side: true }).options();
+	expect(side.tools).not.toContain("Agent");
+	expect(side.agents).toBeUndefined();
+	expect(appendOf(side)).not.toContain("`reviewer` subagents");
+});
+
 test("listFeedback adds list_feedback to the harness server, pre-allows it (read-only too) and extends the note", () => {
 	type Tools = Record<string, { description?: string }>;
 	const toolsOf = (o: Options) => (o.mcpServers!.harness as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;
