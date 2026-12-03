@@ -29,7 +29,7 @@ export type { AgentGroupInfo, AgentGrouping } from "./agentGroups.ts";
  */
 export { setAgentGrouping } from "./agentGroups.ts";
 
-export { sessionId, switchSession } from "./connection.ts";
+export { isOnline, send, sessionId, switchSession } from "./connection.ts";
 
 /** Any server or client message: an object with a `type`. Interfaces need no index signature. */
 export type CustomMessage = { type: string };
