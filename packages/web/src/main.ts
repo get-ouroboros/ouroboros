@@ -8,6 +8,7 @@ import { renderBtw } from "./btw.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
+import { notifySessions } from "./notify.ts";
 import { renderFeedback } from "./feedback.ts";
 import { createPanes, migrateLegacyLoop, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { applyModelPrefs, expectNewSession, isFresh, migrateLegacyPrefs } from "./modelPrefs.ts";
@@ -139,6 +140,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "sessions":
 			syncDrafts(m.sessions.map((x) => x.id));
+			notifySessions(m.sessions);
 			renderSessions(m.sessions, m.root);
 			break;
 		case "dirs":

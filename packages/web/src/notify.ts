@@ -1,4 +1,5 @@
-import type { SessionEvent } from "@zolbooo/ouroboros-protocol";
+import type { SessionEvent, SessionSummary } from "@zolbooo/ouroboros-protocol";
+import { sessionId, switchSession } from "./connection.ts";
 import { cap } from "./dom.ts";
 import { pref, store } from "./store.ts";
 
@@ -13,16 +14,36 @@ export function answerNotify(yes: boolean) {
 	if (yes && "Notification" in window && Notification.permission === "default") void Notification.requestPermission();
 }
 
-/** Shows `title` with the conversation's title as the first body line, so it is clear which task the notification is about. */
-function show(title: string, detail: string) {
+/** Shows `title` with the conversation's title as the first body line, so it is clear which task the notification is
+ *  about. `other`: a session not on show, whose title is used and which a click switches to. */
+function show(title: string, detail: string, other?: SessionSummary) {
 	if (!("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
-	const task = store.state?.title;
+	const task = other ? (other.title ?? other.lastTask) : store.state?.title;
 	const body = task ? `${task}\n${detail}` : detail;
-	const n = new Notification(title, { body, icon: document.querySelector<HTMLLinkElement>("link[rel=icon]")?.href, tag: "ouroboros-done" });
+	const n = new Notification(title, { body, icon: document.querySelector<HTMLLinkElement>("link[rel=icon]")?.href, tag: other ? `ouroboros-session-${other.id}` : "ouroboros-done" });
 	n.onclick = () => {
 		window.focus();
 		n.close();
+		if (other) switchSession(other.id);
 	};
+}
+
+/** The previous session list, by id; undefined until the first list arrives (that one only seeds it). */
+let lastSummaries: Map<string, SessionSummary> | undefined;
+
+/** Notify about sessions not on show (the shown one notifies from its events): a plan became ready or an agent
+ *  started waiting on the user. */
+export function notifySessions(next: SessionSummary[]) {
+	const prev = lastSummaries;
+	lastSummaries = new Map(next.map((x) => [x.id, x]));
+	if (!prev) return;
+	const current = sessionId ?? next[0]?.id;
+	for (const x of next) {
+		const before = prev.get(x.id);
+		if (!before || x.id === current) continue;
+		if (x.waiting && x.waiting !== before.waiting) show("Needs you", x.waiting === "permission" ? "Waiting for your permission" : "Has a question for you", x);
+		else if (x.planReady && !before.planReady) show("Plan ready", "Review the plan and build it when ready.", x);
+	}
 }
 
 /** Planner turns (plan mode) by "role:turn": they run in the builder pane, but their end means a plan is ready, not that the task is done. */
