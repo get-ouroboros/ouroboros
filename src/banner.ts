@@ -1,6 +1,8 @@
 // Startup banner: an Ouroboros, the snake that eats its own tail, in the richest colors this
 // terminal supports.
 
+import { renderUnicodeCompact } from "uqr";
+
 // The Ouroboros every color variant shares: the snake is rasterized into a square grid of
 // pixels, and each variant's painter colors them for what its terminal can show. Two pixels
 // stack in each character cell (the upper half block "▀"), so pixels come out square.
@@ -320,8 +322,20 @@ export function printBanner(): void {
 	console.log(`${render(detectColors(), size)}\n`);
 }
 
-/** The "running" lines printed once the server is up: the working directory and the URL to open. */
-export function formatRunning(cwd: string, url: string): string {
+/**
+ * A QR code of the URL as half-block text, or undefined when stdout is not a terminal or the code would not fit.
+ * Blocks are the code's light modules; with colors on, it is pinned to white on black so the terminal theme can't invert it.
+ */
+export function qrCode(url: string): string | undefined {
+	if (!process.stdout.isTTY) return undefined;
+	const lines = renderUnicodeCompact(url, { ecc: "L", border: 2 }).split("\n");
+	if ((lines[0]?.length ?? 0) > (process.stdout.columns || 80) - 4) return undefined;
+	if (detectColors() === mono) return lines.join("\n");
+	return lines.map((l) => `\x1b[97;40m${l}\x1b[0m`).join("\n");
+}
+
+/** The "running" lines printed once the server is up: the working directory and the URL to open, plus the phone URL and its QR code with --remote. */
+export function formatRunning(cwd: string, url: string, remote?: { url: string; qr?: string }): string {
 	const color = process.stdout.isTTY && detectColors() !== mono;
 	const style = (sgr: string, text: string) => (color ? `\x1b[${sgr}m${text}\x1b[0m` : text);
 	const home = process.env.HOME;
@@ -332,6 +346,14 @@ export function formatRunning(cwd: string, url: string): string {
 		"",
 		`  ${label("Directory")}${style("1", dir)}`,
 		`  ${label("Open")}${style("1;4;36", url)}`,
+		...(remote
+			? [
+					`  ${label("Phone")}${style("1;4;36", remote.url)}`,
+					"",
+					...(remote.qr ? remote.qr.split("\n").map((l) => `  ${l}`) : []),
+					`  ${style("2", "Scan the code, or open the Phone URL on a device in your tailnet.")}`,
+				]
+			: []),
 		"",
 		`  ${style("2", "Press Ctrl+C to quit.")}`,
 	].join("\n");

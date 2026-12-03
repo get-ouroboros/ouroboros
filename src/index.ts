@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// Entry point: parse flags, create the session, serve the web UI at a random <label>.localhost (bound to 127.0.0.1).
+// Entry point: parse flags, create the session, serve the web UI at a random <label>.localhost (bound to 127.0.0.1),
+// and with --remote also to the tailnet through a foreground `tailscale serve`.
 
 import {
 	AGENT_ROLES,
@@ -22,8 +23,9 @@ import {
 } from "@zolbooo/ouroboros-server";
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
-import { formatRunning, printBanner } from "./banner.ts";
+import { formatRunning, printBanner, qrCode } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
+import { findTailscale, startServe, tailscaleHostname } from "./tailscale.ts";
 
 function fail(msg: string): never {
 	console.error(`ouroboros: ${msg}`);
@@ -41,6 +43,16 @@ printBanner();
 if (cfg.help) {
 	console.log(HELP);
 	process.exit(0);
+}
+// --remote: check Tailscale can serve HTTPS before starting anything.
+let tailscale: { bin: string; hostname: string } | undefined;
+if (cfg.remote) {
+	try {
+		const bin = findTailscale();
+		tailscale = { bin, hostname: await tailscaleHostname(bin) };
+	} catch (e) {
+		fail(`--remote: ${(e as Error).message}`);
+	}
 }
 const { cwd, task } = cfg;
 
@@ -167,6 +179,7 @@ const serve = (p: number) =>
 		wakeLock,
 		feedback,
 		webDir,
+		remote: tailscale && { hostname: tailscale.hostname },
 		onFirstConnect: () => {
 			if (task) first.session.startLoop(task).catch((e) => console.error(`ouroboros: ${(e as Error).message}`));
 		},
@@ -187,10 +200,26 @@ try {
 	fail(isPortTaken(e) ? `port ${cfg.port} is already in use; pick another with --port` : (e as Error).message);
 }
 
-console.log(formatRunning(cwd, server.url));
+let quitting = false;
+let proxy: Awaited<ReturnType<typeof startServe>> | undefined;
+if (tailscale) {
+	try {
+		proxy = await startServe(tailscale.bin, server.port, tailscale.hostname);
+	} catch (e) {
+		server.stop();
+		await sessions.closeAll();
+		printResumeHint();
+		fail(`--remote: ${(e as Error).message}`);
+	}
+	process.on("exit", () => proxy?.stop());
+	void proxy.exited.then(() => {
+		if (!quitting) console.warn("ouroboros: tailscale serve exited; the Phone URL no longer works.");
+	});
+}
+
+console.log(formatRunning(cwd, server.url, server.remoteUrl ? { url: server.remoteUrl, qr: qrCode(server.remoteUrl) } : undefined));
 if (cfg.open && process.platform === "darwin") Bun.spawn(["open", server.url], { stdout: "ignore", stderr: "ignore" });
 
-let quitting = false;
 async function quit() {
 	if (quitting) {
 		flushHistory();
@@ -200,6 +229,7 @@ async function quit() {
 	quitting = true;
 	console.log("\nShutting down…");
 	server.stop();
+	proxy?.stop();
 	await sessions.closeAll();
 	flushHistory();
 	printResumeHint();

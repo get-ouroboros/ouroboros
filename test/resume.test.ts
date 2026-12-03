@@ -33,6 +33,8 @@ const noLoad = (id: string): SavedSession => {
 
 test("parseCli: defaults and --help", () => {
 	const c = parseCli([], noLoad);
+	expect(c.remote).toBe(false);
+	expect(parseCli(["--remote"], noLoad).remote).toBe(true);
 	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
 	expect(c.builder.effort).toBe("low");
 	expect(c.planner).toEqual({ spec: "claude:claude-mythos-5-2", effort: "high" });

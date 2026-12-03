@@ -25,6 +25,7 @@ Options:
   --finish <commit|multi|pr|custom>  deliver a finished loop as a commit, atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  launch directory: the first session runs here, and folders inside it can be opened as workspaces
   --port <n>                   port on 127.0.0.1, reached via a random .localhost name (default ${DEFAULT_PORT}, or a free port if taken)
+  --remote                     also serve the page to your tailnet over HTTPS via \`tailscale serve\` (for a phone); prints a QR code
   -r, --resume <id>            resume a saved session (both agents' conversations, models and
                                cwd); the id is printed when ouroboros exits
   --yolo                       skip permission prompts
@@ -47,6 +48,8 @@ export interface CliConfig {
 	port: number;
 	/** --port was given: don't fall back to a free port. */
 	portExplicit: boolean;
+	/** --remote: also serve the page to the tailnet through `tailscale serve`. */
+	remote: boolean;
 	/** The launch directory (workspace root). */
 	cwd: string;
 	/** The first session's directory: cwd, or a directory inside it when resuming a workspace session. */
@@ -76,6 +79,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				finish: { type: "string" },
 				cwd: { type: "string" },
 				port: { type: "string" },
+				remote: { type: "boolean" },
 				resume: { type: "string", short: "r" },
 				yolo: { type: "boolean" },
 				"no-open": { type: "boolean" },
@@ -86,7 +90,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "" };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "" };
 	if (v.help) return { ...base, help: true };
 
 	let saved: SavedSession | undefined;
@@ -144,6 +148,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		finish,
 		port,
 		portExplicit: v.port !== undefined,
+		remote: !!v.remote,
 		cwd,
 		sessionCwd,
 		yolo: !!(v.yolo ?? saved?.yolo),
