@@ -13,8 +13,11 @@ export function answerNotify(yes: boolean) {
 	if (yes && "Notification" in window && Notification.permission === "default") void Notification.requestPermission();
 }
 
-function show(title: string, body: string) {
+/** Shows `title` with the conversation's title as the first body line, so it is clear which task the notification is about. */
+function show(title: string, detail: string) {
 	if (!("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
+	const task = store.state?.title;
+	const body = task ? `${task}\n${detail}` : detail;
 	const n = new Notification(title, { body, icon: document.querySelector<HTMLLinkElement>("link[rel=icon]")?.href, tag: "ouroboros-done" });
 	n.onclick = () => {
 		window.focus();
