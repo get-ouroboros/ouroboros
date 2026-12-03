@@ -185,6 +185,27 @@ test("permission requests are broadcast, answerable, and denied on stop", async 
 	expect(() => session.answerPermission("nope", true)).toThrow();
 });
 
+test("waiting reports an unanswered question or permission request", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = [
+		async () => {
+			const asked = builder.opts!.askQuestion!([{ question: "Which?", options: [{ label: "A" }, { label: "B" }] }] as never);
+			const allowed = builder.opts!.askPermission!({ tool: "Bash", summary: "ls" });
+			await Promise.all([asked, allowed]);
+			return { text: "", stopReason: "end_turn" };
+		},
+	];
+	expect(session.waiting).toBeUndefined();
+	const turn = session.chat("builder", "go");
+	for (let i = 0; i < 50 && !events.some((e) => e.type === "permission"); i++) await Bun.sleep(1);
+	expect(session.waiting).toBe("question");
+	session.answerQuestion((events.find((e) => e.type === "question") as { id: string }).id, undefined);
+	expect(session.waiting).toBe("permission");
+	session.answerPermission((events.find((e) => e.type === "permission") as { id: string }).id, true);
+	expect(session.waiting).toBeUndefined();
+	await turn;
+});
+
 test("history merges text deltas, skips state, and is bounded", async () => {
 	const { session, builder } = setup();
 	builder.replies = [

@@ -384,6 +384,8 @@ export interface SessionSummary {
 	planReady?: boolean;
 	/** How many background tasks are running. */
 	tasks?: number;
+	/** Set while an agent waits on the user: an unanswered question (preferred) or permission request. */
+	waiting?: "question" | "permission";
 }
 
 /** Reply to listDirs. path: "/"-separated, relative to root ("" is the root itself), canonical (symlinks resolved). */

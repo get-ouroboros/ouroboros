@@ -36,7 +36,7 @@ export class SessionManager {
 		const session = build(id, () => this.peerNote(id), cwd);
 		let key = this.keyOf(session);
 		const unsub = session.subscribe((e) => {
-			if (e.type !== "state") return;
+			if (e.type !== "state" && e.type !== "permission" && e.type !== "question" && e.type !== "permission-resolved" && e.type !== "question-resolved") return;
 			const next = this.keyOf(session);
 			if (next === key) return;
 			key = next;
@@ -80,7 +80,7 @@ export class SessionManager {
 	}
 
 	list(): SessionSummary[] {
-		return this.all().map(({ id, session: s }) => ({ id, cwd: s.cwd, title: s.title, lastTask: s.lastTask, busy: s.busy, busyPrimary: s.busyPrimary, planning: s.planningNow, planReady: s.planReady, ...(s.runningTasks && { tasks: s.runningTasks }) }));
+		return this.all().map(({ id, session: s }) => ({ id, cwd: s.cwd, title: s.title, lastTask: s.lastTask, busy: s.busy, busyPrimary: s.busyPrimary, planning: s.planningNow, planReady: s.planReady, ...(s.runningTasks && { tasks: s.runningTasks }), waiting: s.waiting }));
 	}
 
 	/** Closes a session's backends and drops it; the last one can't be closed. */
@@ -126,7 +126,7 @@ export class SessionManager {
 	}
 
 	private keyOf(s: Session) {
-		return JSON.stringify([s.title, s.lastTask, s.busy, s.busyPrimary, s.planningNow, s.planReady, s.runningTasks]);
+		return JSON.stringify([s.title, s.lastTask, s.busy, s.busyPrimary, s.planningNow, s.planReady, s.runningTasks, s.waiting]);
 	}
 
 	private emit(e: ManagerEvent) {

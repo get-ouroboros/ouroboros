@@ -427,6 +427,11 @@ export class Session {
 		return this.planning && this.running[this.primary] !== undefined;
 	}
 
+	/** What the agents wait on the user for: an unanswered question (shown first) or permission request. */
+	get waiting(): "question" | "permission" | undefined {
+		return this.questions.size ? "question" : this.permissions.size ? "permission" : undefined;
+	}
+
 	/** Whether a finished plan is waiting to be built. */
 	get planReady(): boolean {
 		return this.plan !== undefined;
