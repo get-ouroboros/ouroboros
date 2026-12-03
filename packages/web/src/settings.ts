@@ -30,7 +30,7 @@ export function initSettings() {
 	button.type = "button";
 	button.disabled = true;
 	button.title = "Global settings";
-	$("top").append(button);
+	$("sessions").append(button); // after initSidebar, so it sits below the session list
 
 	const dialog = el("dialog", s.dialog);
 	dialog.setAttribute("aria-labelledby", "settings-title");

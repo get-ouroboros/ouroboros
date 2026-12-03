@@ -145,8 +145,8 @@ function handle(m: ServerMessage, replaying = false): boolean {
 
 createPanes(renderState);
 guardPageDrops();
-initSettings();
 initSidebar();
+initSettings();
 renderState();
 
 if (token) {
