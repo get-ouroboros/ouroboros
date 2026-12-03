@@ -87,6 +87,14 @@ function sessionMenu(session: SessionSummary, name: string, canClose: boolean, f
 const agents = el("div", s.agents);
 const roleSlots: Partial<Record<Role, HTMLElement>> = {};
 const running: Partial<Record<Role, number>> = {};
+/** aria-expanded on the current session's button, only while it has subagents to show. */
+function syncCurrentPick() {
+	const pick = list?.querySelector<HTMLElement>(`.${s.pick}[aria-current]`);
+	if (!pick) return;
+	const has = Object.values(roleSlots).some((x) => !x!.hidden);
+	if (has) pick.setAttribute("aria-expanded", String(!agents.hidden));
+	else pick.removeAttribute("aria-expanded");
+}
 
 /** A role's slot under the current session, made on first use and kept in the panes' order. */
 function slotFor(role: Role): HTMLElement {
@@ -147,8 +155,9 @@ export function initSidebar() {
 	toggle.addEventListener("click", () => setShown(!isShown()));
 	$("top").prepend(toggle);
 	nav.addEventListener("click", (e) => {
-		// Picking a session or a subagent closes the drawer.
-		if (narrow.matches && (e.target as HTMLElement).closest(`.${s.pick}, .${s.agents} button`)) setShown(false);
+		// Picking another session or a subagent closes the drawer (re-clicking the current one only folds its list).
+		const t = e.target as HTMLElement;
+		if (narrow.matches && t.closest(`.${s.pick}:not([aria-current]), .${s.agents} button`)) setShown(false);
 	});
 	narrow.addEventListener("change", () => {
 		nav.classList.remove(s.open!);
@@ -172,6 +181,7 @@ export function setRoleAgents(role: Role, content: HTMLElement | null) {
 	slot.hidden = !content;
 	const shown = Object.values(roleSlots).filter((x) => !x!.hidden);
 	agents.dataset.both = String(shown.length > 1);
+	syncCurrentPick();
 }
 
 /** How many of a role's listed subagents are running, for the badge on the header button. */
@@ -203,10 +213,16 @@ export function renderSessions(next: SessionSummary[]) {
 			if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
 			pick.append(dot, el("span", s.name, name));
 			if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
-			pick.addEventListener("click", () => switchSession(x.id));
+			// Re-clicking the current session folds or unfolds its subagent list.
+			pick.addEventListener("click", () => {
+				agents.hidden = x.id === current ? !agents.hidden : false;
+				syncCurrentPick();
+				if (x.id !== current) switchSession(x.id);
+			});
 			row.append(pick, sessionMenu(x, name, next.length > 1, x.id === current ? (next[i + 1] ?? next[i - 1])?.id : undefined));
 			if (x.id === current) li.append(agents);
 			return li;
 		}),
 	);
+	syncCurrentPick();
 }
