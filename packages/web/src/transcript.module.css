@@ -180,12 +180,13 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .agentGroup > .agentsList { margin: 0; }
 .agentItem, .agentsDetailTitle {
 	display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left;
-	border: 0; background: transparent; border-radius: 6px; padding: 4px 6px; font-size: 13px; line-height: 1.4; cursor: pointer;
+	border: 0; background: transparent; border-radius: 6px; padding: 4px 6px; font-size: 13px; line-height: 1.4;
 }
 .agentItem:active:not(:disabled) { transform: none; }
 .agentItem .mark { color: var(--muted); }
 .agentItem:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, transparent); }
-.agentItem[aria-pressed="true"], .agentItem[aria-pressed="true"]:hover { background: var(--raised); box-shadow: 0 1px 2px rgba(31, 30, 29, 0.12); }
+/* The selected row does nothing on click, so it doesn't show a pointer. */
+.agentItem[aria-pressed="true"], .agentItem[aria-pressed="true"]:hover { background: var(--raised); box-shadow: 0 1px 2px rgba(31, 30, 29, 0.12); cursor: default; }
 /* In the sidebar a row is two lines: mark, name and status, then the task. */
 .agents .agentItem { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 6px; row-gap: 0; padding: 5px 6px; font-size: 12.5px; }
 .agents .agentItem .name { max-width: none; }
