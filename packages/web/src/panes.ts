@@ -1046,7 +1046,8 @@ function option(label: string, on: boolean, pick: () => void, cls = c.pickOption
 	return b;
 }
 
-/** Step 1 lists models; picking one that takes an effort moves on to step 2, the efforts in a row. Returns a
+/** Step 1 lists models; picking one that takes an effort moves on to step 2, a slider
+ *  over the offered efforts (drag or use arrow keys; releasing or Enter commits). Returns a
  *  function that shows step 1. */
 function initPicker(p: Pane): () => void {
 	const pop = p.pickerPop;
@@ -1061,22 +1062,20 @@ function initPicker(p: Pane): () => void {
 		const back = option("\u2039 Model", false, showModels, `${ui.ghost} ${c.pickBack}`);
 		back.removeAttribute("aria-pressed");
 		head.append(back, el("span", c.pickTitle, baseLabel(spec)));
-		const row = el("div", c.pickEfforts);
-		row.setAttribute("role", "group");
-		row.setAttribute("aria-label", "Effort");
-		for (const e of effortsFor(spec)) {
-			row.append(
-				option(e, e === current, () => {
-					close();
-					// agy: the effort picks the sibling model id; nothing was sent at step 1.
-					sendEffort(p.role, spec, e, r?.spec);
-				}, c.pickEffort),
-			);
-		}
+		const efforts = effortsFor(spec);
+		const cur = current ? efforts.indexOf(current) : -1;
+		const high = efforts.indexOf("high");
+		const { label, slider, focus } = effortSlider(efforts, cur >= 0 ? cur : high >= 0 ? high : (efforts.length - 1) >> 1, cur, (e) => {
+			// the popover may have closed mid-drag (Escape, picker disabled, a tap outside): then send nothing
+			if (pop.hidden) return;
+			close();
+			// agy: the effort picks the sibling model id; nothing was sent at step 1.
+			sendEffort(p.role, spec, e, r?.spec);
+		});
 		const step = el("div", `${c.pickStep} ${c.pickStep2}`);
-		step.append(head, el("div", c.pickLabel, "Effort"), row);
+		step.append(head, label, slider);
 		pop.replaceChildren(step);
-		(row.querySelector<HTMLElement>('[aria-pressed="true"]') ?? (row.firstElementChild as HTMLElement | null))?.focus();
+		focus();
 	};
 	const showModels = () => {
 		const current = currentRole()?.spec ?? "";
@@ -1114,6 +1113,101 @@ function initPicker(p: Pane): () => void {
 		(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"))?.focus();
 	};
 	return showModels;
+}
+
+/** An "Effort" label with a live value readout, and a slider over `stops`: drag (the thumb follows the pointer and
+ *  commits on release), click a stop, or use the arrow/Home/End keys. Releasing or Enter/Space calls onCommit;
+ *  pointercancel reverts. Stop `current` (-1 for none) is marked "(current)" in the readout. */
+function effortSlider(stops: readonly Effort[], start: number, current: number, onCommit: (e: Effort) => void) {
+	const n = stops.length;
+	const fracOf = (i: number) => (n > 1 ? i / (n - 1) : 0);
+	let idx = start;
+	const value = el("span", c.pickValue);
+	const label = el("div", `${c.pickLabel} ${c.pickLabelRow}`, "Effort");
+	label.append(value);
+	const slider = el("div", c.pickSlider);
+	const rail = el("div", c.pickRail);
+	const fill = el("div", c.pickFill);
+	const thumb = el("div", c.pickThumb);
+	thumb.tabIndex = 0;
+	thumb.setAttribute("role", "slider");
+	thumb.setAttribute("aria-label", "Effort");
+	thumb.setAttribute("aria-valuemin", "0");
+	thumb.setAttribute("aria-valuemax", String(n - 1));
+	const marks = el("div", c.pickMarks);
+	const names = stops.map((e, i) => {
+		const left = `${fracOf(i) * 100}%`;
+		const dot = el("span", c.pickNotch);
+		const name = el("span", c.pickMark, e);
+		dot.style.left = name.style.left = left;
+		rail.append(dot);
+		marks.append(name);
+		return name;
+	});
+	rail.append(fill, thumb);
+	slider.append(rail, marks);
+	// show stop i (or a free position f while dragging); the readout and aria follow the nearest stop
+	const show = (i: number, f = fracOf(i)) => {
+		idx = i;
+		slider.style.setProperty("--f", String(f));
+		thumb.setAttribute("aria-valuenow", String(i));
+		thumb.setAttribute("aria-valuetext", stops[i]!);
+		value.textContent = stops[i]! + (i === current ? " (current)" : "");
+		names.forEach((m, j) => m.classList.toggle(c.pickMarkOn!, j === i));
+	};
+	const at = (ev: PointerEvent) => {
+		const box = rail.getBoundingClientRect();
+		return box.width > 0 ? Math.min(1, Math.max(0, (ev.clientX - box.left) / box.width)) : 0;
+	};
+	const nearest = (f: number) => Math.round(f * (n - 1));
+	const track = (ev: PointerEvent) => {
+		const f = at(ev);
+		show(nearest(f), f);
+	};
+	// the one pointer dragging, and the stop to revert to on pointercancel; other pointers are ignored
+	let drag: { id: number; from: number } | undefined;
+	const mine = (ev: PointerEvent) => drag?.id === ev.pointerId;
+	slider.addEventListener("pointerdown", (ev) => {
+		if (drag || ev.button > 0) return;
+		ev.preventDefault(); // no text selection / focus loss while dragging
+		drag = { id: ev.pointerId, from: idx };
+		slider.setPointerCapture(ev.pointerId);
+		slider.classList.add(c.pickDrag!);
+		thumb.focus();
+		track(ev);
+	});
+	slider.addEventListener("pointermove", (ev) => {
+		if (mine(ev)) track(ev);
+	});
+	slider.addEventListener("pointerup", (ev) => {
+		if (mine(ev)) onCommit(stops[nearest(at(ev))]!);
+	});
+	// a tap's click would come after pointerup has closed the popover and hit whatever lay under it; cancel it
+	slider.addEventListener("touchend", (ev) => {
+		if (ev.cancelable) ev.preventDefault();
+	});
+	slider.addEventListener("pointercancel", (ev) => {
+		if (mine(ev)) show(drag!.from);
+	});
+	// every drag ends here (after pointerup/pointercancel, or when capture is lost without either)
+	slider.addEventListener("lostpointercapture", (ev) => {
+		if (!mine(ev)) return;
+		drag = undefined;
+		slider.classList.remove(c.pickDrag!);
+	});
+	thumb.addEventListener("keydown", (ev) => {
+		const k = ev.key;
+		const to = k === "ArrowLeft" || k === "ArrowDown" ? idx - 1 : k === "ArrowRight" || k === "ArrowUp" ? idx + 1 : k === "Home" ? 0 : k === "End" ? n - 1 : null;
+		if (to !== null) {
+			ev.preventDefault();
+			show(Math.min(n - 1, Math.max(0, to)));
+		} else if (k === "Enter" || k === " ") {
+			ev.preventDefault();
+			onCommit(stops[idx]!);
+		}
+	});
+	show(idx);
+	return { label, slider, focus: () => thumb.focus() };
 }
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");

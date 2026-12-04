@@ -39,7 +39,7 @@
 .composer textarea::placeholder { color: var(--muted); }
 /* One row: Send and Stop never wrap; the pickers, toggles and select shrink (ellipsis) instead. */
 .bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; margin-left: -6px; }
-/* model + effort picker: a summary button over a two-step popover (models, then efforts in a row) */
+/* model + effort picker: a summary button over a two-step popover (models, then an effort slider) */
 .pickerWrap, .loopWrap { position: relative; flex: 0 1 auto; min-width: 0; display: flex; }
 .picker {
 	border: 0; border-radius: 6px; padding: 4px 6px; color: var(--text-soft);
@@ -61,14 +61,26 @@
 .pickLabel { font-weight: 500; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 10px 2px; }
 .pickLabel:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 8px; }
 .pickOption { border: 0; text-align: left; font-size: 13.5px; padding: 6px 10px; border-radius: 8px; color: var(--text); }
-.pickOption[aria-pressed="true"], .pickEffort[aria-pressed="true"] { color: var(--clay); font-weight: 500; }
+.pickOption[aria-pressed="true"] { color: var(--clay); font-weight: 500; }
 .pickCustom { color: var(--muted); margin-top: 4px; }
 .pickHead { display: flex; align-items: center; gap: 6px; padding: 2px 2px 4px; }
 .pickBack { padding: 3px 8px; font-size: 12.5px; }
 .pickTitle { font-weight: 500; font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pickEfforts { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 6px 6px; }
-.pickEffort { border-radius: 999px; padding: 3px 11px; font-size: 13px; border-color: var(--line); color: var(--text-soft); }
-.pickEffort[aria-pressed="true"] { border-color: color-mix(in srgb, var(--clay) 45%, transparent); background: color-mix(in srgb, var(--clay) 9%, transparent); }
+.pickLabelRow { display: flex; justify-content: space-between; gap: 8px; }
+.pickValue { color: var(--clay); text-transform: none; letter-spacing: 0; font-size: 13px; }
+/* effort slider: --f (0..1) is the thumb position along the rail; the side padding leaves room for end labels */
+.pickSlider { --f: 0; padding: 10px 2rem 4px; min-width: 14rem; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+.pickRail { position: relative; height: 18px; }
+.pickRail::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 4px; translate: 0 -50%; border-radius: 2px; background: var(--line); }
+.pickFill { position: absolute; left: 0; top: 50%; height: 4px; width: calc(var(--f) * 100%); translate: 0 -50%; border-radius: 2px; background: color-mix(in srgb, var(--clay) 55%, transparent); transition: width 0.12s var(--ease); }
+.pickNotch { position: absolute; top: 50%; width: 8px; height: 8px; translate: -50% -50%; border-radius: 50%; background: var(--raised); border: 1.5px solid var(--muted); }
+.pickThumb { position: absolute; top: 50%; left: calc(var(--f) * 100%); width: 16px; height: 16px; translate: -50% -50%; border-radius: 50%; background: var(--clay); box-shadow: 0 0 0 3px color-mix(in srgb, var(--clay) 22%, transparent); transition: left 0.12s var(--ease); cursor: grab; outline: none; }
+.pickThumb:focus-visible { box-shadow: 0 0 0 3px var(--raised), 0 0 0 5px var(--clay); }
+.pickDrag { cursor: grabbing; }
+.pickDrag .pickThumb, .pickDrag .pickFill { transition: none; cursor: grabbing; }
+.pickMarks { position: relative; height: 1.4em; margin-top: 2px; }
+.pickMark { position: absolute; top: 0; translate: -50% 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; transition: color 0.12s var(--ease); }
+.pickMarkOn { color: var(--clay); font-weight: 500; }
 .loopRow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .custom { flex: 1 1 8em; min-width: 4em; border: 1px solid var(--line); border-radius: 6px; background: transparent; padding: 3px 8px; }
 
