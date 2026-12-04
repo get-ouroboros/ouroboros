@@ -7,6 +7,7 @@ import { confirmDialog } from "./confirm.ts";
 import { $, el } from "./dom.ts";
 import { addPanel, type Panel } from "./extend.ts";
 import { renderRich } from "./markdown.ts";
+import { newSession } from "./sidebar.ts";
 import { roleLabel, storageKey } from "./store.ts";
 import s from "./feedback.module.css";
 
@@ -48,17 +49,38 @@ export function feedbackMeta(e: FeedbackEntry): string {
 	return [who, `${e.kind}:${model}`, new Date(e.at).toLocaleString()].join(" · ");
 }
 
+/** The first message of a chat started from an entry: the entry itself, asking the agent to look into it. */
+export function feedbackPrompt(e: FeedbackEntry): string {
+	return [
+		`An agent filed this ${e.category} feedback about the harness (${feedbackMeta(e)}):`,
+		"",
+		`## ${e.title}`,
+		"",
+		e.details,
+		...(e.suggestion ? ["", "### Suggestion", "", e.suggestion] : []),
+		"",
+		"Look into it: find where in the harness this comes from and propose how to address it.",
+	].join("\n");
+}
+
 function entry(e: FeedbackEntry): HTMLElement {
 	const article = el("article", s.entry);
 	const head = article.appendChild(el("div", s.head));
-	const del = el("button", s.delete, "Delete");
+	const del = el("button", s.action, "Delete");
 	del.type = "button";
 	del.title = "Delete this entry (Shift-click to skip confirmation)";
 	del.onclick = async (ev) => {
 		const yes = ev.shiftKey || (await confirmDialog({ title: `Delete feedback "${e.title}"?`, body: "This can't be undone.", confirmLabel: "Delete" }));
 		if (yes) send({ type: "deleteFeedback", feedbackId: e.id });
 	};
-	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), del);
+	const chat = el("button", s.action, "Discuss");
+	chat.type = "button";
+	chat.title = "Start a new chat about this entry";
+	chat.onclick = () => {
+		newSession(e.cwd, feedbackPrompt(e));
+		panel?.close();
+	};
+	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), chat, del);
 	const line = article.appendChild(el("div", s.meta, feedbackMeta(e)));
 	if (e.cwd) {
 		const dir = line.appendChild(el("span", null, ` · ${e.cwd.split("/").filter(Boolean).at(-1) ?? e.cwd}`));

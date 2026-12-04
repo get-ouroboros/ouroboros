@@ -7,6 +7,7 @@ g.document ??= { title: "Ouroboros" };
 g.location ??= { search: "", href: "http://localhost/" };
 const { mock } = await import("bun:test");
 mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: () => {} }));
+mock.module("../src/sidebar.ts", () => ({ newSession: () => {} }));
 const { feedbackMeta, unseenCount } = await import("../src/feedback.ts");
 
 const entry = (at: string): FeedbackEntry => ({
