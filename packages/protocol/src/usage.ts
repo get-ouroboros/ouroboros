@@ -107,7 +107,7 @@ export function parseClaudeUsage(r: unknown, model?: string): Usage | undefined 
 	for (const [suffix, ws] of extra) {
 		const words = suffix.replace(/_/g, " ");
 		const group: UsageGroup = { name: words.charAt(0).toUpperCase() + words.slice(1), windows: sortWindows(ws) };
-		if (id && id.includes(suffix.toLowerCase())) group.current = true;
+		if (usesGroup(id, suffix)) group.current = true;
 		groups.push(group);
 	}
 	// Per-model weekly windows the server labels itself (e.g. "Fable").
@@ -116,11 +116,20 @@ export function parseClaudeUsage(r: unknown, model?: string): Usage | undefined 
 		if (!name || typeof s.utilization !== "number") continue;
 		if (groups.some((g) => g.name.toLowerCase() === name.toLowerCase())) continue;
 		const group: UsageGroup = { name, windows: [{ window: "weekly", usedFraction: clamp01(s.utilization / 100), resetsAt: resetMs(s.resets_at) }] };
-		if (id && id.includes(name.toLowerCase())) group.current = true;
+		if (usesGroup(id, name)) group.current = true;
 		groups.push(group);
 	}
 	return { windows: sorted, groups };
 }
+
+/** Models that count against another model's per-model limit: Mythos uses Fable's weekly cap. */
+const SHARED_LIMITS = new Map([["fable", ["mythos"]]]);
+
+/** Whether model id `id` (lowercase) counts against the per-model limit group `name` (never empty). */
+const usesGroup = (id: string, name: string) => {
+	const n = name.toLowerCase();
+	return [n, ...(SHARED_LIMITS.get(n) ?? [])].some((m) => id.includes(m));
+};
 
 const sortWindows = (w: UsageWindow[]) => w.toSorted((a, b) => WINDOW_MS[a.window] - WINDOW_MS[b.window]);
 
@@ -170,19 +179,31 @@ export function resetIn(ms: number): string {
 	return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
-/** "5h 54% used · wk 22% used" */
+/** Every window the current model counts against: the plan-wide ones (group "") and then its per-model limits
+ *  (e.g. Fable's weekly cap), each with the name of its group. */
+function limitWindows(u: Usage): { w: UsageWindow; group: string }[] {
+	// groups[0] is the group u.windows came from; later current groups are per-model limits.
+	const scoped = u.groups?.slice(1).filter((g) => g.current) ?? [];
+	return [...u.windows.map((w) => ({ w, group: "" })), ...scoped.flatMap((g) => g.windows.map((w) => ({ w, group: g.name })))];
+}
+
+/** Per-model limit groups shown in the pane-header summary text when active (Opus/Sonnet stay in the popover). */
+const SUMMARY_GROUPS = new Set(["fable"]);
+
+/** "5h 54% used · wk 22% used", plus Fable's weekly cap when active ("Fable wk 63% used", for Fable and Mythos). */
 export function usageText(u: Usage): string {
 	if (!u.windows.length) return u.sessionCostUsd !== undefined ? `$${u.sessionCostUsd.toFixed(2)} this session` : "";
-	return u.windows.map((w) => `${windowLabel(w.window)} ${Math.round(w.usedFraction * 100)}% used`).join(" · ");
+	return limitWindows(u)
+		.filter(({ group }) => !group || SUMMARY_GROUPS.has(group.toLowerCase()))
+		.map(({ w, group }) => [group, windowLabel(w.window), `${Math.round(w.usedFraction * 100)}% used`].filter(Boolean).join(" "))
+		.join(" · ");
 }
 
 /** The most pressing window's pace as a short label, e.g. "on pace", "ahead: ~130% by reset", "limit in ~40m".
  *  Besides the plan-wide windows, counts the per-model limits (e.g. Fable's weekly cap) of the groups the current
  *  model uses, naming the group in the label ("Fable wk limit in ~3h"). */
 export function trajectory(u: Usage, now = Date.now()): { level: PaceLevel; text: string } | undefined {
-	// groups[0] is the group u.windows came from; later current groups are per-model limits.
-	const scoped = u.groups?.slice(1).filter((g) => g.current) ?? [];
-	const all = [...u.windows.map((w) => ({ w, group: "" })), ...scoped.flatMap((g) => g.windows.map((w) => ({ w, group: g.name })))];
+	const all = limitWindows(u);
 	const rank: Record<PaceLevel, number> = { ok: 0, ahead: 1, limit: 2 };
 	let worst: { w: UsageWindow; group: string; p: Pace } | undefined;
 	for (const { w, group } of all) {

@@ -84,6 +84,41 @@ describe("parseClaudeUsage", () => {
 		expect(u.groups![2]!.windows).toEqual([{ window: "weekly", usedFraction: 0.63, resetsAt: Date.parse("2026-12-07T00:00:00Z") }]);
 	});
 
+	test("Mythos counts against Fable's limit", () => {
+		const r = { rate_limits: { five_hour: { utilization: 10, resets_at: null }, model_scoped: [{ display_name: "Fable", utilization: 63, resets_at: null }] } };
+		expect(parseClaudeUsage(r, "claude-mythos-5-2")!.groups!.map((g) => [g.name, !!g.current])).toEqual([["All models", true], ["Fable", true]]);
+		expect(parseClaudeUsage(r, "mythos")!.groups![1]!.current).toBe(true);
+	});
+
+	test("summary text adds the per-model limits the current model uses", () => {
+		const r = { rate_limits: { five_hour: { utilization: 54, resets_at: null }, seven_day: { utilization: 22, resets_at: null }, model_scoped: [{ display_name: "Fable", utilization: 63, resets_at: null }] } };
+		expect(usageText(parseClaudeUsage(r, "claude-fable-5-2")!)).toBe("5h 54% used · wk 22% used · Fable wk 63% used");
+		expect(usageText(parseClaudeUsage(r, "claude-mythos-5-2")!)).toBe("5h 54% used · wk 22% used · Fable wk 63% used");
+		expect(usageText(parseClaudeUsage(r, "claude-opus-5-5")!)).toBe("5h 54% used · wk 22% used");
+	});
+
+	test("summary text omits Opus and Sonnet per-model weekly limits", () => {
+		const r = {
+			rate_limits: {
+				five_hour: { utilization: 54, resets_at: null },
+				seven_day: { utilization: 22, resets_at: null },
+				seven_day_opus: { utilization: 40, resets_at: null },
+				seven_day_sonnet: { utilization: 35, resets_at: null },
+			},
+		};
+		const opus = parseClaudeUsage(r, "claude-opus-5-5")!;
+		expect(opus.groups!.find((g) => g.name === "Opus")!.current).toBe(true);
+		expect(usageText(opus)).toBe("5h 54% used · wk 22% used");
+		const sonnet = parseClaudeUsage(r, "claude-sonnet-5-5")!;
+		expect(sonnet.groups!.find((g) => g.name === "Sonnet")!.current).toBe(true);
+		expect(usageText(sonnet)).toBe("5h 54% used · wk 22% used");
+	});
+
+	test("a limit group named like an Object.prototype key does not throw", () => {
+		const r = { rate_limits: { five_hour: { utilization: 10, resets_at: null }, seven_day_constructor: { utilization: 5, resets_at: null }, model_scoped: [{ display_name: "toString", utilization: 1, resets_at: null }] } };
+		expect(parseClaudeUsage(r, "claude-fable-5-2")!.groups!.map((g) => g.name)).toEqual(["All models", "Constructor", "toString"]);
+	});
+
 	test("no limits: undefined", () => {
 		expect(parseClaudeUsage({ rate_limits: null })).toBeUndefined();
 	});
@@ -145,6 +180,10 @@ describe("per-model (Fable) pace", () => {
 	test("header pace counts Fable's limit when the model is Fable", () => {
 		const u = parseClaudeUsage(r, "claude-fable-5-2")!;
 		expect(trajectory(u, NOW)).toMatchObject({ level: "limit", text: expect.stringMatching(/^Fable wk limit in ~/) });
+	});
+
+	test("header pace counts Fable's limit when the model is Mythos", () => {
+		expect(trajectory(parseClaudeUsage(r, "claude-mythos-5-2")!, NOW)).toMatchObject({ level: "limit", text: expect.stringMatching(/^Fable wk limit in ~/) });
 	});
 
 	test("Fable's limit is ignored for other models but paced on its own", () => {
