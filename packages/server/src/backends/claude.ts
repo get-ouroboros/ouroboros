@@ -197,7 +197,11 @@ export class ClaudeBackend implements Backend {
 	async usage(): Promise<Usage | undefined> {
 		const q = this.idleQuery();
 		try {
-			const u = parseClaudeUsage(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), this.model);
+			// Ask for usage first: the idle query ends the CLI's stdin once initialized, so a request sent after awaiting
+			// supportedModels() (the initialize reply, no extra request) would be dropped.
+			const [r, models] = await Promise.all([q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), q.supportedModels().catch(() => [])]);
+			// An alias such as "default" names no model; per-model limits (e.g. Fable's) match the id it resolves to.
+			const u = parseClaudeUsage(r, models.find((m) => m.value === this.model)?.resolvedModel ?? this.model);
 			if (u) return u;
 		} catch {
 			// no plan limits (API key, Bedrock, ...) or an older CLI: fall back to cost
