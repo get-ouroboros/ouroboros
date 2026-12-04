@@ -440,7 +440,7 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 }
 
 /** Show a subagent's status ("started" reads as running) in its block heading and sidebar row. */
-function setSubagentStatus(role: Role, sub: Subagent, status: "started" | "completed" | "failed") {
+function setSubagentStatus(role: Role, sub: Subagent, status: "started" | "completed" | "failed" | "stopped") {
 	sub.status = status === "started" ? "running" : status;
 	const head = sub.root.querySelector(":scope > summary")! as HTMLElement;
 	head.querySelector(`.${css.name}`)!.textContent = sub.name;
@@ -455,6 +455,29 @@ function setSubagentStatus(role: Role, sub: Subagent, status: "started" | "compl
 /** A finished subagent that works again (messaged, or continued) is running until it reports again. */
 function resumeSubagent(role: Role, sub: Subagent | undefined) {
 	if (sub && sub.status !== "running") setSubagentStatus(role, sub, "started");
+}
+
+/** A background task event about a subagent: a backgrounded one, or one messaged again (whose task reports under the
+ *  SendMessage call). Its end settles the block; while it runs the subagent's own activity shows it working. */
+function subagentTask(role: Role, sub: Subagent, task: Extract<AgentEvent, { type: "task" }>) {
+	if (task.status === "running") return; // a late progress event must not reopen a finished block
+	if (task.status === "completed" && task.output?.trim()) subagentReport(role, sub.id, sub, task.output);
+	const err = task.status === "failed" ? task.summary?.trim() : undefined;
+	if (err && sub.box.lastElementChild?.textContent !== err) placeIn(sub, el("div", css.error, err));
+	setSubagentStatus(role, sub, task.status);
+}
+
+/** The turn ended: a subagent (or tool call) still running got no result, so it was stopped with the turn. */
+function stopRunning(role: Role) {
+	const p = panes[role];
+	for (const sub of p.subagents.values()) if (sub.status === "running") setSubagentStatus(role, sub, "stopped");
+	const groups = new Set<HTMLElement>();
+	for (const d of p.tools.values()) {
+		if (d.row.dataset.status !== "started") continue;
+		setStatus(d.row, "stopped");
+		for (const g of [d.row.closest<HTMLElement>(`.${css.toolGroup}`), d.row.closest<HTMLElement>(`.${css.toolSummary}`)]) if (g) groups.add(g);
+	}
+	for (const g of groups) syncGroup(g);
 }
 
 /** A subagent's final result (its Agent/Task call's output), at the bottom of its window unless it already handed back a report. */
@@ -607,7 +630,8 @@ function toolSummary(role: Role, turn: number, summary: string, ids: string[]) {
 /** A group's or summary's call count and combined status (subagent calls not counted). */
 function syncGroup(box: HTMLElement) {
 	const rows = [...box.querySelectorAll<HTMLElement>(`.${css.tool}`)].filter((r) => !r.parentElement?.classList.contains(css.subtools));
-	const status = rows.some((r) => r.dataset.status === "failed") ? "failed" : rows.every((r) => r.dataset.status === "completed") ? "completed" : "running";
+	const has = (s: string) => rows.some((r) => r.dataset.status === s);
+	const status = has("failed") ? "failed" : has("started") ? "running" : has("stopped") ? "stopped" : "completed";
 	const count = box.querySelector(`:scope > summary .${css.count}`)!;
 	// A run of reads shows "Read 3 files"; the paths are on each row and in the tooltip.
 	if (box.dataset.read !== undefined) {
@@ -652,10 +676,13 @@ function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 }
 
 
-/** Set a tool row's or group's status and its check, cross or spinner mark. */
+/** A stopped call's mark: a small square, quieter than the Stop button's. */
+const STOPPED_MARK = { d: "M5.5 5.5h5v5h-5z", solid: true };
+
+/** Set a tool row's or group's status and its check, cross, stopped or spinner mark. */
 function setStatus(row: HTMLElement, status: string) {
 	row.dataset.status = status;
-	row.querySelector(`:scope > summary .${css.mark}, :scope > .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : spinner());
+	row.querySelector(`:scope > summary .${css.mark}, :scope > .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : status === "stopped" ? icon(STOPPED_MARK) : spinner());
 }
 
 const SHOWN_TYPES = new Set<string>(IMAGE_TYPES);
@@ -1141,9 +1168,14 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
 			else if (a.type === "context") setContext(e.role, a);
-			// A background subagent listed in the sidebar is shown there, not in the task strip too.
+			// A subagent's task (backgrounded, or messaged again) settles its block when it ends; one listed in the
+			// sidebar is shown there, not in the task strip too.
 			else if (a.type === "task") {
-				if (!inSidebar(panes[e.role].subagents.get(a.toolId ?? ""))) taskEvent(panes[e.role], a);
+				// A messaged subagent's task reports under the SendMessage call, but its id is the subagent's agent id.
+				const subs = panes[e.role].subagents;
+				const sub = subs.get(a.toolId ?? "") ?? [...subs.values()].find((s) => s.agentId === a.id);
+				if (sub) subagentTask(e.role, sub, a);
+				if (!inSidebar(sub)) taskEvent(panes[e.role], a);
 			}
 			else if (a.type === "notice") {
 				const t = turnBox(e.role, e.turn);
@@ -1156,6 +1188,7 @@ export function renderEvent(e: SessionEvent): void {
 		case "turn-end": {
 			for (const d of panes[e.role].log.querySelectorAll<HTMLElement>("[data-live]")) delete d.dataset.live;
 			endTasks(panes[e.role]);
+			stopRunning(e.role);
 			const ok = e.stopReason === "end_turn" || e.stopReason === "success";
 			const bits: string[] = [];
 			if (e.stopReason === "cancelled") bits.push("interrupted");
