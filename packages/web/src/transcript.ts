@@ -105,7 +105,7 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 			// Agent prose sits in a message wrapper that carries its hover actions (Copy).
 			const prose = el("div", css.text);
 			const node = el("div", css.msg);
-			node.append(prose, msgActions(() => streamedText(prose) ?? prose.textContent ?? ""));
+			node.append(prose, msgActions(() => streamedText(prose)));
 			t.box.append(enter(node));
 			t.block = prose;
 		}
@@ -461,7 +461,7 @@ function subagentReport(role: Role, id: string, sub: Subagent, output: string) {
 	setReportPreview(sub, output);
 	// Skip a report already shown (its hand-back, or this same result replayed); a resumed subagent's later reports are new.
 	const shown = [...sub.box.querySelectorAll<HTMLElement>(`[id^="handback-${role}-"] > .${css.text}, [id^="subreport-${role}-${id}"] > .${css.text}`)];
-	if (shown.some((b) => (streamedText(b) ?? b.textContent ?? "").trim() === output.trim())) return;
+	if (shown.some((b) => streamedText(b).trim() === output.trim())) return;
 	placeIn(sub, replyMessage(`subreport-${role}-${id}-${shown.length}`, output));
 }
 
