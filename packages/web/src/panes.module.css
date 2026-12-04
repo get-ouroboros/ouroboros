@@ -28,7 +28,7 @@
 @keyframes breathe { 50% { transform: scale(1.5); opacity: 0.55; } }
 
 /* the log */
-.logWrap { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.logWrap { position: relative; flex: 1 1 0; min-height: 0; display: flex; }
 
 /* progress indicator above the composer while the agent works */
 .progress, .notifyAsk { flex: none; display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 0 20px 6px; max-width: 44rem; width: 100%; margin-inline: auto; box-sizing: border-box; }

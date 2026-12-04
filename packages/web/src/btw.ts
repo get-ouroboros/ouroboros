@@ -1,4 +1,4 @@
-// Side chat (/btw): a drawer over a pane where the user asks side questions on a throwaway read-only backend.
+// Side chat (/btw): a section docked beside a pane's log where the user asks side questions on a throwaway read-only backend.
 // Its events are live-only; nothing here touches the pane's transcript, busy state or context meter.
 
 import type { BtwEvent, Role } from "@zolbooo/ouroboros-protocol";

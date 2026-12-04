@@ -1,9 +1,8 @@
-/* side chat (/btw): a drawer over the pane's log, separate from the main conversation */
+/* side chat (/btw): its own section beside the pane's log, separate from the main conversation */
 .drawer {
-	position: absolute;
-	inset: 8px 12px 8px auto;
-	z-index: 3;
-	width: min(30rem, calc(100% - 24px));
+	flex: none;
+	margin: 8px 12px 8px 0;
+	width: min(28rem, 42%);
 	display: flex;
 	flex-direction: column;
 	background: var(--raised);
@@ -13,6 +12,10 @@
 	animation: drawerIn 0.22s var(--ease) both;
 }
 @keyframes drawerIn { from { opacity: 0; transform: translateX(12px); } }
+/* too narrow for two columns: the side chat covers the log instead */
+@media (max-width: 720px) {
+	.drawer { position: absolute; inset: 8px 12px 8px auto; z-index: 3; margin: 0; width: calc(100% - 24px); }
+}
 @media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }
 .head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 16px; border-bottom: 1px solid var(--line); }
 .title { margin: 0; font-size: 14px; font-weight: 600; }
