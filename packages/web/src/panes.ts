@@ -23,6 +23,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 	{ name: "/plan", hint: "Toggle plan mode" },
+	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
 	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
 	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
@@ -396,6 +397,24 @@ function createPane(role: Role) {
 				pinLog(p);
 				return enableRemoteControl(p.log);
 			}
+			// "/effort": show this agent's effort; "/effort <level>": set it (agy: switch to the sibling model id).
+			const effortCmd = /^\/effort(?:\s+(\S+))?$/.exec(text);
+			if (effortCmd) {
+				const r = store.state?.roles[role];
+				if (!r) return;
+				const offered = roleEfforts(r);
+				if (!offered.length) return flash(`${modelLabel(r.spec)} has no effort setting.`);
+				const want = effortCmd[1]?.toLowerCase();
+				if (want === undefined) {
+					p.input.value = "";
+					return flash(`Effort: ${r.effort ?? "default"} (${offered.join(", ")}).`);
+				}
+				const effort = offered.find((e) => e === want);
+				if (!effort) return flash(`Usage: /effort <${offered.join("|")}>`);
+				if (!isOnline()) return;
+				p.input.value = "";
+				return sendEffort(role, r.spec, effort, r.spec);
+			}
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
 			if (btw) {
@@ -646,7 +665,7 @@ function initCommandHighlight(input: HTMLTextAreaElement, mirror: HTMLElement) {
 
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
 function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) => boolean {
-	let matches: typeof COMMANDS = [];
+	let matches: { name: string; hint: string; value: string }[] = [];
 	let active = 0;
 	const close = () => {
 		list.hidden = true;
@@ -654,8 +673,7 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 	};
 	const pick = (i: number) => {
 		const cmd = matches[i]!;
-		// Commands that take an argument leave a space after the name, ready for it.
-		p.input.value = cmd.arg ? `${cmd.name} ` : cmd.name;
+		p.input.value = cmd.value;
 		close();
 		p.input.focus();
 	};
@@ -676,7 +694,21 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 	};
 	const update = () => {
 		const v = p.input.value;
-		matches = /^\/\S*$/.test(v) ? COMMANDS.filter((cmd) => cmd.name.startsWith(v) && cmd.name !== v) : [];
+		const effortArg = /^\/effort\s+(\S*)$/.exec(v);
+		if (effortArg) {
+			// The efforts the pane's current model offers, e.g. only the listed siblings of an agy model.
+			const r = store.state?.roles[p.role];
+			const typed = effortArg[1]!.toLowerCase();
+			const label = r ? baseLabel(r.spec) : "";
+			matches = (r ? roleEfforts(r) : [])
+				.filter((e) => e.startsWith(typed) && e !== typed)
+				.map((e) => ({ name: e, hint: `${e === r?.effort ? "Current effort" : "Effort"} for ${label}`, value: `/effort ${e}` }));
+		} else {
+			// Commands that take an argument leave a space after the name, ready for it.
+			matches = /^\/\S*$/.test(v)
+				? COMMANDS.filter((cmd) => cmd.name.startsWith(v) && cmd.name !== v).map((cmd) => ({ ...cmd, value: cmd.arg ? `${cmd.name} ` : cmd.name }))
+				: [];
+		}
 		active = 0;
 		list.hidden = !matches.length;
 		render();
@@ -810,6 +842,16 @@ function modelLabel(spec: string): string {
 /** Claude takes a separate effort; agy encodes it as a model id suffix (gemini-4-neon-high). */
 const hasEffort = (spec: string) => spec.startsWith("claude:") || !!agyBase(spec);
 
+/** The efforts a role's current model offers; empty when it has no effort setting. */
+const roleEfforts = (r: { spec: string; effortSupported: boolean }): readonly Effort[] => (r.effortSupported ? effortsFor(r.spec) : []);
+
+/** Applies an effort to `spec`: setEffort on Claude; on agy, a switch to the sibling model id unless it is `current`. */
+function sendEffort(role: AgentRole, spec: string, effort: Effort, current: string | undefined) {
+	const base = agyBase(spec);
+	if (!base) send({ type: "setEffort", role, effort });
+	else if (`${base}-${effort}` !== current) send({ type: "setModel", role, spec: `${base}-${effort}` });
+}
+
 /** The effort-less base of an agy spec ("agy:gemini-4-neon"), or undefined. */
 function agyBase(spec: string): string | undefined {
 	if (!spec.startsWith("agy:")) return undefined;
@@ -897,8 +939,7 @@ function initPicker(p: PickerTarget): () => void {
 				option(e, e === current, () => {
 					p.close();
 					// agy: the effort picks the sibling model id; nothing was sent at step 1.
-					if (!base) send({ type: "setEffort", role: p.role, effort: e });
-					else if (`${base}-${e}` !== r?.spec) send({ type: "setModel", role: p.role, spec: `${base}-${e}` });
+					sendEffort(p.role, spec, e, r?.spec);
 				}, c.pickEffort),
 			);
 		}
