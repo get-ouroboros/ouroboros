@@ -10,7 +10,7 @@ import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { notifySessions } from "./notify.ts";
-import { renderFeedback } from "./feedback.ts";
+import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { applyWorkspacePrefs, createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { initSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions } from "./sidebar.ts";
@@ -138,6 +138,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			syncDrafts(m.sessions.map((x) => x.id));
 			notifySessions(m.sessions);
 			renderSessions(m.sessions, m.root);
+			syncDiscuss();
 			break;
 		case "dirs":
 			// The reply to a listDirs request; its promise (extend.ts request) consumes it.

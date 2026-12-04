@@ -19,6 +19,8 @@ let folderButton: HTMLButtonElement;
 let root: string | undefined;
 /** Folders that have had a session since the root was set, so closing a folder's last session keeps its heading. */
 const seenFolders = new Set<string>();
+/** The open folder (the launch directory, or one that has had a session) whose last path segment is `name`. */
+export const openFolder = (name: string) => [root, ...seenFolders].find((d) => d?.split("/").filter(Boolean).at(-1) === name);
 const collapsedPref = pref("sidebar", "open", ["open", "collapsed"]);
 const narrow = matchMedia("(max-width: 640px)");
 /** The open session menu (at most one), with its trigger. */

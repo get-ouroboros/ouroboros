@@ -7,7 +7,7 @@ import { confirmDialog } from "./confirm.ts";
 import { $, el } from "./dom.ts";
 import { addPanel, type Panel } from "./extend.ts";
 import { renderRich } from "./markdown.ts";
-import { newSession } from "./sidebar.ts";
+import { newSession, openFolder } from "./sidebar.ts";
 import { roleLabel, storageKey } from "./store.ts";
 import s from "./feedback.module.css";
 
@@ -73,11 +73,11 @@ function entry(e: FeedbackEntry): HTMLElement {
 		const yes = ev.shiftKey || (await confirmDialog({ title: `Delete feedback "${e.title}"?`, body: "This can't be undone.", confirmLabel: "Delete" }));
 		if (yes) send({ type: "deleteFeedback", feedbackId: e.id });
 	};
-	const chat = el("button", s.action, "Discuss");
+	const chat = el("button", `${s.action} ${s.discuss}`, "Discuss");
 	chat.type = "button";
 	chat.title = "Start a new chat about this entry";
 	chat.onclick = () => {
-		newSession(e.cwd, feedbackPrompt(e));
+		newSession(openFolder("ouroboros"), feedbackPrompt(e));
 		panel?.close();
 	};
 	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), chat, del);
@@ -92,6 +92,11 @@ function entry(e: FeedbackEntry): HTMLElement {
 		renderRich(article.appendChild(el("div", s.details)), e.suggestion);
 	}
 	return article;
+}
+
+/** Discuss needs the harness's own source: its buttons show only while an "ouroboros" folder is open. */
+export function syncDiscuss() {
+	panel?.body.classList.toggle(s.noDiscuss!, !openFolder("ouroboros"));
 }
 
 export function renderFeedback(m: FeedbackMessage) {
@@ -109,6 +114,7 @@ export function renderFeedback(m: FeedbackMessage) {
 			: [el("p", s.empty, "No feedback yet. Agents file an entry when the harness gets in their way.")]),
 	);
 	panel.footer.textContent = m.path ? `Saved in ${m.path}` : "";
+	syncDiscuss();
 	if (panel.isOpen) return markSeen();
 	const n = unseenCount(m.entries, readSeen());
 	panel.setBadge(n ? String(n) : undefined, `${n} new`);
