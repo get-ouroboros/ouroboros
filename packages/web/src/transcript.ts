@@ -4,7 +4,7 @@ import { type AgentEvent, IMAGE_TYPES, type ImageAttachment, imageMimeType, inpu
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
 import { type AgentCard, baseLabel, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
-import { paneRoles, primaryRole, roleLabel, store } from "./store.ts";
+import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -846,18 +846,29 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElemen
 	const actions = box.appendChild(el("div", css.permActions));
 	const submit = actions.appendChild(el("button", ui.primary, "Send answers"));
 	submit.type = "submit";
+	// A reviewer's answered questions often amount to instructions for the builder: offer to send them there instead.
+	const primary = primaryRole();
+	const toPrimary = primary && primary !== role ? actions.appendChild(el("button", ui.ghost, `Send to ${lowerLabel(primary)}`)) : undefined;
+	if (toPrimary && primary) {
+		toPrimary.type = "submit";
+		toPrimary.title = `Send these answers to the ${lowerLabel(primary)} instead of the ${lowerLabel(role)}`;
+	}
 	box.onsubmit = (ev) => {
 		ev.preventDefault();
+		const to = ev.submitter === toPrimary ? primary : undefined; // the primary role when forwarding
 		const parts = qs.flatMap((q, i) => {
 			const a = answers[i]!.value.trim();
 			return a ? [`> ${q.question.replace(/\n/g, "\n> ")}\n\n${a}`] : [];
 		});
 		if (!parts.length) return flash("Type an answer to at least one question.");
-		const text = `Answers to your outstanding question${parts.length === 1 ? "" : "s"}:\n\n${parts.join("\n\n")}`;
-		if (!sendMessage(role, text)) return flash("Can't send right now.");
+		const n = parts.length === 1 ? "" : "s";
+		const text = to
+			? `The ${lowerLabel(role)} asked the question${n} below; here are my answer${n}. Act on them:\n\n${parts.join("\n\n")}`
+			: `Answers to your outstanding question${n}:\n\n${parts.join("\n\n")}`;
+		if (!sendMessage(to ?? role, text)) return flash("Can't send right now.");
 		for (const a of answers) a.disabled = true;
 		for (const b of box.querySelectorAll("button")) b.disabled = true;
-		actions.replaceChildren(el("span", css.allowed, "Answered"));
+		actions.replaceChildren(el("span", css.allowed, to ? `Sent to ${lowerLabel(to)}` : "Answered"));
 	};
 	return box;
 }
