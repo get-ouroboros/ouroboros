@@ -821,9 +821,9 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElemen
 	const list = box.appendChild(el("ol", css.outstandingList));
 	const answers = qs.map((q) => {
 		const li = list.appendChild(el("li"));
-		li.append(el("div", css.outstandingQ, q.question));
+		renderRich(li.appendChild(el("div", css.outstandingQ)), q.question);
 		li.append(el("div", css.outstandingWho, `Asked by ${q.subagent ? `${q.subagent} (subagent of the ${q.role})` : `the ${q.role}`}`));
-		if (q.context) li.append(el("div", css.outstandingContext, q.context));
+		if (q.context) renderRich(li.appendChild(el("div", css.outstandingContext)), q.context);
 		const answer = el("textarea", css.outstandingAnswer);
 		answer.rows = 1;
 		answer.placeholder = "Your answer (leave empty to skip)";

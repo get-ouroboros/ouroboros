@@ -296,10 +296,10 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 
 .outstanding { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; background: var(--raised); }
 .outstandingTitle { font-weight: 600; margin-bottom: 6px; }
-.outstandingList { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
-.outstandingQ { white-space: pre-wrap; overflow-wrap: anywhere; }
+.outstandingList { margin: 0; padding-left: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.outstandingQ { overflow-wrap: anywhere; }
 .outstandingWho { color: var(--muted); font-size: 12px; }
-.outstandingContext { color: var(--text-soft); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+.outstandingContext { color: var(--text-soft); overflow-wrap: anywhere; margin-top: 2px; }
 .outstandingOptions { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; color: var(--text-soft); }
 .outstandingPick { font-size: 13px; padding: 3px 10px; border-radius: 999px; }
 .outstandingPick:hover:not(:disabled) { border-color: var(--clay); }
