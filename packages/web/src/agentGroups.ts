@@ -10,9 +10,12 @@ export interface AgentGroupInfo {
 
 export type AgentGrouping = (sub: AgentGroupInfo) => string | undefined;
 
-let grouping: AgentGrouping | undefined;
+/** The default: group subagents under their type (e.g. "implementer"); those without one stay ungrouped. */
+export const groupByType: AgentGrouping = (sub) => sub.type;
 
-/** Set (or with undefined clear) how the sidebar's subagent list is grouped; see setAgentGrouping in extend.ts. */
+let grouping: AgentGrouping | undefined = groupByType;
+
+/** Set (or with undefined clear; the default groups by type) how the sidebar's subagent list is grouped; see setAgentGrouping in extend.ts. */
 export function setAgentGrouping(fn: AgentGrouping | undefined) {
 	grouping = fn;
 }
