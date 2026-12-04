@@ -36,6 +36,8 @@ export function roleLabel(role: string): string {
 	return store.state?.agents?.find((a) => a.id === role)?.label ?? role.charAt(0).toUpperCase() + role.slice(1);
 }
 
+export const lowerLabel = (r: string) => roleLabel(r).toLowerCase();
+
 /** Whether the session has the loop / plan mode; assumed on until the first state arrives. */
 export const hasFeature = (f: "loop" | "plan") => store.state?.features?.[f] ?? true;
 

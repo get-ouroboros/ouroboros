@@ -7,7 +7,7 @@ import { flash, isOnline, send } from "./connection.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
+import { EFFORTS, hasFeature, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
@@ -775,8 +775,6 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		return true;
 	};
 }
-
-const lowerLabel = (r: string) => roleLabel(r).toLowerCase();
 
 function placeholder(role: Role, steering: boolean, inLoop: boolean): string {
 	const primary = role === primaryRole();
