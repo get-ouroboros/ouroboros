@@ -14,6 +14,7 @@ import { groupSessions, openFolderDialog } from "./workspaces.ts";
 
 let list: HTMLUListElement;
 let nav: HTMLElement;
+let versionLabel: HTMLElement;
 let toggle: HTMLButtonElement;
 let folderButton: HTMLButtonElement;
 /** The launch directory, once a sessions message has brought it. */
@@ -147,7 +148,7 @@ export function initSidebar() {
 		if (root !== undefined) openFolderDialog(root);
 	});
 	list = el("ul", s.list);
-	nav.append(folderButton, list, el("p", s.version, `Ouroboros v${version}`));
+	nav.append(folderButton, list, (versionLabel = el("p", s.version, `Ouroboros v${version}`)));
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
@@ -289,4 +290,9 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 		}),
 	);
 	syncCurrentPick();
+}
+
+/** Shows the launcher's full version (with commit and "(dev)" marker) in place of the package version. */
+export function setVersion(full: string) {
+	versionLabel.textContent = `Ouroboros v${full}`;
 }

@@ -270,6 +270,7 @@ const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUS
 const serve = (p: number) =>
 	startServer({
 		sessions,
+		version: VERSION,
 		port: p,
 		host: cfg.server?.host,
 		token: cfg.server?.token,

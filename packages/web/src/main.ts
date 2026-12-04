@@ -14,7 +14,7 @@ import { notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { applyWorkspacePrefs, createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { initSettings, renderSettings } from "./settings.ts";
-import { initSidebar, renderSessions } from "./sidebar.ts";
+import { initSidebar, renderSessions, setVersion } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
@@ -122,6 +122,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderPanes();
 			break;
 		}
+		case "version":
+			setVersion(m.version);
+			break;
 		case "feedback":
 			renderFeedback(m);
 			break;

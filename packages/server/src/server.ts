@@ -24,6 +24,8 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** The sessions served; or a single `session` (then new sessions can't be created). */
 	sessions?: SessionManager;
 	session?: Session;
+	/** Full app version shown in the sidebar, e.g. "0.1.1 37e8d64 (dev)"; the page shows its package version without it. */
+	version?: string;
 	/** 0 picks a free port (tests). */
 	port: number;
 	/** The `<label>.localhost` name the page is reached at; a fresh random one per launch by default. */
@@ -82,7 +84,7 @@ function checkRemoteHost(hostname: string) {
 	return h;
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote, version }: ServerOptions<M>) {
 	if (!isLocalHost(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	// Set at startup or later by enableRemote.
 	let remoteHost = remote && checkRemoteHost(remote.hostname);
@@ -163,6 +165,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				ws.send(JSON.stringify({ type: "replay", events: session.history() }));
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
 				ws.send(sessionsMsg());
+				if (version) ws.send(JSON.stringify({ type: "version", version }));
 				const sm = settingsMsg();
 				if (sm) ws.send(sm);
 				const fm = feedbackMsg();
