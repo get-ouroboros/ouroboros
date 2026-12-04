@@ -383,6 +383,11 @@ export type ClientMessage = { id?: string } & (
 	 *  it, absolute or relative to the root (default: the root). prompt is sent to the new session's main agent as its
 	 *  first message. */
 	| { type: "newSession"; cwd?: string; prompt?: string }
+	/** Start a fork of the session this client shows: a new session in its directory with its models, efforts, loop
+	 *  settings and transcript, whose agents continue forks of its conversations (Claude; other backends start fresh).
+	 *  The source session is untouched. Replies { type: "sessionCreated", id, note? }, note naming roles that start
+	 *  fresh. prompt is sent to the fork's main agent as its first message. */
+	| { type: "forkSession"; prompt?: string }
 	/** List the subdirectories of path (relative to the workspace root, default the root); replies { type: "dirs" } & DirListing. */
 	| { type: "listDirs"; path?: string }
 	/** Close a session, including the one this client shows; closing the last one opens a fresh one in its directory. */

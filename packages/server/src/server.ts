@@ -296,6 +296,13 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 	if (entry.id !== id) throw new Error("This session was closed; reload the page.");
 	const session = entry.session;
 	switch (m.type) {
+		case "forkSession": {
+			if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
+			const { id: newId, session: s, note } = sessions.fork(id);
+			reply({ type: "sessionCreated", id: newId, ...(note && { note }) });
+			if (m.prompt) return s.chat(s.primary, m.prompt);
+			return;
+		}
 		case "chat":
 			return session.chat(m.role, String(m.text ?? ""), m.images, {
 				...(typeof m.spec === "string" && m.spec.trim() && { spec: m.spec }),

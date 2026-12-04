@@ -150,6 +150,8 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "sessionCreated":
 			switchSession(m.id);
+			// A fork whose agents couldn't all continue the conversation.
+			if (m.note) flash(m.note);
 			break;
 		default:
 			if (dispatchCustom(m as CustomMessage)) return true;

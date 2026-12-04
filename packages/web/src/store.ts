@@ -16,7 +16,7 @@ export type ServerMessage =
 	| { type: "rejected"; message: string; id?: string }
 	| { type: "sessions"; sessions: SessionSummary[]; root?: string }
 	| ({ type: "dirs"; id?: string } & DirListing)
-	| { type: "sessionCreated"; id: string }
+	| { type: "sessionCreated"; id: string; note?: string }
 	| { type: "remoteEnabled"; url?: string; error?: string; id?: string }
 	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. */
 	| { type: "remote"; url?: string }

@@ -2,7 +2,7 @@
 // get about the others working in the same or overlapping directories.
 
 import { newSessionId } from "./persist.ts";
-import type { Session } from "./session.ts";
+import type { Session, SessionFork } from "./session.ts";
 import { sep } from "node:path";
 import type { DirListing, SessionSummary } from "@zolbooo/ouroboros-protocol/types";
 import { listDirs, resolveWorkspace } from "./workspace.ts";
@@ -12,8 +12,9 @@ export interface ManagedSession {
 	session: Session;
 }
 
-/** Builds a session with the given id; `peers` is its SessionOptions.peers, `cwd` its directory (default: the builder's). */
-export type SessionBuilder = (id: string, peers: () => string | undefined, cwd?: string) => Session;
+/** Builds a session with the given id; `peers` is its SessionOptions.peers, `cwd` its directory (default: the builder's),
+ *  `fork` what it starts from when it is a fork of another session (see SessionManager.fork). */
+export type SessionBuilder = (id: string, peers: () => string | undefined, cwd?: string, fork?: SessionFork) => Session;
 
 export type ManagerEvent = { type: "added" | "removed" | "changed"; id: string };
 
@@ -30,10 +31,10 @@ export class SessionManager {
 	) {}
 
 	/** Adds a session built by `build` (default: the manager's builder) under `id`. */
-	add(id: string, build: SessionBuilder | undefined = this.build, cwd?: string): ManagedSession {
+	add(id: string, build: SessionBuilder | undefined = this.build, cwd?: string, fork?: SessionFork): ManagedSession {
 		if (!build) throw new Error("New sessions are not available.");
 		if (this.entries.has(id)) throw new Error(`Session ${id} already exists.`);
-		const session = build(id, () => this.peerNote(id), cwd);
+		const session = build(id, () => this.peerNote(id), cwd, fork);
 		let key = this.keyOf(id, session);
 		const unsub = session.subscribe((e) => {
 			if (e.type !== "state" && e.type !== "permission" && e.type !== "question" && e.type !== "permission-resolved" && e.type !== "question-resolved") return;
@@ -52,6 +53,15 @@ export class SessionManager {
 	create(path?: string): ManagedSession {
 		if (path === undefined) return this.add(this.newId());
 		return this.add(this.newId(), undefined, resolveWorkspace(this.requireRoot(), path).cwd);
+	}
+
+	/** A new session in session `id`'s directory, built from its forkSource(): same models, efforts and loop settings,
+	 *  its transcript, and forks of its agents' conversations. The source session is left as it is. */
+	fork(id: string): ManagedSession & { note?: string } {
+		const src = this.entries.get(id);
+		if (!src) throw new Error(`No session ${id}.`);
+		const fork = src.session.forkSource();
+		return { ...this.add(this.newId(), undefined, src.session.cwd, fork), ...(fork.note && { note: fork.note }) };
 	}
 
 	/** The subdirectories of `path` inside the root. */

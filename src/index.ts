@@ -117,7 +117,8 @@ const workspacePrefs = new WorkspacePrefsStore();
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resumeIds` are the
  * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume. `opts` are its models and loop settings (default: its directory's saved preferences, with the launch's flags winning).
  */
-function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory, opts: SessionSettings = settingsFrom(workspacePrefs.get(dir), cfg.flags)) {
+function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory, opts: SessionSettings = settingsFrom(workspacePrefs.get(dir), cfg.flags), fork = false) {
+	const saved = fork ? {} : resume;
 	const store = new SessionStore({
 		id,
 		cwd: dir,
@@ -126,7 +127,8 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		finish: opts.finish,
 		yolo: cfg.yolo,
 		loopEnabled: settings.get().loopEnabled,
-		roles: { builder: { ...opts.builder, sessionId: resume.builder }, simplifier: { ...opts.simplifier, sessionId: resume.simplifier }, planner: { spec: opts.planner.spec, effort: opts.planner.effort, sessionId: resume.planner } },
+		// A fork's resume ids are the source's conversations: its own ids are saved once its forks start.
+		roles: { builder: { ...opts.builder, sessionId: saved.builder }, simplifier: { ...opts.simplifier, sessionId: saved.simplifier }, planner: { spec: opts.planner.spec, effort: opts.planner.effort, sessionId: saved.planner } },
 	});
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
@@ -140,6 +142,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 				yolo: cfg.yolo,
 				readOnly: o.role !== "builder",
 				resumeSessionId,
+				forkSession: fork,
 				onSessionId: (sid) => safeSave(() => {
 					store.setSessionId(o.role, sid);
 					saveWorkspaceFile();
@@ -190,7 +193,14 @@ settings.subscribe((s) => {
 	for (const store of stores.values()) safeSave(() => store.setLoopEnabled(s.loopEnabled));
 });
 process.on("exit", () => wakeLock.dispose());
-const sessions = new SessionManager(buildSession, newSessionId, cwd);
+const sessions = new SessionManager(
+	(id, peers, dir, fork) =>
+		fork
+			? buildSession(id, peers, dir, fork.resume, fork.restore, settingsFrom(fork), true)
+			: buildSession(id, peers, dir),
+	newSessionId,
+	cwd,
+);
 // The open sessions that have started, primary first (closed sessions are no longer in the manager).
 const workspaceSessions = () => sessions.all().map((e) => e.id).filter((id) => stores.get(id)?.started);
 const saveWorkspaceFile = () =>

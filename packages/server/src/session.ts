@@ -82,6 +82,19 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 
 const FINISH_PHASES: Record<Finish, string> = { commit: "Committing", multi: "Committing", pr: "Opening the pull request", custom: "Delivering the changes" };
 
+/** A session's starting point for a fork of it (Session.forkSource). */
+export interface SessionFork {
+	/** The source's roles with their current spec and effort (the shape of saved workspace preferences). */
+	roles: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>;
+	rounds: number;
+	finish: Finish;
+	/** Per role, the backend conversation to fork. */
+	resume: Partial<Record<AgentRole, string>>;
+	restore: NonNullable<SessionOptions["restore"]>;
+	/** Names the roles whose conversation the fork can't continue (their backend can't fork): they start fresh. */
+	note?: string;
+}
+
 export interface SessionOptions {
 	create: BackendFactory;
 	parseSpec: (spec: string) => { kind: BackendKind; model: string };
@@ -416,6 +429,29 @@ export class Session {
 			features: { ...this.features },
 			...(this.extraData && { extra: this.extraData }),
 		};
+	}
+
+	/**
+	 * What a fork of this session starts from (SessionManager.fork): every role's current model and effort, the
+	 * backend conversation to fork where the role's backend can fork one (Claude; other kinds start fresh and are
+	 * named in `note`), the loop settings and the transcript. Works mid-turn: a Claude fork continues from the
+	 * last message the SDK has saved, and the fork's restore closes turns that were still open.
+	 */
+	forkSource(): SessionFork {
+		const roles: SessionFork["roles"] = {};
+		const resume: SessionFork["resume"] = {};
+		const unforked: string[] = [];
+		for (const def of this.roleDefs) {
+			const b = this.backends[def.id];
+			const sessionId = b.kind === "claude" ? b.currentSessionId?.() : undefined;
+			// A Claude role without a conversation never ran, so it loses nothing; other kinds can't fork theirs.
+			if (b.kind !== "claude" && this.turnSeq > 0) unforked.push(def.label);
+			roles[def.id] = { spec: `${b.kind}:${b.getModel()}`, effort: b.getEffort() };
+			if (sessionId) resume[def.id] = sessionId;
+		}
+		const one = unforked.length === 1;
+		const note = unforked.length ? `${unforked.join(" and ")} can't fork ${one ? "its" : "their"} conversation and start${one ? "s" : ""} fresh.` : undefined;
+		return { roles, rounds: this.rounds, finish: this.finish, resume, restore: { events: this.history(), title: this.title, lastTask: this.lastTask }, ...(note && { note }) };
 	}
 
 	/** The session's sidebar entry, less its id. */
