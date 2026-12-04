@@ -239,7 +239,12 @@ export async function closeCurrentSession(): Promise<void> {
 
 /** Start a session in the folder of the one on show (the composer's /new), with an optional first message. */
 export function newSessionHere(prompt?: string) {
-	send({ type: "newSession", cwd: (root !== undefined && onShow?.session.cwd) || undefined, ...(prompt && { prompt }) });
+	newSession(onShow?.session.cwd, prompt);
+}
+
+/** Start a session in `cwd` (the default directory when omitted or the server has no workspace root), with an optional first message. */
+export function newSession(cwd?: string, prompt?: string) {
+	send({ type: "newSession", cwd: (root !== undefined && cwd) || undefined, ...(prompt && { prompt }) });
 }
 
 /** A lone session with nothing in it yet (what closing the last session leaves): listed as no sessions. */
@@ -275,7 +280,7 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string) {
 			add.title = g.label ? `New session in ${g.label}` : "New session";
 			add.setAttribute("aria-label", add.title);
 			add.append(icon("plus"));
-			add.addEventListener("click", () => send({ type: "newSession", cwd: g.cwd || undefined }));
+			add.addEventListener("click", () => newSession(g.cwd));
 			if (g.sessions.length) li.appendChild(el("ul", s.groupList)).append(...g.sessions.map(item));
 			return li;
 		}),
