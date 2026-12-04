@@ -18,7 +18,9 @@ import tr from "./transcript.module.css";
 /** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far
  *  (lowercased; `raw` as typed); one that has to fetch them returns what it has and calls `refresh` once they arrive. */
 type Complete = (role: Role, typed: string, raw: string, refresh: () => void) => { name: string; hint: string }[];
-const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete }[] = [
+/** The finish modes a composer command can set (`finish`: the mode it sets, as the finish selector does). */
+type CommandFinish = Exclude<Finish, "custom">;
+const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; finish?: CommandFinish }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset both agents" },
@@ -31,9 +33,16 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>", arg: true, complete: modelChoices },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
+	// Below /model so that "/m" still completes to it first.
+	{ name: "/commit", hint: "Finish loops with a commit on the current branch", finish: "commit" },
+	{ name: "/mc", hint: "Finish loops with a series of atomic commits, one concern each", finish: "multi" },
+	{ name: "/multi-commit", hint: "Finish loops with a series of atomic commits (same as /mc)", finish: "multi" },
+	{ name: "/pr", hint: "Finish loops by opening a pull request", finish: "pr" },
 	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
 	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
 ];
+/** How each finish mode a command can set is named in its confirmation. */
+const FINISH_LABELS: Record<CommandFinish, string> = { commit: "a commit", multi: "a series of atomic commits", pr: "a pull request" };
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
 const loopPref = pref("loopMode", "on", ["on", "off"]);
 
@@ -390,6 +399,15 @@ function createPane(role: Role) {
 				send({ type: "setRounds", rounds });
 				if (!loopMode()) setLoop(true);
 				return flash(`Loop on with ${rounds} review round${rounds === 1 ? "" : "s"}.`);
+			}
+			// "/commit", "/mc" (or "/multi-commit"), "/pr": how finished loops deliver their changes, as the finish selector sets.
+			const finish = COMMANDS.find((cmd) => cmd.name === text)?.finish;
+			if (finish && role === primaryRole()) {
+				if (!hasLoop()) return flash("This session has no loop.");
+				if (!isOnline()) return;
+				p.input.value = "";
+				send({ type: "setFinish", finish });
+				return flash(`Loops finish with: ${FINISH_LABELS[finish]}.`);
 			}
 			if (text === "/review" && role === primaryRole()) {
 				if (!hasLoop()) return flash("This session has no loop.");
