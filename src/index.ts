@@ -110,6 +110,9 @@ function settingsFrom(saved: WorkspacePrefs, flags: CliConfig["flags"] = {}): Se
 
 const workspacePrefs = new WorkspacePrefsStore();
 
+/** The transcript as its saved file holds it. */
+const historyOf = (s: Session): SavedHistory => ({ title: s.title, lastTask: s.lastTask, events: s.history() });
+
 /**
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resume` are the
  * backend sessions to continue per role (the CLI's --resume, or a fork's copied conversations), `restore` the saved transcript. `opts` are its models and loop settings (default: its directory's saved preferences, with the launch's flags winning).
@@ -158,7 +161,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		restore,
 		peers,
 	});
-	const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
+	const savedHistory = () => historyOf(session);
 	// Model and loop choices the user changes become the workspace's preferences for its next sessions.
 	trackChoices(session, store, (prefs) => workspacePrefs.update(dir, prefs), safeSave);
 	session.subscribe(() => store.scheduleHistory(savedHistory));
@@ -187,10 +190,19 @@ settings.subscribe((s) => {
 });
 process.on("exit", () => wakeLock.dispose());
 const sessions = new SessionManager(
-	(id, peers, dir, fork) =>
-		fork
-			? buildSession(id, peers, dir, fork.resume, fork.restore, settingsFrom(fork))
-			: buildSession(id, peers, dir),
+	(id, peers, dir, fork) => {
+		if (!fork) return buildSession(id, peers, dir);
+		const session = buildSession(id, peers, dir, fork.resume, fork.restore, settingsFrom(fork));
+		// A fork resumes its own copied conversations from the start, so no new backend session id will trigger a
+		// save: write its session and copied transcript now, or --resume would not find them.
+		const store = stores.get(id)!;
+		safeSave(() => {
+			store.save();
+			store.scheduleHistory(() => historyOf(session));
+			store.flushHistory();
+		});
+		return session;
+	},
 	newSessionId,
 	cwd,
 );
@@ -202,6 +214,9 @@ const saveWorkspaceFile = () =>
 		if (ids.length) saveWorkspace(workspaceId, ids, undefined, serverAddress);
 	});
 sessions.subscribe((e) => {
+	// A session that starts out resumable (a fork) joins the workspace at once. Before the server is up, the
+	// launch's own sessions are still being added; the workspace file is written once it is.
+	if (e.type === "added" && serverAddress && stores.get(e.id)?.started) saveWorkspaceFile();
 	if (e.type === "removed") {
 		safeSave(() => stores.get(e.id)?.flushHistory());
 		// A session the user closed is no longer part of the workspace.
