@@ -814,6 +814,25 @@ function openResend(role: Role, text: string, images: ImageAttachment[] | undefi
 	touched();
 }
 
+const ANSWERS_HEAD = "Answers to your outstanding question";
+/** Non-primary roles (the reviewer) the user just answered: their reply to the answers gets a "Send to builder" button. */
+const answered = new Set<Role>();
+
+/** Under a reviewer's reply to the user's answers: forward that reply to the primary role (the builder). */
+function forwardButton(role: Role, reply: string): HTMLElement {
+	const primary = primaryRole()!;
+	const bar = el("div", css.permActions);
+	const btn = bar.appendChild(el("button", ui.ghost, `Send to ${lowerLabel(primary)}`));
+	btn.type = "button";
+	btn.title = `Send the ${lowerLabel(role)}'s reply to the ${lowerLabel(primary)}`;
+	btn.onclick = () => {
+		const text = `The ${lowerLabel(role)} reviewed your work and, after I answered its questions, sent the instructions below. It cannot edit files, so acting on them is up to you.\n\n<instructions>\n${reply}\n</instructions>`;
+		if (!sendMessage(primary, text)) return flash("Can't send right now.");
+		bar.replaceChildren(el("span", css.allowed, `Sent to ${lowerLabel(primary)}`));
+	};
+	return bar;
+}
+
 /** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. */
 function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElement {
 	const box = el("form", css.outstanding);
@@ -846,29 +865,18 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElemen
 	const actions = box.appendChild(el("div", css.permActions));
 	const submit = actions.appendChild(el("button", ui.primary, "Send answers"));
 	submit.type = "submit";
-	// A reviewer's answered questions often amount to instructions for the builder: offer to send them there instead.
-	const primary = primaryRole();
-	const toPrimary = primary && primary !== role ? actions.appendChild(el("button", ui.ghost, `Send to ${lowerLabel(primary)}`)) : undefined;
-	if (toPrimary && primary) {
-		toPrimary.type = "submit";
-		toPrimary.title = `Send these answers to the ${lowerLabel(primary)} instead of the ${lowerLabel(role)}`;
-	}
 	box.onsubmit = (ev) => {
 		ev.preventDefault();
-		const to = ev.submitter === toPrimary ? primary : undefined; // the primary role when forwarding
 		const parts = qs.flatMap((q, i) => {
 			const a = answers[i]!.value.trim();
 			return a ? [`> ${q.question.replace(/\n/g, "\n> ")}\n\n${a}`] : [];
 		});
 		if (!parts.length) return flash("Type an answer to at least one question.");
-		const n = parts.length === 1 ? "" : "s";
-		const text = to
-			? `The ${lowerLabel(role)} asked the question${n} below; here are my answer${n}. Act on them:\n\n${parts.join("\n\n")}`
-			: `Answers to your outstanding question${n}:\n\n${parts.join("\n\n")}`;
-		if (!sendMessage(to ?? role, text)) return flash("Can't send right now.");
+		const text = `${ANSWERS_HEAD}${parts.length === 1 ? "" : "s"}:\n\n${parts.join("\n\n")}`;
+		if (!sendMessage(role, text)) return flash("Can't send right now.");
 		for (const a of answers) a.disabled = true;
 		for (const b of box.querySelectorAll("button")) b.disabled = true;
-		actions.replaceChildren(el("span", css.allowed, to ? `Sent to ${lowerLabel(to)}` : "Answered"));
+		actions.replaceChildren(el("span", css.allowed, "Answered"));
 	};
 	return box;
 }
@@ -1048,6 +1056,7 @@ function rewindPane(p: Pane, mid: string) {
 
 export function clearPane(p: Pane) {
 	p.log.replaceChildren();
+	answered.delete(p.role);
 	p.turns.clear();
 	p.tools.clear();
 	p.subagents.clear();
@@ -1097,6 +1106,7 @@ export function renderEvent(e: SessionEvent): void {
 					touched();
 				} else append(e.role, msg);
 			} else append(e.role, userMessage(e));
+			if (e.role !== primaryRole() && e.text.startsWith(ANSWERS_HEAD)) answered.add(e.role);
 			break;
 		case "steer-delivered":
 			steerDelivered(e.role, e.ids, e.turn);
@@ -1146,11 +1156,18 @@ export function renderEvent(e: SessionEvent): void {
 		case "turn-end": {
 			for (const d of panes[e.role].log.querySelectorAll<HTMLElement>("[data-live]")) delete d.dataset.live;
 			endTasks(panes[e.role]);
+			const ok = e.stopReason === "end_turn" || e.stopReason === "success";
 			const bits: string[] = [];
 			if (e.stopReason === "cancelled") bits.push("interrupted");
-			else if (e.stopReason !== "end_turn" && e.stopReason !== "success") bits.push(`stopped: ${e.stopReason}`);
+			else if (!ok) bits.push(`stopped: ${e.stopReason}`);
 			if (e.costUsd != null) bits.push(money(e.costUsd));
 			if (bits.length) turnBox(e.role, e.turn).box.append(el("div", css.turnEnd, bits.join(" · ")));
+			// The reviewer has addressed the user's answers: offer to pass its reply on to the builder.
+			const t = answered.delete(e.role) && ok ? panes[e.role].turns.get(e.turn) : undefined;
+			if (t?.kind === "text" && t.block) {
+				const reply = streamedText(t.block).trim();
+				if (reply) t.box.append(forwardButton(e.role, reply));
+			}
 			touched();
 			break;
 		}
