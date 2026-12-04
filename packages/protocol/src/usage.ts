@@ -202,7 +202,7 @@ export function usageText(u: Usage): string {
 /** The most pressing window's pace as a short label, e.g. "on pace", "ahead: ~130% by reset", "limit in ~40m".
  *  Besides the plan-wide windows, counts the per-model limits (e.g. Fable's weekly cap) of the groups the current
  *  model uses, naming the group in the label ("Fable wk limit in ~3h"). */
-export function trajectory(u: Usage, now = Date.now()): { level: PaceLevel; text: string } | undefined {
+export function trajectory(u: Usage, now = Date.now()): { level: PaceLevel; text: string; reached?: boolean } | undefined {
 	const all = limitWindows(u);
 	const rank: Record<PaceLevel, number> = { ok: 0, ahead: 1, limit: 2 };
 	let worst: { w: UsageWindow; group: string; p: Pace } | undefined;
@@ -214,7 +214,7 @@ export function trajectory(u: Usage, now = Date.now()): { level: PaceLevel; text
 	const { w, group, p } = worst;
 	const name = [group, all.length > 1 ? windowLabel(w.window) : ""].filter(Boolean).join(" ");
 	const pre = name ? `${name} ` : "";
-	if (p.level === "limit") return { level: "limit", text: p.hitInMs ? `${pre}limit in ~${formatDuration(p.hitInMs)}` : `${pre}limit reached` };
+	if (p.level === "limit") return p.hitInMs ? { level: "limit", text: `${pre}limit in ~${formatDuration(p.hitInMs)}` } : { level: "limit", text: `${pre}limit reached`, reached: true };
 	if (p.level === "ahead") return { level: "ahead", text: `${pre}ahead: ~${Math.round(p.projected * 100)}% by reset` };
 	return { level: "ok", text: "on pace" };
 }

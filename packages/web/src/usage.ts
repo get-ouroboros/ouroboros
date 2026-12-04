@@ -66,8 +66,9 @@ function renderPopover(pop: HTMLElement, u: Usage, provider: string, now = Date.
 			}
 			for (const w of g.windows) sec.append(row(w, now));
 			// Every limit gets its own pace, so a per-model cap (e.g. Fable's weekly) shows how fast it is filling.
+			// Skipped once a limit is reached: that window's row already says "Limit reached".
 			const t = trajectory({ windows: g.windows }, now);
-			if (t) sec.append(el("div", `${s.popPace} ${s[t.level]}`, t.text));
+			if (t && !t.reached) sec.append(el("div", `${s.popPace} ${s[t.level]}`, t.text));
 			parts.push(sec);
 		}
 	}

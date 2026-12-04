@@ -160,7 +160,7 @@ describe("pace and trajectory", () => {
 		expect(pace(win5h(0.1, 0.05), NOW)).toBeUndefined();
 		expect(pace({ window: "5h", usedFraction: 0 }, NOW)).toEqual({ level: "ok", projected: 0 });
 		expect(pace(win5h(1, 1), NOW)).toEqual({ level: "limit", projected: 1, hitInMs: 0 });
-		expect(trajectory({ windows: [win5h(1, 1)] }, NOW)!.text).toBe("limit reached");
+		expect(trajectory({ windows: [win5h(1, 1)] }, NOW)).toEqual({ level: "limit", text: "limit reached", reached: true });
 	});
 });
 
