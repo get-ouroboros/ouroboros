@@ -302,6 +302,10 @@ try {
 serverAddress = { host: server.host, port: server.port, token: server.token };
 saveWorkspaceFile();
 
+// Whether the r/b/c key presses are handled (stdin is a terminal); the banner lists them only then.
+const keys = process.stdin.isTTY === true;
+const printRunning = (remote?: { url: string; qr?: string }) => console.log(formatRunning(cwd, server.url, VERSION, keys, remote));
+
 /** --remote at startup, or /rc from the page: serve the page on the tailnet and print the Phone URL. Resolves to
  *  that URL; rejects with why it can't. Concurrent calls share one attempt. */
 function enableRemote(ts?: Tailnet): Promise<string> {
@@ -320,7 +324,7 @@ function enableRemote(ts?: Tailnet): Promise<string> {
 			if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
 		});
 		const url = server.remoteUrl!;
-		console.log(formatRunning(cwd, server.url, VERSION, { url, qr: qrCode(url) }));
+		printRunning({ url, qr: qrCode(url) });
 		return url;
 	})().finally(() => {
 		enabling = undefined;
@@ -337,8 +341,50 @@ if (tailscale) {
 		printResumeHint();
 		fail(`--remote: ${(e as Error).message}`);
 	}
-} else console.log(formatRunning(cwd, server.url, VERSION));
-if (cfg.open && process.platform === "darwin") Bun.spawn(["open", server.url], { stdout: "ignore", stderr: "ignore" });
+} else printRunning();
+const openBrowser = () => {
+	const cmd = process.platform === "darwin" ? ["open"] : ["xdg-open"];
+	try {
+		Bun.spawn([...cmd, server.url], { stdout: "ignore", stderr: "ignore" });
+	} catch (e) {
+		printWarning(`couldn't open the browser: ${(e as Error).message}`);
+	}
+};
+async function copyUrl() {
+	const phone = proxy ? server.remoteUrl : undefined;
+	const url = phone ?? server.url;
+	const cmd = process.platform === "darwin" ? ["pbcopy"] : ["xclip", "-selection", "clipboard"];
+	try {
+		const p = Bun.spawn(cmd, { stdin: Buffer.from(url), stdout: "ignore", stderr: "ignore" });
+		if ((await p.exited) !== 0) throw new Error(`${cmd[0]} failed`);
+		printStatus(`Copied ${phone ? "the Phone URL" : "the URL"} to the clipboard.`);
+	} catch (e) {
+		printWarning(`couldn't copy the URL: ${(e as Error).message}`);
+	}
+}
+if (cfg.open) openBrowser();
+
+// Key presses: r remote control, b open in browser, c copy the URL. Raw mode swallows Ctrl+C, so it quits here.
+if (keys) {
+	process.stdin.setRawMode(true);
+	process.stdin.setEncoding("utf8");
+	process.stdin.on("data", (data: string) => {
+		for (const key of data.toLowerCase()) {
+			if (key === "\x03" || key === "\x04") void quit();
+			else if (quitting) continue;
+			else if (key === "b") openBrowser();
+			else if (key === "c") void copyUrl();
+			else if (key === "r") {
+				if (proxy) printStatus("Remote control is already on.");
+				else {
+					printStatus("Turning on remote control…");
+					enableRemote().catch((e) => printWarning(`remote control: ${(e as Error).message}`));
+				}
+			}
+		}
+	});
+	process.stdin.resume();
+}
 
 async function quit() {
 	if (quitting) {
@@ -347,6 +393,7 @@ async function quit() {
 		process.exit(130);
 	}
 	quitting = true;
+	if (keys) process.stdin.setRawMode(false);
 	console.log();
 	printStatus("Shutting down…");
 	server.stop();

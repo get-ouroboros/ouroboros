@@ -335,7 +335,7 @@ export function qrCode(url: string): string | undefined {
 }
 
 /** The "running" lines printed once the server is up: the version, the working directory and the URL to open, plus the phone URL and its QR code with --remote. */
-export function formatRunning(cwd: string, url: string, version: string, remote?: { url: string; qr?: string }): string {
+export function formatRunning(cwd: string, url: string, version: string, keys: boolean, remote?: { url: string; qr?: string }): string {
 	const style = styler(process.stdout);
 	const home = process.env.HOME;
 	const dir = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
@@ -354,7 +354,7 @@ export function formatRunning(cwd: string, url: string, version: string, remote?
 				]
 			: []),
 		"",
-		`  ${style("2", "Press Ctrl+C to quit.")}`,
+		`  ${style("2", keys ? `Press ${remote ? "" : "r for remote control, "}b to open in browser, c to copy the URL, Ctrl+C to quit.` : "Press Ctrl+C to quit.")}`,
 	].join("\n");
 }
 
