@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { contextBreakdown, contextLevel, contextPercent, contextTitle, contextTokens, contextUsed, contextWindow, formatTokens } from "@zolbooo/ouroboros-protocol/context";
-import { subagentContext, subagentEffort } from "../src/backends/claude.ts";
+import { subagentContext } from "../src/backends/claude.ts";
 
 describe("contextUsed", () => {
 	test("sums fresh, cache-written, cache-read input and output", () => {
@@ -72,15 +72,5 @@ describe("subagentContext", () => {
 		expect(subagentContext("t1", "claude-haiku-5-5", { ...usage, output_tokens: 100 }, last)?.used).toBe(5110);
 		expect(subagentContext("t3", undefined, {}, last)).toBeUndefined();
 		expect(subagentContext("t4", "claude-opus-5-5", usage, last, "high")?.effort).toBe("high");
-	});
-});
-
-describe("subagentEffort", () => {
-	const agents = { implementer: { description: "d", prompt: "p", effort: "low" as const }, plain: { description: "d", prompt: "p" } };
-	test("uses the agent definition's effort, else the session's", () => {
-		expect(subagentEffort(agents, "implementer", "high")).toBe("low");
-		expect(subagentEffort(agents, "plain", "high")).toBe("high");
-		expect(subagentEffort(agents, "general-purpose", "high")).toBe("high");
-		expect(subagentEffort(undefined, undefined, "medium")).toBe("medium");
 	});
 });

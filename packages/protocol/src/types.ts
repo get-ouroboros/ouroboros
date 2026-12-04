@@ -101,6 +101,10 @@ export type AgentEvent =
 			agentId?: string;
 			/** For a subagent call: the kind of subagent it runs (e.g. Claude's subagent_type, "implementer"). */
 			subagentType?: string;
+			/** For a subagent call, on "started": the model it runs on as far as known up front (the call's own model, else its agent definition's, else the session's for an inheriting definition); a later context event may report the exact id. */
+			model?: string;
+			/** For a subagent call, on "started": its effort, when known. */
+			effort?: Effort;
 	  }
 	/** A message one agent sent another (Claude's SendMessage). parentId: the subagent call that sent it,
 	 *  if a subagent did; to: the recipient as the sender named it (an agent id or name). */

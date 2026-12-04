@@ -20,7 +20,7 @@ import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
-import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendOptions, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
@@ -160,6 +160,9 @@ export class ClaudeBackend implements Backend {
 	/** Subagent agent_id -> the Agent call that started it and that call's row. Kept across turns: a subagent resumed
 	 *  by SendMessage in a later turn still reports under its original call. */
 	private agentCalls = new Map<string, { id: string; tool: ToolInfo }>();
+	/** Agent tool id -> its subagent_type and effort. Kept across turns, like agentCalls: a subagent resumed by
+	 *  SendMessage in a later turn still reports under its original call, at its original effort. */
+	private subCalls = new Map<string, { type: string; effort?: Effort }>();
 
 	constructor(protected opts: ClaudeBackendOptions) {
 		this.role = opts.role;
@@ -291,7 +294,6 @@ export class ClaudeBackend implements Backend {
 		const handbacks = new Map<string, string>(); // Agent tool id -> its subagent's SubagentHandback message
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		const subContext = new Map<string, number>(); // Agent tool id -> its subagent's last reported context
-		const subTypes = new Map<string, string>(); // Agent tool id -> its subagent_type
 		const commands = new Map<string, string>(); // Bash/Monitor tool id -> its command
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
@@ -299,7 +301,7 @@ export class ClaudeBackend implements Backend {
 		let categories: ContextCategory[] | undefined; // the SDK's /context categories, as of the last turn end
 		const agentReports = new Map<string, string>(); // subagent agent_id -> its SubagentHandback message
 		const tasks = new TaskTracker(undefined, undefined, (taskId, toolId) => ({
-			type: this.agentTypes.get(taskId) ?? (toolId ? subTypes.get(toolId) : undefined),
+			type: this.agentTypes.get(taskId) ?? (toolId ? this.subCalls.get(toolId)?.type : undefined),
 			report: agentReports.get(taskId),
 			command: toolId ? commands.get(toolId) : undefined,
 		}));
@@ -358,15 +360,14 @@ export class ClaudeBackend implements Backend {
 						}
 					} else if (msg.parent_tool_use_id) {
 						this.feedbackCallers.seen(msg.agent_id, msg.message.model);
-						const subType = subTypes.get(msg.parent_tool_use_id);
-						if (msg.agent_id && subType) rememberAgent(this.agentTypes, msg.agent_id, subType);
-						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext, subagentEffort(options.agents, subType, this.effort));
+						const call = this.subCalls.get(msg.parent_tool_use_id);
+						if (msg.agent_id && call) remember(this.agentTypes, msg.agent_id, call.type);
+						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext, call ? call.effort : this.effort);
 						if (ev) onEvent(ev);
 					}
 					for (const block of msg.message.content) {
 						if (block.type === "tool_use") {
 							const args = (block.input ?? {}) as Record<string, unknown>;
-							if ((block.name === "Agent" || block.name === "Task") && typeof args.subagent_type === "string") subTypes.set(block.id, args.subagent_type);
 							if (typeof args.command === "string") commands.set(block.id, args.command);
 							const sent = agentMessage(block.name, args);
 							if (sent) {
@@ -378,13 +379,15 @@ export class ClaudeBackend implements Backend {
 							const summary = summarize(block.name, args);
 							const description = toolDescription(args, summary);
 							const subagentType = subagentKind(block.name, args);
+							const launch = subagentType ? subagentLaunch(options.agents, subagentType, args, this.model, this.effort) : undefined;
+							if (subagentType) remember(this.subCalls, block.id, { type: subagentType, effort: launch?.effort });
 							const tool = { name: toolName(block.name, args), summary, ...(description && { description }), ...(subagentType && { subagentType }), parentId: msg.parent_tool_use_id ?? undefined };
 							tools.set(block.id, tool);
 							if (block.name === "SubagentHandback" && msg.parent_tool_use_id && typeof args.message === "string") {
 								handbacks.set(msg.parent_tool_use_id, args.message);
 								if (msg.agent_id) agentReports.set(msg.agent_id, args.message);
 							}
-							onEvent({ type: "tool", id: block.id, ...tool, status: "started", input: callInput(block.name, args) });
+							onEvent({ type: "tool", id: block.id, ...tool, ...launch, status: "started", input: callInput(block.name, args) });
 						} else if (block.type === "text" && !top) {
 							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
 							if (block.text.trim()) onEvent({ type: "text", text: block.text, parentId: msg.parent_tool_use_id ?? undefined });
@@ -543,6 +546,7 @@ export class ClaudeBackend implements Backend {
 		this.sessionCost = 0;
 		this.contextUsed = undefined;
 		this.agentCalls.clear(); // a new session has none of the old subagents
+		this.subCalls.clear();
 	}
 
 	async close(): Promise<void> {
@@ -841,10 +845,11 @@ function toolName(name: string, input: Record<string, unknown>): string {
 	return name;
 }
 
-const MAX_AGENT_TYPES = 500;
-function rememberAgent(map: Map<string, string>, id: string, type: string): void {
-	map.set(id, type);
-	if (map.size > MAX_AGENT_TYPES) map.delete(map.keys().next().value!);
+/** Most subagents remembered per map (agent types, Agent calls): the oldest is forgotten first. */
+const MAX_REMEMBERED = 500;
+function remember<V>(map: Map<string, V>, id: string, value: V): void {
+	map.set(id, value);
+	if (map.size > MAX_REMEMBERED) map.delete(map.keys().next().value!);
 }
 
 /** The prompt for a tool call that needs the user's approval: `detail` holds the whole input when the summary is
@@ -970,10 +975,19 @@ function dedent(text: string): string {
 	return lines.map((l) => l.slice(Math.min(n, /^[ \t]*/.exec(l)![0].length))).join("\n");
 }
 
-/** A subagent's effort: its agent definition's own effort when set, else the session's. */
-export function subagentEffort(agents: Options["agents"], type: string | undefined, effort: Effort | undefined): Effort | undefined {
-	const own = type !== undefined ? agents?.[type]?.effort : undefined;
-	return typeof own === "string" ? (own as Effort) : effort;
+/** What a subagent call runs on, as far as known when it starts. model: the call's own `model`, else its agent
+ *  definition's (unless "inherit"), else the session's for a defined-but-inheriting type or a fork; unknown for other
+ *  built-in types and while the session runs on the "default" alias (both until the subagent's replies report it).
+ *  effort: the call's own, else the definition's, else the session's. A fork ignores the call's model and effort. */
+export function subagentLaunch(agents: Options["agents"], type: string, input: Record<string, unknown>, sessionModel: string | undefined, sessionEffort: Effort | undefined): { model?: string; effort?: Effort } {
+	const def = agents?.[type];
+	const fork = type === "fork";
+	const callEffort = !fork && (EFFORTS as readonly unknown[]).includes(input.effort) ? (input.effort as Effort) : undefined;
+	const defModel = typeof def?.model === "string" && def.model !== "inherit" ? def.model : undefined;
+	const inherited = def || fork ? sessionModel : undefined;
+	const model = (!fork && str(input.model)) || defModel || (inherited !== "default" ? inherited : undefined);
+	const effort = callEffort ?? (typeof def?.effort === "string" ? (def.effort as Effort) : sessionEffort);
+	return { ...(model && { model }), ...(effort && { effort }) };
 }
 
 /** A subagent's own context event (parentId: its Agent tool call), or undefined if unknown or unchanged since last. */
