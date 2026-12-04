@@ -1,7 +1,7 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
 import { modelEffortLabel, prettyModel } from "./modelName.ts";
-import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
@@ -22,7 +22,8 @@ import type { StopControls } from "./tasks.ts";
 type Complete = (role: Role, typed: string, raw: string, refresh: () => void) => { name: string; hint: string }[];
 /** The finish modes a composer command can set (`finish`: the mode it sets, as the finish selector does). */
 type CommandFinish = Exclude<Finish, "custom">;
-const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; finish?: CommandFinish }[] = [
+/** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). */
+const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset both agents" },
@@ -33,8 +34,9 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/now", hint: "Send as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
-	{ name: "/model", hint: "Show or set this agent's model; /model <model>", arg: true, complete: modelChoices },
+	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
+	{ name: "/implementer", hint: "Show or set the implementer subagents' model and effort; /implementer <model> [effort]", arg: true, complete: implementerChoices },
 	// Below /model so that "/m" still completes to it first.
 	{ name: "/mc", hint: "Finish loops with a series of atomic commits, one concern each", finish: "multi" },
 	{ name: "/multi-commit", hint: "Finish loops with a series of atomic commits (same as /mc)", finish: "multi" },
@@ -430,6 +432,22 @@ function createPane(role: Role) {
 				p.input.value = "";
 				return send({ type: "loop" });
 			}
+			// "/model implementer": show the builder's implementer model; "/model implementer <model>": set it.
+			const implModel = /^\/model\s+implementer(?:\s+(\S+))?$/i.exec(text);
+			if (implModel) {
+				const cur = store.state?.implementer;
+				if (role !== primaryRole() || !cur) return flash(`/model implementer works in the ${primaryRole()}'s composer when it has implementers.`);
+				const want = implModel[1]?.toLowerCase();
+				if (want === undefined) {
+					p.input.value = "";
+					return flash(`Implementer model: ${implementerModelLabel(cur.model)} (${cur.model}).`);
+				}
+				if (!isValidImplementerModel(want)) return flash(`Usage: /model implementer <${IMPLEMENTER_MODELS.map((m) => m.id).join("|")}|claude-…>`);
+				if (!isOnline()) return;
+				p.input.value = "";
+				if (want !== cur.model) send({ type: "setImplementer", model: want });
+				return;
+			}
 			// "/model": show this agent's model; "/model <spec>": switch to it (a kind:id spec, or a bare id the server resolves).
 			const modelCmd = /^\/model(?:\s+(\S+))?$/.exec(text);
 			if (modelCmd) {
@@ -462,6 +480,28 @@ function createPane(role: Role) {
 				if (!isOnline()) return;
 				p.input.value = "";
 				return sendEffort(role, r.spec, effort, r.spec);
+			}
+			// "/implementer": show the builder's implementer subagents' setting; "/implementer <model> [effort]" or
+			// "/implementer <effort>": set it.
+			const implCmd = /^\/implementer(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(text);
+			if (implCmd) {
+				const cur = store.state?.implementer;
+				if (role !== primaryRole() || !cur) return flash(`/implementer works in the ${primaryRole()}'s composer when it has implementers.`);
+				const [a, b] = [implCmd[1]?.toLowerCase(), implCmd[2]?.toLowerCase()];
+				if (a === undefined) {
+					p.input.value = "";
+					return flash(`Implementers: ${implementerLabel(cur)}.`);
+				}
+				// One word that is an effort sets the effort; otherwise the first word must be a model.
+				const effortOnly = b === undefined ? asEffort(a) : undefined;
+				const model = !effortOnly && isValidImplementerModel(a) ? a : undefined;
+				const effort = effortOnly ?? asEffort(b);
+				if (!effortOnly && (!model || (b !== undefined && !effort))) return flash(`Usage: /implementer <${IMPLEMENTER_MODELS.map((m) => m.id).join("|")}> [${EFFORTS.join("|")}]`);
+				const change = { ...(model && model !== cur.model && { model }), ...(effort && effort !== cur.effort && { effort }) };
+				if (Object.keys(change).length && !isOnline()) return;
+				p.input.value = "";
+				if (!Object.keys(change).length) return flash(`Implementers: ${implementerLabel(cur)}.`);
+				return send({ type: "setImplementer", ...change });
 			}
 			// "/tag [push] [name]": ask the builder to tag HEAD (and push the tag); the server expands it into the
 			// instructions. Always a plain chat turn, never a loop task or a steer.
@@ -835,10 +875,10 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 	};
 	const update = () => {
 		const v = p.input.value;
-		const arg = /^(\/\S+)\s+(\S*)$/.exec(v);
+		const arg = /^(\/\S+)\s+(\S*(?:\s+\S*)?)$/.exec(v);
 		const argCmd = arg?.[1];
 		const cmd = argCmd ? COMMANDS.find((x) => x.name === argCmd) : undefined;
-		if (arg && cmd?.complete) {
+		if (arg && cmd?.complete && (cmd.twoWords || !/\s/.test(arg[2]!))) {
 			const typed = arg[2]!.toLowerCase();
 			const choices = cmd.complete(p.role, typed, arg[2]!, () => document.activeElement === p.input && update());
 			// An exact match is complete: don't offer the longer specs that contain it.
@@ -946,7 +986,8 @@ export function renderPanes() {
 			p.picker.title = sub.model ? `Subagent model: ${sub.model}${sub.effort ? `, ${sub.effort} effort` : ""}` : "Subagent model unknown";
 		} else {
 			p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
-			p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}`;
+			const impl = role === primaryRole() ? store.state?.implementer : undefined;
+			p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}${impl ? `; implementers: ${implementerLabel(impl, ", ")} effort` : ""}`;
 		}
 		renderUsage(p.usage, r.usage, KIND_LABEL[r.kind] ?? r.kind);
 	}
@@ -967,10 +1008,26 @@ function listedSpecs(): { spec: string; name: string }[] {
 
 /** "/model" completions: listed models whose spec or name contains `typed`, the current one marked. */
 function modelChoices(role: Role, typed: string): { name: string; hint: string }[] {
+	// In the primary pane, "implementer" leads to the implementer models ("/model implementer <model>").
+	const impl = role === primaryRole() ? store.state?.implementer : undefined;
+	const sub = /^implementer\s+(\S*)$/.exec(typed);
+	if (sub) {
+		if (!impl) return [];
+		const models = IMPLEMENTER_MODELS.some((m) => m.id === impl.model) ? [...IMPLEMENTER_MODELS] : [...IMPLEMENTER_MODELS, { id: impl.model, label: impl.model }];
+		return models
+			.filter((m) => m.id.includes(sub[1]!) || m.label.toLowerCase().includes(sub[1]!))
+			.map((m) => ({ name: `implementer ${m.id}`, hint: `Implementer model: ${m.label}${m.id === impl.model ? " (current)" : ""}` }));
+	}
+	if (/\s/.test(typed)) return [];
 	const current = store.state?.roles[role]?.spec;
-	return listedSpecs()
-		.filter(({ spec, name }) => spec.toLowerCase().includes(typed) || name.toLowerCase().includes(typed))
-		.map(({ spec, name }) => ({ name: spec, hint: spec === current ? `${name} (current)` : name }));
+	// Listed last, so Tab still picks a model first; the trailing space makes picking it go on to the implementer models.
+	const implementer = impl && "implementer".startsWith(typed) ? [{ name: "implementer ", hint: `The implementer subagents' model (now ${implementerModelLabel(impl.model)})` }] : [];
+	return [
+		...listedSpecs()
+			.filter(({ spec, name }) => spec.toLowerCase().includes(typed) || name.toLowerCase().includes(typed))
+			.map(({ spec, name }) => ({ name: spec, hint: spec === current ? `${name} (current)` : name })),
+		...implementer,
+	];
 }
 
 /** "/effort" completions: the efforts the role's current model offers, e.g. only the listed siblings of an agy model. */
@@ -982,6 +1039,25 @@ function effortChoices(role: Role, typed: string): { name: string; hint: string 
 		.filter((e) => e.startsWith(typed))
 		.map((e) => ({ name: e, hint: `${e === r.effort ? "Current effort" : "Effort"} for ${label}` }));
 }
+
+/** "/implementer" completions: the models, and the efforts. */
+function implementerChoices(role: Role, typed: string): { name: string; hint: string }[] {
+	const cur = store.state?.implementer;
+	if (role !== primaryRole() || !cur) return [];
+	return [
+		...IMPLEMENTER_MODELS.map((m) => ({ name: m.id, hint: `${m.label}${m.id === cur.model ? " (current)" : ""}` })),
+		...EFFORTS.map((e) => ({ name: e, hint: `Effort${e === cur.effort ? " (current)" : ""}` })),
+	].filter((x) => x.name.startsWith(typed));
+}
+
+/** The effort named `w`, if any. */
+const asEffort = (w?: string) => EFFORTS.find((e) => e === w);
+
+/** An implementer model's display name: a listed alias's label, else the id itself. */
+const implementerModelLabel = (id: string) => IMPLEMENTER_MODELS.find((m) => m.id === id)?.label ?? id;
+
+/** "Sonnet \u00b7 medium" (sep overrides the dot). */
+const implementerLabel = (i: ImplementerSettings, sep = " \u00b7 ") => `${implementerModelLabel(i.model)}${sep}${i.effort}`;
 
 /** /tag's argument: "push" (a tag name is typed freely). */
 function tagChoices(_role: Role, typed: string): { name: string; hint: string }[] {
@@ -1084,6 +1160,38 @@ function initPicker(p: Pane): () => void {
 		pop.replaceChildren(step);
 		focus();
 	};
+	// The implementer step: its model list and effort slider (picking a model keeps it open; committing closes).
+	const showImplementers = () => {
+		const impl = store.state?.implementer;
+		if (!impl) return showModels();
+		const head = el("div", c.pickHead);
+		const back = option("\u2039 Model", false, showModels, `${ui.ghost} ${c.pickBack}`);
+		back.removeAttribute("aria-pressed");
+		head.append(back, el("span", c.pickTitle, "Implementers"));
+		const step = el("div", `${c.pickStep} ${c.pickStep2}`);
+		step.append(head);
+		const models = [...IMPLEMENTER_MODELS];
+		if (!models.some((m) => m.id === impl.model)) models.push({ id: impl.model, label: impl.model });
+		let model = impl.model;
+		const buttons = models.map((m) =>
+			option(m.label, m.id === model, () => {
+				if (m.id !== model) send({ type: "setImplementer", model: m.id });
+				model = m.id;
+				models.forEach((x, i) => buttons[i]!.setAttribute("aria-pressed", String(x.id === model)));
+				step.querySelector<HTMLElement>('[role="slider"]')?.focus();
+			}),
+		);
+		step.append(...buttons);
+		const cur = EFFORTS.indexOf(impl.effort);
+		const { label, slider } = effortSlider(EFFORTS, cur >= 0 ? cur : 1, cur, (e) => {
+			if (pop.hidden) return;
+			close();
+			if (e !== impl.effort) send({ type: "setImplementer", effort: e });
+		});
+		step.append(label, slider);
+		pop.replaceChildren(step);
+		(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"))?.focus();
+	};
 	const showModels = () => {
 		const current = currentRole()?.spec ?? "";
 		const step = el("div", c.pickStep);
@@ -1116,6 +1224,10 @@ function initPicker(p: Pane): () => void {
 				p.custom.focus();
 			}, `${c.pickOption} ${c.pickCustom}`),
 		);
+		const impl = p.role === primaryRole() ? store.state?.implementer : undefined;
+		if (impl) {
+			step.append(el("div", c.pickLabel, "Implementers"), option(`${implementerLabel(impl)} \u203a`, false, showImplementers));
+		}
 		pop.replaceChildren(step);
 		(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"))?.focus();
 	};
