@@ -1,13 +1,10 @@
 import { expect, test } from "bun:test";
-import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentEvent } from "@zolbooo/ouroboros-protocol/types";
-import { ClaudeBackend, type ClaudeBackendOptions, nextMessage } from "../src/backends/claude.ts";
+import { nextMessage } from "../src/backends/claude.ts";
 import { TaskTracker } from "../src/backends/tasks.ts";
 import { Session } from "../src/session.ts";
 import { FakeBackend } from "./fake-backend.ts";
-
-type System = Extract<SDKMessage, { type: "system" }>;
-const sys = (m: Record<string, unknown>) => ({ type: "system", uuid: "u", session_id: "s", ...m }) as unknown as System;
+import { result, Scripted, sys } from "./scripted-query.ts";
 
 const started = (id: string, extra: Record<string, unknown> = {}) => sys({ subtype: "task_started", task_id: id, description: `task ${id}`, task_type: "local_bash", tool_use_id: `tool-${id}`, is_backgrounded: true, ...extra });
 const notified = (id: string, status = "completed", extra: Record<string, unknown> = {}) => sys({ subtype: "task_notification", task_id: id, status, output_file: "/out", summary: `${id} ${status}`, ...extra });
@@ -54,54 +51,6 @@ test("nextMessage settles when nothing arrives in time", async () => {
 	expect(await nextMessage(one, 1000)).toEqual({ value: 1, done: false });
 });
 
-/** A scripted query: messages pushed by the test, after it has read the prompt. */
-class ScriptedQuery {
-	private queue: SDKMessage[] = [];
-	private wake?: () => void;
-	private closed = false;
-	stopped: string[] = [];
-	constructor(private prompt: AsyncIterable<SDKUserMessage>) {}
-	push(...m: Record<string, unknown>[]) {
-		this.queue.push(...(m as unknown as SDKMessage[]));
-		this.wake?.();
-	}
-	async *gen(): AsyncGenerator<SDKMessage> {
-		await this.prompt[Symbol.asyncIterator]().next();
-		while (!this.closed) {
-			const m = this.queue.shift();
-			if (m) yield m;
-			else await new Promise<void>((r) => (this.wake = r));
-		}
-	}
-	[Symbol.asyncIterator]() {
-		return this.gen();
-	}
-	async interrupt() {}
-	async stopTask(id: string) {
-		this.stopped.push(id);
-	}
-	close() {
-		this.closed = true;
-		this.wake?.();
-	}
-}
-
-class Scripted extends ClaudeBackend {
-	q?: ScriptedQuery;
-	ready!: Promise<void>;
-	private onReady!: () => void;
-	constructor(extra: Partial<ClaudeBackendOptions> = {}) {
-		super({ role: "builder", cwd: import.meta.dir, model: "claude-opus-5-5", readOnly: false, yolo: true, ...extra });
-		this.ready = new Promise((r) => (this.onReady = r));
-	}
-	protected override startQuery(prompt: AsyncIterable<SDKUserMessage>, _options: Options): Query {
-		this.q = new ScriptedQuery(prompt);
-		this.onReady();
-		return this.q as unknown as Query;
-	}
-}
-
-const result = { type: "result", subtype: "success", is_error: false, total_cost_usd: 0, modelUsage: {}, result: "", stop_reason: "end_turn", session_id: "s" };
 const text = (t: string) => ({ type: "stream_event", parent_tool_use_id: null, session_id: "s", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: t } } });
 const tick = () => new Promise((r) => setTimeout(r, 10));
 

@@ -1,0 +1,63 @@
+// A ClaudeBackend whose queries are scripted by the test instead of running the CLI.
+
+import type { Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { ClaudeBackend, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+
+type System = Extract<SDKMessage, { type: "system" }>;
+export const sys = (m: Record<string, unknown>) => ({ type: "system", uuid: "u", session_id: "s", ...m }) as unknown as System;
+
+export const result = { type: "result", subtype: "success", is_error: false, total_cost_usd: 0, modelUsage: {}, result: "", stop_reason: "end_turn", session_id: "s" };
+
+/** A scripted query: it yields the messages pushed (or preloaded) by the test once it has read the prompt, then waits
+ *  for more until closed. */
+export class ScriptedQuery {
+	private queue: SDKMessage[] = [];
+	private wake?: () => void;
+	private closed = false;
+	stopped: string[] = [];
+	constructor(private prompt: AsyncIterable<SDKUserMessage>) {}
+	push(...m: Record<string, unknown>[]) {
+		this.queue.push(...(m as unknown as SDKMessage[]));
+		this.wake?.();
+	}
+	async *gen(): AsyncGenerator<SDKMessage> {
+		await this.prompt[Symbol.asyncIterator]().next();
+		while (!this.closed) {
+			const m = this.queue.shift();
+			if (m) yield m;
+			else await new Promise<void>((r) => (this.wake = r));
+		}
+	}
+	[Symbol.asyncIterator]() {
+		return this.gen();
+	}
+	async interrupt() {}
+	async stopTask(id: string) {
+		this.stopped.push(id);
+	}
+	close() {
+		this.closed = true;
+		this.wake?.();
+	}
+}
+
+/** A builder backend on scripted queries. `scripts`: messages preloaded into each turn's query, one list per send();
+ *  without them the test pushes messages into `q` once `ready`. */
+export class Scripted extends ClaudeBackend {
+	q?: ScriptedQuery;
+	ready!: Promise<void>;
+	private onReady!: () => void;
+	constructor(
+		extra: Partial<ClaudeBackendOptions> = {},
+		private scripts: Record<string, unknown>[][] = [],
+	) {
+		super({ role: "builder", cwd: import.meta.dir, model: "claude-opus-5-5", readOnly: false, yolo: true, ...extra });
+		this.ready = new Promise((r) => (this.onReady = r));
+	}
+	protected override startQuery(prompt: AsyncIterable<SDKUserMessage>, _options: Options): Query {
+		this.q = new ScriptedQuery(prompt);
+		this.q.push(...(this.scripts.shift() ?? []));
+		this.onReady();
+		return this.q as unknown as Query;
+	}
+}
