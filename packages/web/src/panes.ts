@@ -4,7 +4,7 @@ import { type AgentRole, type ClientMessage, type ContextUsage, contextBreakdown
 import { type Attachments, initAttachments } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
-import { $, cap, el, icon, ui } from "./dom.ts";
+import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
 import { EFFORTS, hasFeature, KIND_LABEL, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
@@ -516,9 +516,23 @@ function createPane(role: Role) {
 	}
 }
 
+/** Fills a composer button with an icon and a text label, and drops the label (keeping the icon) whenever it would be cut off. */
+function iconLabel(btn: HTMLElement, name: IconName, text: string) {
+	btn.append(icon(name), el("span", null, text));
+	const check = () => {
+		// Measure with the label shown; the observer runs before paint, so this never flickers.
+		btn.classList.remove(c.iconOnly);
+		if (btn.scrollWidth > btn.clientWidth + 1) btn.classList.add(c.iconOnly);
+	};
+	const ro = new ResizeObserver(check);
+	// The wrap shrinks as the bar narrows; the spacer grows when a sibling frees up room.
+	ro.observe(btn.parentElement!);
+	ro.observe(btn.closest("form")!.querySelector('[data-q="spacer"]')!);
+}
+
 /** Wires the primary pane's loop, plan, review and finish controls. */
 function initPrimaryControls(b: Pane) {
-	b.loopToggle.append(icon("loop"), el("span", null, "Loop"));
+	iconLabel(b.loopToggle, "loop", "Loop");
 	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
 	bindPopoverDismiss(b.loopToggle, loopPop);
 	// Off: a click turns the loop on and shows its settings. On: a click opens the settings; a second click turns it off.
@@ -553,7 +567,7 @@ function initPlan(b: Pane) {
 	Object.assign(plan, { toggle: q("planToggle"), switch: q("planSwitch"), picker: q("planPicker") });
 	const pop = q<HTMLElement>("planPop");
 	const custom = q<HTMLInputElement>("planCustom");
-	plan.toggle.append(icon("plan"), el("span", null, "Plan"));
+	iconLabel(plan.toggle, "plan", "Plan");
 	bindPopoverDismiss(plan.toggle, pop);
 	const close = () => closePopover(plan.toggle, pop);
 	// The picker stays open in the popover: a finished choice just shows the model list again.
