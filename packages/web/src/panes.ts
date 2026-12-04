@@ -39,6 +39,8 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/mc", hint: "Finish loops with a series of atomic commits, one concern each", finish: "multi" },
 	{ name: "/multi-commit", hint: "Finish loops with a series of atomic commits (same as /mc)", finish: "multi" },
 	{ name: "/pr", hint: "Finish loops by opening a pull request", finish: "pr" },
+	// No arg flag: picking /tag leaves no space, so Enter sends it rather than picking "push"; a typed space offers it.
+	{ name: "/tag", hint: "Ask the builder to tag the current commit; /tag push also pushes it, /tag [push] <name> names it", complete: tagChoices },
 	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
 	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
 ];
@@ -453,6 +455,18 @@ function createPane(role: Role) {
 				if (!isOnline()) return;
 				p.input.value = "";
 				return sendEffort(role, r.spec, effort, r.spec);
+			}
+			// "/tag [push] [name]": ask the builder to tag HEAD (and push the tag); the server expands it into the
+			// instructions. Always a plain chat turn, never a loop task or a steer.
+			if (/^\/tag(?:\s|$)/.test(text)) {
+				// The other roles run read-only, so they can't tag.
+				if (role !== primaryRole()) return flash(`/tag works in the ${primaryRole()}'s composer only.`);
+				if (!isOnline()) return;
+				if (store.state?.roles[role]?.turn != null || store.state?.loop) return flash("Wait for the current turn to finish.");
+				if (p.attachments.count()) return flash("Send /tag without attachments.");
+				p.input.value = "";
+				pinLog(p);
+				return send({ type: "chat", role, text });
 			}
 			if (text === "/rc" || text === "/remote-control") {
 				if (!isOnline()) return;
@@ -960,6 +974,11 @@ function effortChoices(role: Role, typed: string): { name: string; hint: string 
 	return roleEfforts(r)
 		.filter((e) => e.startsWith(typed))
 		.map((e) => ({ name: e, hint: `${e === r.effort ? "Current effort" : "Effort"} for ${label}` }));
+}
+
+/** /tag's argument: "push" (a tag name is typed freely). */
+function tagChoices(_role: Role, typed: string): { name: string; hint: string }[] {
+	return "push".startsWith(typed) ? [{ name: "push", hint: "Create the tag and push it" }] : [];
 }
 
 /** Claude takes a separate effort; agy encodes it as a model id suffix (gemini-4-neon-high). */
