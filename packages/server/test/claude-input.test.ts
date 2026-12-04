@@ -111,6 +111,22 @@ test("an Agent result that points at a hand-back has no report of its own", () =
 	expect(parseAgentResult(PLACEHOLDER)).toEqual({ report: "", agentId: "a8b23ae2a25fdf42e", delivered: true });
 });
 
+test("a background Agent launch notice is not a report", () => {
+	const text = `Async agent launched successfully. (This tool result is internal metadata \u2014 never quote or paste any part of it, including the agentId below, into a user-facing reply.)
+agentId: ac39d0c2351026972 (use SendMessage with to: 'ac39d0c2351026972' to continue this agent)
+
+The agent is working in the background. You will be notified automatically when it completes.
+output_file: /private/tmp/claude-501/x/tasks/ac39d0c2351026972.output`;
+	expect(parseAgentResult(text)).toEqual({ report: "", agentId: "ac39d0c2351026972", delivered: false, launched: true });
+});
+
+test("a notice that a subagent waits at a permission prompt is not a report", () => {
+	const text = `The agent has not finished. It is waiting for the user to answer a permission request that is shown in the chat. What needs the permission has not run.
+
+agentId: abc (use SendMessage with to: 'abc' to continue this agent)`;
+	expect(parseAgentResult(text)).toEqual({ report: "", agentId: "abc", delivered: false, launched: true });
+});
+
 test("an Agent result with an inline report drops the footer", () => {
 	const r = parseAgentResult("Done: changed foo.ts\n\nagentId: abc (use SendMessage ...)\n<usage>total_tokens: 1</usage>");
 	expect(r).toEqual({ report: "Done: changed foo.ts", agentId: "abc", delivered: false });

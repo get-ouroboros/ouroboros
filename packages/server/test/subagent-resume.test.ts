@@ -83,3 +83,40 @@ test("reset forgets the subagents of the old session", async () => {
 	await b.send("hi", (e) => turn2.push(e));
 	expect(completionsOfA(turn2)).toEqual([]);
 });
+
+const LAUNCHED = `Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)
+agentId: X (use SendMessage with to: 'X' to continue this agent)
+
+The agent is working in the background. You will be notified automatically when it completes.
+output_file: /tmp/tasks/X.output`;
+const AWAITING_PERMISSION = `The agent has not finished. It is waiting for the user to answer a permission request that is shown in the chat. What needs the permission has not run. The agent no longer blocks this turn. If the user allows the request, the agent continues, and a notification with its report arrives in a later message.
+
+agentId: X (use SendMessage with to: 'X' to continue this agent)`;
+
+/** Agent call A (agent X) whose tool result is only a background notice; X later hands back "report". */
+const backgroundRun = (notice: string) => [
+	assistant([call("A", "Agent", { subagent_type: "implementer", run_in_background: true, prompt: "x" })]),
+	toolResult("A", notice),
+	sys({ subtype: "task_started", task_id: "X", task_type: "local_agent", description: "x", tool_use_id: "A", is_backgrounded: true }),
+	result,
+	assistant([call("H", "SubagentHandback", { message: "report" })], "A", "X"),
+	injectedHandback("X", "report"),
+	sys({ subtype: "task_notification", task_id: "X", status: "completed", summary: 'This agent\'s report was delivered to you as a message from "X".' }),
+	sys({ subtype: "background_tasks_changed", tasks: [] }),
+	result,
+];
+
+for (const [label, notice] of [["an async launch", LAUNCHED], ["a wait at a permission prompt", AWAITING_PERMISSION]] as const) {
+	test(`the tool result of ${label} keeps the Agent call running until the real report`, async () => {
+		const b = new Scripted({}, [backgroundRun(notice)]);
+		const events: AgentEvent[] = [];
+		await b.send("build", (e) => events.push(e));
+		const ofA = events.filter((e) => e.type === "tool" && e.id === "A");
+		expect(ofA).toEqual([
+			expect.objectContaining({ status: "started", input: expect.objectContaining({ prompt: "x" }) }),
+			expect.objectContaining({ status: "started", agentId: "X", output: undefined }),
+			expect.objectContaining({ status: "completed", output: "report", agentId: "X" }),
+		]);
+		expect(JSON.stringify(events)).not.toContain(notice.slice(0, 30));
+	});
+}

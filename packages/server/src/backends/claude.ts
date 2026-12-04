@@ -412,17 +412,14 @@ export class ClaudeBackend implements Backend {
 							continue;
 						}
 						const tool = tools.get(block.tool_use_id) ?? { name: "tool", summary: "" };
-						const status = block.is_error ? "failed" : "completed";
-						let output: string | undefined;
-						let agentId: string | undefined;
 						const agentText = tool.name.startsWith("Agent(") && !block.is_error ? toolText(block.content) : undefined;
-						if (agentText !== undefined) {
-							const r = parseAgentResult(agentText);
-							agentId = r.agentId;
-							if (agentId) this.agentCalls.set(agentId, { id: block.tool_use_id, tool });
-							const report = r.report || (r.delivered ? (handbacks.get(block.tool_use_id) ?? "").trim() : "");
-							output = report || undefined; // the report in full: it is shown as the subagent's reply
-						} else output = toolOutput(block.content);
+						const r = agentText !== undefined ? parseAgentResult(agentText) : undefined;
+						// Launched in the background: still running; its hand-back or background task settles it later.
+						const status = block.is_error ? "failed" : r?.launched ? "started" : "completed";
+						const agentId = r?.agentId;
+						if (agentId) this.agentCalls.set(agentId, { id: block.tool_use_id, tool });
+						// An Agent call's report in full: it is shown as the subagent's reply.
+						const output = r ? r.report || (r.delivered ? (handbacks.get(block.tool_use_id) ?? "").trim() : "") || undefined : toolOutput(block.content);
 						onEvent({ type: "tool", id: block.tool_use_id, ...tool, status, output, ...(agentId && { agentId }) });
 						for (const img of resultImages(block.content)) onEvent({ type: "image", ...img, parentId: block.tool_use_id });
 					}
@@ -935,10 +932,16 @@ export function agentMessage(name: string, input: Record<string, unknown>): { to
 	return { to: str(input.to) || str(input.recipient) || "agent", text: text.trim() };
 }
 
+/** The SDK's tool result for an Agent call that runs on in the background: started async, or a foreground subagent
+ *  moved there while it waits at a permission prompt. Internal metadata, never a report. */
+const ASYNC_LAUNCH = /^\s*(?:Async agent launched successfully|The agent has not finished\. It is waiting for the user to answer a permission request)\b/;
+
 /** An Agent/Task tool result, split into the report proper and its footer. delivered: the report itself
- *  was handed back separately (SubagentHandback) and this result only points at it. */
-export function parseAgentResult(text: string): { report: string; agentId?: string; delivered: boolean } {
+ *  was handed back separately (SubagentHandback) and this result only points at it. launched: the subagent was
+ *  running on in the background and this result is only the SDK's notice of that (no report yet). */
+export function parseAgentResult(text: string): { report: string; agentId?: string; delivered: boolean; launched?: true } {
 	const agentId = /^agentId: (\S+)/m.exec(text)?.[1];
+	if (ASYNC_LAUNCH.test(text)) return { report: "", agentId, delivered: false, launched: true };
 	let body = text.replace(/<usage>[\s\S]*?<\/usage>/g, "").replace(/^agentId: .*$/m, "");
 	const delivered = DELIVERED_NOTE.test(body);
 	if (delivered) body = body.replace(/^.*report was delivered to you as a message from.*$/m, "");
