@@ -5,6 +5,7 @@ import "./global.css";
 import { guardPageDrops } from "./attachments.ts";
 import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
 import { renderBtw } from "./btw.ts";
+import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
@@ -140,6 +141,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "dirs":
 			// The reply to a listDirs request; its promise (extend.ts request) consumes it.
+			break;
+		case "remote":
+			renderRemote(m.url);
 			break;
 		case "remoteEnabled":
 			// The reply to /rc; its promise (extend.ts request) consumes it.

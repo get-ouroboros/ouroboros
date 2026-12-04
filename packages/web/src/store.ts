@@ -18,6 +18,8 @@ export type ServerMessage =
 	| ({ type: "dirs"; id?: string } & DirListing)
 	| { type: "sessionCreated"; id: string }
 	| { type: "remoteEnabled"; url?: string; error?: string; id?: string }
+	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. */
+	| { type: "remote"; url?: string }
 	| SettingsMessage
 	| FeedbackMessage
 	| { type: "workspacePrefs"; plan?: boolean };

@@ -294,3 +294,41 @@ test("enableRemote: a server started without remote accepts the proxy's name onc
 		later.stop();
 	}
 });
+
+test("setRemoteLive: pages get the remote URL on connect and when it changes", async () => {
+	const later = startServer({ session, port: 0, token: "secret", webDir });
+	const sock = new WebSocket(`ws://${later.host}:${later.port}/ws?token=secret`, { headers: { Origin: `http://${later.host}:${later.port}` } } as unknown as string[]);
+	const got: { type: string; url?: string }[] = [];
+	const next = () => new Promise<{ type: string; url?: string }>((resolve) => {
+		const check = () => {
+			const i = got.findIndex((m) => m.type === "remote");
+			if (i >= 0) return resolve(got.splice(i, 1)[0]!);
+			setTimeout(check, 5);
+		};
+		check();
+	});
+	sock.onmessage = (e) => got.push(JSON.parse(String(e.data)));
+	try {
+		await new Promise((r) => (sock.onopen = r));
+		later.enableRemote("mac.example.ts.net");
+		later.setRemoteLive(true);
+		expect(await next()).toEqual({ type: "remote", url: later.remoteUrl });
+		later.setRemoteLive(false);
+		expect(await next()).toEqual({ type: "remote" });
+		later.setRemoteLive(true);
+		await next();
+		const ws2 = new WebSocket(`ws://${later.host}:${later.port}/ws?token=secret`, { headers: { Origin: `http://${later.host}:${later.port}` } } as unknown as string[]);
+		const first = await new Promise<{ type: string; url?: string }[]>((resolve) => {
+			const msgs: { type: string; url?: string }[] = [];
+			ws2.onmessage = (e) => {
+				msgs.push(JSON.parse(String(e.data)));
+				if (msgs.some((m) => m.type === "remote")) resolve(msgs);
+			};
+		});
+		ws2.close();
+		expect(first.find((m) => m.type === "remote")).toEqual({ type: "remote", url: later.remoteUrl });
+	} finally {
+		sock.close();
+		later.stop();
+	}
+});

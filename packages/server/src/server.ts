@@ -73,7 +73,6 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 
-	if (!/^[a-z0-9-]+\.localhost$/.test(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 /** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
 function checkRemoteHost(hostname: string) {
 	const h = hostname.toLowerCase();
@@ -84,8 +83,13 @@ function checkRemoteHost(hostname: string) {
 }
 
 export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote }: ServerOptions<M>) {
+	if (!isLocalHost(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	// Set at startup or later by enableRemote.
 	let remoteHost = remote && checkRemoteHost(remote.hostname);
+	// Whether the proxy is serving remoteHost: pages then get { type: "remote", url } (on connect and on change).
+	let remoteLive = remoteHost !== undefined;
+	const remoteUrl = () => (remoteHost !== undefined ? `https://${remoteAuthority(server.port!)}/?token=${token}` : undefined);
+	const remoteMsg = () => JSON.stringify({ type: "remote", ...(remoteLive && { url: remoteUrl() }) });
 	const remoteAuthority = (p: number) => (p === 443 ? remoteHost : `${remoteHost}:${p}`);
 	const sessions = given ?? new SessionManager();
 	if (!given) {
@@ -163,6 +167,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				if (sm) ws.send(sm);
 				const fm = feedbackMsg();
 				if (fm) ws.send(fm);
+				if (remoteLive) ws.send(remoteMsg());
 				if (workspacePrefs) ws.send(JSON.stringify({ type: "workspacePrefs", plan: workspacePrefs.get(session.cwd).plan }));
 				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session });
 				ws.subscribe(topic(id));
@@ -232,11 +237,16 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		url: `http://${host}:${server.port}/?token=${token}`,
 		/** The page through the HTTPS reverse proxy, when `remote` is set. */
 		get remoteUrl() {
-			return remoteHost !== undefined ? `https://${remoteAuthority(server.port!)}/?token=${token}` : undefined;
+			return remoteUrl();
 		},
 		/** Accepts the proxy's HTTPS name from now on (Host check, CSP, remoteUrl), as the `remote` option does. */
 		enableRemote(hostname: string) {
 			remoteHost = checkRemoteHost(hostname);
+		},
+		/** Tells every page whether the proxy serves remoteUrl now ({ type: "remote", url } or without url). */
+		setRemoteLive(live: boolean) {
+			remoteLive = live && remoteHost !== undefined;
+			server.publish(GLOBAL_TOPIC, remoteMsg());
 		},
 		/** Sends a message to every connected client, whatever session it shows. */
 		publish<M extends { type: string }>(msg: M) {

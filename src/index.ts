@@ -301,8 +301,12 @@ function enableRemote(ts?: Tailnet): Promise<string> {
 		server.enableRemote(ts.hostname);
 		const p = await ts.serve(server.port);
 		proxy = p;
+		server.setRemoteLive(true);
 		void p.exited.then(() => {
-			if (proxy === p) proxy = undefined;
+			if (proxy === p) {
+				proxy = undefined;
+				server.setRemoteLive(false);
+			}
 			if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
 		});
 		const url = server.remoteUrl!;

@@ -43,7 +43,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@zolbooo/ouroboros-protocol": "workspace:*"
+    "@zolbooo/ouroboros-protocol": "workspace:*",
+    "uqr": "^0.1.3"
   },
   "devDependencies": {
     "vite": "^8.4.1"

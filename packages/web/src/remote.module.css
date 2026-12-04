@@ -1,0 +1,16 @@
+/* Header badge while remote control is on, with a hover/focus/tap popover of the Phone URL (QR code and link). */
+.remote { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--ok); font-size: 12px; white-space: nowrap; cursor: default; }
+.remote[hidden] { display: none; }
+
+.pop {
+	position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: max-content; max-width: min(18rem, calc(100vw - 24px));
+	padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text-soft);
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1); font-size: 12px; line-height: 1.5; white-space: normal;
+	opacity: 0; visibility: hidden; transform: translateY(2px); transition: opacity 0.12s, transform 0.12s, visibility 0s 0.12s;
+}
+.remote:is(:hover, :focus-within, .open) .pop { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) { .pop { transition: none; } }
+.popHead { font-weight: 600; color: var(--text); margin-bottom: 6px; }
+.qr { display: block; width: 176px; height: 176px; margin-bottom: 6px; image-rendering: pixelated; }
+.url { display: block; overflow-wrap: anywhere; }
+.popNote { margin-top: 6px; color: var(--muted); font-size: 11px; }
