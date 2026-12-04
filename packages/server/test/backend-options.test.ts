@@ -27,6 +27,17 @@ test("buildOptions is unchanged without configure", () => {
 
 const appendOf = (o: Options) => (o.systemPrompt as { append?: string }).append ?? "";
 
+test("the builder plans, may ask questions, and delegates to Sonnet implementers at medium effort", () => {
+	const o = new Probe({ ...base, askQuestion: async () => undefined }).options();
+	// No restricted tool list: AskUserQuestion is available, and its hook asks the user.
+	expect(o.tools).toBeUndefined();
+	expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "AskUserQuestion")).toBe(true);
+	expect(o.permissionMode).toBe("auto");
+	expect(appendOf(o)).toContain("AskUserQuestion");
+	expect(appendOf(o)).toContain("Don't wait for approval");
+	expect(o.agents?.implementer).toMatchObject({ model: "sonnet", effort: "medium" });
+});
+
 test("onFeedback turns on the harness feedback server, pre-allows its tool and adds the note; a fresh server each query", () => {
 	const probe = new Probe({ ...base, onFeedback: () => {} });
 	const o = probe.options();
@@ -133,7 +144,7 @@ test("a feedback call from a subagent is filed under it, with the model of its d
 	const who = { role: "builder", kind: "claude", model: "claude-opus-5-5" } as const;
 	expect(seen).toEqual([
 		{ ...a, ...who, subagent: "recon", subagentModel: "haiku" },
-		{ ...b, ...who, subagent: "implementer", subagentModel: "opus" },
+		{ ...b, ...who, subagent: "implementer", subagentModel: "sonnet" },
 		{ ...c, ...who },
 	]);
 });

@@ -312,7 +312,7 @@ export interface Backend {
 }
 
 export const DEFAULTS = {
-	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "low" as Effort },
+	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "medium" as Effort },
 	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
 	rounds: 2,
 	finish: "commit" as Finish,

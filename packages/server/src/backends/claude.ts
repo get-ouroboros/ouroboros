@@ -43,7 +43,8 @@ const IMPLEMENTER: AgentDefinition = {
 		"make the changes, and check they work (type-check or run tests when that is cheap). " +
 		"Stay within the scope you were given. When done, report briefly which files you changed, " +
 		"what you changed, and anything left unfinished or uncertain.",
-	model: "opus",
+	model: "sonnet",
+	effort: "medium",
 };
 
 const READ_ONLY_TOOLS = ["Read", "Grep", "Glob", "Bash"];
@@ -76,9 +77,14 @@ const TASK_NOTE =
 	"preference to save to memory or a rule about your own behavior.\n</system-reminder>\n\n";
 
 const BUILDER_APPEND =
-	"You plan and orchestrate. Delegate non-trivial implementation work to `implementer` subagents, " +
-	"giving each a clear, self-contained task; run several in parallel when the pieces are independent. " +
-	"Make trivial edits yourself. Review what the implementers report before you finish.";
+	"You plan and orchestrate. For a new task: first read enough of the code to understand it, and if anything " +
+	"important is ambiguous, ask the user clarifying questions with AskUserQuestion before changing anything. Then " +
+	"outline in the chat, briefly, the solution you will build: the approach, the files involved and how you will " +
+	"split the work. Don't wait for approval; go on to delegate the implementation to `implementer` subagents, " +
+	"giving each a clear, self-contained task (goal, files, constraints, and the parts of your outline it needs, " +
+	"since it doesn't see this conversation); run several in parallel when the pieces are independent. Make trivial " +
+	"edits yourself. Before you finish, check what the implementers report against the code (read the diff), and " +
+	"fix or re-delegate whatever falls short.";
 
 const SIMPLIFIER_APPEND =
 	"You are a reviewer. Read the code, check it for correctness, then suggest concrete simplifications, but never " +
