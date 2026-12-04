@@ -26,6 +26,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: (role: A
 	{ name: "/now", hint: "Send as a plain message, without starting a loop or plan", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
 	{ name: "/plan", hint: "Toggle plan mode" },
+	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>", arg: true, complete: modelChoices },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
 	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
@@ -105,8 +106,6 @@ export interface Pane {
 	picker: HTMLButtonElement;
 	pickerPop: HTMLElement;
 	custom: HTMLInputElement;
-	reset: HTMLButtonElement;
-	review: HTMLButtonElement;
 	continueLoop: HTMLButtonElement;
 	/** Simplifier only: stop the review now and pass what it wrote so far to the builder. */
 	handOver: HTMLButtonElement;
@@ -163,9 +162,7 @@ const paneHtml = () => `
 		<span data-q="usage" hidden></span>
 		<span class="${ui.spacer}"></span>
 		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
-		<button class="${ui.ghost} builder-only" data-q="review" title="Run review rounds on what the builder has already done">Review existing work</button>
 		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
-		<button class="${ui.ghost}" data-q="reset" title="Start a fresh conversation">New chat</button>
 	</div>
 	<div class="${s.logWrap}">
 		<div class="${s.log}" role="log" data-q="log"></div>
@@ -313,8 +310,6 @@ function createPane(role: Role) {
 			picker: q("picker"),
 			pickerPop: q("pickerPop"),
 			custom: q("custom"),
-			reset: q("reset"),
-			review: q("review"),
 			continueLoop: q("continueLoop"),
 			handOver: q("handOver"),
 			usage: q("usage"),
@@ -417,6 +412,13 @@ function createPane(role: Role) {
 				send({ type: "setRounds", rounds });
 				if (!loopMode()) setLoop(true);
 				return flash(`Loop on with ${rounds} review round${rounds === 1 ? "" : "s"}.`);
+			}
+			if (text === "/review" && role === primaryRole()) {
+				if (!hasFeature("loop")) return flash("This session has no loop.");
+				if (!isOnline()) return;
+				if (store.state?.busy) return flash("Wait for the current turn to finish.");
+				p.input.value = "";
+				return send({ type: "loop" });
 			}
 			if (text === "/plan" && role === primaryRole()) {
 				if (!hasFeature("plan")) return flash("This session has no plan mode.");
@@ -528,7 +530,6 @@ function createPane(role: Role) {
 				renderState();
 			}
 		});
-		p.reset.addEventListener("click", () => send({ type: "reset", role }));
 	}
 }
 
@@ -546,7 +547,7 @@ function iconLabel(btn: HTMLElement, name: IconName, text: string) {
 	ro.observe(btn.closest("form")!.querySelector('[data-q="spacer"]')!);
 }
 
-/** Wires the primary pane's loop, plan, review and finish controls. */
+/** Wires the primary pane's loop, plan and finish controls. */
 function initPrimaryControls(b: Pane) {
 	iconLabel(b.loopToggle, "loop", "Loop");
 	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
@@ -564,7 +565,6 @@ function initPrimaryControls(b: Pane) {
 	});
 	b.loopSwitch.addEventListener("change", () => setLoop(b.loopSwitch.checked));
 	initPlan(b);
-	b.review.addEventListener("click", () => send({ type: "loop" }));
 	const continueLoop = b.continueLoop;
 	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
 	b.rounds.addEventListener("change", () => {
@@ -821,13 +821,12 @@ export function renderPanes() {
 	plan.switch.checked = planOn();
 	// Controls of features the session doesn't have are hidden.
 	const noLoop = !hasFeature("loop");
-	b.loopToggle.parentElement!.hidden = b.finish.hidden = b.review.hidden = noLoop;
+	b.loopToggle.parentElement!.hidden = b.finish.hidden = noLoop;
 	plan.toggle.parentElement!.hidden = !hasFeature("plan");
 	renderBuildPlan();
 	const inLoop = state.loop ?? false;
 	if (document.activeElement !== b.rounds && state.rounds != null) b.rounds.value = String(state.rounds);
 	if (state.finish) b.finish.value = state.finish;
-	b.review.disabled = !online || state.busy;
 	const continueLoop = b.continueLoop;
 	continueLoop.hidden = noLoop || !state.canContinueLoop;
 	continueLoop.disabled = !online || state.busy;
@@ -862,11 +861,9 @@ export function renderPanes() {
 		p.send.disabled = !online;
 		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-edit-send]")) btn.disabled = p.send.disabled;
 		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-resend]")) btn.disabled = resendLocked(role);
-		const locked = !online || busy || inLoop;
-		p.reset.disabled = locked;
 		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
 		// The loop's simplifier can change model between its turns.
-		p.picker.disabled = (role === "simplifier" ? !online || busy : locked) || !!p.viewing;
+		p.picker.disabled = !online || busy || (role !== "simplifier" && inLoop) || !!p.viewing;
 		if (p.picker.disabled) closePicker(p);
 		const label = baseLabel(r.spec);
 		const sub = p.viewing;
