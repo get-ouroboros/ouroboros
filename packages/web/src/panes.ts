@@ -15,8 +15,8 @@ import { closeCurrentSession, newSessionHere } from "./sidebar.ts";
 import { request } from "./extend.ts";
 import tr from "./transcript.module.css";
 
-/** REPL commands offered by the composer's autocomplete. */
-const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
+/** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far (lowercased). */
+const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: (role: AgentRole, typed: string) => { name: string; hint: string }[] }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset both agents" },
@@ -26,7 +26,8 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/now", hint: "Send as a plain message, without starting a loop or plan", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
 	{ name: "/plan", hint: "Toggle plan mode" },
-	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true },
+	{ name: "/model", hint: "Show or set this agent's model; /model <model>", arg: true, complete: modelChoices },
+	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
 	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
 	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
 ];
@@ -423,6 +424,21 @@ function createPane(role: Role) {
 				setPlan(!planMode);
 				return flash(`Plan mode ${planMode ? "on" : "off"}.`);
 			}
+			// "/model": show this agent's model; "/model <spec>": switch to it (a kind:id spec, or a bare id the server resolves).
+			const modelCmd = /^\/model(?:\s+(\S+))?$/.exec(text);
+			if (modelCmd) {
+				const r = store.state?.roles[role];
+				if (!r) return;
+				const want = modelCmd[1];
+				if (want === undefined) {
+					p.input.value = "";
+					return flash(`Model: ${modelLabel(r.spec)} (${r.spec}).`);
+				}
+				if (!isOnline()) return;
+				p.input.value = "";
+				if (want !== r.spec) send({ type: "setModel", role, spec: want });
+				return;
+			}
 			// "/effort": show this agent's effort; "/effort <level>": set it (agy: switch to the sibling model id).
 			const effortCmd = /^\/effort(?:\s+(\S+))?$/.exec(text);
 			if (effortCmd) {
@@ -742,15 +758,14 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 	};
 	const update = () => {
 		const v = p.input.value;
-		const effortArg = /^\/effort\s+(\S*)$/.exec(v);
-		if (effortArg) {
-			// The efforts the pane's current model offers, e.g. only the listed siblings of an agy model.
-			const r = store.state?.roles[p.role];
-			const typed = effortArg[1]!.toLowerCase();
-			const label = r ? baseLabel(r.spec) : "";
-			matches = (r ? roleEfforts(r) : [])
-				.filter((e) => e.startsWith(typed) && e !== typed)
-				.map((e) => ({ name: e, hint: `${e === r?.effort ? "Current effort" : "Effort"} for ${label}`, value: `/effort ${e}` }));
+		const arg = /^(\/\S+)\s+(\S*)$/.exec(v);
+		const argCmd = arg?.[1];
+		const cmd = argCmd ? COMMANDS.find((x) => x.name === argCmd) : undefined;
+		if (arg && cmd?.complete) {
+			const typed = arg[2]!.toLowerCase();
+			const choices = cmd.complete(p.role, typed);
+			// An exact match is complete: don't offer the longer specs that contain it.
+			matches = choices.some((m) => m.name.toLowerCase() === typed) ? [] : choices.map((m) => ({ ...m, value: `${cmd.name} ${m.name}` }));
 		} else {
 			// Commands that take an argument leave a space after the name, ready for it.
 			matches = /^\/\S*$/.test(v)
@@ -878,13 +893,33 @@ function prettyModel(id: string): string {
 
 /** A model spec's display name: the listed name, else a prettified id. */
 function modelLabel(spec: string): string {
-	const i = spec.indexOf(":");
-	const kind = spec.slice(0, i);
-	const id = spec.slice(i + 1);
-	const m = store.models[kind as keyof typeof store.models]?.find((x) => x.id === id);
-	if (m) return m.name || m.id;
+	const listed = listedSpecs().find((m) => m.spec === spec);
+	if (listed) return listed.name;
 	// The SDK lists aliases ("opus") while the session may hold a full id: label it by name, not the raw spec.
-	return kind === "claude" ? prettyModel(id) : spec;
+	return spec.startsWith("claude:") ? prettyModel(spec.slice(7)) : spec;
+}
+
+/** Every listed model as a `kind:id` spec with its display name. */
+function listedSpecs(): { spec: string; name: string }[] {
+	return Object.entries(store.models).flatMap(([kind, list]) => (list ?? []).map((m) => ({ spec: `${kind}:${m.id}`, name: m.name || m.id })));
+}
+
+/** "/model" completions: listed models whose spec or name contains `typed`, the current one marked. */
+function modelChoices(role: AgentRole, typed: string): { name: string; hint: string }[] {
+	const current = store.state?.roles[role]?.spec;
+	return listedSpecs()
+		.filter(({ spec, name }) => spec.toLowerCase().includes(typed) || name.toLowerCase().includes(typed))
+		.map(({ spec, name }) => ({ name: spec, hint: spec === current ? `${name} (current)` : name }));
+}
+
+/** "/effort" completions: the efforts the role's current model offers, e.g. only the listed siblings of an agy model. */
+function effortChoices(role: AgentRole, typed: string): { name: string; hint: string }[] {
+	const r = store.state?.roles[role];
+	if (!r) return [];
+	const label = baseLabel(r.spec);
+	return roleEfforts(r)
+		.filter((e) => e.startsWith(typed))
+		.map((e) => ({ name: e, hint: `${e === r.effort ? "Current effort" : "Effort"} for ${label}` }));
 }
 
 /** Claude takes a separate effort; agy encodes it as a model id suffix (gemini-4-neon-high). */
