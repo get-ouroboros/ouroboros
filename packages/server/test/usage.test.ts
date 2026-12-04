@@ -161,8 +161,14 @@ describe("pace and trajectory", () => {
 		expect(pace({ window: "5h", usedFraction: 0 }, NOW)).toEqual({ level: "ok", projected: 0 });
 		expect(pace(win5h(1, 1), NOW)).toEqual({ level: "limit", projected: 1, hitInMs: 0 });
 		expect(trajectory({ windows: [win5h(1, 1)] }, NOW)).toEqual({ level: "limit", text: "limit reached", reached: true });
-		// A limit already reached beats a forecast for another window, even one projecting past 100%.
-		const weekly = { window: "weekly" as const, usedFraction: 0.4, resetsAt: NOW + 5 * 24 * 3600_000 };
+	});
+
+	test("soonest hit wins among limits", () => {
+		// 40% after 2 of 7 days: projects to 140%, hit in ~3d.
+		const weekly = { window: "weekly" as const, usedFraction: 0.4, resetsAt: NOW + 5 * 24 * H };
+		// 93% after 4.5h projects to only ~103%, but is hit in ~20m.
+		expect(trajectory({ windows: [win5h(0.93, 4.5), weekly] }, NOW)).toEqual({ level: "limit", text: "5h limit in ~20m" });
+		// A limit already reached beats any forecast.
 		expect(trajectory({ windows: [win5h(1, 1), weekly] }, NOW)).toEqual({ level: "limit", text: "5h limit reached", reached: true });
 	});
 });

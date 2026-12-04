@@ -134,13 +134,8 @@ const usesGroup = (id: string, name: string) => {
 const sortWindows = (w: UsageWindow[]) => w.toSorted((a, b) => WINDOW_MS[a.window] - WINDOW_MS[b.window]);
 
 export type PaceLevel = "ok" | "ahead" | "limit";
-export interface Pace {
-	level: PaceLevel;
-	/** Projected fraction used at reset. */
-	projected: number;
-	/** Ms until the limit is hit at the current rate (only when that is before the reset). */
-	hitInMs?: number;
-}
+/** `projected`: fraction used at reset. `hitInMs`: ms until the limit is hit at the current rate (0 once reached). */
+export type Pace = { level: "ok" | "ahead"; projected: number } | { level: "limit"; projected: number; hitInMs: number };
 
 /** Ignore the first few minutes of a window: too little data to project from. */
 const MIN_ELAPSED_MS = 10 * 60_000;
@@ -208,7 +203,7 @@ export function trajectory(u: Usage, now = Date.now()): { level: PaceLevel; text
 	const rank: Record<PaceLevel, number> = { ok: 0, ahead: 1, limit: 2 };
 	const worse = (a: Pace, b: Pace) =>
 		rank[a.level] !== rank[b.level] ? rank[a.level] > rank[b.level]
-		: a.level === "limit" ? (a.hitInMs ?? Infinity) < (b.hitInMs ?? Infinity)
+		: a.level === "limit" && b.level === "limit" ? a.hitInMs < b.hitInMs
 		: a.projected > b.projected;
 	let worst: { w: UsageWindow; group: string; p: Pace } | undefined;
 	for (const { w, group } of all) {
@@ -220,7 +215,7 @@ export function trajectory(u: Usage, now = Date.now()): { level: PaceLevel; text
 	const name = [group, all.length > 1 ? windowLabel(w.window) : ""].filter(Boolean).join(" ");
 	const pre = name ? `${name} ` : "";
 	if (p.level === "limit" && !p.hitInMs) return { level: "limit", text: `${pre}limit reached`, reached: true };
-	if (p.level === "limit") return { level: "limit", text: `${pre}limit in ~${formatDuration(p.hitInMs!)}` };
+	if (p.level === "limit") return { level: "limit", text: `${pre}limit in ~${formatDuration(p.hitInMs)}` };
 	if (p.level === "ahead") return { level: "ahead", text: `${pre}ahead: ~${Math.round(p.projected * 100)}% by reset` };
 	return { level: "ok", text: "on pace" };
 }
