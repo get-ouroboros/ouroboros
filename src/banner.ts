@@ -339,24 +339,32 @@ export function formatRunning(cwd: string, url: string, version: string, keys: b
 	const style = styler(process.stdout);
 	const home = process.env.HOME;
 	const dir = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
-	const label = (text: string) => style("2", text.padEnd(10));
 	return [
 		`  ${style("1;32", "●")} ${style("1", "ouroboros is running")} ${style("2", `v${version}`)}`,
 		"",
 		`  ${label("Directory")}${style("1", dir)}`,
 		`  ${label("Open")}${style("1;4;36", url)}`,
-		...(remote
-			? [
-					`  ${label("Phone")}${style("1;4;36", remote.url)}`,
-					"",
-					...(remote.qr ? remote.qr.split("\n").map((l) => `  ${l}`) : []),
-					`  ${style("2", "Scan the code, or open the Phone URL on a device in your tailnet.")}`,
-				]
-			: []),
-		"",
-		`  ${style("2", keys ? `Press ${remote ? "" : "r for remote control, "}b to open in browser, c to copy the URL, Ctrl+C to quit.` : "Press Ctrl+C to quit.")}`,
+		...(remote ? [formatRemote(remote, keys)] : ["", keyHint(keys, false)]),
 	].join("\n");
 }
+
+/** The phone URL, its QR code and the key hint: the tail of the "running" lines, also printed alone when remote
+ *  control is turned on after startup (r or /rc), so the version, directory and URL are not repeated. */
+export function formatRemote(remote: { url: string; qr?: string }, keys: boolean): string {
+	const style = styler(process.stdout);
+	return [
+		`  ${label("Phone")}${style("1;4;36", remote.url)}`,
+		"",
+		...(remote.qr ? remote.qr.split("\n").map((l) => `  ${l}`) : []),
+		`  ${style("2", "Scan the code, or open the Phone URL on a device in your tailnet.")}`,
+		"",
+		keyHint(keys, true),
+	].join("\n");
+}
+
+const label = (text: string) => styler(process.stdout)("2", text.padEnd(10));
+const keyHint = (keys: boolean, remote: boolean) =>
+	`  ${styler(process.stdout)("2", keys ? `Press ${remote ? "" : "r for remote control, "}b to open in browser, c to copy the URL, Ctrl+C to quit.` : "Press Ctrl+C to quit.")}`;
 
 /** An SGR styler for a stream: plain text unless it is a terminal with colors on. */
 function styler(stream: NodeJS.WriteStream): (sgr: string, text: string) => string {

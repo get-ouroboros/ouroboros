@@ -29,7 +29,7 @@ import {
 } from "@zolbooo/ouroboros-server";
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
-import { formatHelp, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
+import { formatHelp, formatRemote, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
 import { VERSION } from "./version.ts";
 import { findTailnet, type Tailnet, type TailnetProxy } from "./tailscale.ts";
@@ -315,10 +315,12 @@ saveWorkspaceFile();
 const keys = process.stdin.isTTY === true;
 const printRunning = (remote?: { url: string; qr?: string }) => console.log(formatRunning(cwd, server.url, VERSION, keys, remote));
 
-/** --remote at startup, or /rc from the page: serve the page on the tailnet and print the Phone URL. Resolves to
- *  that URL; rejects with why it can't. Concurrent calls share one attempt. */
+/** --remote at startup (given `ts`), or r / /rc later: serve the page on the tailnet and print the Phone URL — with
+ *  the "running" lines at startup, alone later since those are already out. Resolves to that URL; rejects with why
+ *  it can't. Concurrent calls share one attempt. */
 function enableRemote(ts?: Tailnet): Promise<string> {
 	if (proxy) return Promise.resolve(server.remoteUrl!);
+	const atStartup = ts !== undefined;
 	enabling ??= (async () => {
 		ts ??= await findTailnet();
 		server.enableRemote(ts.hostname);
@@ -333,7 +335,9 @@ function enableRemote(ts?: Tailnet): Promise<string> {
 			if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
 		});
 		const url = server.remoteUrl!;
-		printRunning({ url, qr: qrCode(url) });
+		const remote = { url, qr: qrCode(url) };
+		if (atStartup) printRunning(remote);
+		else console.log(`\n${formatRemote(remote, keys)}`);
 		return url;
 	})().finally(() => {
 		enabling = undefined;
