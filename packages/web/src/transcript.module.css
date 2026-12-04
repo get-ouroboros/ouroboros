@@ -239,6 +239,14 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .sized img { width: min(var(--w), var(--h) * var(--ar)); max-width: 100%; max-height: none; height: auto; aspect-ratio: var(--ar); }
 .toolPreview { margin: 4px 0 6px 24px; }
 .userImages .image { --w: 160px; --h: 120px; }
+.userFiles { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 85%; min-width: 0; }
+.userFile {
+	display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px 4px 8px;
+	border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); font-size: 12px;
+}
+.userFile > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.userFileName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.userFileSize { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* new transcript items ease in */
 .enter { animation: enter 0.56s var(--ease) both; }

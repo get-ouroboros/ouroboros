@@ -69,6 +69,7 @@ const ICONS = {
 	edit: "M10.5 3l2.5 2.5L6 12.5H3.5V10z",
 	sidebar: "M2.5 3.5h11v9h-11zM6.5 3.5v9",
 	more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
+	file: "M4 1.5h5l3.5 3.5v9.5H4zM9 1.5V5h3.5",
 	clip: "M12.5 7.5l-4.9 4.9a2.8 2.8 0 0 1-4-4l5.3-5.3a1.9 1.9 0 0 1 2.7 2.7L6.4 11a.95.95 0 0 1-1.35-1.35L9.5 5.2",
 };
 export type IconName = keyof typeof ICONS;

@@ -1,46 +1,62 @@
-// Image attachments for a composer: paperclip button, paste and drag-and-drop, thumbnails with remove buttons.
+// Attachments for a composer: paperclip button, paste and drag-and-drop onto its chat pane, image thumbnails and file
+// chips with remove buttons. Images go to the model as images; other files are saved by the server and their paths
+// are given to the agent.
 
-import { IMAGE_TYPES, type ImageAttachment, type ImageType, MAX_IMAGE_BYTES, MAX_IMAGES } from "@zolbooo/ouroboros-protocol";
+import {
+	type FileAttachment,
+	formatBytes,
+	IMAGE_TYPES,
+	type ImageAttachment,
+	type ImageType,
+	MAX_FILE_BYTES,
+	MAX_FILES,
+	MAX_IMAGE_BYTES,
+	MAX_IMAGES,
+} from "@zolbooo/ouroboros-protocol";
 import s from "./composer.module.css";
 import { flash } from "./connection.ts";
 import { el, icon, ui } from "./dom.ts";
 
+/** What a message carries besides its text; empty lists are left out. */
+export interface Taken {
+	images?: ImageAttachment[];
+	files?: FileAttachment[];
+}
+
 export interface Attachments {
 	count(): number;
-	/** The attached images, read as base64; clears the composer's attachments. */
-	take(): Promise<ImageAttachment[]>;
+	/** The attached images and files, read as base64; clears the composer's attachments. */
+	take(): Promise<Taken>;
 }
 
 interface Item {
-	url: string;
+	url?: string;
 	node: HTMLElement;
-	data: Promise<ImageAttachment>;
+	image: boolean;
+	data: Promise<ImageAttachment | FileAttachment>;
 }
 
-const MB = MAX_IMAGE_BYTES / 1024 / 1024;
+const IMAGE_MB = MAX_IMAGE_BYTES / 1024 / 1024;
+const FILE_MB = MAX_FILE_BYTES / 1024 / 1024;
 
-function readBase64(file: File): Promise<ImageAttachment> {
+function readBase64(file: File): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const r = new FileReader();
-		r.onload = () => resolve({ mimeType: file.type as ImageType, data: String(r.result).replace(/^data:[^,]*,/, "") });
-		r.onerror = () => reject(new Error(`Could not read ${file.name || "the image"}.`));
+		r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+		r.onerror = () => reject(new Error(`Could not read ${file.name || "the file"}${file.type ? "" : " (folders can't be attached)"}.`));
 		r.readAsDataURL(file);
 	});
 }
 
 const hasFiles = (ev: DragEvent) => !!ev.dataTransfer?.types.includes("Files");
+const isImage = (file: File) => IMAGE_TYPES.includes(file.type as ImageType);
 
 /**
  * Wire attachments into a composer form: thumbnails go before `input`, the attach button into `bar` at `before`.
- * Images dropped anywhere on `zone` (the whole chat pane, say) are attached; the form highlights while dragging.
+ * Files dropped anywhere on `zone` (the whole chat pane: transcript and composer) are attached; the pane and the
+ * form highlight while dragging.
  */
-export function initAttachments(
-	form: HTMLFormElement,
-	input: HTMLTextAreaElement,
-	bar: HTMLElement,
-	before: Element | null,
-	zone: HTMLElement,
-): Attachments {
+export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElement, bar: HTMLElement, before: Element | null, zone: HTMLElement): Attachments {
 	let items: Item[] = [];
 	const thumbs = el("div", s.thumbs);
 	thumbs.hidden = true;
@@ -48,13 +64,12 @@ export function initAttachments(
 
 	const picker = el("input");
 	picker.type = "file";
-	picker.accept = IMAGE_TYPES.join(",");
 	picker.multiple = true;
 	picker.hidden = true;
 	const attach = el("button", `${ui.ghost} ${ui.round} ${s.attach}`);
 	attach.type = "button";
-	attach.title = `Attach images (PNG, JPEG, GIF or WebP, up to ${MB} MB each). You can also paste or drop them.`;
-	attach.setAttribute("aria-label", "Attach images");
+	attach.title = `Attach files: images up to ${IMAGE_MB} MB, other files up to ${FILE_MB} MB each. You can also paste them or drop them anywhere on the chat.`;
+	attach.setAttribute("aria-label", "Attach files");
 	attach.append(icon("clip"));
 	bar.insertBefore(attach, before);
 	bar.append(picker);
@@ -65,7 +80,7 @@ export function initAttachments(
 	});
 
 	const remove = (item: Item) => {
-		URL.revokeObjectURL(item.url);
+		if (item.url) URL.revokeObjectURL(item.url);
 		item.node.remove();
 		items = items.filter((i) => i !== item);
 		thumbs.hidden = !items.length;
@@ -74,27 +89,38 @@ export function initAttachments(
 	function add(files: File[]) {
 		const errors: string[] = [];
 		for (const file of files) {
-			const name = file.name || "Pasted image";
-			if (!IMAGE_TYPES.includes(file.type as ImageType)) errors.push(`${name}: only PNG, JPEG, GIF and WebP images can be attached.`);
-			else if (file.size > MAX_IMAGE_BYTES) errors.push(`${name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; the limit is ${MB} MB.`);
-			else if (items.length >= MAX_IMAGES) errors.push(`At most ${MAX_IMAGES} images per message.`);
+			const image = isImage(file);
+			const name = file.name || (image ? "Pasted image" : "Pasted file");
+			const [maxBytes, max, kind] = image ? [MAX_IMAGE_BYTES, MAX_IMAGES, "images"] : [MAX_FILE_BYTES, MAX_FILES, "files"];
+			if (file.size > maxBytes) errors.push(`${name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; ${kind} can be up to ${maxBytes / 1024 / 1024} MB.`);
+			else if (items.filter((i) => i.image === image).length >= max) errors.push(`At most ${max} ${kind} per message.`);
 			else {
-				const url = URL.createObjectURL(file);
-				const node = thumbs.appendChild(el("div", s.thumb));
-				const img = node.appendChild(el("img"));
-				img.src = url;
-				img.alt = name;
-				node.title = name;
+				let node: HTMLElement, url: string | undefined, data: Item["data"];
+				if (image) {
+					url = URL.createObjectURL(file);
+					node = el("div", s.thumb);
+					const img = node.appendChild(el("img"));
+					img.src = url;
+					img.alt = name;
+					node.title = name;
+					data = readBase64(file).then((d) => ({ mimeType: file.type as ImageType, data: d }));
+				} else {
+					node = el("div", s.fileChip);
+					node.title = `${name} (${formatBytes(file.size)})`;
+					node.append(icon("file"), el("span", s.fileName, name), el("span", s.fileSize, formatBytes(file.size)));
+					data = readBase64(file).then((d) => ({ name, ...(file.type && { mimeType: file.type }), data: d }));
+				}
+				const item: Item = { url, node, image, data };
 				const x = node.appendChild(el("button", s.thumbRemove));
 				x.type = "button";
 				x.setAttribute("aria-label", `Remove ${name}`);
 				x.title = "Remove";
 				x.append(icon("cross"));
-				const item: Item = { url, node, data: readBase64(file) };
 				x.addEventListener("click", () => {
 					remove(item);
 					input.focus();
 				});
+				thumbs.append(node);
 				items.push(item);
 			}
 		}
@@ -103,25 +129,29 @@ export function initAttachments(
 	}
 
 	input.addEventListener("paste", (ev) => {
-		const files = [...(ev.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+		const files = [...(ev.clipboardData?.files ?? [])];
 		if (!files.length) return;
-		// Copying an image from a page may also carry its URL as text; the image is what was meant.
+		// Copying an image from a page may also carry its URL as text; the file is what was meant.
 		ev.preventDefault();
 		add(files);
 	});
 
+	const dragging = (on: boolean) => {
+		form.classList.toggle(s.dragging, on);
+		zone.classList.toggle(s.paneDragging, on);
+	};
 	zone.addEventListener("dragover", (ev) => {
-		if (!hasFiles(ev)) return;
+		if (!hasFiles(ev) || input.disabled) return;
 		ev.preventDefault();
 		ev.dataTransfer!.dropEffect = "copy";
-		form.classList.add(s.dragging);
+		dragging(true);
 	});
 	zone.addEventListener("dragleave", (ev) => {
-		if (!zone.contains(ev.relatedTarget as Node | null)) form.classList.remove(s.dragging);
+		if (!zone.contains(ev.relatedTarget as Node | null)) dragging(false);
 	});
 	zone.addEventListener("drop", (ev) => {
-		form.classList.remove(s.dragging);
-		if (!hasFiles(ev)) return;
+		dragging(false);
+		if (!hasFiles(ev) || input.disabled) return;
 		ev.preventDefault();
 		add([...ev.dataTransfer!.files]);
 		input.focus();
@@ -133,7 +163,10 @@ export function initAttachments(
 			const taken = items;
 			const data = Promise.all(taken.map((i) => i.data));
 			taken.forEach(remove);
-			return data;
+			const all = await data;
+			const images = all.filter((_, i) => taken[i]!.image) as ImageAttachment[];
+			const files = all.filter((_, i) => !taken[i]!.image) as FileAttachment[];
+			return { ...(images.length && { images }), ...(files.length && { files }) };
 		},
 	};
 }
@@ -142,7 +175,10 @@ export function initAttachments(
 export function guardPageDrops() {
 	for (const type of ["dragover", "drop"] as const) {
 		window.addEventListener(type, (ev) => {
-			if (hasFiles(ev)) ev.preventDefault();
+			if (hasFiles(ev) && !ev.defaultPrevented) {
+				ev.preventDefault();
+				ev.dataTransfer!.dropEffect = "none";
+			}
 		});
 	}
 }

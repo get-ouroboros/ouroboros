@@ -124,9 +124,17 @@
 	display: grid; place-items: center; background: var(--raised); border-color: var(--line-strong); box-shadow: var(--shadow);
 }
 .thumbRemove svg { width: 10px; height: 10px; }
+.fileChip {
+	position: relative; display: inline-flex; align-items: center; gap: 6px; height: 56px; max-width: 240px; flex: none;
+	padding: 0 12px 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunken); font-size: 12px;
+}
+.fileChip > svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
+.fileName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.fileSize { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.paneDragging { outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -4px; border-radius: 12px; }
 .composer.dragging { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent), var(--shadow-focus); }
 .composer.dragging::after {
-	content: "Drop images to attach"; position: absolute; inset: 0; display: grid; place-items: center;
+	content: "Drop files to attach"; position: absolute; inset: 0; display: grid; place-items: center;
 	border-radius: inherit; background: color-mix(in srgb, var(--raised) 88%, transparent); color: var(--accent); font-weight: 500; pointer-events: none;
 }
 

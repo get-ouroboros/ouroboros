@@ -1,7 +1,7 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { type AgentRole, type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, isValidRounds, type Finish, formatTokens, type ImageAttachment, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
-import { type Attachments, initAttachments } from "./attachments.ts";
+import { type AgentRole, type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
@@ -475,9 +475,9 @@ function createPane(role: Role) {
 			}
 			if ((!text && !p.attachments.count()) || p.send.disabled) return;
 			p.input.value = "";
-			let images;
+			let att: Taken;
 			try {
-				images = await p.attachments.take();
+				att = await p.attachments.take();
 			} catch (e) {
 				p.input.value ||= text;
 				return flash(e instanceof Error ? e.message : String(e));
@@ -487,16 +487,16 @@ function createPane(role: Role) {
 			const cmd = /^\/(after|now)(?:\s+([\s\S]*))?$/.exec(text);
 			if (cmd) {
 				const body = cmd[2]?.trim() ?? "";
-				if (!body && !images.length) {
+				if (!body && !att.images && !att.files) {
 					p.input.value = text;
 					return flash(`Type a message after /${cmd[1]}.`);
 				}
-				if (cmd[1] === "now") return routeMessage(p, body, images, true);
+				if (cmd[1] === "now") return routeMessage(p, body, att, true);
 				pinLog(p);
-				return send({ type: "after", role, text: body, ...(images.length && { images }) });
+				return send({ type: "after", role, text: body, ...att });
 			}
 			// Already checked before taking the attachments, so they're never lost to a late refusal.
-			routeMessage(p, text, images);
+			routeMessage(p, text, att);
 		});
 		initCommandHighlight(input, q("mirror"));
 		const menu = initCommandMenu(p, q("menu"));
@@ -1321,10 +1321,9 @@ function pinLog(p: Pane) {
 }
 
 /** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else plan, loop or chat. plain: a chat even when Loop or Plan would take it (/now). */
-function routeMessage(p: Pane, text: string, images: ImageAttachment[] = [], plain = false) {
+function routeMessage(p: Pane, text: string, extra: Taken = {}, plain = false) {
 	const role = p.role;
 	const auto = !plain && role === primaryRole(); // Loop and Plan only take the primary role's messages
-	const extra = images.length ? { images } : {};
 	pinLog(p);
 	// During a loop a waiting role's message is queued for its next loop prompt.
 	if (store.state?.roles[role]?.turn != null || store.state?.loop) {
@@ -1346,7 +1345,7 @@ export function sendMessage(role: Role, text: string): boolean {
 /** Resend a message with another model and effort: a model select (agy effort siblings merged, as in the picker)
  *  and an effort select, prefilled with the role's current choice. Sends a chat that switches first; done() runs
  *  once sent or cancelled. */
-export function resendForm(role: Role, text: string, images: ImageAttachment[] | undefined, done: () => void): HTMLFormElement {
+export function resendForm(role: Role, text: string, attachments: Taken, done: () => void): HTMLFormElement {
 	const r = store.state?.roles[role];
 	const current = r?.spec ?? "";
 	const form = el("form", c.resendForm);
@@ -1405,7 +1404,7 @@ export function resendForm(role: Role, text: string, images: ImageAttachment[] |
 			type: "chat",
 			role,
 			text,
-			...(images?.length && { images }),
+			...attachments,
 			...(base ? { spec: e ? `${base}-${e}` : spec } : { spec, ...(e && { effort: e }) }),
 		});
 		done();

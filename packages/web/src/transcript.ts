@@ -1,8 +1,9 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, IMAGE_TYPES, type ImageAttachment, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
+import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, ui } from "./dom.ts";
+import type { Taken } from "./attachments.ts";
 import { type AgentCard, baseLabel, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
 import { setRoleAgents } from "./sidebar.ts";
@@ -819,7 +820,7 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 }
 
 /** Toggle the resend card under a message's actions; it closes on send, Cancel, Escape or a click outside. */
-function openResend(role: Role, text: string, images: ImageAttachment[] | undefined, actions: HTMLElement, btn: HTMLButtonElement) {
+function openResend(role: Role, text: string, attachments: Taken, actions: HTMLElement, btn: HTMLButtonElement) {
 	const open = actions.nextElementSibling;
 	if (open instanceof HTMLFormElement) return close(false);
 	let form: HTMLFormElement | undefined;
@@ -833,7 +834,7 @@ function openResend(role: Role, text: string, images: ImageAttachment[] | undefi
 	const outside = (ev: PointerEvent) => {
 		if (!form!.contains(ev.target as Node) && !btn.contains(ev.target as Node)) close(false);
 	};
-	form = resendForm(role, text, images, () => close(true));
+	form = resendForm(role, text, attachments, () => close(true));
 	actions.after(form);
 	btn.setAttribute("aria-expanded", "true");
 	document.addEventListener("pointerdown", outside, true);
@@ -908,16 +909,30 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElemen
 	return box;
 }
 
+/** Chips naming the files attached to a user message (the full path in the tooltip). */
+function fileChips(files: FileRef[]): HTMLElement {
+	const box = el("div", css.userFiles);
+	for (const f of files) {
+		const chip = box.appendChild(el("span", css.userFile));
+		chip.title = `${f.path} (${formatBytes(f.size)})`;
+		chip.append(icon("file"), el("span", css.userFileName, f.name), el("span", css.userFileSize, formatBytes(f.size)));
+	}
+	return box;
+}
+
 function userMessage(e: UserEvent): HTMLElement {
 	const shots = "images" in e ? e.images : undefined;
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
+	const refs = "files" in e ? e.files : undefined;
+	const attached: Taken = { ...(shots?.length && { images: shots }), ...(refs?.length && { files: refs }) };
 	// The bubble, with images above it, Copy/Edit actions under it and, for a steer, a quiet status line.
 	const wrap = el("div", `${css.userWrap} ${css.msg}`);
 	const mid = e.source === "chat" ? e.mid : undefined;
 	if (images) wrap.append(images);
+	if (refs?.length) wrap.append(fileChips(refs));
 	if (e.text) {
 		const bubble = userBubble(e.text);
-		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, shots, actions, btn) : undefined;
+		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
 		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit, mid), resend);
 		if (resend) actions.querySelector<HTMLButtonElement>("[data-resend]")!.disabled = resendLocked(e.role);
 		wrap.append(bubble, actions);
