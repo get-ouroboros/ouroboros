@@ -31,8 +31,8 @@ function show(title: string, detail: string, other?: SessionSummary) {
 /** The previous session list, by id; undefined until the first list arrives (that one only seeds it). */
 let lastSummaries: Map<string, SessionSummary> | undefined;
 
-/** Notify about sessions not on show (the shown one notifies from its events): a plan became ready or an agent
- *  started waiting on the user. */
+/** Notify about sessions not on show (the shown one notifies from its events): an agent started waiting on the
+ *  user. */
 export function notifySessions(next: SessionSummary[]) {
 	const prev = lastSummaries;
 	lastSummaries = new Map(next.map((x) => [x.id, x]));
@@ -42,24 +42,16 @@ export function notifySessions(next: SessionSummary[]) {
 		const before = prev.get(x.id);
 		if (!before || x.id === current) continue;
 		if (x.waiting && x.waiting !== before.waiting) show("Needs you", x.waiting === "permission" ? "Waiting for your permission" : "Has a question for you", x);
-		else if (x.planReady && !before.planReady) show("Plan ready", "Review the plan and build it when ready.", x);
 	}
 }
 
-/** Planner turns (plan mode) by "role:turn": they run in the builder pane, but their end means a plan is ready, not that the task is done. */
-const plannerTurns = new Set<string>();
-
 /** Notify when work finishes while the window is unfocused: once per loop, or per standalone turn. */
 export function notifyEvent(e: SessionEvent) {
-	if (e.type === "turn-start" && e.agent === "planner") plannerTurns.add(`${e.role}:${e.turn}`);
 	if (e.type === "turn-end") {
-		const plan = plannerTurns.delete(`${e.role}:${e.turn}`);
-		if (!plan && store.state?.loop) return;
+		if (store.state?.loop) return;
 		const ok = e.stopReason === "end_turn" || e.stopReason === "success";
 		const what = e.stopReason === "cancelled" ? "was interrupted" : ok ? "finished" : `stopped: ${e.stopReason}`;
-		if (!plan) show(`${cap(e.role)} ${what}`, "Your task is done.");
-		else if (ok) show("Plan ready", "Review the plan and build it when ready.");
-		else show(`Planner ${what}`, "No plan was produced.");
+		show(`${cap(e.role)} ${what}`, "Your task is done.");
 	} else if (e.type === "loop-end") {
 		show(e.stopped === "error" ? "Task failed" : "Task done", `${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`);
 	} else if (e.type === "permission" || e.type === "question") {

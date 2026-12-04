@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BackendOptions, loadHistory, loadSaved, loadWorkspace, saveWorkspace, parseModelSpec, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
@@ -36,9 +36,7 @@ test("parseCli: defaults and --help", () => {
 	expect(c.remote).toBe(false);
 	expect(parseCli(["--remote"], noLoad).remote).toBe(true);
 	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
-	expect(c.builder.effort).toBe("low");
-	expect(c.planner).toEqual({ spec: "claude:claude-mythos-5-2", effort: "high" });
-	expect(parseCli(["--planner-model", "claude:sonnet", "--planner-effort", "max"], noLoad).planner).toEqual({ spec: "claude:sonnet", effort: "max", explicit: true });
+	expect(c.builder.effort).toBe("medium");
 	expect(c.finish).toBe("commit");
 	expect(parseCli(["--finish", "pr"], noLoad).finish).toBe("pr");
 	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of commit, multi, pr, custom/);
@@ -126,16 +124,19 @@ test("SessionStore: Loop on/off is saved and read back by loadSaved", () => {
 	expect(loadSaved("l2", dir).loopEnabled).toBe(false);
 });
 
-test("SessionStore: the planner's model, effort and session id are saved and resumed", () => {
+test("a session saved with a planner role (before plan mode was removed) still resumes; the planner is ignored", () => {
 	const dir = tmp();
-	const store = new SessionStore({ id: "p1", cwd: "/tmp", rounds: 2, roles: { builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" }, planner: { spec: "claude:p", effort: "high" } } }, dir);
-	store.setSessionId("planner", "pl-1");
-	expect(store.started).toBe(true);
-	store.update({ builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" }, planner: { spec: "claude:p", effort: "max" } }, 2);
-	const file = loadSaved("p1", dir);
-	expect(file.roles.planner).toEqual({ spec: "claude:p", effort: "max", sessionId: "pl-1" });
+	const roles = { builder: { spec: "claude:m", effort: "high", sessionId: "c-1" }, simplifier: { spec: "agy:g", sessionId: "a-1" }, planner: { spec: "claude:claude-mythos-5-2", effort: "high", sessionId: "pl-1" } };
+	writeFileSync(join(dir, "p1.json"), JSON.stringify({ id: "p1", cwd: "/tmp", rounds: 2, finish: "commit", updatedAt: "", roles }));
 	const c = parseCli(["--resume", "p1"], (id) => loadSaved(id, dir));
-	expect(c.planner).toEqual({ spec: "claude:p", effort: "max" });
+	expect(c.builder).toEqual({ spec: "claude:m", effort: "high" });
+	expect(c.simplifier).toEqual({ spec: "agy:g", effort: undefined });
+	expect(c.resume?.roles.builder?.sessionId).toBe("c-1");
+	expect("planner" in c).toBe(false);
+	// Saving it again (as the CLI does, with the roles it configures) drops the planner.
+	const store = new SessionStore({ id: "p1", cwd: "/tmp", rounds: 2, roles: { builder: c.builder, simplifier: c.simplifier } }, dir);
+	store.setSessionId("builder", "c-1");
+	expect(Object.keys(loadSaved("p1", dir).roles)).toEqual(["builder", "simplifier"]);
 });
 
 test("session ids from the backends are persisted; state changes update the store", async () => {
@@ -321,6 +322,6 @@ test("parseCli: --resume <workspace id> resumes the primary session and lists th
 });
 
 test("parseCli: flags marks the settings given by a flag", () => {
-	expect(parseCli([], noLoad).flags).toEqual({ builder: false, simplifier: false, planner: false, rounds: false, finish: false });
-	expect(parseCli(["--builder-effort", "max", "--planner-model", "claude:p", "--rounds", "3"], noLoad).flags).toEqual({ builder: true, simplifier: false, planner: true, rounds: true, finish: false });
+	expect(parseCli([], noLoad).flags).toEqual({ builder: false, simplifier: false, rounds: false, finish: false });
+	expect(parseCli(["--builder-effort", "max", "--simplifier-model", "agy:p", "--rounds", "3"], noLoad).flags).toEqual({ builder: true, simplifier: true, rounds: true, finish: false });
 });

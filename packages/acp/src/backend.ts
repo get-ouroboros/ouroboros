@@ -21,7 +21,7 @@ import {
 	type ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
-import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, AgentRole, Question, QuestionAnswer, TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, Question, QuestionAnswer, TurnResult } from "@zolbooo/ouroboros-protocol/types";
 import { OTHER_OPTION } from "@zolbooo/ouroboros-protocol/types";
 import { inputPath, parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
 import { parseAgyUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
@@ -72,7 +72,7 @@ let agyStarts: Promise<void> = Promise.resolve();
 
 export class AcpBackend implements Backend {
 	readonly kind = "agy" as const;
-	readonly role: AgentRole;
+	readonly role: Role;
 	private model: string;
 	private proc?: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
 	private conn?: Promise<ClientConnection>;

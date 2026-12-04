@@ -30,36 +30,33 @@ function setup(o: Partial<SessionOptions>) {
 	return { session, created, events };
 }
 
-test("the default app's state carries labels and both features", () => {
+test("the default app's state carries labels and the loop feature", () => {
 	const { session, created } = setup({ builder: { spec: "claude:opus" }, simplifier: { spec: "agy:g" } });
 	const s = session.snapshot();
-	expect(created.map((b) => b.role)).toEqual(["builder", "simplifier", "planner"]);
+	expect(created.map((b) => b.role)).toEqual(["builder", "simplifier"]);
 	expect(s.agents).toEqual([
-		{ id: "builder", label: "Builder", hasPane: true, primary: true },
-		{ id: "simplifier", label: "Simplifier", hasPane: true, primary: false },
-		{ id: "planner", label: "Planner", hasPane: false, primary: false },
+		{ id: "builder", label: "Builder" },
+		{ id: "simplifier", label: "Simplifier" },
 	]);
 	expect(s.rounds).toBe(2);
 	expect(s.loop).toBe(false);
-	expect(s.features).toEqual({ loop: true, plan: true });
+	expect(s.features).toEqual({ loop: true });
 	expect(Object.keys(s.roles)).toEqual(["builder", "simplifier"]);
-	expect(s.planner).toBeDefined();
 	expect(s.extra).toBeUndefined();
 });
 
-test("a session with a single custom role chats, and rejects loop and plan operations", async () => {
+test("a session with a single custom role chats, and rejects loop operations", async () => {
 	const { session, created, events } = setup({
 		roles: [{ id: "root", label: "Root", spec: "claude:mythos", effort: "high", fallbacks: ["opus"] }],
 	});
 	expect(created).toHaveLength(1);
 	expect(created[0]!.opts?.fallbackModels).toEqual(["opus"]);
 	const s = session.snapshot();
-	expect(s.agents).toEqual([{ id: "root", label: "Root", hasPane: true, primary: true }]);
+	expect(s.agents).toEqual([{ id: "root", label: "Root" }]);
 	// Without the loop the loop fields are left out of the state.
 	for (const k of ["rounds", "finish", "loop", "canContinueLoop", "canHandOver"]) expect(k in s).toBe(false);
-	expect(s.features).toEqual({ loop: false, plan: false });
+	expect(s.features).toEqual({ loop: false });
 	expect(Object.keys(s.roles)).toEqual(["root"]);
-	expect(s.planner).toBeUndefined();
 
 	// startLoop runs a plain chat turn on the primary role.
 	await session.startLoop("do it");
@@ -72,28 +69,23 @@ test("a session with a single custom role chats, and rejects loop and plan opera
 	await expect(session.handOver()).rejects.toThrow(/loop is turned off/);
 	expect(() => session.setRounds(3)).toThrow(/loop is turned off/);
 	expect(() => session.setFinish("pr")).toThrow(/loop is turned off/);
-	await expect(session.planChat("plan")).rejects.toThrow(/Plan mode is turned off/);
-	await expect(session.buildPlan(false)).rejects.toThrow(/Plan mode is turned off/);
 	await expect(session.chat("simplifier", "hi")).rejects.toThrow(/Unknown role/);
-	await expect(session.setModel("planner", "claude:x")).rejects.toThrow(/Unknown role/);
+	await expect(session.setModel("simplifier", "claude:x")).rejects.toThrow(/Unknown role/);
 	await session.reset();
 	expect(created[0]!.resets).toBe(1);
 });
 
-test("builder only: no simplifier, plan still available", async () => {
+test("builder only: no simplifier, no loop", async () => {
 	const { session, created } = setup({ builder: { spec: "claude:opus" } });
-	expect(created.map((b) => b.role)).toEqual(["builder", "planner"]);
-	expect(session.snapshot().features).toEqual({ loop: false, plan: true });
-	await session.planChat("plan please");
-	expect(created[1]!.prompts).toHaveLength(1);
-	// With the loop off, a plan is always handed over as a chat message.
-	await session.buildPlan(true);
-	expect(created[0]!.prompts[0]).toContain("Implement this plan");
+	expect(created.map((b) => b.role)).toEqual(["builder"]);
+	expect(session.snapshot().features).toEqual({ loop: false });
+	await session.startLoop("task");
+	expect(created[0]!.prompts).toEqual(["task"]);
 	expect(session.snapshot().loop).toBeUndefined();
 });
 
-test("features can turn off loop and plan in the default role set", async () => {
-	const { session, created } = setup({ builder: { spec: "claude:opus" }, simplifier: { spec: "agy:g" }, features: { loop: false, plan: false } });
+test("features can turn off the loop in the default role set", async () => {
+	const { session, created } = setup({ builder: { spec: "claude:opus" }, simplifier: { spec: "agy:g" }, features: { loop: false } });
 	expect(created.map((b) => b.role)).toEqual(["builder", "simplifier"]);
 	await session.startLoop("task");
 	expect(created[0]!.prompts).toEqual(["task"]);
@@ -102,7 +94,6 @@ test("features can turn off loop and plan in the default role set", async () => 
 
 test("asking for a feature without its role throws", () => {
 	expect(() => setup({ roles: [{ id: "root", spec: "claude:x" }], features: { loop: true } })).toThrow(/simplifier/);
-	expect(() => setup({ roles: [{ id: "root", spec: "claude:x" }], features: { plan: true } })).toThrow(/planner/);
 });
 
 test("a custom primary role runs the loop with the simplifier", async () => {
@@ -145,7 +136,7 @@ test("saved sessions: roles that aren't configured may be missing, extra round-t
 		writeFileSync(join(dir, "b1.json"), JSON.stringify({ id: "b1", cwd: "/w", rounds: 2, updatedAt: "", roles: { builder: { spec: "claude:opus" } } }));
 		expect(loadSaved("b1", dir).roles.simplifier).toBeUndefined();
 
-		// Old files with builder and simplifier (no planner, no extra) still load.
+		// Old files with builder and simplifier (no extra) still load.
 		const old = { id: "o1", cwd: "/w", rounds: 2, updatedAt: "", roles: { builder: { spec: "claude:opus", sessionId: "a" }, simplifier: { spec: "agy:g" } } };
 		writeFileSync(join(dir, "o1.json"), JSON.stringify(old));
 		expect(loadSaved("o1", dir, ["builder", "simplifier"])).toEqual(old as SavedSession);

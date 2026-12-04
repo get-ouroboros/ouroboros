@@ -38,7 +38,7 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	wakeLock?: WakeLock;
 	/** Feedback agents filed about the harness; the page lists it. */
 	feedback?: FeedbackStore;
-	/** Per-directory preferences: the page gets its session's directory's Plan switch on connect and saves Plan and Loop changes there. */
+	/** Per-directory preferences: the page's Loop switch changes are saved there. */
 	workspacePrefs?: WorkspacePrefsStore;
 	/** Directory of the built web UI (index.html and assets/), e.g. `webDir` from @zolbooo/ouroboros-web. Unused when compiled. */
 	webDir?: string;
@@ -171,7 +171,6 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				const fm = feedbackMsg();
 				if (fm) ws.send(fm);
 				if (remoteLive) ws.send(remoteMsg());
-				if (workspacePrefs) ws.send(JSON.stringify({ type: "workspacePrefs", plan: workspacePrefs.get(session.cwd).plan }));
 				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session });
 				ws.subscribe(topic(id));
 				ws.subscribe(GLOBAL_TOPIC);
@@ -324,10 +323,6 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.cancelSteer(m.role, String(m.id ?? ""));
 		case "loop":
 			return session.startLoop(m.task, m.images, m.files);
-		case "plan":
-			return session.planChat(String(m.text ?? ""), m.images, m.files);
-		case "buildPlan":
-			return session.buildPlan(m.loop === true);
 		case "stop":
 			return session.stop();
 		case "handOver":
@@ -353,10 +348,6 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			settings.update(m.settings);
 			// The Loop switch also becomes the session's directory's starting value for later launches.
 			workspacePrefs?.update(session.cwd, { loopEnabled: m.settings?.loopEnabled });
-			return;
-		case "setWorkspacePrefs":
-			if (!workspacePrefs) throw new Error("This server keeps no workspace preferences.");
-			workspacePrefs.update(session.cwd, { plan: m.plan });
 			return;
 		case "btw":
 			return session.btw(m.role, String(m.text ?? ""));

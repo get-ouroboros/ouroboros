@@ -1,13 +1,13 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { type AgentRole, type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
+import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send } from "./connection.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { EFFORTS, hasFeature, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
+import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
@@ -17,7 +17,7 @@ import tr from "./transcript.module.css";
 
 /** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far
  *  (lowercased; `raw` as typed); one that has to fetch them returns what it has and calls `refresh` once they arrive. */
-type Complete = (role: AgentRole, typed: string, raw: string, refresh: () => void) => { name: string; hint: string }[];
+type Complete = (role: Role, typed: string, raw: string, refresh: () => void) => { name: string; hint: string }[];
 const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
@@ -26,9 +26,8 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh) },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
-	{ name: "/now", hint: "Send as a plain message, without starting a loop or plan", arg: true },
+	{ name: "/now", hint: "Send as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
-	{ name: "/plan", hint: "Toggle plan mode" },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>", arg: true, complete: modelChoices },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
@@ -37,9 +36,6 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 ];
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
 const loopPref = pref("loopMode", "on", ["on", "off"]);
-const planPref = pref("planMode", "off", ["on", "off"]);
-/** Set once the server tells its saved per-directory Plan switch: Plan changes are then saved there. */
-let workspacePrefs = false;
 
 export interface Turn {
 	box: HTMLElement;
@@ -135,23 +131,17 @@ export interface Pane {
 
 /** The panes made so far, by role id (see syncPanes); a role without a pane has no entry. */
 export const panes = {} as Record<Role, Pane>;
-/** The pane of the primary role (loop, plan, task title), once the first state has arrived. */
+/** The pane of the primary role (loop, task title), once the first state has arrived. */
 export const primaryPane = (): Pane | undefined => {
 	const r = primaryRole();
 	return r ? panes[r] : undefined;
 };
 /** The panes on show, in order. */
 const shownPanes = () => paneRoles().flatMap((r) => (panes[r] ? [panes[r]] : []));
-let planMode = planPref.get() === "on";
-/** Loop and Plan as they apply: off when the session doesn't have the feature, whatever the preference says. */
-const loopOn = () => loopMode() && hasFeature("loop");
+/** Loop as it applies: off when the session doesn't have the feature, whatever the preference says. */
+const loopOn = () => loopMode() && hasLoop();
 /** Loop on/off from the launch's settings, else (a server without settings) this browser's pref. */
 const loopMode = () => store.settings?.loopEnabled ?? loopPref.get() === "on";
-const planOn = () => planMode && hasFeature("plan");
-
-/** The builder composer's Plan toggle, its popover (switch plus the planner's model picker), and the
- *  "Build this plan" button placed under the latest finished plan. */
-const plan = {} as { toggle: HTMLButtonElement; switch: HTMLInputElement; picker: HTMLElement; build: HTMLButtonElement };
 
 /** State classes on a pane root that other components' styles key off. */
 
@@ -184,15 +174,6 @@ const paneHtml = () => `
 			<span class="${ui.spacer}" data-q="spacer"></span>
 			<select class="${c.finish} builder-only" data-q="finish" aria-label="When finished" title="How a finished loop delivers its changes"><option value="commit">Commit</option><option value="multi" title="A series of independent, atomic commits, each with a clearly separated concern">Multi-commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select>
 			<span class="${c.loopWrap} builder-only">
-				<button type="button" class="${c.loopToggle}" data-q="planToggle" aria-pressed="false" aria-haspopup="dialog" aria-expanded="false" title="When on, your message goes to the planner, which investigates and writes an implementation plan you can hand to the builder."></button>
-				<div class="${c.loopPop}" data-q="planPop" role="dialog" aria-label="Plan settings" hidden>
-					<label class="${c.loopRow}"><span>Plan</span><input type="checkbox" class="${c.loopSwitch}" data-q="planSwitch" role="switch"></label>
-					<div class="${c.pickLabel}">Planner model</div>
-					<div data-q="planPicker"></div>
-					<input class="${c.custom} ${ui.mono}" data-q="planCustom" hidden placeholder="claude:… or agy:… then Enter" aria-label="Custom planner model spec">
-				</div>
-			</span>
-			<span class="${c.loopWrap} builder-only">
 				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" aria-haspopup="dialog" aria-expanded="false" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
 				<div class="${c.loopPop}" data-q="loopPop" role="dialog" aria-label="Loop settings" hidden>
 					<label class="${c.loopRow}"><span>Loop</span><input type="checkbox" class="${c.loopSwitch}" data-q="loopSwitch" role="switch"></label>
@@ -214,23 +195,8 @@ function setLoop(on: boolean) {
 	renderPanes();
 }
 
-function setPlan(on: boolean) {
-	planMode = on;
-	// Remembered for the session's directory when the server keeps workspace preferences, else in this browser.
-	if (workspacePrefs) send({ type: "setWorkspacePrefs", plan: on });
-	else planPref.set(on ? "on" : "off");
-	renderPanes();
-}
-
-/** The server's saved Plan switch of the session's directory: Plan starts from it. */
-export function applyWorkspacePrefs(m: { plan?: boolean }) {
-	workspacePrefs = true;
-	if (m.plan !== undefined) planMode = m.plan;
-	renderPanes();
-}
-
 let rerender: () => void = () => {};
-/** The pane that has the loop and plan controls wired (the first primary pane). */
+/** The pane that has the loop controls wired (the first primary pane). */
 let controlsPane: Pane | undefined;
 
 /** Prepares the pane container; panes themselves are made by syncPanes once the first state arrives. */
@@ -411,7 +377,7 @@ function createPane(role: Role) {
 			// "/loop": toggle the Loop switch; "/loop <n>": turn it on with n review rounds (0-20).
 			const loopCmd = /^\/loop(?:\s+(\S+))?$/.exec(text);
 			if (loopCmd && role === primaryRole()) {
-				if (!hasFeature("loop")) return flash("This session has no loop.");
+				if (!hasLoop()) return flash("This session has no loop.");
 				if (!isOnline()) return;
 				if (loopCmd[1] === undefined) {
 					p.input.value = "";
@@ -426,17 +392,11 @@ function createPane(role: Role) {
 				return flash(`Loop on with ${rounds} review round${rounds === 1 ? "" : "s"}.`);
 			}
 			if (text === "/review" && role === primaryRole()) {
-				if (!hasFeature("loop")) return flash("This session has no loop.");
+				if (!hasLoop()) return flash("This session has no loop.");
 				if (!isOnline()) return;
 				if (store.state?.busy) return flash("Wait for the current turn to finish.");
 				p.input.value = "";
 				return send({ type: "loop" });
-			}
-			if (text === "/plan" && role === primaryRole()) {
-				if (!hasFeature("plan")) return flash("This session has no plan mode.");
-				p.input.value = "";
-				setPlan(!planMode);
-				return flash(`Plan mode ${planMode ? "on" : "off"}.`);
 			}
 			// "/model": show this agent's model; "/model <spec>": switch to it (a kind:id spec, or a bare id the server resolves).
 			const modelCmd = /^\/model(?:\s+(\S+))?$/.exec(text);
@@ -495,7 +455,7 @@ function createPane(role: Role) {
 				return flash(e instanceof Error ? e.message : String(e));
 			}
 			// "/after message": waits for the loop (or the running turn) to end, then goes as a turn of its own.
-			// "/now message": a plain chat turn even when Loop or Plan is on; a steer while the role is working.
+			// "/now message": a plain chat turn even when Loop is on; a steer while the role is working.
 			const cmd = /^\/(after|now)(?:\s+([\s\S]*))?$/.exec(text);
 			if (cmd) {
 				const body = cmd[2]?.trim() ?? "";
@@ -522,7 +482,7 @@ function createPane(role: Role) {
 				p.input.dispatchEvent(new Event("input", { bubbles: true }));
 			} else p.form.requestSubmit();
 		});
-		const showPaneModels = initPicker({ role, pop: p.pickerPop, custom: p.custom, close: () => closePicker(p), current: () => store.state?.roles[role] });
+		const showPaneModels = initPicker(p);
 		p.picker.addEventListener("click", () => {
 			if (!p.pickerPop.hidden) return closePicker(p);
 			p.pickerPop.hidden = false;
@@ -559,7 +519,7 @@ function iconLabel(btn: HTMLElement, name: IconName, text: string) {
 	ro.observe(btn.closest("form")!.querySelector('[data-q="spacer"]')!);
 }
 
-/** Wires the primary pane's loop, plan and finish controls. */
+/** Wires the primary pane's loop and finish controls. */
 function initPrimaryControls(b: Pane) {
 	iconLabel(b.loopToggle, "loop", "Loop");
 	const loopPop = b.root.querySelector<HTMLElement>('[data-q="loopPop"]')!;
@@ -576,7 +536,6 @@ function initPrimaryControls(b: Pane) {
 		b.rounds.focus();
 	});
 	b.loopSwitch.addEventListener("change", () => setLoop(b.loopSwitch.checked));
-	initPlan(b);
 	const continueLoop = b.continueLoop;
 	continueLoop.addEventListener("click", () => send({ type: "continueLoop" }));
 	b.rounds.addEventListener("change", () => {
@@ -587,57 +546,6 @@ function initPrimaryControls(b: Pane) {
 		const finish = b.finish.value as Finish;
 		send({ type: "setFinish", finish });
 	});
-}
-
-/** The Plan toggle (same behaviour as Loop's), the planner's model picker in its popover, and Build this plan. */
-function initPlan(b: Pane) {
-	const q = <T extends Element>(name: string) => b.root.querySelector(`[data-q="${name}"]`) as T;
-	Object.assign(plan, { toggle: q("planToggle"), switch: q("planSwitch"), picker: q("planPicker") });
-	const pop = q<HTMLElement>("planPop");
-	const custom = q<HTMLInputElement>("planCustom");
-	iconLabel(plan.toggle, "plan", "Plan");
-	bindPopoverDismiss(plan.toggle, pop);
-	const close = () => closePopover(plan.toggle, pop);
-	// The picker stays open in the popover: a finished choice just shows the model list again.
-	const showModels: () => void = initPicker({ role: "planner", pop: plan.picker, custom, close: () => showModels(), current: () => store.state?.planner, focus: false });
-	plan.toggle.addEventListener("click", () => {
-		if (!planMode) setPlan(true);
-		else if (!pop.hidden) {
-			setPlan(false);
-			return close();
-		}
-		pop.hidden = false;
-		plan.toggle.setAttribute("aria-expanded", "true");
-		custom.hidden = true;
-		showModels();
-		renderPanes();
-		plan.switch.focus();
-	});
-	plan.switch.addEventListener("change", () => setPlan(plan.switch.checked));
-	custom.addEventListener("keydown", (ev) => {
-		if (ev.key === "Enter" && custom.value.trim()) {
-			send({ type: "setModel", role: "planner", spec: custom.value.trim() });
-			custom.value = "";
-			custom.hidden = true;
-		}
-	});
-	plan.build = el("button", `${ui.primary} ${s.buildPlan}`, "Build this plan");
-	plan.build.type = "button";
-	plan.build.title = "Hand this plan to the builder: as a loop task with Loop on, else as a message";
-	plan.build.addEventListener("click", () => {
-		send({ type: "buildPlan", loop: loopOn() });
-		setPlan(false);
-	});
-}
-
-/** Show Build this plan under the latest finished plan's turn, if there is one. */
-function renderBuildPlan() {
-	const state = store.state;
-	const turn = state?.planner?.planTurn;
-	const box = turn != null ? primaryPane()?.turns.get(turn)?.box : undefined;
-	if (!box || !state) return plan.build?.remove();
-	plan.build.disabled = !isOnline() || state.busy;
-	if (box.lastElementChild !== plan.build) box.append(plan.build);
 }
 
 /**
@@ -805,13 +713,12 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 
 function placeholder(role: Role, steering: boolean, inLoop: boolean): string {
 	const primary = role === primaryRole();
-	const who = lowerLabel(primary && store.state?.planner?.busy ? "planner" : role);
+	const who = lowerLabel(role);
 	const viewing = panes[role].viewing;
 	if (steering && viewing) return `Message ${viewing.name} (via the ${who})…`;
 	if (steering) return `Message the ${who} while it works…`;
 	if (inLoop) return `Message the ${who} for its next loop turn…`;
 	if (!primary) return `Ask the ${who}`;
-	if (planOn()) return `What should the ${lowerLabel("planner")} plan?`;
 	return loopOn() ? `What should the ${who} make?` : `Message the ${who}`;
 }
 
@@ -829,13 +736,9 @@ export function renderPanes() {
 	const loop = loopOn();
 	b.loopToggle.setAttribute("aria-pressed", String(loop));
 	b.loopSwitch.checked = loop;
-	plan.toggle.setAttribute("aria-pressed", String(planOn()));
-	plan.switch.checked = planOn();
 	// Controls of features the session doesn't have are hidden.
-	const noLoop = !hasFeature("loop");
+	const noLoop = !hasLoop();
 	b.loopToggle.parentElement!.hidden = b.finish.hidden = noLoop;
-	plan.toggle.parentElement!.hidden = !hasFeature("plan");
-	renderBuildPlan();
 	const inLoop = state.loop ?? false;
 	if (document.activeElement !== b.rounds && state.rounds != null) b.rounds.value = String(state.rounds);
 	if (state.finish) b.finish.value = state.finish;
@@ -889,8 +792,6 @@ export function renderPanes() {
 		}
 		renderUsage(p.usage, r.usage, KIND_LABEL[r.kind] ?? r.kind);
 	}
-	// The planner shares the builder's turn slot: its picker locks with the builder's.
-	for (const x of plan.picker.querySelectorAll("button")) x.disabled = b.picker.disabled;
 }
 
 /** "claude-opus-5-5" -> "Opus 5.5": how the SDK names a model it lists under an alias. */
@@ -914,7 +815,7 @@ function listedSpecs(): { spec: string; name: string }[] {
 }
 
 /** "/model" completions: listed models whose spec or name contains `typed`, the current one marked. */
-function modelChoices(role: AgentRole, typed: string): { name: string; hint: string }[] {
+function modelChoices(role: Role, typed: string): { name: string; hint: string }[] {
 	const current = store.state?.roles[role]?.spec;
 	return listedSpecs()
 		.filter(({ spec, name }) => spec.toLowerCase().includes(typed) || name.toLowerCase().includes(typed))
@@ -922,7 +823,7 @@ function modelChoices(role: AgentRole, typed: string): { name: string; hint: str
 }
 
 /** "/effort" completions: the efforts the role's current model offers, e.g. only the listed siblings of an agy model. */
-function effortChoices(role: AgentRole, typed: string): { name: string; hint: string }[] {
+function effortChoices(role: Role, typed: string): { name: string; hint: string }[] {
 	const r = store.state?.roles[role];
 	if (!r) return [];
 	const label = baseLabel(r.spec);
@@ -938,7 +839,7 @@ const hasEffort = (spec: string) => spec.startsWith("claude:") || !!agyBase(spec
 const roleEfforts = (r: { spec: string; effortSupported: boolean }): readonly Effort[] => (r.effortSupported ? effortsFor(r.spec) : []);
 
 /** Applies an effort to `spec`: setEffort on Claude; on agy, a switch to the sibling model id unless it is `current`. */
-function sendEffort(role: AgentRole, spec: string, effort: Effort, current: string | undefined) {
+function sendEffort(role: Role, spec: string, effort: Effort, current: string | undefined) {
 	const base = agyBase(spec);
 	if (!base) send({ type: "setEffort", role, effort });
 	else if (`${base}-${effort}` !== current) send({ type: "setModel", role, spec: `${base}-${effort}` });
@@ -960,7 +861,7 @@ function effortsFor(spec: string): readonly Effort[] {
 }
 
 /** A spec's name without its effort: "Gemini 4 Neon (High)" -> "Gemini 4 Neon". */
-export function baseLabel(spec: string): string {
+function baseLabel(spec: string): string {
 	const base = agyBase(spec);
 	if (!base) return modelLabel(spec);
 	const name = modelLabel(spec).replace(new RegExp(`[\\s(\\-]*\\b(${EFFORTS.join("|")})\\b\\)?\\s*$`, "i"), "");
@@ -996,26 +897,14 @@ function option(label: string, on: boolean, pick: () => void, cls = c.pickOption
 	return b;
 }
 
-/** Where a model/effort picker renders and what it controls. */
-interface PickerTarget {
-	role: AgentRole;
-	/** Holds the picker's steps. */
-	pop: HTMLElement;
-	custom: HTMLInputElement;
-	/** Called once a choice is complete. */
-	close: () => void;
-	current: () => { spec: string; effort?: Effort; effortSupported: boolean } | undefined;
-	/** Focus the current choice when a step shows (default true). */
-	focus?: boolean;
-}
-
 /** Step 1 lists models; picking one that takes an effort moves on to step 2, the efforts in a row. Returns a
  *  function that shows step 1. */
-function initPicker(p: PickerTarget): () => void {
-	const pop = p.pop;
-	const focus = (node: HTMLElement | null | undefined) => p.focus !== false && node?.focus();
+function initPicker(p: Pane): () => void {
+	const pop = p.pickerPop;
+	const close = () => closePicker(p);
+	const currentRole = () => store.state?.roles[p.role];
 	const showEfforts = (spec: string) => {
-		const r = p.current();
+		const r = currentRole();
 		const base = agyBase(spec);
 		const same = base ? agyBase(r?.spec ?? "") === base : r?.spec === spec;
 		const current = same && r?.effortSupported ? r.effort : undefined;
@@ -1029,7 +918,7 @@ function initPicker(p: PickerTarget): () => void {
 		for (const e of effortsFor(spec)) {
 			row.append(
 				option(e, e === current, () => {
-					p.close();
+					close();
 					// agy: the effort picks the sibling model id; nothing was sent at step 1.
 					sendEffort(p.role, spec, e, r?.spec);
 				}, c.pickEffort),
@@ -1038,17 +927,17 @@ function initPicker(p: PickerTarget): () => void {
 		const step = el("div", `${c.pickStep} ${c.pickStep2}`);
 		step.append(head, el("div", c.pickLabel, "Effort"), row);
 		pop.replaceChildren(step);
-		focus(row.querySelector<HTMLElement>('[aria-pressed="true"]') ?? (row.firstElementChild as HTMLElement | null));
+		(row.querySelector<HTMLElement>('[aria-pressed="true"]') ?? (row.firstElementChild as HTMLElement | null))?.focus();
 	};
 	const showModels = () => {
-		const current = p.current()?.spec ?? "";
+		const current = currentRole()?.spec ?? "";
 		const step = el("div", c.pickStep);
 		let found = false;
 		const currentBase = agyBase(current);
 		const pick = (spec: string) => () => {
 			if (spec !== current && !agyBase(spec)) send({ type: "setModel", role: p.role, spec });
 			if (hasEffort(spec)) showEfforts(spec);
-			else p.close();
+			else close();
 		};
 		for (const [kind, list] of Object.entries(store.models)) {
 			step.append(el("div", c.pickLabel, KIND_LABEL[kind] ?? kind));
@@ -1067,13 +956,13 @@ function initPicker(p: PickerTarget): () => void {
 		if (!found && current) step.append(option(baseLabel(current), true, pick(current)));
 		step.append(
 			option("Custom spec\u2026", false, () => {
-				p.close();
+				close();
 				p.custom.hidden = false;
 				p.custom.focus();
 			}, `${c.pickOption} ${c.pickCustom}`),
 		);
 		pop.replaceChildren(step);
-		focus(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"));
+		(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"))?.focus();
 	};
 	return showModels;
 }
@@ -1332,18 +1221,17 @@ function pinLog(p: Pane) {
 	p.log.scrollTop = p.log.scrollHeight;
 }
 
-/** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else plan, loop or chat. plain: a chat even when Loop or Plan would take it (/now). */
+/** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else loop or chat. plain: a chat even when Loop would take it (/now). */
 function routeMessage(p: Pane, text: string, extra: Taken = {}, plain = false) {
 	const role = p.role;
-	const auto = !plain && role === primaryRole(); // Loop and Plan only take the primary role's messages
+	const auto = !plain && role === primaryRole(); // Loop only takes the primary role's messages
 	pinLog(p);
 	// During a loop a waiting role's message is queued for its next loop prompt.
 	if (store.state?.roles[role]?.turn != null || store.state?.loop) {
 		const v = p.viewing;
 		const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
 		send({ type: "steer", role, text, ...extra, ...to });
-	} else if (auto && planOn()) send({ type: "plan", text, ...extra });
-	else send(auto && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+	} else send(auto && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
 }
 
 /** Send a message from outside the composer (its draft and attachments untouched); false when its Send is disabled. */

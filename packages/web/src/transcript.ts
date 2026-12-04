@@ -4,7 +4,7 @@ import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType,
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, spinner, ui } from "./dom.ts";
 import type { Taken } from "./attachments.ts";
-import { type AgentCard, baseLabel, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
+import { type AgentCard, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
@@ -1161,9 +1161,7 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		case "turn-start": {
 			pruneTasks(panes[e.role]);
-			const t = turnBox(e.role, e.turn);
-			// A plan-mode turn in the builder pane: say it is the planner's.
-			if (e.agent === "planner" && !t.box.firstChild) t.box.append(el("div", css.agentLabel, `Planner${e.model ? ` \u00b7 ${baseLabel(e.model)}` : ""}`));
+			turnBox(e.role, e.turn);
 			break;
 		}
 		case "agent": {
@@ -1243,8 +1241,8 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		}
 		case "question": {
-			// The question is asked mid-turn: put it in that turn's box, so the turn's later output (and the
-			// Build this plan button panes.ts appends to the plan turn's box) follows it rather than sitting above it.
+			// The question is asked mid-turn: put it in that turn's box, so the turn's later output follows it rather
+			// than sitting above it.
 			const t = [...panes[e.role].turns.values()].at(-1);
 			if (t) {
 				t.box.append(enter(questionCard(e)));

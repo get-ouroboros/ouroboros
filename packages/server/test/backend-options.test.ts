@@ -36,13 +36,13 @@ test("onFeedback turns on the harness feedback server, pre-allows its tool and a
 	expect(appendOf(o)).toContain(FEEDBACK_NOTE);
 	expect(probe.options().mcpServers?.harness).not.toBe(o.mcpServers?.harness);
 
-	const planner = new Probe({ ...base, role: "planner", readOnly: true, onFeedback: () => {} }).options();
-	expect(planner.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
-	expect(planner.mcpServers?.harness).toBeDefined();
-	expect(appendOf(planner)).toContain(FEEDBACK_NOTE);
+	const side = new Probe({ ...base, readOnly: true, side: true, onFeedback: () => {} }).options();
+	expect(side.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
+	expect(side.mcpServers?.harness).toBeDefined();
+	expect(appendOf(side)).toContain(FEEDBACK_NOTE);
 });
 
-test("the read-only simplifier may spawn read-only reviewer subagents; the planner may not", () => {
+test("the read-only simplifier may spawn read-only reviewer subagents; a side chat may not", () => {
 	const simplifier = new Probe({ ...base, role: "simplifier", readOnly: true }).options();
 	expect(simplifier.tools).toEqual(["Read", "Grep", "Glob", "Bash", "Agent"]);
 	expect(Object.keys(simplifier.agents ?? {})).toEqual(["reviewer"]);
@@ -53,20 +53,17 @@ test("the read-only simplifier may spawn read-only reviewer subagents; the plann
 	expect(reviewer).toMatch(/correctness[\s\S]*simplifications/);
 	expect(reviewer).toMatch(/Never edit files/);
 	expect(simplifier.hooks?.PreToolUse?.find((m) => m.matcher === "^(Agent|Task)$")?.hooks).toEqual([reviewerOnly]);
-	const planner = new Probe({ ...base, role: "planner", readOnly: true }).options();
-	expect(planner.tools).not.toContain("Agent");
-	expect(planner.agents).toBeUndefined();
-	expect(planner.hooks?.PreToolUse?.some((m) => m.matcher === "^(Agent|Task)$")).toBeFalsy();
 	const side = new Probe({ ...base, readOnly: true, side: true }).options();
 	expect(side.tools).not.toContain("Agent");
 	expect(side.agents).toBeUndefined();
+	expect(side.hooks?.PreToolUse?.some((m) => m.matcher === "^(Agent|Task)$")).toBeFalsy();
 	expect(appendOf(side)).not.toContain("`reviewer` subagents");
 });
 
 test("listFeedback adds list_feedback to the harness server, pre-allows it (read-only too) and extends the note", () => {
 	type Tools = Record<string, { description?: string }>;
 	const toolsOf = (o: Options) => (o.mcpServers!.harness as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;
-	for (const opts of [base, { ...base, role: "planner" as const, readOnly: true }]) {
+	for (const opts of [base, { ...base, role: "simplifier" as const, readOnly: true }]) {
 		const o = new Probe({ ...opts, onFeedback: () => {}, listFeedback: () => [] }).options();
 		expect(Object.keys(toolsOf(o)).sort()).toEqual(["list_feedback", "submit_feedback"]);
 		expect(toolsOf(o).submit_feedback!.description).toContain("list_feedback");
@@ -83,7 +80,7 @@ test("listFeedback adds list_feedback to the harness server, pre-allows it (read
 });
 
 test("without onFeedback there is no feedback server, allowed tool or note", () => {
-	for (const opts of [base, { ...base, role: "planner" as const, readOnly: true }]) {
+	for (const opts of [base, { ...base, role: "simplifier" as const, readOnly: true }]) {
 		const o = new Probe(opts).options();
 		expect(o.mcpServers).toBeUndefined();
 		expect(o.hooks?.PreToolUse?.some((m) => m.matcher === FEEDBACK_TOOL)).toBeFalsy();

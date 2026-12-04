@@ -203,7 +203,6 @@ function sessionItem(x: SessionSummary, current: string | undefined): HTMLLIElem
 	const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}`);
 	dot.setAttribute("aria-hidden", "true");
 	if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
-	else if (x.busy ? x.planning : x.planReady) dot.dataset.plan = "";
 	pick.append(dot, el("span", s.name, name));
 	if (x.tasks) {
 		const n = el("span", s.tasks, String(x.tasks));
@@ -211,8 +210,7 @@ function sessionItem(x: SessionSummary, current: string | undefined): HTMLLIElem
 		n.setAttribute("aria-label", n.title);
 		pick.append(n);
 	}
-	if (x.busy) pick.append(el("span", s.srOnly, x.planning ? " (planning)" : " (working)"));
-	else if (x.planReady) pick.append(el("span", s.srOnly, " (plan ready)"));
+	if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
 	// Re-clicking the current session folds or unfolds its subagent list.
 	pick.addEventListener("click", () => {
 		agents.hidden = x.id === current ? !agents.hidden : false;

@@ -3,9 +3,9 @@
 // and with --remote also to the tailnet through a foreground `tailscale serve`.
 
 import {
-	AGENT_ROLES,
-	type AgentRole,
 	createBackend,
+	type Role,
+	ROLES,
 	FeedbackStore,
 	generateTitle,
 	loadHistory,
@@ -67,9 +67,9 @@ if (cfg.remote) {
 const { cwd, task } = cfg;
 
 // Backend sessions to continue, per role. A resumed role whose backend kind or cwd changed starts fresh.
-const resumeIds: Partial<Record<AgentRole, string>> = {};
+const resumeIds: Partial<Record<Role, string>> = {};
 if (cfg.resume) {
-	for (const role of AGENT_ROLES) {
+	for (const role of ROLES) {
 		const saved = cfg.resume.roles[role];
 		if (!saved?.sessionId) continue;
 		if (cfg.resume.cwd !== cfg.sessionCwd) printWarning(`--cwd differs from the saved session's; the ${role} starts a new conversation.`);
@@ -91,7 +91,7 @@ const safeSave = (fn: () => void) => {
 const onNotice = printWarning;
 
 /** A session's models, efforts, rounds and finish mode: the launch's flags, or a resumed workspace session's saved ones. */
-type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "planner" | "rounds" | "finish">;
+type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "rounds" | "finish">;
 
 /** A session's starting settings from `saved` (a resumed session's own, or its directory's preferences), except
  *  those given by a flag in `flags`, which keep the launch's value. */
@@ -100,12 +100,9 @@ function settingsFrom(saved: WorkspacePrefs, flags: CliConfig["flags"] = {}): Se
 		const s = saved.roles?.[r];
 		return !flags[r] && s ? { spec: s.spec, effort: s.effort } : cfg[r];
 	};
-	const p = saved.roles?.planner;
 	return {
 		builder: role("builder"),
 		simplifier: role("simplifier"),
-		// The default planner keeps its fallback chain; another saved model doesn't.
-		planner: !flags.planner && p ? { spec: p.spec, effort: p.effort, explicit: p.spec === cfg.planner.spec ? cfg.planner.explicit : true } : cfg.planner,
 		rounds: !flags.rounds && saved.rounds !== undefined ? saved.rounds : cfg.rounds,
 		finish: !flags.finish && saved.finish !== undefined ? saved.finish : cfg.finish,
 	};
@@ -117,7 +114,7 @@ const workspacePrefs = new WorkspacePrefsStore();
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resumeIds` are the
  * backend sessions to continue per role, `restore` the saved transcript; both only for the CLI's --resume. `opts` are its models and loop settings (default: its directory's saved preferences, with the launch's flags winning).
  */
-function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<AgentRole, string>> = {}, restore?: SavedHistory, opts: SessionSettings = settingsFrom(workspacePrefs.get(dir), cfg.flags), fork = false) {
+function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<Role, string>> = {}, restore?: SavedHistory, opts: SessionSettings = settingsFrom(workspacePrefs.get(dir), cfg.flags), fork = false) {
 	const saved = fork ? {} : resume;
 	const store = new SessionStore({
 		id,
@@ -128,7 +125,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		yolo: cfg.yolo,
 		loopEnabled: settings.get().loopEnabled,
 		// A fork's resume ids are the source's conversations: its own ids are saved once its forks start.
-		roles: { builder: { ...opts.builder, sessionId: saved.builder }, simplifier: { ...opts.simplifier, sessionId: saved.simplifier }, planner: { spec: opts.planner.spec, effort: opts.planner.effort, sessionId: saved.planner } },
+		roles: { builder: { ...opts.builder, sessionId: saved.builder }, simplifier: { ...opts.simplifier, sessionId: saved.simplifier } },
 	});
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
@@ -157,7 +154,6 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		cwd: dir,
 		builder: opts.builder,
 		simplifier: opts.simplifier,
-		planner: opts.planner,
 		rounds: opts.rounds,
 		finish: opts.finish,
 		yolo: cfg.yolo,
@@ -166,14 +162,14 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		peers,
 	});
 	const savedHistory = () => ({ title: session.title, lastTask: session.lastTask, events: session.history() });
-	// Model, loop and plan choices the user changes become the workspace's preferences for its next sessions.
+	// Model and loop choices the user changes become the workspace's preferences for its next sessions.
 	trackChoices(session, store, (prefs) => workspacePrefs.update(dir, prefs), safeSave);
 	session.subscribe(() => store.scheduleHistory(savedHistory));
 	stores.set(id, store);
 	return session;
 }
 
-const resumed = AGENT_ROLES.filter((r) => resumeIds[r]);
+const resumed = ROLES.filter((r) => resumeIds[r]);
 // Loop on/off: a resumed session's saved value, else the launch directory's last one.
 const settings = new SettingsStore(undefined, { loopEnabled: cfg.resume ? cfg.loopEnabled : (workspacePrefs.get(cfg.sessionCwd).loopEnabled ?? cfg.loopEnabled) });
 const feedback = new FeedbackStore();
@@ -223,8 +219,8 @@ for (const saved of cfg.resumeMore) {
 	try {
 		const dir = resolveWorkspace(cwd, saved.cwd).cwd;
 		const opts = settingsFrom(saved);
-		const ids: Partial<Record<AgentRole, string>> = {};
-		for (const role of AGENT_ROLES) {
+		const ids: Partial<Record<Role, string>> = {};
+		for (const role of ROLES) {
 			const sid = saved.roles[role]?.sessionId;
 			if (!sid) continue;
 			if (saved.cwd !== dir) printWarning(`session ${saved.id}'s directory moved; its ${role} starts a new conversation.`);

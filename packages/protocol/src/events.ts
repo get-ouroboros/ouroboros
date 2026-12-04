@@ -25,14 +25,6 @@ export interface RoleState {
 	usage?: Usage;
 }
 
-/** The planner (plan mode): its turns run in the builder pane, so they count as the builder's turns. */
-export interface PlannerState extends Omit<RoleState, "turn"> {
-	/** A planner turn is running (it is roles.builder.turn). */
-	busy: boolean;
-	/** Turn id of the latest finished plan that can be handed to the builder (buildPlan). */
-	planTurn?: number;
-}
-
 export interface SessionState {
 	cwd: string;
 	yolo: boolean;
@@ -49,11 +41,9 @@ export interface SessionState {
 	lastTask?: string;
 	/** Short task title generated from the first builder message. */
 	title?: string;
-	/** The pane roles the session has (by id); the default app has builder and simplifier. */
+	/** The roles the session has (by id); the default app has builder and simplifier. */
 	roles: Partial<Record<Role, RoleState>>;
-	/** Absent when the session has no planner. */
-	planner?: PlannerState;
-	/** The session's agents in order, with their labels; the first with a pane is the primary. */
+	/** The session's agents in order, with their labels; the first is the primary. */
 	agents: RoleInfo[];
 	/** Which optional parts the session supports; the page hides the controls of those that are off. */
 	features: SessionFeatures;
@@ -82,8 +72,7 @@ export type SessionEvent =
 	| { type: "steer-undelivered"; role: Role; id: string }
 	/** A queued steer the user withdrew before it was delivered. */
 	| { type: "steer-cancelled"; role: Role; id: string }
-	/** agent/model: set when the planner runs this builder-pane turn (plan mode). */
-	| { type: "turn-start"; role: Role; turn: number; agent?: "planner"; model?: string }
+	| { type: "turn-start"; role: Role; turn: number }
 	| { type: "agent"; role: Role; turn: number; event: AgentEvent }
 	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number }
 	/** role: set when the phase heads one pane only (the opening build, the finish turn); otherwise it shows in every pane. */

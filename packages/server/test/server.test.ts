@@ -182,24 +182,10 @@ test("btw streams side-chat events live without adding them to the replay", asyn
 
 test("cancelSteer is validated and rejects a steer that is not queued", async () => {
 	const { sock, waitFor } = await connect();
-	sock.send(JSON.stringify({ type: "cancelSteer", role: "planner", id: "s1" }));
-	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/Unknown role "planner"/);
+	sock.send(JSON.stringify({ type: "cancelSteer", role: "nobody", id: "s1" }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/Unknown role "nobody"/);
 	sock.send(JSON.stringify({ type: "cancelSteer", role: "builder", id: "s99" }));
 	expect((await waitFor((m) => m.type === "rejected" && /already sent/.test(m.message))).message).toMatch(/already sent/);
-	sock.close();
-});
-
-test("plan messages reach the planner; only setModel/setEffort may address it by role", async () => {
-	const { sock, waitFor } = await connect();
-	sock.send(JSON.stringify({ type: "chat", role: "planner", text: "x" }));
-	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/Unknown role "planner"/);
-	sock.send(JSON.stringify({ type: "setEffort", role: "planner", effort: "max" }));
-	expect((await waitFor((m) => m.type === "state" && m.state.planner.effort === "max"))).toBeTruthy();
-	sock.send(JSON.stringify({ type: "plan", text: "plan it" }));
-	expect(await waitFor((m) => m.type === "turn-start" && m.agent === "planner")).toBeTruthy();
-	expect(await waitFor((m) => m.type === "state" && m.state.planner.planTurn !== undefined && !m.state.busy)).toBeTruthy();
-	sock.send(JSON.stringify({ type: "buildPlan" }));
-	expect(await waitFor((m) => m.type === "info" && m.text === "Plan handed to the builder.")).toBeTruthy();
 	sock.close();
 });
 
@@ -249,28 +235,18 @@ test("Loop on/off from one client reaches every client and is not written to the
 	}
 });
 
-test("workspace prefs: a client gets its directory's Plan switch and saves Plan and Loop changes", async () => {
+test("workspace prefs: a client's Loop changes are saved for its session's directory", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "ouro-prefs-"));
 	const prefs = new WorkspacePrefsStore(join(dir, "p.json"));
 	const srv = startServer({ session, port: 0, token: "secret", settings: new SettingsStore(join(dir, "settings.json")), workspacePrefs: prefs });
-	const noStore = startServer({ session, port: 0, token: "secret" });
 	try {
 		const a = await connect(srv);
-		expect(await a.waitFor((m) => m.type === "workspacePrefs")).toEqual({ type: "workspacePrefs" });
-		a.sock.send(JSON.stringify({ type: "setWorkspacePrefs", plan: true }));
 		a.sock.send(JSON.stringify({ type: "setSettings", settings: { loopEnabled: false } }));
 		await a.waitFor(loopOff);
-		expect(prefs.get("/tmp")).toEqual({ plan: true, loopEnabled: false });
-		const b = await connect(srv);
-		expect(await b.waitFor((m) => m.type === "workspacePrefs")).toEqual({ type: "workspacePrefs", plan: true });
-		const c = await connect(noStore);
-		c.sock.send(JSON.stringify({ type: "setWorkspacePrefs", plan: true }));
-		expect((await c.waitFor((m) => m.type === "rejected")).message).toMatch(/no workspace preferences/);
-		expect(c.msgs.some((m) => m.type === "workspacePrefs")).toBe(false);
-		for (const x of [a, b, c]) x.sock.close();
+		expect(prefs.get("/tmp")).toEqual({ loopEnabled: false });
+		a.sock.close();
 	} finally {
 		srv.stop();
-		noStore.stop();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Session, SessionEvent, SessionState } from "./session.ts";
-import { type AgentRole, type Effort, EFFORTS, type Finish, FINISHES, isValidRounds } from "@zolbooo/ouroboros-protocol/types";
+import { type Effort, EFFORTS, type Finish, FINISHES, isValidRounds, type Role } from "@zolbooo/ouroboros-protocol/types";
 
 export interface SavedRole {
 	/** `kind:model`. */
@@ -27,14 +27,15 @@ export interface SavedSession {
 	loopEnabled?: boolean;
 	yolo?: boolean;
 	updatedAt: string;
-	/** The session's agents by role id. The default app saves builder, simplifier and planner (absent in sessions
-	 *  saved before plan mode existed); other apps save whichever roles they configure. */
+	/** The session's agents by role id. The default app saves builder and simplifier (sessions saved before plan
+	 *  mode was removed may also hold a "planner", which is ignored); other apps save whichever roles they
+	 *  configure. */
 	roles: SavedRoles;
 	/** Opaque data of the embedding app, saved and loaded untouched (see SessionStore.setExtra). */
 	extra?: Record<string, unknown>;
 }
 
-export type SavedRoles = Partial<Record<AgentRole, SavedRole>>;
+export type SavedRoles = Partial<Record<Role, SavedRole>>;
 
 /** What the web UI shows of a session: replayed to clients on connect after a resume. */
 export interface SavedHistory {
@@ -60,7 +61,7 @@ export const newSessionId = () => crypto.randomUUID().replaceAll("-", "").slice(
 
 /** required: the roles the caller configures, each of which must be saved (default: builder). Any role that is
  *  saved must have a spec. aliases: old role id -> current one, for sessions saved before a role was renamed. */
-export function loadSaved(id: string, dir = sessionsDir(), required: readonly AgentRole[] = ["builder"], aliases: Record<string, AgentRole> = {}): SavedSession {
+export function loadSaved(id: string, dir = sessionsDir(), required: readonly Role[] = ["builder"], aliases: Record<string, Role> = {}): SavedSession {
 	if (!isValidId(id)) throw new Error(`invalid session id "${id}"`);
 	let text: string;
 	try {
@@ -124,7 +125,7 @@ export class SessionStore {
 		return Object.values(this.data.roles).some((r) => !!r?.sessionId);
 	}
 
-	setSessionId(role: AgentRole, sessionId: string | undefined) {
+	setSessionId(role: Role, sessionId: string | undefined) {
 		const cur = this.data.roles[role];
 		if (!cur || cur.sessionId === sessionId) return;
 		cur.sessionId = sessionId;
@@ -133,7 +134,7 @@ export class SessionStore {
 
 	/** Model/effort/rounds/finish changes. A different backend kind drops the role's session id. rounds and finish
 	 *  undefined (a session without the loop) leave them out of the saved file. Returns whether anything changed. */
-	update(roles: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>, rounds?: number, finish?: Finish): boolean {
+	update(roles: Partial<Record<Role, { spec: string; effort?: Effort }>>, rounds?: number, finish?: Finish): boolean {
 		let changed = rounds !== this.data.rounds || finish !== this.data.finish;
 		if (rounds === undefined) delete this.data.rounds;
 		else this.data.rounds = rounds;
@@ -234,17 +235,15 @@ export function saveWorkspace(id: string, sessions: string[], dir = sessionsDir(
 /** The command that resumes a saved session; `appName` is the executable's name. */
 export const resumeHint = (id: string, appName = "ouroboros") => `To resume this session: ${appName} --resume ${id}`;
 
-/** The model choices and loop/plan configuration last used in one directory (workspace): what a new session there
+/** The model choices and loop configuration last used in one directory (workspace): what a new session there
  *  starts with. */
 export interface WorkspacePrefs {
 	/** Per role: `kind:model` and effort. */
-	roles?: Partial<Record<AgentRole, { spec: string; effort?: Effort }>>;
+	roles?: Partial<Record<Role, { spec: string; effort?: Effort }>>;
 	rounds?: number;
 	finish?: Finish;
 	/** The Loop switch's last position. */
 	loopEnabled?: boolean;
-	/** The Plan switch's last position. */
-	plan?: boolean;
 }
 
 /** Workspace preferences file: $<APP>_WORKSPACE_PREFS_FILE, else <appHome>/workspace-prefs.json. */
@@ -258,7 +257,6 @@ function parsePrefs(v: unknown): WorkspacePrefs {
 	if (isValidRounds(o.rounds)) out.rounds = o.rounds;
 	if (typeof o.finish === "string" && (FINISHES as string[]).includes(o.finish)) out.finish = o.finish as Finish;
 	if (typeof o.loopEnabled === "boolean") out.loopEnabled = o.loopEnabled;
-	if (typeof o.plan === "boolean") out.plan = o.plan;
 	if (o.roles && typeof o.roles === "object" && !Array.isArray(o.roles)) {
 		const roles: NonNullable<WorkspacePrefs["roles"]> = {};
 		for (const [role, r] of Object.entries(o.roles as Record<string, unknown>)) {
@@ -298,11 +296,11 @@ export class WorkspacePrefsStore {
 	}
 }
 
-/** A session state's model, loop and plan choices, as SessionStore.update takes them. */
-const choices = (s: SessionState) => [{ ...s.roles, planner: s.planner }, s.rounds, s.finish] as const;
+/** A session state's model and loop choices, as SessionStore.update takes them. */
+const choices = (s: SessionState) => [s.roles, s.rounds, s.finish] as const;
 
 /**
- * Keeps `store` in step with `session`'s model, loop and plan choices, and calls `onChange` with them whenever the
+ * Keeps `store` in step with `session`'s model and loop choices, and calls `onChange` with them whenever the
  * user changes one. The store is first seeded from the session's own starting state, whose values are normalised
  * (full `kind:model` specs, backend default efforts), so starting values never count as a change. `guard` runs each
  * save (e.g. to report a failed write). Returns the unsubscribe function.

@@ -22,8 +22,7 @@ export type ServerMessage =
 	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. */
 	| { type: "remote"; url?: string }
 	| SettingsMessage
-	| FeedbackMessage
-	| { type: "workspacePrefs"; plan?: boolean };
+	| FeedbackMessage;
 
 export const store = {
 	state: null as SessionState | null,
@@ -39,8 +38,8 @@ export function roleLabel(role: string): string {
 
 export const lowerLabel = (r: string) => roleLabel(r).toLowerCase();
 
-/** Whether the session has the loop / plan mode; assumed on until the first state arrives. */
-export const hasFeature = (f: "loop" | "plan") => store.state?.features?.[f] ?? true;
+/** Whether the session has the loop; assumed on until the first state arrives. */
+export const hasLoop = () => store.state?.features?.loop ?? true;
 
 /** The app's id for storage keys: its name (the server writes `appName` into <title>) in lowercase, dashed. */
 const APP_ID = document.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ouroboros";
@@ -61,16 +60,14 @@ export function pref<T extends string>(key: string, fallback: T, allowed: readon
 	};
 }
 
-/** The roles that get a pane, in order: the session's agents with a pane (before the first state: none). */
+/** The roles that get a pane, in order: the session's agents (before the first state: none). */
 export function paneRoles(): Role[] {
 	const state = store.state;
 	if (!state) return [];
 	const agents = state.agents;
 	if (!agents?.length) return ROLES.filter((r) => state.roles?.[r]);
-	const roles = agents.filter((a) => a.hasPane).map((a) => a.id);
-	const primary = agents.find((a) => a.primary && a.hasPane)?.id;
-	return primary ? [primary, ...roles.filter((r) => r !== primary)] : roles;
+	return agents.map((a) => a.id);
 }
 
-/** The primary role (the first pane, or the agent flagged primary): it gets the loop and plan controls and titles the task. */
+/** The primary role (the first pane): it gets the loop controls and titles the task. */
 export const primaryRole = (): Role | undefined => paneRoles()[0];

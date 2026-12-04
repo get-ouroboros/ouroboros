@@ -1,7 +1,7 @@
 /* panes: side by side; a working primary agent gets the larger share */
 .panes { display: flex; min-height: 0; min-width: 0; }
 .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; flex: 1 1 0; transition: flex-grow 0.5s var(--ease); }
-/* data-primary: the primary role's pane (first; loop and plan controls). */
+/* data-primary: the primary role's pane (first; loop controls). */
 .pane:not([data-primary]), .tab:not(:first-child) { --accent: var(--simplifier); }
 .pane:not([data-primary]) :global(.builder-only) { display: none; }
 .pane + .pane { border-left: 1px solid var(--line); }
@@ -60,9 +60,6 @@
 	color: var(--muted);
 	font: 400 19px/1.4 var(--serif);
 }
-
-/* "Build this plan", under the latest finished plan */
-.buildPlan { display: block; margin-top: 10px; border-radius: 999px; padding: 5px 14px; font-size: 13px; }
 
 @media (max-width: 640px) {
 	.head, .log, .progress, .notifyAsk { padding-inline: 12px; }

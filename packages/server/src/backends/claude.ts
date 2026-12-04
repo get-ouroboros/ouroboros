@@ -20,7 +20,7 @@ import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
-import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type AgentRole, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendOptions, type Effort, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
@@ -66,7 +66,7 @@ const REVIEWER: AgentDefinition = {
 	tools: READ_ONLY_TOOLS,
 };
 
-// Put in front of each prompt to the builder and planner. Without it, a request like "when sending a message to a
+// Put in front of each prompt to the builder. Without it, a request like "when sending a message to a
 // subagent, show it in the main agent UI" reads as an instruction about the agent's own behavior: the agent acts it
 // out, or treats it as a preference and invents a different task. In tests, a line in the system prompt didn't stop
 // this; this note in the message did.
@@ -95,11 +95,6 @@ const REVIEWERS_NOTE =
 	"subagents report against the code yourself, drop findings that don't hold up, and merge the rest into one " +
 	"review, correctness findings first.";
 
-const PLANNER_APPEND =
-	"You are a planner. Investigate the code and write an implementation plan for another agent, but never edit " +
-	"files. Ask the user clarifying questions with AskUserQuestion when the request is ambiguous. " +
-	"Always print your full plan in the chat reply; never save it to a file.";
-
 /** Options for {@link ClaudeBackend}: the shared {@link BackendOptions} plus Claude-specific hooks. */
 export interface ClaudeBackendOptions extends BackendOptions {
 	/**
@@ -121,7 +116,7 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	side?: boolean;
 	/**
 	 * The note put in front of each prompt (see TASK_NOTE): a string replaces it, false drops it. Undefined keeps the
-	 * default: the note for the builder and planner, none for the read-only simplifier.
+	 * default: the note for the builder, none for the read-only simplifier.
 	 */
 	taskNote?: string | false;
 	/**
@@ -132,14 +127,14 @@ export interface ClaudeBackendOptions extends BackendOptions {
 }
 
 /** The note put in front of each prompt for these options; "" for none. */
-export function taskNoteFor({ taskNote, readOnly, role }: Pick<ClaudeBackendOptions, "taskNote" | "readOnly" | "role">): string {
+export function taskNoteFor({ taskNote, readOnly }: Pick<ClaudeBackendOptions, "taskNote" | "readOnly">): string {
 	if (taskNote !== undefined) return taskNote || "";
-	return readOnly && role !== "planner" ? "" : TASK_NOTE;
+	return readOnly ? "" : TASK_NOTE;
 }
 
 export class ClaudeBackend implements Backend {
 	readonly kind = "claude" as const;
-	readonly role: AgentRole;
+	readonly role: Role;
 	private model: string;
 	private effort: Effort | undefined;
 	/** Models to fall back to, in order, while the current one is unavailable; cleared by an explicit setModel. */
@@ -559,10 +554,9 @@ export class ClaudeBackend implements Backend {
 	protected buildOptions(abort: AbortController): Options {
 		const { readOnly, yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		let agents: Options["agents"]; // this query's agent definitions, after configure
-		const planner = this.role === "planner";
 		// The simplifier (not a /btw side chat, also read-only) may split its review among reviewer subagents.
-		const reviewers = readOnly && !planner && !this.opts.side;
-		const role = planner ? PLANNER_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
+		const reviewers = readOnly && !this.opts.side;
+		const role = readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
 		const base = reviewers ? `${role} ${REVIEWERS_NOTE}` : role;
 		const append = this.questions ? `${base}\n\n${QUESTION_NOTE}` : base;
 		const options: Options = {
@@ -583,7 +577,7 @@ export class ClaudeBackend implements Backend {
 		};
 		if (!readOnly) options.agents = { implementer: IMPLEMENTER };
 		else {
-			options.tools = [...READ_ONLY_TOOLS, ...(reviewers ? ["Agent"] : []), ...(askQuestion && planner ? ["AskUserQuestion"] : [])];
+			options.tools = [...READ_ONLY_TOOLS, ...(reviewers ? ["Agent"] : [])];
 			if (reviewers) options.agents = { reviewer: REVIEWER };
 		}
 		if (onFeedback) {

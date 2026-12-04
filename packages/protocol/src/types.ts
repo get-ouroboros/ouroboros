@@ -10,25 +10,17 @@ export type BackendKind = "claude" | "agy";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 /** The default app's pane roles. A session's own roles are in SessionState.agents. */
 export const ROLES: readonly Role[] = ["builder", "simplifier"];
-/** Every agent a session runs: the two pane roles plus the planner (plan mode), whose turns show in the builder pane. */
-export type AgentRole = Role | "planner";
-export const AGENT_ROLES: readonly AgentRole[] = ["builder", "simplifier", "planner"];
 
-/** An agent a session runs, as the page shows it. hasPane false: its turns show in the primary pane (like the
- *  planner's). The primary role is the first one with a pane. */
+/** An agent a session runs, each with its own pane, as the page shows it. The primary role is the first one. */
 export interface RoleInfo {
-	id: AgentRole;
+	id: Role;
 	label: string;
-	hasPane: boolean;
-	/** The primary role: the first with a pane (plain chat, the loop's builder, titles, plans). */
-	primary: boolean;
 }
 
 /** Optional parts of a session. loop: builder/simplifier review rounds and finish modes (needs a "simplifier"
- *  role); plan: plan mode (needs a "planner" role). */
+ *  role). */
 export interface SessionFeatures {
 	loop: boolean;
-	plan: boolean;
 }
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -196,7 +188,7 @@ export interface FeedbackInput {
 /** A FeedbackInput plus who filed it; what a backend hands to BackendOptions.onFeedback. */
 export interface FeedbackReport extends FeedbackInput {
 	/** The session's agent (for a subagent's entry, the agent that started it). */
-	role: AgentRole;
+	role: Role;
 	kind: BackendKind;
 	/** The session agent's model (for a subagent's entry too; see subagentModel). */
 	model: string;
@@ -225,7 +217,7 @@ export interface OutstandingQuestion {
 	/** Possible answers the agent suggests. */
 	options?: string[];
 	/** The session's agent that asked (for a subagent's question, the agent that started it). */
-	role: AgentRole;
+	role: Role;
 	/** Set when a subagent asked rather than the session's own agent: its type. */
 	subagent?: string;
 }
@@ -249,14 +241,14 @@ export interface QuestionAnswer {
 }
 
 export interface BackendOptions {
-	role: AgentRole;
+	role: Role;
 	cwd: string;
 	model: string;
 	/** Models to try, in order, when `model` is unavailable (e.g. not permitted for this account). Claude only. */
 	fallbackModels?: string[];
 	/** Claude backend only; agy encodes effort as a model id suffix. */
 	effort?: Effort;
-	/** Simplifier and planner: must not modify files (Claude: read-only tools; agy: plan mode). */
+	/** Simplifier: must not modify files (Claude: read-only tools; agy: plan mode). */
 	readOnly: boolean;
 	/** Skip permission prompts entirely. */
 	yolo?: boolean;
@@ -285,7 +277,7 @@ export interface BackendOptions {
 
 export interface Backend {
 	readonly kind: BackendKind;
-	readonly role: AgentRole;
+	readonly role: Role;
 	/** Models selectable on this backend. */
 	listModels(): Promise<ModelInfo[]>;
 	getModel(): string;
@@ -319,17 +311,9 @@ export interface Backend {
 	close(): Promise<void>;
 }
 
-/** A role's default fallback chain; applies only while the role runs its default model. */
-export function defaultFallbacks(role: AgentRole, kind: BackendKind, model: string): string[] | undefined {
-	const d = (DEFAULTS as unknown as Record<string, { kind: BackendKind; model: string; fallbacks?: readonly string[] } | undefined>)[role];
-	return d?.fallbacks && d.kind === kind && d.model === model ? [...d.fallbacks] : undefined;
-}
-
 export const DEFAULTS = {
 	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "low" as Effort },
 	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
-	// Mythos is limited to verified organizations, so the planner falls back when it is unavailable.
-	planner: { kind: "claude" as BackendKind, model: "claude-mythos-5-2", effort: "high" as Effort, fallbacks: ["claude-fable-5-2", "claude-opus-5-5"] },
 	rounds: 2,
 	finish: "commit" as Finish,
 };
@@ -374,17 +358,13 @@ export type ClientMessage = { id?: string } & (
 	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
 	| { type: "cancelSteer"; role: Role; id: string }
 	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[] }
-	/** Plan mode: send a message to the planner (its turns show in the builder pane). */
-	| { type: "plan"; text: string; images?: ImageAttachment[]; files?: FileAttachment[] }
-	/** Hand the latest plan to the builder: as a loop task when loop is true, else as a chat message. */
-	| { type: "buildPlan"; loop?: boolean }
 	| { type: "stop" }
 	/** Stop the loop's simplifier now and pass its review so far on to the builder. */
 	| { type: "handOver" }
 	/** Continue the last stopped loop from the step it was interrupted at. */
 	| { type: "continueLoop" }
-	| { type: "setModel"; role: AgentRole; spec: string }
-	| { type: "setEffort"; role: AgentRole; effort: Effort }
+	| { type: "setModel"; role: Role; spec: string }
+	| { type: "setEffort"; role: Role; effort: Effort }
 	| { type: "setRounds"; rounds: number }
 	| { type: "setFinish"; finish: Finish }
 	| { type: "listModels" }
@@ -417,8 +397,6 @@ export type ClientMessage = { id?: string } & (
 	| { type: "stopTask"; role: Role; taskId: string; message?: string }
 	/** Delete a feedback entry by its id; every client then gets the updated { type: "feedback" } list. */
 	| { type: "deleteFeedback"; feedbackId: string }
-	/** Save the Plan switch as the session's directory's preference (only with a server that keeps them). */
-	| { type: "setWorkspacePrefs"; plan?: boolean }
 );
 
 /** One session in the sidebar list: { type: "sessions", sessions, root? } is broadcast to every client on connect and
@@ -433,10 +411,6 @@ export interface SessionSummary {
 	busy: boolean;
 	/** Whether the agent working now is the primary one (false: another pane's agent, e.g. the simplifier). */
 	busyPrimary?: boolean;
-	/** Whether the planner (plan mode) is the agent working now. */
-	planning?: boolean;
-	/** Whether a finished plan is waiting to be built. */
-	planReady?: boolean;
 	/** How many background tasks are running. */
 	tasks?: number;
 	/** Set while an agent waits on the user: an unanswered question (preferred) or permission request. */

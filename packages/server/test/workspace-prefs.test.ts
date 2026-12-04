@@ -24,18 +24,18 @@ test("a missing file gives empty preferences", () => {
 test("preferences are saved per directory and survive a new store", () => {
 	const path = join(tmp(), "sub", "p.json");
 	const s = new WorkspacePrefsStore(path);
-	s.update("/a", { roles: { builder: { spec: "claude:x", effort: "high" }, planner: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
+	s.update("/a", { roles: { builder: { spec: "claude:x", effort: "high" }, simplifier: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
 	s.update("/b", { rounds: 1 });
 	const again = new WorkspacePrefsStore(path);
-	expect(again.get("/a")).toEqual({ roles: { builder: { spec: "claude:x", effort: "high" }, planner: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
+	expect(again.get("/a")).toEqual({ roles: { builder: { spec: "claude:x", effort: "high" }, simplifier: { spec: "claude:p" } }, rounds: 3, finish: "pr" });
 	expect(again.get("/b")).toEqual({ rounds: 1 });
 	expect(again.get("/c")).toEqual({});
 });
 
 test("malformed entries are dropped", () => {
 	const path = join(tmp(), "p.json");
-	writeFileSync(path, JSON.stringify({ "/a": { rounds: 99, finish: "nope", roles: { builder: { spec: "" }, planner: { spec: "claude:p", effort: "huge" } } } }));
-	expect(new WorkspacePrefsStore(path).get("/a")).toEqual({ roles: { planner: { spec: "claude:p" } } });
+	writeFileSync(path, JSON.stringify({ "/a": { rounds: 99, finish: "nope", roles: { builder: { spec: "" }, simplifier: { spec: "claude:p", effort: "huge" } } } }));
+	expect(new WorkspacePrefsStore(path).get("/a")).toEqual({ roles: { simplifier: { spec: "claude:p" } } });
 	writeFileSync(path, "not json");
 	const s = new WorkspacePrefsStore(path);
 	expect(s.get("/a")).toEqual({});
@@ -54,11 +54,10 @@ function tracked() {
 		cwd: "/tmp/x",
 		builder: { spec: "claude:opus", effort: "low" },
 		simplifier: { spec: "agy:gemini-4-neon-medium" },
-		planner: { spec: "claude:mythos", effort: "high" },
 		rounds: 2,
 		finish: "commit",
 	});
-	const store = new SessionStore({ id: "s1", cwd: "/tmp/x", rounds: 2, finish: "commit", roles: { builder: { spec: "claude:opus", effort: "low" }, simplifier: { spec: "agy:gemini-4-neon-medium" }, planner: { spec: "claude:mythos", effort: "high" } } }, tmp());
+	const store = new SessionStore({ id: "s1", cwd: "/tmp/x", rounds: 2, finish: "commit", roles: { builder: { spec: "claude:opus", effort: "low" }, simplifier: { spec: "agy:gemini-4-neon-medium" } } }, tmp());
 	const writes: WorkspacePrefs[] = [];
 	trackChoices(session, store, (p) => writes.push(p));
 	return { session, writes };
@@ -81,10 +80,19 @@ test("trackChoices: a changed choice is reported with the full snapshot", () => 
 	expect(writes).toHaveLength(1);
 });
 
-test("update merges into the saved preferences and keeps the Loop and Plan switches", () => {
+test("update merges into the saved preferences and keeps the Loop switch", () => {
 	const s = new WorkspacePrefsStore(join(tmp(), "p.json"));
-	s.update("/a", { loopEnabled: false, plan: true });
+	s.update("/a", { loopEnabled: false });
 	s.update("/a", { rounds: 4, finish: "multi" });
-	s.update("/a", { plan: undefined, loopEnabled: true });
-	expect(s.get("/a")).toEqual({ rounds: 4, finish: "multi", loopEnabled: true, plan: true });
+	s.update("/a", { rounds: undefined, loopEnabled: true });
+	expect(s.get("/a")).toEqual({ rounds: 4, finish: "multi", loopEnabled: true });
+});
+
+test("a Plan switch saved before plan mode was removed is dropped", () => {
+	const path = join(tmp(), "p.json");
+	writeFileSync(path, JSON.stringify({ "/a": { plan: true, loopEnabled: false } }));
+	const s = new WorkspacePrefsStore(path);
+	expect(s.get("/a")).toEqual({ loopEnabled: false });
+	s.update("/a", { rounds: 1 });
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ "/a": { loopEnabled: false, rounds: 1 } });
 });

@@ -29,8 +29,6 @@
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line-strong); }
 .dot.busy { background: var(--clay); animation: breathe 1.6s ease-in-out infinite; }
 .dot.busy[data-secondary] { background: var(--simplifier); }
-/* plan mode: yellow, breathing while the planner works, steady once the plan is ready */
-.dot[data-plan] { background: var(--plan); }
 .rowAction { flex: none; padding: 4px; border-radius: 6px; color: var(--muted); display: grid; place-items: center; opacity: 0; }
 .row:hover .rowAction, .rowAction:focus-visible, .rowAction[aria-expanded="true"] { opacity: 1; }
 .menuWrap { position: relative; flex: none; display: grid; }

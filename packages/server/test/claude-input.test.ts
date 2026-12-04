@@ -134,14 +134,13 @@ test("a SendMessage call yields its recipient and message; other tools none", ()
 	expect(agentMessage("Agent", { prompt: "x" })).toBeUndefined();
 });
 
-test("taskNote: undefined keeps the role default, a string replaces it, false drops it", () => {
-	const builder = taskNoteFor({ role: "builder", readOnly: false });
+test("taskNote: undefined keeps the default, a string replaces it, false drops it", () => {
+	const builder = taskNoteFor({ readOnly: false });
 	expect(builder).toContain("task");
-	expect(taskNoteFor({ role: "planner", readOnly: true })).toBe(builder);
-	expect(taskNoteFor({ role: "simplifier", readOnly: true })).toBe("");
-	expect(taskNoteFor({ role: "builder", readOnly: false, taskNote: "Note. " })).toBe("Note. ");
-	expect(taskNoteFor({ role: "simplifier", readOnly: true, taskNote: "Note. " })).toBe("Note. ");
-	expect(taskNoteFor({ role: "builder", readOnly: false, taskNote: false })).toBe("");
+	expect(taskNoteFor({ readOnly: true })).toBe("");
+	expect(taskNoteFor({ readOnly: false, taskNote: "Note. " })).toBe("Note. ");
+	expect(taskNoteFor({ readOnly: true, taskNote: "Note. " })).toBe("Note. ");
+	expect(taskNoteFor({ readOnly: false, taskNote: false })).toBe("");
 });
 
 test("taskNoteFor is part of the package's public API", async () => {

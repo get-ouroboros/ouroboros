@@ -31,7 +31,6 @@ const manager = new SessionManager(
 			cwd: cwd ?? "/tmp/fork",
 			builder: spec("builder", "claude:opus"),
 			simplifier: spec("simplifier", "agy:gemini"),
-			planner: spec("planner", "claude:opus"),
 			rounds: fork?.rounds ?? 1,
 			restore: fork?.restore,
 			peers,

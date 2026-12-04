@@ -1,6 +1,6 @@
 // In-memory Backend for tests. Replies are scripted; "hang" waits until interrupt().
 
-import type { AgentEvent, AgentRole, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ModelInfo, TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "@zolbooo/ouroboros-protocol/types";
 import { parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
 
 export type Reply = string | TurnResult | "hang" | ((prompt: string, onEvent: (e: AgentEvent) => void) => Promise<TurnResult>);
@@ -24,7 +24,7 @@ export class FakeBackend implements Backend {
 
 	constructor(
 		readonly kind: BackendKind,
-		readonly role: AgentRole,
+		readonly role: Role,
 		model = "m1",
 		effort?: Effort,
 		/** Shared across backends to check ordering. */

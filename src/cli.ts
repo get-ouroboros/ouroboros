@@ -18,9 +18,6 @@ Options:
                                on agy, replaces the model id's effort suffix
   --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
   --simplifier-effort <level>  same, for the simplifier
-  --planner-model <spec>       plan-mode planner model (default ${DEFAULTS.planner.kind}:${DEFAULTS.planner.model},
-                               falling back to ${DEFAULTS.planner.fallbacks.join(", then ")} if unavailable)
-  --planner-effort <level>     same, for the planner (default ${DEFAULTS.planner.effort})
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
   --finish <commit|multi|pr|custom>  deliver a finished loop as a commit, atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  launch directory: the first session runs here, and folders inside it can be opened as workspaces
@@ -44,8 +41,6 @@ export interface CliConfig {
 	version: boolean;
 	builder: { spec: string; effort?: Effort };
 	simplifier: { spec: string; effort?: Effort };
-	/** explicit: set by --planner-model, which turns off the default model's fallback chain. */
-	planner: { spec: string; effort?: Effort; explicit?: boolean };
 	rounds: number;
 	finish: Finish;
 	port: number;
@@ -73,7 +68,7 @@ export interface CliConfig {
 	/** Problems with a resumed workspace's sessions that were skipped. */
 	warnings: string[];
 	/** Settings given by a flag: these win over a workspace's saved preferences. */
-	flags: Partial<Record<"builder" | "simplifier" | "planner" | "rounds" | "finish", boolean>>;
+	flags: Partial<Record<"builder" | "simplifier" | "rounds" | "finish", boolean>>;
 }
 
 /** Flags given explicitly override the resumed session's settings. */
@@ -88,8 +83,6 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				"builder-effort": { type: "string" },
 				"simplifier-model": { type: "string" },
 				"simplifier-effort": { type: "string" },
-				"planner-model": { type: "string" },
-				"planner-effort": { type: "string" },
 				rounds: { type: "string" },
 				finish: { type: "string" },
 				cwd: { type: "string" },
@@ -106,7 +99,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], flags: {} };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], flags: {} };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
 
@@ -136,7 +129,6 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	}
 
 	const builderSpec = v["builder-model"] ?? saved?.roles.builder?.spec ?? `${DEFAULTS.builder.kind}:${DEFAULTS.builder.model}`;
-	const plannerSpec = v["planner-model"] ?? saved?.roles.planner?.spec ?? `${DEFAULTS.planner.kind}:${DEFAULTS.planner.model}`;
 	const simplifierSpec = v["simplifier-model"] ?? saved?.roles.simplifier?.spec ?? `${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model}`;
 
 	/** Claude takes a separate effort; agy folds it into the model id's suffix, so the spec changes instead. */
@@ -151,8 +143,6 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	};
 	const builder = effortFlag("builder-effort", builderSpec, v["builder-effort"], saved?.roles.builder?.effort ?? DEFAULTS.builder.effort);
 	const simplifier = effortFlag("simplifier-effort", simplifierSpec, v["simplifier-effort"], saved?.roles.simplifier?.effort);
-	const planner: CliConfig["planner"] = effortFlag("planner-effort", plannerSpec, v["planner-effort"], saved?.roles.planner ? saved.roles.planner.effort : DEFAULTS.planner.effort);
-	if (v["planner-model"] !== undefined) planner.explicit = true;
 
 	const rounds = Number(v.rounds ?? saved?.rounds ?? DEFAULTS.rounds);
 	if (!isValidRounds(rounds)) throw new CliError("--rounds must be a whole number from 0 to 20");
@@ -180,7 +170,6 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		version: false,
 		builder,
 		simplifier,
-		planner,
 		rounds,
 		finish,
 		port,
@@ -200,7 +189,6 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		flags: {
 			builder: v["builder-model"] !== undefined || v["builder-effort"] !== undefined,
 			simplifier: v["simplifier-model"] !== undefined || v["simplifier-effort"] !== undefined,
-			planner: v["planner-model"] !== undefined || v["planner-effort"] !== undefined,
 			rounds: v.rounds !== undefined,
 			finish: v.finish !== undefined,
 		},
