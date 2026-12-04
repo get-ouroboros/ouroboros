@@ -164,11 +164,13 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	if (!isValidPort(port)) throw new CliError("--port must be a port number");
 	let cwd = resolve(v.cwd ?? saved?.cwd ?? process.cwd());
 	let sessionCwd = cwd;
-	// A workspace session reopens under its launch directory, so the other workspaces stay available.
-	if (v.cwd === undefined && typeof saved?.root === "string") {
+	// A resumed session reopens under its launch directory (--cwd, else the saved one) and keeps its own
+	// directory, and its conversations, when that is inside it; otherwise it runs in the launch directory.
+	const root = v.cwd ?? saved?.root;
+	if (saved && typeof root === "string") {
 		try {
-			sessionCwd = resolveWorkspace(saved.root, saved.cwd).cwd;
-			cwd = resolve(saved.root);
+			sessionCwd = resolveWorkspace(resolve(root), saved.cwd).cwd;
+			cwd = resolve(root);
 		} catch {}
 	}
 	if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new CliError(`--cwd ${cwd} is not a directory`);

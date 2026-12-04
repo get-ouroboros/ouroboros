@@ -253,6 +253,11 @@ test("parseCli: a resumed workspace session reopens under its root", () => {
 	const other = tmp();
 	const e = parseCli(["-r", "abc123", "--cwd", other], () => ({ ...saved(sub), root }));
 	expect([e.cwd, e.sessionCwd]).toEqual([other, other]);
+	// A --cwd containing the session's directory keeps the session there.
+	const f = parseCli(["-r", "abc123", "--cwd", root], () => ({ ...saved(sub), root }));
+	expect([f.cwd, f.sessionCwd]).toEqual([root, sub]);
+	const g = parseCli(["-r", "abc123", "--cwd", sub], () => ({ ...saved(sub), root }));
+	expect([g.cwd, g.sessionCwd]).toEqual([sub, sub]);
 });
 
 test("SessionStore: writes the workspace root", () => {
