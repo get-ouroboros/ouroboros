@@ -34,10 +34,14 @@ describe("runLoop", () => {
 		expect(simplifier.prompts[0]).toContain(NO_SUGGESTIONS);
 		expect(simplifier.prompts[0]).toMatch(/create or edit any files/i);
 		expect(simplifier.prompts[0]).toMatch(/do not save it to a file/i);
+		expect(simplifier.prompts[0]).toMatch(/correctness[\s\S]*simplifications/);
+		expect(simplifier.prompts[0]).toMatch(/"Correctness"[\s\S]*"Simplifications"/);
 		expect(builder.prompts[1]).toContain(suggestions);
 		expect(builder.prompts[1]).toMatch(/cannot edit files/);
+		expect(builder.prompts[1]).toMatch(/fix the ones you confirm are real/);
 		expect(simplifier.prompts[1]).toMatch(/applied \(or declined/);
 		expect(simplifier.prompts[1]).toContain("Applied 1 and 2.");
+		expect(simplifier.prompts[1]).toMatch(/re-check the correctness/);
 		expect(builder.prompts[2]).toContain("3. src/c.ts: remove dead branch.");
 		expect(phases).toEqual(["build", "review 1/2", "apply 1/2", "review 2/2", "apply 2/2", "done: ran 2 rounds"]);
 		expect(summary).toEqual({ rounds: 2, stopped: "max-rounds", costUsd: 0.5 });

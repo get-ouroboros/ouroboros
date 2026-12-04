@@ -48,6 +48,10 @@ test("the read-only simplifier may spawn read-only reviewer subagents; the plann
 	expect(Object.keys(simplifier.agents ?? {})).toEqual(["reviewer"]);
 	expect(simplifier.agents!.reviewer!.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
 	expect(appendOf(simplifier)).toContain("`reviewer` subagents");
+	expect(appendOf(simplifier)).toMatch(/always spawn at least one/);
+	const reviewer = simplifier.agents!.reviewer!.prompt;
+	expect(reviewer).toMatch(/correctness[\s\S]*simplifications/);
+	expect(reviewer).toMatch(/Never edit files/);
 	expect(simplifier.hooks?.PreToolUse?.find((m) => m.matcher === "^(Agent|Task)$")?.hooks).toEqual([reviewerOnly]);
 	const planner = new Probe({ ...base, role: "planner", readOnly: true }).options();
 	expect(planner.tools).not.toContain("Agent");

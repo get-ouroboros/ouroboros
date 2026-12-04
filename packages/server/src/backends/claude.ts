@@ -16,6 +16,7 @@ import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, c
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
 import { resolveWorkspace } from "../workspace.ts";
+import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
@@ -47,16 +48,21 @@ const IMPLEMENTER: AgentDefinition = {
 
 const READ_ONLY_TOOLS = ["Read", "Grep", "Glob", "Bash"];
 
-// The simplifier's subagent: reviews one slice of the codebase. The session's PreToolUse hooks (the read-only Bash
-// check) apply to it as well.
+// The simplifier's subagent: reviews one slice of the codebase, first for correctness, then for simplifications. The
+// simplifier always spawns at least one for the correctness check. The session's PreToolUse hooks (the read-only
+// Bash check) apply to it as well.
 const REVIEWER: AgentDefinition = {
 	description:
-		"Reviews one slice of the codebase for simplifications, read-only: give it the files or area to cover and " +
-		"what to look for. It reports concrete suggestions and never edits files.",
+		"Reviews one slice of the codebase, read-only: first for correctness (bugs), then for simplifications. Give it " +
+		"the task, the files or area to cover and what changed. It reports verified findings and never edits files.",
 	prompt:
-		"You are a reviewer. Read the slice of code you are given and find concrete simplifications: duplication, " +
-		"dead code, needless indirection, code that could reuse an existing helper. Never edit files. Stay within " +
-		"your slice. Report each suggestion with its file and line and the change to make.",
+		"You are a reviewer. Review the slice of code you are given in two passes, in this order.\n\n" +
+		`Pass 1, correctness: ${CORRECTNESS_CHECK}\n\n` +
+		"Pass 2, only after pass 1: look for simplifications that keep the behaviour the same: duplication, dead code, " +
+		"needless indirection, code that could reuse an existing helper. Report each with its file and line and the " +
+		"change to make. Don't suggest simplifying code that pass 1 found wrong; the bug gets fixed first.\n\n" +
+		"Report in two sections, Correctness first, then Simplifications; write \"none\" for an empty section. " +
+		"Never edit files. Stay within your slice.",
 	tools: READ_ONLY_TOOLS,
 };
 
@@ -75,17 +81,19 @@ const BUILDER_APPEND =
 	"Make trivial edits yourself. Review what the implementers report before you finish.";
 
 const SIMPLIFIER_APPEND =
-	"You are a reviewer. Read the code and suggest concrete simplifications, but never edit files: " +
-	"your output is suggestions for another agent to apply. " +
+	"You are a reviewer. Read the code, check it for correctness, then suggest concrete simplifications, but never " +
+	"edit files: your output is findings for another agent to act on. " +
 	"Use Bash only for read-only git commands such as `git diff` and `git log` to see what changed, and read-only " +
 	"`gh` commands such as `gh pr view` and `gh api` (GET only) to read a pull request or review the task links to; " +
 	"you may chain several with `&&`, but pipes, redirects and quotes are not allowed. " +
 	"Always print your full review in the chat reply; never save it to a file.";
 
 const REVIEWERS_NOTE =
-	"After reading enough of the codebase to see its shape, you may split a large review into slices (by package, " +
-	"module or concern) and spawn read-only `reviewer` subagents with the Agent tool to check them in parallel; " +
-	"review what they report and merge it into one review. Skip subagents for a small change.";
+	"After reading enough of the codebase to see the change's shape, always spawn at least one read-only `reviewer` " +
+	"subagent with the Agent tool for the correctness check: one covering the whole change for a small change, or, " +
+	"for a large one, several in parallel, each on a slice (by package, module or concern). Check what the `reviewer` " +
+	"subagents report against the code yourself, drop findings that don't hold up, and merge the rest into one " +
+	"review, correctness findings first.";
 
 const PLANNER_APPEND =
 	"You are a planner. Investigate the code and write an implementation plan for another agent, but never edit " +

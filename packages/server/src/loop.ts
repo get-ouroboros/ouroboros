@@ -1,7 +1,9 @@
-// The builder loop: build, then alternate simplifier review and builder apply. UI-free.
+// The builder loop: build, then alternate simplifier review (correctness, then simplifications) and builder apply.
+// UI-free.
 
 import { NO_SUGGESTIONS } from "@zolbooo/ouroboros-protocol/events";
 import type { AgentEvent, Backend, Role, TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { CORRECTNESS_CHECK } from "./review-criteria.ts";
 
 export { NO_SUGGESTIONS };
 
@@ -49,7 +51,7 @@ export interface LoopSummary {
 }
 
 /** Prefixed to a partial review the user handed over before the simplifier finished. */
-export const HANDOVER_NOTE = "(The user stopped the reviewer before it finished; these are its suggestions so far, possibly incomplete.)";
+export const HANDOVER_NOTE = "(The user stopped the reviewer before it finished; these are its findings so far, possibly incomplete.)";
 
 /** Prefixed to the prompt of a step that is re-run after the user stopped it. */
 export const CONTINUE_NOTE = "Your previous turn on this step was stopped by the user before it finished. Continue from where you left off.";
@@ -61,8 +63,9 @@ export function isNoSuggestions(reply: string): boolean {
 
 export function reviewPrompt(round: number, task: string | undefined, builderMessage: string | undefined): string {
 	const message = `The builder's latest message:\n<builder_message>\n${builderMessage?.trim() || "(none available)"}\n</builder_message>`;
-	const format = `Reply with a short numbered list. For each item give the file, what to change, and why. Write the whole review directly in your chat reply: do not save it to a file, plan, artifact or document, and do not create or edit any files yourself; the builder will make the changes. If nothing is worth changing, reply with exactly ${NO_SUGGESTIONS}.`;
-	const criteria = `Suggest concrete simplifications that keep the behaviour the same: removing code, abstractions, options or files that aren't needed, merging duplicated logic, deleting dead code, or using a plainly simpler approach. Only include changes that are clearly worth making.`;
+	const format = `Reply with a "Correctness" section, a short numbered list of the bugs, then a "Simplifications" section, a short numbered list of simplifications (file, what to change, and why); omit a section that would be empty. Write the whole review directly in your chat reply: do not save it to a file, plan, artifact or document, and do not create or edit any files yourself; the builder will make the changes. If there are neither correctness issues nor simplifications, reply with exactly ${NO_SUGGESTIONS}.`;
+	const correctness = `Review in two parts, in this order. First, correctness: ${CORRECTNESS_CHECK}`;
+	const criteria = `Second, simplifications, only for code that is correct (a bug gets fixed first): suggest concrete simplifications that keep the behaviour the same: removing code, abstractions, options or files that aren't needed, merging duplicated logic, deleting dead code, or using a plainly simpler approach. Only include changes that are clearly worth making.`;
 	// The structure rules of the deslop-please linter (https://github.com/deterministic-machines/deslop-please).
 	const structure = [
 		`Also review the structure of the code the builder touched, by one idea: deep modules with narrow interfaces, so a caller only needs to know the interface. Look for:`,
@@ -74,9 +77,9 @@ export function reviewPrompt(round: number, task: string | undefined, builderMes
 	].join("\n");
 	const head = round > 1
 		? [
-			`The builder has applied (or declined, with reasons) your earlier suggestions.`,
+			`The builder has applied (or declined, with reasons) your earlier findings.`,
 			message,
-			`Now do a fresh, full simplification review of the current code, as if seeing it for the first time. Don't just check whether your earlier suggestions were applied: the changes may have exposed new opportunities, and earlier rounds likely missed some. Re-read the changed files and the code around them (git diff against the starting point, if this is a git repository). Don't repeat a suggestion the builder declined unless its reason is wrong.`,
+			`Now do a fresh, full review of the current code, as if seeing it for the first time. Don't just check whether your earlier findings were addressed: re-check the correctness of the builder's latest changes too, since fixes and simplifications can introduce bugs, and the changes may have exposed new opportunities that earlier rounds missed. Re-read the changed files and the code around them (git diff against the starting point, if this is a git repository). Don't repeat a finding the builder declined unless its reason is wrong.`,
 		]
 		: [
 			`You are reviewing work that another agent, the builder, did in this working directory.`,
@@ -84,14 +87,14 @@ export function reviewPrompt(round: number, task: string | undefined, builderMes
 			message,
 			`Don't rely on that summary. Inspect the actual files and the diff (git status / git diff, if this is a git repository) yourself.`,
 		];
-	return [...head, criteria, structure, format].join("\n\n");
+	return [...head, correctness, criteria, structure, format].join("\n\n");
 }
 
 export function applyPrompt(suggestions: string): string {
 	return [
-		`A reviewer looked at your work and suggested the simplifications below. The reviewer cannot edit files, so making the changes is up to you.`,
-		`<suggestions>\n${suggestions}\n</suggestions>`,
-		`Implement the suggestions you agree with. Skip any that would change behaviour or make the code worse. Afterwards, re-run whatever checks the project has (tests, typecheck, lint). End with a brief list of what you applied and what you skipped, with a reason for each skip.`,
+		`A reviewer looked at your work; its findings below may include correctness issues and simplifications. The reviewer cannot edit files, so making the changes is up to you.`,
+		`<findings>\n${suggestions}\n</findings>`,
+		`Check each correctness issue against the code and fix the ones you confirm are real, even where the fix changes behaviour. Implement the simplifications you agree with; skip any that would change behaviour or make the code worse. Afterwards, re-run whatever checks the project has (tests, typecheck, lint). End with a brief list of what you fixed or applied and what you skipped, with a reason for each skip.`,
 	].join("\n\n");
 }
 
