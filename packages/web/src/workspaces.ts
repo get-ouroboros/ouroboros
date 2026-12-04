@@ -9,13 +9,19 @@ import s from "./workspaces.module.css";
 
 const trimEnd = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
 
+/** `dir` relative to `root` ("" for the root itself), or undefined when it is outside it. */
+export function relativeTo(root: string, dir: string): string | undefined {
+	const r = trimEnd(root);
+	const d = trimEnd(dir);
+	if (d === r) return "";
+	const prefix = r.endsWith("/") ? r : `${r}/`;
+	return d.startsWith(prefix) ? d.slice(prefix.length) : undefined;
+}
+
 /** The root's last path segment (or the root itself); a folder inside it relative to it; anything else as is. */
 export function workspaceLabel(root: string, cwd: string): string {
-	const r = trimEnd(root);
-	const c = trimEnd(cwd);
-	if (c === r) return r.split("/").filter(Boolean).pop() ?? r;
-	const prefix = r.endsWith("/") ? r : `${r}/`;
-	return c.startsWith(prefix) ? c.slice(prefix.length) : cwd;
+	const rel = relativeTo(root, cwd);
+	return rel === undefined ? cwd : rel || (trimEnd(root).split("/").filter(Boolean).pop() ?? root);
 }
 
 export interface SessionGroup {
@@ -41,6 +47,9 @@ export function groupSessions(sessions: SessionSummary[], root?: string, known: 
 }
 
 type DirsReply = { type: "dirs" } & DirListing;
+
+/** The subfolders of `path` (relative to the root, "" for the root). */
+export const listDirs = (path: string) => request<DirsReply>({ type: "listDirs", path } satisfies ClientMessage as { type: string });
 
 let dialog: HTMLDialogElement | undefined;
 let sub: HTMLParagraphElement;
@@ -118,7 +127,7 @@ function render(l: DirListing) {
 async function load(path: string) {
 	const mine = ++seq;
 	try {
-		const reply = await request<DirsReply>({ type: "listDirs", path } satisfies ClientMessage as { type: string });
+		const reply = await listDirs(path);
 		if (mine !== seq) return;
 		error.textContent = "";
 		error.hidden = true;
