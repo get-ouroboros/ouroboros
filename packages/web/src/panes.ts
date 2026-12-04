@@ -15,6 +15,7 @@ import { askBtw } from "./btw.ts";
 import { closeCurrentSession, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { request } from "./extend.ts";
 import tr from "./transcript.module.css";
+import type { StopControls } from "./tasks.ts";
 
 /** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far
  *  (lowercased; `raw` as typed); one that has to fetch them returns what it has and calls `refresh` once they arrive. */
@@ -67,6 +68,8 @@ export interface AgentCard {
 	/** The pane log's subagent view: a back bar, then the selected subagent's window. */
 	view: HTMLElement;
 	title: HTMLElement;
+	/** The selected subagent's Stop / Stop & message controls in the window's title bar (shown while its task runs). */
+	stop: StopControls;
 	selected?: Subagent;
 	/** Group headings' lists by name (see setAgentGrouping), in the order they were added. */
 	groups?: Map<string, HTMLElement>;
@@ -85,6 +88,8 @@ export interface Subagent {
 	status: string;
 	/** The id other agents address it by, once its call has reported it. */
 	agentId?: string;
+	/** Its background task (it was backgrounded, or messaged again), once one is known; `running` until the task ends. */
+	task?: { id: string; running: boolean };
 	/** The scrollable window inside the block that its transcript streams into. */
 	box: HTMLElement;
 	/** The text or thinking block being streamed into, reset by anything else placed in the window. */
@@ -140,6 +145,8 @@ export interface Pane {
 	turns: Map<number, Turn>;
 	tools: Map<string, ToolData>;
 	subagents: Map<string, Subagent>;
+	/** The subagent each SendMessage call (by its id) went to, for the background task that reports under the call. */
+	messaged: Map<string, Subagent>;
 	/** The pane's button in the narrow-screen tab bar. */
 	tab: HTMLButtonElement;
 }
@@ -306,6 +313,7 @@ function createPane(role: Role) {
 			turns: new Map(),
 			tools: new Map(),
 			subagents: new Map(),
+			messaged: new Map(),
 			tab: el("button", s.tab),
 		};
 		p.tab.type = "button";

@@ -13,7 +13,7 @@ import css from "./transcript.module.css";
 import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { notifyEvent } from "./notify.ts";
-import { clearTasks, endTasks, pruneTasks, taskEvent } from "./tasks.ts";
+import { clearTasks, endTasks, pruneTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
 import { onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
@@ -328,7 +328,9 @@ function agentCard(role: Role, turn: number): AgentCard {
 	const back = bar.appendChild(el("button", `${ui.ghost} ${css.agentsBack}`, "\u2190 Main agent"));
 	back.type = "button";
 	const title = bar.appendChild(el("span", css.agentsDetailTitle));
-	const card: AgentCard = { list, count, main, view, title };
+	const stop = stopControls(role);
+	bar.append(stop.root);
+	const card: AgentCard = { list, count, main, view, title, stop };
 	main.addEventListener("click", () => {
 		selectSubagent(role, card, undefined);
 	});
@@ -428,6 +430,7 @@ function subagentContext(role: Role, parentId: string, ctx: Extract<AgentEvent, 
 function syncSubagentTitle(sub: Subagent) {
 	if (sub.card.selected !== sub) return;
 	sub.card.title.replaceChildren(el("span", css.name, sub.name), el("span", css.modelLabel, modelEffortLabel(sub)), el("span", css.summary, sub.summary));
+	sub.card.stop.show(sub.task, sub.summary || sub.name || "subagent");
 }
 
 /** Refresh a subagent's sidebar row and its list's count. */
@@ -470,6 +473,7 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 	if (e.status === "failed" && e.output) placeIn(sub, el("div", css.error, e.output));
 	if (e.status === "completed" && e.output?.trim()) subagentReport(role, e.id, sub, e.output);
 	setSubagentStatus(role, sub, e.status);
+	return sub;
 }
 
 /** Show a subagent's status ("started" reads as running) in its block heading and sidebar row. */
@@ -520,17 +524,38 @@ function adoptSubagent(role: Role, turn: number, sub: Subagent) {
 /** A background task event about a subagent: a backgrounded one, or one messaged again (whose task reports under the
  *  SendMessage call). Its end settles the block; while it runs the subagent's own activity shows it working. */
 function subagentTask(role: Role, sub: Subagent, task: Extract<AgentEvent, { type: "task" }>) {
-	if (task.status === "running") return; // a late progress event must not reopen a finished block
+	const running = task.status === "running";
+	// The same task still running keeps its stop controls' state; a new one (or the id reused by a messaged-again
+	// subagent after its last task ended) starts afresh.
+	if (sub.task?.id === task.id && sub.task.running) sub.task.running = running;
+	else sub.task = { id: task.id, running };
+	if (task.status === "running") return syncSubagentTitle(sub); // a late progress event must not reopen a finished block
 	if (task.status === "completed" && task.output?.trim()) subagentReport(role, sub.id, sub, task.output);
 	const err = task.status === "failed" ? task.summary?.trim() : undefined;
 	if (err && sub.box.lastElementChild?.textContent !== err) placeIn(sub, el("div", css.error, err));
 	setSubagentStatus(role, sub, task.status);
 }
 
+/** A subagent task that has no subagent block yet (its Agent call was not seen) gets one, so it is listed in the
+ *  sidebar rather than the task strip. Keyed by the task's tool call, so that call's own later events find it, unless
+ *  that call is already a plain tool row (a nested Agent call whose parent subagent was unknown), then by the task's id.
+ *  Only a task that names its call: one without (reported from the live task set before its task_started, or with no
+ *  Agent call at all) may be a subagent whose block exists but whose agent id is not known yet, so it goes to the task
+ *  strip until a later event places it. Other kinds of task: undefined. */
+function taskSubagent(role: Role, turn: number, task: Extract<AgentEvent, { type: "task" }>): Subagent | undefined {
+	if (task.kind !== "local_agent" || !task.toolId) return;
+	const id = panes[role].tools.has(task.toolId) ? task.id : task.toolId;
+	return subagentCall(role, turn, { type: "tool", id, name: task.subagentType ? `Agent(${task.subagentType})` : "Agent", summary: task.description, status: "started", parentId: task.parentId, subagentType: task.subagentType, agentId: task.id });
+}
+
 /** The turn ended: a subagent (or tool call) still running got no result, so it was stopped with the turn. */
 function stopRunning(role: Role) {
 	const p = panes[role];
-	for (const sub of p.subagents.values()) if (sub.status === "running") setSubagentStatus(role, sub, "stopped");
+	for (const sub of p.subagents.values()) {
+		if (sub.task) sub.task.running = false;
+		if (sub.status === "running") setSubagentStatus(role, sub, "stopped");
+		else syncSubagentTitle(sub);
+	}
 	const groups = new Set<HTMLElement>();
 	for (const d of p.tools.values()) {
 		if (d.row.dataset.status !== "started") continue;
@@ -636,6 +661,8 @@ function agentMessage(role: Role, turn: number, e: Extract<AgentEvent, { type: "
 	// A subagent writing to someone we can't place is writing to its parent, the main agent.
 	const toMain = !target && !!e.parentId;
 	const toName = target?.name ?? (toMain ? cap(role) : e.to);
+	// Its task (if the recipient works again in the background) reports under this call.
+	if (target) panes[role].messaged.set(e.id, target);
 	resumeSubagent(role, turn, target);
 	const out = messageCard(`msg-out-${role}-${e.id}`, "Message", `to ${toName}`, `Message from ${fromName} to ${e.to}`, e.text);
 	if (target) linkToSubagent(role, out, target);
@@ -1149,6 +1176,7 @@ function rewindPane(p: Pane, mid: string) {
 	}
 	for (const [id, d] of p.tools) if (!d.row.isConnected) p.tools.delete(id);
 	for (const [id, sub] of p.subagents) if (!sub.root.isConnected) p.subagents.delete(id);
+	for (const [id, sub] of p.messaged) if (!sub.root.isConnected) p.messaged.delete(id);
 	// The sidebar shows the latest turn's subagents; that turn is gone, so is its list.
 	if (cardGone) setRoleAgents(p.role, null);
 	setContext(p.role, undefined);
@@ -1161,6 +1189,7 @@ export function clearPane(p: Pane) {
 	p.turns.clear();
 	p.tools.clear();
 	p.subagents.clear();
+	p.messaged.clear();
 	setRoleAgents(p.role, null);
 	delete p.log.dataset.view;
 	p.stick = true;
@@ -1240,14 +1269,21 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
 			else if (a.type === "context") a.parentId ? subagentContext(e.role, a.parentId, a) : setContext(e.role, a);
-			// A subagent's task (backgrounded, or messaged again) settles its block when it ends; one listed in the
-			// sidebar is shown there, not in the task strip too.
+			// A subagent's task (backgrounded, or messaged again) is not in the task strip: the subagent is listed in the
+			// sidebar (made if need be, and moved to the latest turn's list), where its window has the stop controls; its
+			// end settles the block. Other tasks go to the strip, as does one not yet placed (see taskSubagent), until it is.
 			else if (a.type === "task") {
-				// A messaged subagent's task reports under the SendMessage call, but its id is the subagent's agent id.
-				const subs = panes[e.role].subagents;
-				const sub = subs.get(a.toolId ?? "") ?? [...subs.values()].find((s) => s.agentId === a.id);
-				if (sub) subagentTask(e.role, sub, a);
-				if (!inSidebar(sub)) taskEvent(panes[e.role], a);
+				// A messaged subagent's task reports under the SendMessage call, with its agent id as the task id; the
+				// recipient that call was matched to (possibly by name) is the fallback when no subagent has that id.
+				const p = panes[e.role];
+				const id = a.toolId ?? "";
+				const sub = p.subagents.get(id) ?? [...p.subagents.values()].find((s) => s.agentId === a.id) ?? p.messaged.get(id) ?? taskSubagent(e.role, e.turn, a);
+				if (sub) {
+					if (a.kind === "local_agent") sub.agentId ??= a.id;
+					removeTask(p, a.id);
+					if (!inSidebar(sub)) adoptSubagent(e.role, e.turn, sub);
+					subagentTask(e.role, sub, a);
+				} else taskEvent(p, a);
 			}
 			else if (a.type === "notice") {
 				const t = turnBox(e.role, e.turn);

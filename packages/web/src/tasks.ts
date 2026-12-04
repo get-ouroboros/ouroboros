@@ -1,5 +1,7 @@
-// Background tasks (backgrounded shell commands and subagents, Monitors, ...): a strip above each pane's composer
-// with each task's status, description and elapsed time, a stop button while it runs and its output once it ends.
+// Background tasks (backgrounded shell commands, Monitors, workflows, ...): a strip above each pane's composer with
+// each task's status, description and elapsed time, a stop button while it runs and its output once it ends.
+// Subagents are not listed here: they are always in the sessions sidebar (see transcript.ts), and the stop controls
+// of their windows' title bars are made here.
 
 import type { BackgroundTask, Role } from "@zolbooo/ouroboros-protocol";
 import { send } from "./connection.ts";
@@ -53,11 +55,108 @@ function removeTasks(s: Strip, all = false) {
 	render(s);
 }
 
+/** A subagent's background task, as its window's stop controls see it (a new task is a new object). */
+interface SubagentTask {
+	id: string;
+	running: boolean;
+}
+
+/** The Stop and "Stop & message" controls of a subagent window's title bar. */
+export interface StopControls {
+	root: HTMLElement;
+	/** Show them for this subagent's task (hidden unless it runs); `what` names it in the labels. */
+	show(task: SubagentTask | undefined, what: string): void;
+}
+
+/** Each task's stop-control state, so it survives showing another subagent in between: `stopping` once a stop was sent
+ *  (the controls stay disabled), `draft` the "Stop & message" note while its form is open. */
+const stopState = new WeakMap<SubagentTask, { stopping?: boolean; draft?: string }>();
+
+/** Stop controls for a role's subagent windows: Stop sends stopTask, "Stop & message" a note for the main agent with it. */
+export function stopControls(role: Role): StopControls {
+	const root = el("span", css.stopControls);
+	root.hidden = true;
+	const stop = root.appendChild(el("button", css.stop, "Stop"));
+	stop.type = "button";
+	const msgBtn = root.appendChild(el("button", css.stop, "Stop & message"));
+	msgBtn.type = "button";
+	const form = root.appendChild(el("form", css.stopForm));
+	const input = form.appendChild(el("input", css.stopInput));
+	input.type = "text";
+	input.placeholder = "Message for the main agent\u2026";
+	let task: SubagentTask | undefined;
+	let what = "";
+	const state = () => {
+		let st = stopState.get(task!);
+		if (!st) stopState.set(task!, (st = {}));
+		return st;
+	};
+	const sync = () => {
+		const st = (task && stopState.get(task)) ?? {};
+		root.hidden = !task?.running;
+		stop.disabled = msgBtn.disabled = input.disabled = !!st.stopping;
+		form.hidden = st.draft === undefined;
+		if (input.value !== (st.draft ?? "")) input.value = st.draft ?? "";
+		stop.setAttribute("aria-label", `Stop ${what}`);
+		msgBtn.setAttribute("aria-label", `Stop ${what} and message the main agent`);
+		msgBtn.setAttribute("aria-expanded", String(!form.hidden));
+		input.setAttribute("aria-label", `Message to the main agent about stopping ${what}`);
+	};
+	stop.addEventListener("click", () => {
+		if (!task) return;
+		state().stopping = true;
+		sync();
+		send({ type: "stopTask", role, taskId: task.id });
+	});
+	msgBtn.addEventListener("click", () => {
+		if (!task) return;
+		state().draft ??= "";
+		sync();
+		input.focus();
+	});
+	input.addEventListener("input", () => {
+		if (task) state().draft = input.value;
+	});
+	input.addEventListener("keydown", (ev) => {
+		if (ev.key !== "Escape" || !task) return;
+		ev.preventDefault();
+		ev.stopPropagation();
+		state().draft = undefined;
+		sync();
+		msgBtn.focus();
+	});
+	form.addEventListener("submit", (ev) => {
+		ev.preventDefault();
+		const message = input.value.trim();
+		if (!task || !message) return;
+		Object.assign(state(), { stopping: true, draft: undefined });
+		sync();
+		send({ type: "stopTask", role, taskId: task.id, message });
+	});
+	return {
+		root,
+		show(t, w) {
+			task = t;
+			what = w;
+			sync();
+		},
+	};
+}
+
 /** A task event of the role's pane. */
 export function taskEvent(p: Pane, task: BackgroundTask) {
 	const s = strip(p);
 	s.tasks.set(task.id, task); // each event carries the task's full state
 	renderRow(p.role, s, task.id);
+	render(s);
+}
+
+/** A task now shown elsewhere (a subagent's, once placed in the sidebar) leaves the role's strip. */
+export function removeTask(p: Pane, id: string) {
+	const s = strips.get(p.role);
+	if (!s?.tasks.delete(id)) return;
+	s.rows.get(id)?.remove();
+	s.rows.delete(id);
 	render(s);
 }
 
@@ -107,38 +206,7 @@ function renderRow(role: Role, s: Strip, id: string) {
 			stop.disabled = true;
 			send({ type: "stopTask", role, taskId: id });
 		});
-		const msgBtn = sum.appendChild(el("button", css.stop, "Stop & message"));
-		msgBtn.type = "button";
-		const form = el("form", css.msgForm);
-		form.hidden = true;
-		const input = form.appendChild(el("input", css.msgInput));
-		input.type = "text";
-		input.placeholder = "Message for the main agent…";
-		msgBtn.addEventListener("click", (ev) => {
-			ev.preventDefault();
-			row!.open = true;
-			form.hidden = false;
-			msgBtn.setAttribute("aria-expanded", "true");
-			input.focus();
-		});
-		input.addEventListener("keydown", (ev) => {
-			if (ev.key === "Escape") {
-				ev.preventDefault();
-				ev.stopPropagation();
-				form.hidden = true;
-				msgBtn.setAttribute("aria-expanded", "false");
-				msgBtn.focus();
-			}
-		});
-		form.addEventListener("submit", (ev) => {
-			ev.preventDefault();
-			const message = input.value.trim();
-			if (!message) return;
-			msgBtn.disabled = stop.disabled = input.disabled = true;
-			form.hidden = true;
-			send({ type: "stopTask", role, taskId: id, message });
-		});
-		row.append(form, el("div", css.body));
+		row.append(el("div", css.body));
 		s.rows.set(id, row);
 		s.list.append(row);
 	}
@@ -152,13 +220,6 @@ function renderRow(role: Role, s: Strip, id: string) {
 	const stop = q(css.stop) as HTMLButtonElement;
 	stop.hidden = t.status !== "running";
 	stop.setAttribute("aria-label", `Stop ${t.description || "task"}`);
-	const msgBtn = stop.nextElementSibling as HTMLButtonElement;
-	msgBtn.hidden = t.status !== "running" || t.kind !== "local_agent";
-	msgBtn.setAttribute("aria-label", `Stop ${t.description || "subagent"} and message the main agent`);
-	const form = q(css.msgForm);
-	if (msgBtn.hidden) form.hidden = true;
-	msgBtn.setAttribute("aria-expanded", String(!form.hidden));
-	q(css.msgInput).setAttribute("aria-label", `Message to the main agent about stopping ${t.description || "the subagent"}`);
 	const body = q(css.body);
 	body.replaceChildren();
 	if (t.command) body.append(el("pre", css.command, t.command));
