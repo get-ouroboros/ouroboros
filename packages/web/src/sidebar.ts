@@ -11,6 +11,7 @@ import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
 import { groupSessions, openFolderDialog } from "./workspaces.ts";
+import { dirChoices, openTarget } from "./openDir.ts";
 
 let list: HTMLUListElement;
 let nav: HTMLElement;
@@ -244,6 +245,18 @@ export async function closeCurrentSession(): Promise<void> {
 /** Start a session in the folder of the one on show (the composer's /new), with an optional first message. */
 export function newSessionHere(prompt?: string, loop?: boolean) {
 	newSession(onShow?.session.cwd, prompt, loop);
+}
+
+/** The composer's "/open" completions for `raw`; none when the server has no workspace. */
+export const openChoices = (raw: string, refresh: () => void) => (root === undefined ? [] : dirChoices(root, onShow?.session.cwd, raw, refresh));
+
+/** The composer's "/open [folder]": a new session in the folder, or the folder dialog without one. Returns an error to flash. */
+export function openTyped(typed?: string): string | undefined {
+	if (root === undefined) return "The server has no workspace folder.";
+	if (!typed) return void openFolderDialog(root);
+	const dir = openTarget(root, onShow?.session.cwd, typed);
+	if (dir === undefined) return "That folder is outside the workspace.";
+	newSession(dir);
 }
 
 /** Start a session in `cwd` (the default directory when omitted or the server has no workspace root), with an optional first message. */

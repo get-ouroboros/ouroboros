@@ -11,16 +11,19 @@ import { EFFORTS, hasFeature, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRo
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
-import { closeCurrentSession, newSessionHere } from "./sidebar.ts";
+import { closeCurrentSession, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { request } from "./extend.ts";
 import tr from "./transcript.module.css";
 
-/** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far (lowercased). */
-const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: (role: AgentRole, typed: string) => { name: string; hint: string }[] }[] = [
+/** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far
+ *  (lowercased; `raw` as typed); one that has to fetch them returns what it has and calls `refresh` once they arrive. */
+type Complete = (role: AgentRole, typed: string, raw: string, refresh: () => void) => { name: string; hint: string }[];
+const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset both agents" },
 	{ name: "/exit", hint: "Close this chat" },
+	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh) },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 	{ name: "/now", hint: "Send as a plain message, without starting a loop or plan", arg: true },
@@ -396,6 +399,15 @@ function createPane(role: Role) {
 				const loop = loopOn();
 				return newCmd[1] === "new" ? newSessionHere(prompt, loop) : send({ type: "forkSession", ...(prompt && { prompt, loop }) });
 			}
+			// "/open <folder>": a new session in a folder relative to this one's, inside the workspace root.
+			const openCmd = /^\/open(?:\s+(\S+))?$/.exec(text);
+			if (openCmd) {
+				if (!isOnline()) return;
+				const err = openTyped(openCmd[1]);
+				if (err) return flash(err);
+				p.input.value = "";
+				return;
+			}
 			// "/loop": toggle the Loop switch; "/loop <n>": turn it on with n review rounds (0-20).
 			const loopCmd = /^\/loop(?:\s+(\S+))?$/.exec(text);
 			if (loopCmd && role === primaryRole()) {
@@ -763,7 +775,7 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		const cmd = argCmd ? COMMANDS.find((x) => x.name === argCmd) : undefined;
 		if (arg && cmd?.complete) {
 			const typed = arg[2]!.toLowerCase();
-			const choices = cmd.complete(p.role, typed);
+			const choices = cmd.complete(p.role, typed, arg[2]!, () => document.activeElement === p.input && update());
 			// An exact match is complete: don't offer the longer specs that contain it.
 			matches = choices.some((m) => m.name.toLowerCase() === typed) ? [] : choices.map((m) => ({ ...m, value: `${cmd.name} ${m.name}` }));
 		} else {
