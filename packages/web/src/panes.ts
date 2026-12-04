@@ -126,6 +126,8 @@ export interface Pane {
 	turns: Map<number, Turn>;
 	tools: Map<string, ToolData>;
 	subagents: Map<string, Subagent>;
+	/** The pane's button in the narrow-screen tab bar. */
+	tab: HTMLButtonElement;
 }
 
 /** The panes made so far, by role id (see syncPanes); a role without a pane has no entry. */
@@ -258,11 +260,29 @@ export function syncPanes(): Role[] {
 		$("panes").append(p.root);
 	}
 	for (const [role, p] of Object.entries(panes)) if (!roles.includes(role)) p.root.hidden = true;
+	tabBar.replaceChildren(...roles.map((r) => panes[r]!.tab));
+	tabBar.hidden = roles.length < 2;
+	$("panes").append(tabBar);
+	if (primary) selectTab(activeTab && roles.includes(activeTab) ? activeTab : primary);
 	if (primary && !controlsPane) {
 		controlsPane = panes[primary];
 		initPrimaryControls(controlsPane!);
 	}
 	return made;
+}
+
+/** Narrow screens: a bottom tab bar picks the one pane on show (CSS hides the bar, and shows every pane, when wide). */
+const tabBar = el("div", s.tabs);
+tabBar.setAttribute("aria-label", "Agents");
+tabBar.setAttribute("role", "tablist");
+let activeTab: Role | undefined;
+
+function selectTab(role: Role) {
+	activeTab = role;
+	for (const p of Object.values(panes)) {
+		p.root.toggleAttribute("data-active", p.role === role);
+		p.tab.setAttribute("aria-selected", String(p.role === role));
+	}
 }
 
 const EMPTY_TEXT: Record<string, string> = {
@@ -306,7 +326,15 @@ function createPane(role: Role) {
 			turns: new Map(),
 			tools: new Map(),
 			subagents: new Map(),
+			tab: el("button", s.tab),
 		};
+		p.tab.type = "button";
+		p.tab.setAttribute("role", "tab");
+		p.tab.append(el("span", s.roleDot), el("span", null, roleLabel(role)));
+		p.tab.addEventListener("click", () => {
+			selectTab(role);
+			input.focus({ preventScroll: true });
+		});
 		panes[role] = p;
 		q("name").textContent = cap(role);
 		for (const yes of [true, false])
@@ -783,6 +811,7 @@ export function renderPanes() {
 		// A role the session doesn't have gets no pane.
 		p.root.hidden = !r;
 		p.root.querySelector('[data-q="name"]')!.textContent = roleLabel(role);
+		p.tab.lastElementChild!.textContent = roleLabel(role);
 		if (!r) continue;
 		const busy = r.turn != null;
 		const starting = p.busy.hidden && busy;
@@ -791,6 +820,7 @@ export function renderPanes() {
 		if (busy) crawl(p.busy);
 		if (starting) handoff(role);
 		p.root.classList.toggle(s.isBusy, busy);
+		p.tab.classList.toggle(s.isBusy, busy);
 		// During a loop either pane can stop it, even between turns.
 		p.root.classList.toggle("can-stop", busy || inLoop);
 		// Queued steers wait for the next loop prompt; "Send now" is for chat turns only.
