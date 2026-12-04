@@ -382,13 +382,13 @@ export type ClientMessage = { id?: string } & (
 	| { type: "enableRemote" }
 	/** Start another session; replies { type: "sessionCreated", id }. cwd is the workspace root or a directory inside
 	 *  it, absolute or relative to the root (default: the root). prompt is sent to the new session's main agent as its
-	 *  first message. */
-	| { type: "newSession"; cwd?: string; prompt?: string }
+	 *  first message: a loop task when loop is set and the session has the loop, else a plain chat message. */
+	| { type: "newSession"; cwd?: string; prompt?: string; loop?: boolean }
 	/** Start a fork of the session this client shows: a new session in its directory with its models, efforts, loop
 	 *  settings and transcript, whose agents continue forks of its conversations (Claude; other backends start fresh).
 	 *  The source session is untouched. Replies { type: "sessionCreated", id, note? }, note naming roles that start
-	 *  fresh. prompt is sent to the fork's main agent as its first message. */
-	| { type: "forkSession"; prompt?: string }
+	 *  fresh. prompt and loop as in newSession. */
+	| { type: "forkSession"; prompt?: string; loop?: boolean }
 	/** List the subdirectories of path (relative to the workspace root, default the root); replies { type: "dirs" } & DirListing. */
 	| { type: "listDirs"; path?: string }
 	/** Close a session, including the one this client shows; closing the last one opens a fresh one in its directory. */

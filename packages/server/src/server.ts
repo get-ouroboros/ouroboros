@@ -268,6 +268,10 @@ const withId = (msg: unknown, id: string | undefined) =>
 /** A `rejected` message for an error, echoing the request id when there is one. */
 const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e instanceof Error ? e.message : String(e), ...(id !== undefined && { id }) });
 
+/** "/new <prompt>" and "/fork <prompt>": the new session's first message, a loop task when the client's Loop switch is on. */
+const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
+	m.prompt ? (m.loop ? s.startLoop(m.prompt) : s.chat(s.primary, m.prompt)) : undefined;
+
 async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	if (m.type === "newSession") {
@@ -275,9 +279,7 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 		if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
 		const { id: newId, session: s } = sessions.create(m.cwd);
 		reply({ type: "sessionCreated", id: newId });
-		// "/new <prompt>": the new session's first message.
-		if (m.prompt) return s.chat(s.primary, m.prompt);
-		return;
+		return firstMessage(s, m);
 	}
 	if (m.type === "listDirs") {
 		if (m.path !== undefined && typeof m.path !== "string") throw new Error("path must be a string.");
@@ -300,8 +302,7 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
 			const { id: newId, session: s, note } = sessions.fork(id);
 			reply({ type: "sessionCreated", id: newId, ...(note && { note }) });
-			if (m.prompt) return s.chat(s.primary, m.prompt);
-			return;
+			return firstMessage(s, m);
 		}
 		case "chat":
 			return session.chat(m.role, String(m.text ?? ""), m.images, {

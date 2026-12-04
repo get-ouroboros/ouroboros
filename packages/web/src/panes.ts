@@ -394,7 +394,9 @@ function createPane(role: Role) {
 				if (!isOnline()) return;
 				p.input.value = "";
 				const prompt = newCmd[2]?.trim();
-				return newCmd[1] === "new" ? newSessionHere(prompt) : send({ type: "forkSession", ...(prompt && { prompt }) });
+				// The prompt goes as a loop task when the Loop switch is on, as a message typed here would.
+				const loop = loopOn();
+				return newCmd[1] === "new" ? newSessionHere(prompt, loop) : send({ type: "forkSession", ...(prompt && { prompt, loop }) });
 			}
 			// "/loop": toggle the Loop switch; "/loop <n>": turn it on with n review rounds (0-20).
 			const loopCmd = /^\/loop(?:\s+(\S+))?$/.exec(text);
