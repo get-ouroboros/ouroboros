@@ -28,6 +28,8 @@ const INTERRUPT_GRACE_MS = 3000;
 const TASK_SETTLE_MS = 15000;
 
 type UUID = ReturnType<typeof crypto.randomUUID>;
+/** What a tool row shows of its call, as its "started" event carried it. */
+type ToolInfo = Omit<Extract<AgentEvent, { type: "tool" }>, "type" | "id" | "status" | "input" | "output" | "agentId">;
 
 const STATIC_MODELS = ["claude-mythos-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
@@ -146,6 +148,9 @@ export class ClaudeBackend implements Backend {
 	/** The submit_question tool, when onOutstandingQuestion is given. */
 	private questions?: ReturnType<typeof questionTools>;
 	private agentTypes = new Map<string, string>(); // subagent agent_id -> its subagent_type, for permission prompts
+	/** Subagent agent_id -> the Agent call that started it and that call's row. Kept across turns: a subagent resumed
+	 *  by SendMessage in a later turn still reports under its original call. */
+	private agentCalls = new Map<string, { id: string; tool: ToolInfo }>();
 
 	constructor(protected opts: ClaudeBackendOptions) {
 		this.role = opts.role;
@@ -272,10 +277,9 @@ export class ClaudeBackend implements Backend {
 		this.running = run;
 		let costUsd = 0;
 
-		const tools = new Map<string, { name: string; summary: string }>();
+		const tools = new Map<string, ToolInfo>();
 		const messages = new Set<string>(); // SendMessage tool ids, shown as agent-message events rather than tool rows
 		const handbacks = new Map<string, string>(); // Agent tool id -> its subagent's SubagentHandback message
-		const agentTools = new Map<string, string>(); // agentId -> its Agent tool id, for reports after a resume
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		const subContext = new Map<string, number>(); // Agent tool id -> its subagent's last reported context
 		const subTypes = new Map<string, string>(); // Agent tool id -> its subagent_type
@@ -387,9 +391,9 @@ export class ClaudeBackend implements Backend {
 					for (const t of typeof content === "string" ? [content] : content.flatMap((b) => (b.type === "text" ? [b.text] : []))) {
 						const hb = parseHandback(t);
 						// Awaited after the Agent call's result, or (a resumed subagent) after a later run.
-						const id = hb && agentTools.get(hb.agentId);
-						if (!hb || !id || !hb.report) continue;
-						onEvent({ type: "tool", id, ...(tools.get(id) ?? { name: "tool", summary: "" }), status: "completed", output: hb.report });
+						const call = hb && this.agentCalls.get(hb.agentId);
+						if (!hb?.report || !call) continue;
+						onEvent({ type: "tool", id: call.id, ...call.tool, status: "completed", output: hb.report, agentId: hb.agentId });
 					}
 					if (typeof content === "string") continue;
 					for (const block of content) {
@@ -406,7 +410,7 @@ export class ClaudeBackend implements Backend {
 						if (agentText !== undefined) {
 							const r = parseAgentResult(agentText);
 							agentId = r.agentId;
-							if (agentId) agentTools.set(agentId, block.tool_use_id);
+							if (agentId) this.agentCalls.set(agentId, { id: block.tool_use_id, tool });
 							const report = r.report || (r.delivered ? (handbacks.get(block.tool_use_id) ?? "").trim() : "");
 							output = report || undefined; // the report in full: it is shown as the subagent's reply
 						} else output = toolOutput(block.content);
@@ -527,6 +531,7 @@ export class ClaudeBackend implements Backend {
 		this.opts.onSessionId?.(undefined);
 		this.sessionCost = 0;
 		this.contextUsed = undefined;
+		this.agentCalls.clear(); // a new session has none of the old subagents
 	}
 
 	async close(): Promise<void> {
