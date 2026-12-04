@@ -2,7 +2,7 @@
 
 import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
-import { cap, el, icon, money, ui } from "./dom.ts";
+import { cap, el, icon, money, spinner, ui } from "./dom.ts";
 import type { Taken } from "./attachments.ts";
 import { type AgentCard, baseLabel, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
@@ -1302,11 +1302,4 @@ function errorView(message: string): HTMLElement {
 	const raw = card.appendChild(el("details", css.limitRaw));
 	raw.append(el("summary", null, "Details"), el("pre", null, message));
 	return card;
-}
-
-/** Working mark: a small ouroboros, a snake chasing its tail around a faint ring. */
-export function spinner(): SVGSVGElement {
-	const box = document.createElement("span");
-	box.innerHTML = `<svg class="${css.spin}" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="8" cy="8" r="5.5" stroke-width="1" style="stroke: var(--line)"/><circle cx="8" cy="8" r="5.5" stroke-width="1" opacity="0.45" pathLength="100" stroke-dasharray="30 70"/><circle cx="8" cy="8" r="5.5" stroke-width="1.8" pathLength="100" stroke-dasharray="56 44" stroke-dashoffset="-28"/><circle cx="11.68" cy="3.91" r="1.5" fill="currentColor" stroke="none"/></svg>`;
-	return box.firstElementChild as SVGSVGElement;
 }

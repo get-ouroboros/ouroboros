@@ -4,10 +4,9 @@
 import type { BtwEvent, Role } from "@zolbooo/ouroboros-protocol";
 import s from "./btw.module.css";
 import { flash, send } from "./connection.ts";
-import { el, icon, ui } from "./dom.ts";
+import { el, icon, spinner, ui } from "./dom.ts";
 import { renderRich } from "./markdown.ts";
 import { panes } from "./panes.ts";
-import { spinner } from "./transcript.ts";
 import t from "./transcript.module.css";
 
 interface Drawer {

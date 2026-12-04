@@ -69,7 +69,6 @@ details.tool > summary::before { margin-top: 0; }
 :is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark, .agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
 :is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark svg, .agentItem .mark svg { width: 14px; height: 14px; }
 :is(.tool, .toolGroup) > summary .name { flex: none; color: var(--text-soft); font-weight: 500; }
-.spin { color: var(--accent); animation: spin 1.4s linear infinite; }
 :is(.tool, .toolGroup, .toolSummary, .subagent)[data-status="completed"] > summary .mark, .agentItem[data-status="completed"] .mark { color: var(--ok); }
 :is(.tool, .toolGroup)[data-status="failed"] > summary, :is(.tool, .toolGroup)[data-status="failed"] > summary .name { color: var(--danger); }
 /* name, description and command share one line; the description and command truncate */
@@ -81,7 +80,6 @@ details.tool > summary::before { margin-top: 0; }
 .toolBody { margin: 6px 0 8px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .toolGroupList, .subtools { margin-left: 7px; padding-left: 14px; border-left: 1px solid var(--line); }
 .toolGroupList { margin-block: 4px 2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
-@keyframes spin { to { transform: rotate(1turn); } }
 
 .notice, .info, .turnEnd { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .info { text-align: center; }
