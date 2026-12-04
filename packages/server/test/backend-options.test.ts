@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { FeedbackInput, FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
@@ -181,18 +182,39 @@ test("compileEntrySource embeds web files with paths relative to the out file", 
 
 test("read-only agents may run only read-only git or gh commands, alone or chained", () => {
 	for (const c of ["git diff", "git diff HEAD~1 -- src", "git --no-pager log --oneline -5", "git status --short", "git show abc:file.ts"])
-		expect(isReadOnlyCommand(c)).toBe(true);
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
 	for (const c of ["rm -rf x", "git commit -m x", "git diff > f", "git diff && rm x", "git diff &&", "git diff & rm x", "git diff | sh", "git status && git diff --output=f", "git status || rm x", "git status &&& git diff", "git diff --output=f", "git log $(rm x)", "git grep -O x", "git diff; ls", "git diff\nrm -rf x", "git diff --ext-diff", 'git diff "--output=f"', "git diff --out''put=f", "git diff \\--output=f", "git diff --{output=f,stat}"])
-		expect(isReadOnlyCommand(c)).toBe(false);
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
 	for (const c of ["git status --short && git diff -- packages/protocol packages/server/src/session.ts", "git status&&git diff", "git log -3 ; git diff || gh pr view 12"])
-		expect(isReadOnlyCommand(c)).toBe(true);
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
 	for (const c of ["gh api repos/o/r/pulls/1/reviews/2", "gh api repos/o/r/pulls/1/comments --paginate -q .[].body", "gh pr view 12 --comments", "gh pr diff 12"])
-		expect(isReadOnlyCommand(c)).toBe(true);
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
 	for (const c of ["gh api -X POST repos/o/r/issues", "gh api repos/o/r/issues -f title=x", "gh api -if x repos/o/r", "gh api --input f repos/o/r", "gh api --method=DELETE repos/o/r", "gh pr merge 1", "gh pr view 1 --web", "gh pr view 1 -cw", "gh pr view 1; rm x", "gh api graphql -F query=x"])
-		expect(isReadOnlyCommand(c)).toBe(false);
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
 	const o = new Probe({ ...base, role: "simplifier", readOnly: true }).options();
 	expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(true);
 	expect(new Probe(base).options().hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBeFalsy();
+});
+
+test("read-only git may use -C only for a directory inside the session's directory", () => {
+	const root = mkdtempSync(join(tmpdir(), "ro-git-"));
+	try {
+		mkdirSync(join(root, "repo", "sub"), { recursive: true });
+		mkdirSync(join(root, "other"));
+		symlinkSync(tmpdir(), join(root, "repo", "out"));
+		mkdirSync(join(root, "repo", "~"));
+		mkdirSync(join(root, "repo", "[*]x"));
+		// A root session reaches every directory opened under it.
+		for (const c of ["git -C repo diff", "git -C repo/sub --no-pager log -3", "git -C . status && git -C other status", `git -C ${root}/repo status`])
+			expect(isReadOnlyCommand(c, root)).toBe(true);
+		// A session opened in a subdirectory stays inside it.
+		const repo = join(root, "repo");
+		expect(isReadOnlyCommand("git -C sub diff", repo)).toBe(true);
+		for (const c of ["git -C out/.. status", "git -C sub/../../other status", "git -C ~ status", "git -C [*]x status", "git -C s?b status", "git -C ../other status", "git -C .. diff", "git -C /tmp diff", "git -C out status", "git -C missing diff", "git -c core.pager=x log", "git -C sub -c x=y diff", "git -C sub -C .. diff", "git status && git -C .. diff", "git -C sub diff --output=f"])
+			expect(isReadOnlyCommand(c, repo)).toBe(false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test("reviewerOnly lets reviewer subagents through and denies every other type", async () => {

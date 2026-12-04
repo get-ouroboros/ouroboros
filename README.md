@@ -92,7 +92,7 @@ Claude agents (builder, simplifier and planner, but not /btw side chats) have a 
 ## How the loop works
 
 1. The builder gets the task.
-2. The simplifier gets the task and the builder's final message, is told to inspect the actual files and diff itself (as a Claude agent it can run read-only git commands such as `git diff` and `git log`, and read-only GitHub CLI commands such as `gh pr view` and GET-only `gh api`, so it can read a pull request or review the task links to, alone or chained with `&&`, `||` or `;`, and no other shell commands), and replies with a short numbered list of behaviour-preserving simplifications (file, change, reason), or exactly `NO_SUGGESTIONS`.
+2. The simplifier gets the task and the builder's final message, is told to inspect the actual files and diff itself (as a Claude agent it can run read-only git commands such as `git diff` and `git log`, also as `git -C <dir> …` for a directory inside the session's directory, so a session started at the root can read any repository below it and one opened in a subdirectory only its own, and read-only GitHub CLI commands such as `gh pr view` and GET-only `gh api`, so it can read a pull request or review the task links to, alone or chained with `&&`, `||` or `;`, and no other shell commands), and replies with a short numbered list of behaviour-preserving simplifications (file, change, reason), or exactly `NO_SUGGESTIONS`.
 3. If there are suggestions, the builder receives them verbatim, implements the ones it agrees with, skips any that would change behaviour, re-runs the project's checks, and lists what it applied and skipped.
 4. Steps 2 and 3 repeat up to the round limit. The loop stops early when the simplifier has no suggestions or a turn is interrupted.
 

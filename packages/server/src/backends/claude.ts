@@ -15,6 +15,7 @@ import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@zolbooo/ouroboros-protocol/context";
 import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
+import { resolveWorkspace } from "../workspace.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
@@ -577,7 +578,7 @@ export class ClaudeBackend implements Backend {
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
-		if (readOnly) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBash] });
+		if (readOnly) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBash(cwd)] });
 		// The Agent tool also offers built-in and user-defined agents, which may edit files; allow only the reviewer.
 		if (reviewers) preToolUse.push({ matcher: "^(Agent|Task)$", hooks: [reviewerOnly] });
 		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
@@ -623,10 +624,13 @@ export class ClaudeBackend implements Backend {
 
 // Git subcommands that only read. Read-only agents may run them with no shell operators inside a command, so nothing
 // can be piped or redirected, and no quotes, backslashes or braces, which the shell could use to hide a flag from
-// GIT_UNSAFE_FLAG. Several commands may be chained with &&, || or ; (see isReadOnlyCommand).
-const SAFE_ARGS = `(?: [^;&|<>\`$()'"\\\\{}\\n]*)?$`;
+// GIT_UNSAFE_FLAG. Several commands may be chained with &&, || or ; (see isReadOnlyCommand). One `-C <dir>` may come
+// first, to reach a repository below the working directory; the directory must resolve inside it (see gitDirAllowed).
+// It may not hold ~ or glob characters, which the shell would expand after the check.
+const SHELL_CHARS = `;&|<>\`$()'"\\\\{}`;
+const SAFE_ARGS = `(?: [^${SHELL_CHARS}\\n]*)?$`;
 const GIT_READ = ["diff", "log", "show", "status", "blame", "ls-files", "rev-parse", "merge-base", "shortlog"];
-const READ_ONLY_GIT = new RegExp(`^git(?: --no-pager)? (?:${GIT_READ.join("|")})${SAFE_ARGS}`);
+const READ_ONLY_GIT = new RegExp(`^git(?: -C ([^\\s~*?\\[${SHELL_CHARS}]+))?(?: --no-pager)? (?:${GIT_READ.join("|")})${SAFE_ARGS}`);
 // Flags that make an otherwise read-only git subcommand write a file or run an external program.
 const GIT_UNSAFE_FLAG = /(?:^|\s)(?:--output(?:=|\s|$)|--ext-diff\b|--textconv\b)/;
 
@@ -651,23 +655,43 @@ function isReadOnlyGh(c: string): boolean {
  * or `;`, e.g. `git status --short && git diff`. Every command in the chain must pass on its own; with quotes
  * banned, an operator can't be hidden inside an argument.
  */
-export function isReadOnlyCommand(command: string): boolean {
+export function isReadOnlyCommand(command: string, cwd: string): boolean {
 	return command.split(/&&|\|\||;/).every((part) => {
 		const c = part.trim();
-		return (READ_ONLY_GIT.test(c) && !GIT_UNSAFE_FLAG.test(c)) || isReadOnlyGh(c);
+		const git = READ_ONLY_GIT.exec(c);
+		if (git) return !GIT_UNSAFE_FLAG.test(c) && (git[1] === undefined || gitDirAllowed(cwd, git[1]));
+		return isReadOnlyGh(c);
 	});
 }
 
+/**
+ * True when `git -C dir` stays inside `cwd`, symlinks followed. A session at the root may so reach every directory
+ * opened under it; a session opened in a subdirectory only its own tree. A repository's config can run programs
+ * (core.fsmonitor, diff.external, core.pager), so -C must not reach repositories elsewhere on the machine.
+ */
+function gitDirAllowed(cwd: string, dir: string): boolean {
+	// resolveWorkspace collapses ".." before following symlinks, git after: `out/..` with `out` a symlink escapes.
+	if (dir.split("/").includes("..")) return false;
+	try {
+		resolveWorkspace(cwd, dir);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Lets read-only agents run read-only git and gh commands without a prompt and denies every other Bash command. */
-const readOnlyBash: HookCallback = async (h) => {
-	const command = String((h as { tool_input?: { command?: unknown } }).tool_input?.command ?? "");
-	return {
-		hookSpecificOutput: isReadOnlyCommand(command)
-			? { hookEventName: "PreToolUse", permissionDecision: "allow" }
-			: deny(
-					`Read-only agents may run only read-only git commands (${GIT_READ.join(", ")}) and GitHub CLI commands (gh ${GH_READ.join(", gh ")}; \`gh api\` only as a GET, without -X, -f, -F or --input), optionally chained with &&, || or ;, without pipes, redirects, quotes, backslashes or braces. Use Read, Grep and Glob for everything else.`,
-				),
-	};
+const readOnlyBash =
+	(cwd: string): HookCallback =>
+	async (h) => {
+		const command = String((h as { tool_input?: { command?: unknown } }).tool_input?.command ?? "");
+		return {
+			hookSpecificOutput: isReadOnlyCommand(command, cwd)
+				? { hookEventName: "PreToolUse", permissionDecision: "allow" }
+				: deny(
+						`Read-only agents may run only read-only git commands (${GIT_READ.join(", ")}; \`git -C <dir>\` only for a directory inside the working directory, ${cwd}) and GitHub CLI commands (gh ${GH_READ.join(", gh ")}; \`gh api\` only as a GET, without -X, -f, -F or --input), optionally chained with &&, || or ;, without pipes, redirects, quotes, backslashes or braces. Use Read, Grep and Glob for everything else.`,
+					),
+		};
 };
 
 /** Denies Agent calls for any subagent type but the read-only reviewer. */
