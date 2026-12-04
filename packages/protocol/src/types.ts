@@ -45,6 +45,13 @@ export type ImageType = (typeof IMAGE_TYPES)[number];
 /** Per image, decoded. */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMAGES = 10;
+/** Non-image files attached to a message: per file (decoded) and per message. The server saves them where the
+ *  agent can read them with its own tools and lists their paths in the prompt. */
+export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_FILES = 10;
+
+/** A byte count as "512 B", "3.4 KB" or "1.2 MB". */
+export const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 /** Read-file tools across backends (Claude's `Read`, ACP's `read_file`). */
 export const isReadTool = (name?: string) => !!name && /^read(_?file)?$/i.test(name);
@@ -65,6 +72,18 @@ export const imageMimeType = (path: string): ImageType | undefined => IMAGE_EXTS
 export interface ImageAttachment {
 	mimeType: ImageType;
 	data: string;
+}
+
+/** A non-image file sent with a message: base64 data (no data: prefix); mimeType may be empty. A resend may
+ *  instead name a file an earlier message saved (path, as in its FileRef). */
+export type FileAttachment = { name: string; mimeType?: string; data: string } | { path: string; mimeType?: string };
+
+/** A file the server saved for a message (shown on the user message; the agent gets the path). */
+export interface FileRef {
+	name: string;
+	path: string;
+	size: number;
+	mimeType?: string;
 }
 
 /** Streamed while a turn runs. Backends emit these; the UI renders them. */
@@ -341,12 +360,12 @@ export interface SteerTarget {
 /** Any client message may also carry a client-supplied request `id` (see above). */
 export type ClientMessage = { id?: string } & (
 	/** spec/effort: switch the role's model and/or effort (as setModel/setEffort would) before sending. */
-	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[]; spec?: string; effort?: Effort }
+	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; spec?: string; effort?: Effort }
 	/** to: a subagent of the role the message is meant for; the role's main agent is asked to forward it. */
-	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; to?: SteerTarget }
+	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; to?: SteerTarget }
 	/** Queue a message for the role to get as a turn of its own once the loop (or its running turn) ends; sent at
 	 *  once as a chat message when nothing is running. */
-	| { type: "after"; role: Role; text: string; images?: ImageAttachment[] }
+	| { type: "after"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[] }
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
 	| { type: "sendNow"; role: Role }
 	/** Replace an earlier chat message (by its SessionEvent mid) with text: the role's transcript and agent are
@@ -354,9 +373,9 @@ export type ClientMessage = { id?: string } & (
 	| { type: "edit"; role: Role; mid: string; text: string }
 	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
 	| { type: "cancelSteer"; role: Role; id: string }
-	| { type: "loop"; task?: string; images?: ImageAttachment[] }
+	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[] }
 	/** Plan mode: send a message to the planner (its turns show in the builder pane). */
-	| { type: "plan"; text: string; images?: ImageAttachment[] }
+	| { type: "plan"; text: string; images?: ImageAttachment[]; files?: FileAttachment[] }
 	/** Hand the latest plan to the builder: as a loop task when loop is true, else as a chat message. */
 	| { type: "buildPlan"; loop?: boolean }
 	| { type: "stop" }

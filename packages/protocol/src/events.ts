@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImageAttachment, OutstandingQuestion, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, FileRef, ImageAttachment, OutstandingQuestion, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -66,13 +66,13 @@ export type SessionEvent =
 	| { type: "state"; state: SessionState }
 	/** mid: set when the message can be edited (see the "edit" client message); checkpoint: the server's opaque
 	 *  rewind point for it (Backend.checkpoint). */
-	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[]; mid?: string; checkpoint?: string }
+	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[]; files?: FileRef[]; mid?: string; checkpoint?: string }
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
 	 *  places it among that turn's output at this point rather than after the whole turn. tracked: injected, and a
 	 *  steer-delivered (injected) or steer-undelivered event will follow once the backend knows its fate. after: sent
 	 *  with /after; it waits for the loop (or the running turn) to end and then goes as a turn of its own. */
-	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; to?: SteerTarget; tracked?: boolean; after?: boolean }
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; tracked?: boolean; after?: boolean }
 	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
 	/** Steers the model has received: queued ones handed to the backend (turn is the turn that carries them; they

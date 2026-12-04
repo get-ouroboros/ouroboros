@@ -7,10 +7,10 @@ import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
 import type { SettingsStore } from "./settings.ts";
 import type { WakeLock } from "./wakelock.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@zolbooo/ouroboros-protocol/types";
+import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@zolbooo/ouroboros-protocol/types";
 
-/** Largest WebSocket message: a full set of base64 images plus text. */
-export const MAX_MESSAGE_BYTES = Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 3) + 1024 * 1024;
+/** Largest WebSocket message: a full set of base64 images and files plus text. */
+export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_FILE_BYTES) * 4) / 3) + 1024 * 1024;
 
 /** "/" or a hashed Vite asset; anything else (including path traversal) is not served. */
 const webFile = (path: string) => (path === "/" ? "index.html" : /^\/assets\/[\w.-]+$/.test(path) && !path.includes("..") ? path.slice(1) : undefined);
@@ -308,11 +308,11 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.chat(m.role, String(m.text ?? ""), m.images, {
 				...(typeof m.spec === "string" && m.spec.trim() && { spec: m.spec }),
 				...(m.effort !== undefined && { effort: m.effort }),
-			});
+			}, m.files);
 		case "steer":
-			return session.steer(m.role, String(m.text ?? ""), m.images, m.to);
+			return session.steer(m.role, String(m.text ?? ""), m.images, m.to, undefined, m.files);
 		case "after":
-			return session.after(m.role, String(m.text ?? ""), m.images);
+			return session.after(m.role, String(m.text ?? ""), m.images, m.files);
 		case "sendNow":
 			return session.sendNow(m.role);
 		case "edit":
@@ -320,9 +320,9 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 		case "cancelSteer":
 			return session.cancelSteer(m.role, String(m.id ?? ""));
 		case "loop":
-			return session.startLoop(m.task, m.images);
+			return session.startLoop(m.task, m.images, m.files);
 		case "plan":
-			return session.planChat(String(m.text ?? ""), m.images);
+			return session.planChat(String(m.text ?? ""), m.images, m.files);
 		case "buildPlan":
 			return session.buildPlan(m.loop === true);
 		case "stop":

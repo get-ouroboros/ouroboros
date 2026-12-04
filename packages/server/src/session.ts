@@ -2,10 +2,11 @@
 
 import { resolve as resolvePath } from "node:path";
 import { runLoop, type LoopResume } from "./loop.ts";
+import { parseFiles, saveFiles, withFileNote } from "./files.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, isValidRounds, type ImageAttachment, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type AgentRole, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, type ImageAttachment, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SteerTarget, type TurnResult, defaultFallbacks, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
 export type { BtwEvent, PlannerState, RoleState, SessionEvent, SessionState };
 
@@ -624,36 +625,48 @@ export class Session {
 	}
 
 	/** with: a model spec and/or effort to switch the role to first (a resend with other settings). */
-	async chat(role: Role, text: string, rawImages?: unknown, with_?: { spec?: string; effort?: Effort }): Promise<void> {
+	async chat(role: Role, text: string, rawImages?: unknown, with_?: { spec?: string; effort?: Effort }, rawFiles?: unknown): Promise<void> {
 		this.assertPane(role);
 		if (with_?.spec !== undefined || with_?.effort !== undefined) {
-			if (!text.trim() && !parseImages(rawImages)) throw new Error("Empty message.");
+			if (!text.trim() && !parseImages(rawImages) && !parseFiles(rawFiles, this.o.cwd)) throw new Error("Empty message.");
 			this.assertIdle(role);
 			const b = this.backends[role]!;
 			if (with_.spec !== undefined && with_.spec.trim() !== `${b.kind}:${b.getModel()}`) await this.setModel(role, with_.spec);
 			if (with_.effort !== undefined && with_.effort !== this.backends[role]!.getEffort()) await this.setEffort(role, with_.effort);
 		}
-		return this.acceptChat(role, text, rawImages, (images) => this.chatTurn(role, text, images));
+		return this.acceptChat(role, text, rawImages, rawFiles, (images, files) => this.chatTurn(role, withFileNote(text, files), images));
 	}
 
 	/** The shared start of chat and planChat: validates the message (a reset command just resets), checks its
-	 *  images against the agent's model, shows it, requests a title, then runs the turn. Without images nothing
-	 *  is awaited before run, so the turn starts synchronously. */
-	private async acceptChat(agent: AgentRole, text: string, rawImages: unknown, run: (images?: ImageAttachment[]) => Promise<void>): Promise<void> {
+	 *  images against the agent's model, saves its files, shows it, requests a title, then runs the turn. Without
+	 *  images or files nothing is awaited before run, so the turn starts synchronously. */
+	private async acceptChat(
+		agent: AgentRole,
+		text: string,
+		rawImages: unknown,
+		rawFiles: unknown,
+		run: (images?: ImageAttachment[], files?: FileRef[]) => Promise<void>,
+	): Promise<void> {
 		const images = parseImages(rawImages);
-		if (!text.trim() && !images) throw new Error("Empty message.");
-		if (isResetCommand(text) && !images) return this.reset();
+		const pending = parseFiles(rawFiles, this.o.cwd);
+		if (!text.trim() && !images && !pending) throw new Error("Empty message.");
+		if (isResetCommand(text) && !images && !pending) return this.reset();
 		this.assertIdle(agent);
 		if (images) {
 			await this.checkImages(agent, images);
 			this.assertIdle(agent);
 		}
+		let files: FileRef[] | undefined;
+		if (pending) {
+			files = await saveFiles(pending, this.o.cwd);
+			this.assertIdle(agent);
+		}
 		const role = this.paneOf(agent);
 		// A message to the pane's own agent can be edited later: note where its conversation stood before it.
 		const checkpoint = agent === role ? this.backends[agent]!.checkpoint?.() : undefined;
-		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint }) });
+		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(files && { files }), ...(checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint }) });
 		if (role === this.primary) this.requestTitle(text);
-		await run(images);
+		await run(images, files);
 	}
 
 	/** agent: planner runs the turn in the builder pane (plan mode). */
@@ -741,7 +754,7 @@ export class Session {
 		const rewound: SessionEvent = { type: "rewound", role, mid };
 		for (const fn of this.listeners) fn(rewound);
 		this.emitState();
-		await this.chat(role, text, old.images);
+		await this.chat(role, text, old.images, undefined, old.files);
 	}
 
 	/** Prepends the peer-session note when it changed since the role last saw it. */
@@ -770,21 +783,23 @@ export class Session {
 
 	/** Send a message to a role whose turn is running, or that is waiting for its next turn in a loop: injected if the
 	 *  backend can take it mid-turn, else queued for the role's next prompt. */
-	async steer(role: Role, text: string, rawImages?: unknown, rawTo?: unknown, prompt?: string): Promise<void> {
+	async steer(role: Role, text: string, rawImages?: unknown, rawTo?: unknown, prompt?: string, rawFiles?: unknown): Promise<void> {
 		this.assertPane(role);
 		const images = parseImages(rawImages);
 		const to = parseSteerTarget(rawTo);
 		text = text.trim();
-		if (!text && !images) throw new Error("Empty message.");
+		const pending = parseFiles(rawFiles, this.o.cwd);
+		if (!text && !images && !pending) throw new Error("Empty message.");
 		const idle = this.running[role] === undefined;
 		if (idle && !this.loopCtl) throw new Error(`The ${role} is not working; send a normal message.`);
 		const agent = this.agentOf(role);
 		if (images) await this.checkImages(agent, images);
+		const files = await saveFiles(pending, this.o.cwd);
 		const id = `s${++this.steerSeq}`;
 		const b = this.active(role);
-		const extra = { ...(images && { images }), ...(to && { to }) };
+		const extra = { ...(images && { images }), ...(files && { files }), ...(to && { to }) };
 		// The backend gets the forwarding request; the transcript keeps the user's own words.
-		prompt ??= to ? forwardNote(to, text) : text;
+		prompt ??= to ? forwardNote(to, withFileNote(text, files)) : withFileNote(text, files);
 		const steered = b.steer && !idle ? await b.steer(prompt, images).catch(() => false as const) : false;
 		if (steered) {
 			const tracked = typeof steered === "object";
@@ -801,16 +816,18 @@ export class Session {
 
 	/** /after: queue a message for the role to get as a turn of its own once the loop (or its running turn) ends.
 	 *  Sent at once as a chat message when nothing is running. */
-	async after(role: Role, text: string, rawImages?: unknown): Promise<void> {
+	async after(role: Role, text: string, rawImages?: unknown, rawFiles?: unknown): Promise<void> {
 		this.assertPane(role);
 		const images = parseImages(rawImages);
 		text = text.trim();
-		if (!text && !images) throw new Error("Empty message.");
-		if (!this.loopCtl && this.running[role] === undefined) return this.chat(role, text, images);
+		const pending = parseFiles(rawFiles, this.o.cwd);
+		if (!text && !images && !pending) throw new Error("Empty message.");
+		if (!this.loopCtl && this.running[role] === undefined) return this.chat(role, text, images, undefined, rawFiles);
 		if (images) await this.checkImages(this.agentOf(role), images);
+		const files = await saveFiles(pending, this.o.cwd);
 		const id = `s${++this.steerSeq}`;
-		this.afterQueue[role]!.push({ id, text, ...(images && { images }) });
-		this.emit({ type: "user", role, text, source: "steer", id, queued: true, after: true, ...this.turnOf(role), ...(images && { images }) });
+		this.afterQueue[role]!.push({ id, text: withFileNote(text, files), ...(images && { images }) });
+		this.emit({ type: "user", role, text, source: "steer", id, queued: true, after: true, ...this.turnOf(role), ...(images && { images }), ...(files && { files }) });
 		// The work may have ended while the images were checked.
 		await this.flushAfter(role, false);
 	}
@@ -886,23 +903,29 @@ export class Session {
 	}
 
 	/** Without a task: review+apply rounds on the work the builder has already done. */
-	async startLoop(task?: string, rawImages?: unknown): Promise<void> {
+	async startLoop(task?: string, rawImages?: unknown, rawFiles?: unknown): Promise<void> {
 		// Without the loop feature a task is a plain message to the primary role.
 		if (!this.features.loop) {
-			if (!task?.trim() && rawImages === undefined) this.assertLoop();
-			return this.chat(this.primary, task ?? "", rawImages);
+			if (!task?.trim() && rawImages === undefined && rawFiles === undefined) this.assertLoop();
+			return this.chat(this.primary, task ?? "", rawImages, undefined, rawFiles);
 		}
 		const images = parseImages(rawImages);
-		if (task && isResetCommand(task) && !images) return this.reset();
+		const pending = parseFiles(rawFiles, this.o.cwd);
+		if (task && isResetCommand(task) && !images && !pending) return this.reset();
 		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		const typed = task?.trim() ?? "";
-		task = typed || (images ? "See the attached image" + (images.length > 1 ? "s." : ".") : undefined);
 		if (images) {
 			await this.checkImages(this.primary, images);
 			if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		}
+		let files: FileRef[] | undefined;
+		if (pending) {
+			files = await saveFiles(pending, this.o.cwd);
+			if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+		}
+		task = withFileNote(typed, files) || (images ? "See the attached image" + (images.length > 1 ? "s." : ".") : undefined);
 		if (task) this.lastTask = task;
-		if (task) this.emit({ type: "user", role: this.primary, text: typed, source: "chat", ...(images && { images }) });
+		if (task) this.emit({ type: "user", role: this.primary, text: typed, source: "chat", ...(images && { images }), ...(files && { files }) });
 		this.requestTitle(typed);
 		await this.runLoop({ task: task ?? this.lastTask, skipBuild: !task, images });
 	}
@@ -911,10 +934,10 @@ export class Session {
 
 	/** Plan mode: send a message to the planner. The first one since the last hand-over is wrapped in planning
 	 *  instructions; later ones continue the same planner conversation to refine the plan. */
-	async planChat(text: string, rawImages?: unknown): Promise<void> {
+	async planChat(text: string, rawImages?: unknown, rawFiles?: unknown): Promise<void> {
 		this.assertPlan();
-		return this.acceptChat(PLANNER, text, rawImages, (images) => {
-			const request = text.trim() || "See the attached image" + (images && images.length > 1 ? "s." : ".");
+		return this.acceptChat(PLANNER, text, rawImages, rawFiles, (images, files) => {
+			const request = withFileNote(text.trim(), files) || "See the attached image" + (images && images.length > 1 ? "s." : ".");
 			const prompt = this.planRequests.length ? planFollowUpPrompt(request) : planPrompt(request);
 			this.planRequests.push(request);
 			return this.chatTurn(PLANNER, prompt, images);
