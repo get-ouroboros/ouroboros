@@ -87,8 +87,10 @@
 	position: absolute; left: 8px; right: 8px; bottom: calc(100% + 6px); z-index: 5;
 	margin: 0; padding: 4px; list-style: none;
 	background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-focus);
+	/* names and hints in two shared columns, so every hint starts at the same x */
+	display: grid; grid-template-columns: max-content 1fr;
 }
-.cmd { display: flex; align-items: baseline; gap: 12px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+.cmd { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; column-gap: 12px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
 .cmd[aria-selected="true"] { background: var(--sunken); }
 .cmdName { color: var(--clay); font-weight: 500; }
 .cmdHint { color: var(--muted); font-size: 12.5px; }
