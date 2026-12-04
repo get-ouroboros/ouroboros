@@ -42,11 +42,12 @@
 /* model + effort picker: a summary button over a two-step popover (models, then an effort slider) */
 .pickerWrap, .loopWrap { position: relative; flex: 0 1 auto; min-width: 0; display: flex; }
 .picker {
-	border: 0; border-radius: 6px; padding: 4px 6px; color: var(--text-soft);
+	border: 0; border-radius: 6px; padding: 4px 22px 4px 6px; color: var(--text-soft);
 	min-width: 0; max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-	display: block;
+	display: block; position: relative;
 }
-.picker::after { content: "\25BE"; display: inline-block; margin-left: 8px; color: var(--muted); font-size: 0.8em; transition: rotate 0.15s var(--ease); }
+/* the caret sits in the reserved right padding, so the label's ellipsis never clips it */
+.picker::after { content: "\25BE"; position: absolute; right: 6px; top: 50%; translate: 0 -50%; color: var(--muted); font-size: 0.8em; transition: rotate 0.15s var(--ease); }
 .picker[aria-expanded="true"]::after { rotate: 180deg; }
 .pickerPop, .loopPop {
 	position: absolute; bottom: calc(100% + 6px); z-index: 6;
