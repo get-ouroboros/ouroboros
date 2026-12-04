@@ -3,7 +3,7 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, isValidRounds, parseAgyEffort, parseModelSpec, isServerAddress, isValidPort, type ServerAddress, type SavedSession, type SavedWorkspace } from "@zolbooo/ouroboros-server";
+import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, isValidImplementerModel, type ImplementerSettings, isValidRounds, parseAgyEffort, parseModelSpec, isServerAddress, isValidPort, type ServerAddress, type SavedSession, type SavedWorkspace } from "@zolbooo/ouroboros-server";
 
 export const DEFAULT_PORT = 4317;
 
@@ -18,6 +18,8 @@ Options:
                                on agy, replaces the model id's effort suffix
   --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
   --simplifier-effort <level>  same, for the simplifier
+  --implementer-model <model>  model of the builder's implementer subagents: sonnet, opus, haiku, fable, inherit or a Claude model id (default ${DEFAULTS.implementer.model})
+  --implementer-effort <level> effort of the implementer subagents (default ${DEFAULTS.implementer.effort})
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
   --finish <multi|pr|custom>   deliver a finished loop as atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  launch directory: the first session runs here, and folders inside it can be opened as workspaces
@@ -43,6 +45,8 @@ export interface CliConfig {
 	simplifier: { spec: string; effort?: Effort };
 	rounds: number;
 	finish: Finish;
+	/** The builder's implementer subagents (Claude builders only). */
+	implementer: ImplementerSettings;
 	port: number;
 	/** --port was given: don't fall back to a free port. */
 	portExplicit: boolean;
@@ -68,7 +72,16 @@ export interface CliConfig {
 	/** Problems with a resumed workspace's sessions that were skipped. */
 	warnings: string[];
 	/** Settings given by a flag: these win over a workspace's saved preferences. */
-	flags: Partial<Record<"builder" | "simplifier" | "rounds" | "finish", boolean>>;
+	flags: Partial<Record<"builder" | "simplifier" | "rounds" | "finish" | "implementerModel" | "implementerEffort", boolean>>;
+}
+
+/** The implementer settings a session starts with: each field from `saved` (a resumed session's or its folder's),
+ *  unless its flag was given, else the launch's `cfg`. */
+export function implementerFrom(saved: ImplementerSettings | undefined, cfg: ImplementerSettings, flags: CliConfig["flags"] = {}): ImplementerSettings {
+	return {
+		model: (!flags.implementerModel && saved?.model) || cfg.model,
+		effort: (!flags.implementerEffort && saved?.effort) || cfg.effort,
+	};
 }
 
 /** Flags given explicitly override the resumed session's settings. */
@@ -83,6 +96,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				"builder-effort": { type: "string" },
 				"simplifier-model": { type: "string" },
 				"simplifier-effort": { type: "string" },
+				"implementer-model": { type: "string" },
+				"implementer-effort": { type: "string" },
 				rounds: { type: "string" },
 				finish: { type: "string" },
 				cwd: { type: "string" },
@@ -99,7 +114,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], flags: {} };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, implementer: DEFAULTS.implementer, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], flags: {} };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
 
@@ -148,6 +163,10 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	if (!isValidRounds(rounds)) throw new CliError("--rounds must be a whole number from 0 to 20");
 	const finish = (v.finish ?? saved?.finish ?? DEFAULTS.finish) as Finish;
 	if (!FINISHES.includes(finish)) throw new CliError(`--finish must be one of ${FINISHES.join(", ")}`);
+	const implementerModel = (v["implementer-model"] ?? saved?.implementer?.model ?? DEFAULTS.implementer.model).replace(/^claude:/i, "").toLowerCase();
+	if (!isValidImplementerModel(implementerModel)) throw new CliError("--implementer-model must be sonnet, opus, haiku, fable, inherit or a Claude model id");
+	const implementerEffort = (v["implementer-effort"] ?? saved?.implementer?.effort ?? DEFAULTS.implementer.effort) as Effort;
+	if (!EFFORTS.includes(implementerEffort)) throw new CliError(`--implementer-effort must be one of ${EFFORTS.join(", ")}`);
 	// An unusable saved address is ignored: the launch gets a fresh one.
 	const address = isServerAddress(workspace?.server) ? workspace.server : undefined;
 	const port = Number(v.port ?? address?.port ?? DEFAULT_PORT);
@@ -172,6 +191,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		simplifier,
 		rounds,
 		finish,
+		implementer: { model: implementerModel, effort: implementerEffort },
 		port,
 		portExplicit: v.port !== undefined,
 		remote: !!v.remote,
@@ -191,6 +211,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 			simplifier: v["simplifier-model"] !== undefined || v["simplifier-effort"] !== undefined,
 			rounds: v.rounds !== undefined,
 			finish: v.finish !== undefined,
+			implementerModel: v["implementer-model"] !== undefined,
+			implementerEffort: v["implementer-effort"] !== undefined,
 		},
 	};
 }

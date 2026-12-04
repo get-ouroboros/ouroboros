@@ -30,7 +30,7 @@ import {
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
-import { CliError, HELP, parseCli, type CliConfig } from "./cli.ts";
+import { CliError, HELP, implementerFrom, parseCli, type CliConfig } from "./cli.ts";
 import { VERSION } from "./version.ts";
 import { findTailnet, type Tailnet, type TailnetProxy } from "./tailscale.ts";
 
@@ -90,8 +90,8 @@ const safeSave = (fn: () => void) => {
 };
 const onNotice = printWarning;
 
-/** A session's models, efforts, rounds and finish mode: the launch's flags, or a resumed workspace session's saved ones. */
-type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "rounds" | "finish">;
+/** A session's models, efforts, rounds, finish mode and implementers: the launch's flags, or a resumed workspace session's saved ones. */
+type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "rounds" | "finish" | "implementer">;
 
 /** A session's starting settings from `saved` (a resumed session's own, or its directory's preferences), except
  *  those given by a flag in `flags`, which keep the launch's value. */
@@ -105,6 +105,7 @@ function settingsFrom(saved: WorkspacePrefs, flags: CliConfig["flags"] = {}): Se
 		simplifier: role("simplifier"),
 		rounds: !flags.rounds && saved.rounds !== undefined ? saved.rounds : cfg.rounds,
 		finish: !flags.finish && saved.finish !== undefined ? saved.finish : cfg.finish,
+		implementer: implementerFrom(saved.implementer, cfg.implementer, flags),
 	};
 }
 
@@ -124,6 +125,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		root: cwd,
 		rounds: opts.rounds,
 		finish: opts.finish,
+		implementer: opts.implementer,
 		yolo: cfg.yolo,
 		loopEnabled: settings.get().loopEnabled,
 		roles: { builder: { ...opts.builder, sessionId: resume.builder }, simplifier: { ...opts.simplifier, sessionId: resume.simplifier } },
@@ -156,6 +158,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		simplifier: opts.simplifier,
 		rounds: opts.rounds,
 		finish: opts.finish,
+		implementer: opts.implementer,
 		yolo: cfg.yolo,
 		generateTitle,
 		restore,

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BackendOptions, DEFAULTS, loadHistory, loadSaved, loadWorkspace, saveWorkspace, parseModelSpec, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
 import { FakeBackend } from "../packages/server/test/fake-backend.ts";
-import { CliError, parseCli } from "../src/cli.ts";
+import { CliError, implementerFrom, parseCli } from "../src/cli.ts";
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -333,6 +333,32 @@ test("parseCli: --resume <workspace id> resumes the primary session and lists th
 });
 
 test("parseCli: flags marks the settings given by a flag", () => {
-	expect(parseCli([], noLoad).flags).toEqual({ builder: false, simplifier: false, rounds: false, finish: false });
-	expect(parseCli(["--builder-effort", "max", "--simplifier-model", "agy:p", "--rounds", "3"], noLoad).flags).toEqual({ builder: true, simplifier: true, rounds: true, finish: false });
+	expect(parseCli([], noLoad).flags).toEqual({ builder: false, simplifier: false, rounds: false, finish: false, implementerModel: false, implementerEffort: false });
+	expect(parseCli(["--builder-effort", "max", "--simplifier-model", "agy:p", "--rounds", "3"], noLoad).flags).toEqual({ builder: true, simplifier: true, rounds: true, finish: false, implementerModel: false, implementerEffort: false });
+});
+
+test("parseCli: implementer flags, saved value on resume, flags win", () => {
+	expect(parseCli([], noLoad).implementer).toEqual({ model: "sonnet", effort: "medium" });
+	const c = parseCli(["--implementer-model", "claude:opus", "--implementer-effort", "high"], noLoad);
+	expect(c.implementer).toEqual({ model: "opus", effort: "high" });
+	expect(c.flags).toMatchObject({ implementerModel: true, implementerEffort: true });
+	for (const id of ["claude-sonnet-5-5[1m]", "claude-sonnet-4-5@20250929", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", "us-gov.anthropic.claude-3-5-sonnet-20240620-v1:0"])
+		expect(parseCli(["--implementer-model", id], noLoad).implementer.model).toBe(id);
+	expect(parseCli(["--implementer-model", "Claude:Opus"], noLoad).implementer.model).toBe("opus");
+	for (const bad of ["a b", "sonet", "low", "gpt-5"]) expect(() => parseCli(["--implementer-model", bad], noLoad)).toThrow(/--implementer-model/);
+	expect(() => parseCli(["--implementer-effort", "huge"], noLoad)).toThrow(/--implementer-effort must be one of/);
+	const load = (): SavedSession => ({ ...saved("/tmp"), implementer: { model: "haiku", effort: "low" } });
+	expect(parseCli(["-r", "abc123"], load).implementer).toEqual({ model: "haiku", effort: "low" });
+	expect(parseCli(["-r", "abc123", "--implementer-effort", "max"], load).implementer).toEqual({ model: "haiku", effort: "max" });
+});
+
+test("implementerFrom: a folder's saved implementer keeps the fields no flag gives", () => {
+	const saved = { model: "opus", effort: "low" } as const;
+	const cfg = parseCli(["--implementer-effort", "high"], noLoad);
+	expect(implementerFrom(saved, cfg.implementer, cfg.flags)).toEqual({ model: "opus", effort: "high" });
+	const both = parseCli(["--implementer-model", "haiku", "--implementer-effort", "max"], noLoad);
+	expect(implementerFrom(saved, both.implementer, both.flags)).toEqual({ model: "haiku", effort: "max" });
+	const none = parseCli([], noLoad);
+	expect(implementerFrom(saved, none.implementer, none.flags)).toEqual(saved);
+	expect(implementerFrom(undefined, none.implementer, none.flags)).toEqual({ model: "sonnet", effort: "medium" });
 });
