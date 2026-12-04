@@ -6,6 +6,7 @@ import { cap, el, icon, money, spinner, ui } from "./dom.ts";
 import type { Taken } from "./attachments.ts";
 import { type AgentCard, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
+import { modelEffortLabel } from "./modelName.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
@@ -279,12 +280,12 @@ function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 	const p = panes[role];
 	const root = el("details", css.subagent);
 	const head = root.appendChild(el("summary"));
-	head.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus), el("span", css.reportPreview));
+	head.append(el("span", css.mark), el("span", css.name), el("span", css.modelLabel), el("span", css.summary), el("span", css.agentStatus), el("span", css.reportPreview));
 	const box = root.appendChild(el("div", css.agentLog));
 	box.dataset.empty = "No output yet";
 	const parent = e.parentId ? p.subagents.get(e.parentId) : undefined;
 	const { card, item, group } = dockItem(role, turn, e, parent);
-	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true, card, item, parent, group };
+	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true, card, item, parent, group, model: e.model, effort: e.effort };
 	// Its card changes when a later turn adopts it (see adoptSubagent).
 	item.addEventListener("click", () => {
 		selectSubagent(role, sub.card, sub);
@@ -348,7 +349,7 @@ function dockItem(role: Role, turn: number, e: ToolEvent, parent?: Subagent): { 
 	else agentRowList(card, group, row);
 	const item = row.appendChild(el("button", css.agentItem));
 	item.type = "button";
-	item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus));
+	item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus), el("span", css.modelLabel));
 	return { card, item, group };
 }
 
@@ -401,9 +402,32 @@ function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) 
 	touched();
 }
 
+/** Show a subagent's "Model \u00b7 effort" in its block heading, sidebar row and title bar, and in their tooltips. */
+function syncModelLabel(sub: Subagent) {
+	const text = modelEffortLabel(sub);
+	const head = sub.root.querySelector<HTMLElement>(":scope > summary")!;
+	for (const l of [head, sub.item, sub.card.selected === sub ? sub.card.title : null]) {
+		const label = l?.querySelector(`:scope > .${css.modelLabel}`);
+		if (label) label.textContent = text;
+	}
+	sub.item.title = head.title = `${sub.name}: ${sub.summary}${text ? ` (${text})` : ""}`;
+}
+
+/** A subagent's own context use, model and effort; refreshes the composer bar if it is being viewed. */
+function subagentContext(role: Role, parentId: string, ctx: Extract<AgentEvent, { type: "context" }>) {
+	const p = panes[role];
+	const sub = p.subagents.get(parentId);
+	if (!sub) return;
+	sub.ctx = ctx;
+	if (ctx.model) sub.model = ctx.model;
+	if (ctx.effort) sub.effort = ctx.effort;
+	syncModelLabel(sub);
+	if (p.viewing === sub) viewSubagent(role, sub);
+}
+
 function syncSubagentTitle(sub: Subagent) {
 	if (sub.card.selected !== sub) return;
-	sub.card.title.replaceChildren(el("span", css.name, sub.name), el("span", css.summary, sub.summary));
+	sub.card.title.replaceChildren(el("span", css.name, sub.name), el("span", css.modelLabel, modelEffortLabel(sub)), el("span", css.summary, sub.summary));
 }
 
 /** Refresh a subagent's sidebar row and its list's count. */
@@ -412,7 +436,6 @@ function syncDockItem(role: Role, sub: Subagent, status: string) {
 	item.querySelector(`.${css.name}`)!.textContent = sub.name;
 	item.querySelector(`.${css.summary}`)!.textContent = sub.summary;
 	item.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
-	item.title = `${sub.name}: ${sub.summary}`;
 	setStatus(item, status);
 	syncSubagentTitle(sub);
 	syncCount(role, card);
@@ -442,6 +465,8 @@ function subagentCall(role: Role, turn: number, e: ToolEvent) {
 		sub.box.prepend(d);
 	}
 	sub.name = e.name.replace(/^(Agent|Task)\((.*)\)$/, "$2");
+	if (e.model) sub.model = e.model;
+	if (e.effort) sub.effort = e.effort;
 	if (e.status === "failed" && e.output) placeIn(sub, el("div", css.error, e.output));
 	if (e.status === "completed" && e.output?.trim()) subagentReport(role, e.id, sub, e.output);
 	setSubagentStatus(role, sub, e.status);
@@ -454,9 +479,9 @@ function setSubagentStatus(role: Role, sub: Subagent, status: "started" | "compl
 	head.querySelector(`.${css.name}`)!.textContent = sub.name;
 	head.querySelector(`.${css.summary}`)!.textContent = sub.summary;
 	head.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
-	head.title = `${sub.name}: ${sub.summary}`;
 	setStatus(sub.root, status);
 	syncDockItem(role, sub, status);
+	syncModelLabel(sub);
 	touched();
 }
 
@@ -1214,7 +1239,7 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
-			else if (a.type === "context") setContext(e.role, a);
+			else if (a.type === "context") a.parentId ? subagentContext(e.role, a.parentId, a) : setContext(e.role, a);
 			// A subagent's task (backgrounded, or messaged again) settles its block when it ends; one listed in the
 			// sidebar is shown there, not in the task strip too.
 			else if (a.type === "task") {

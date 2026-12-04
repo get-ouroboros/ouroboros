@@ -1,5 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
+import { modelEffortLabel, prettyModel } from "./modelName.ts";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
@@ -805,8 +806,7 @@ export function renderPanes() {
 		const label = baseLabel(r.spec);
 		const sub = p.viewing;
 		if (sub) {
-			const name = sub.model && prettyModel(sub.model);
-			p.picker.textContent = name ? (sub.effort ? `${name} \u00b7 ${sub.effort}` : name) : label;
+			p.picker.textContent = sub.model ? modelEffortLabel(sub) : label;
 			p.picker.title = sub.model ? `Subagent model: ${sub.model}${sub.effort ? `, ${sub.effort} effort` : ""}` : "Subagent model unknown";
 		} else {
 			p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
@@ -814,13 +814,6 @@ export function renderPanes() {
 		}
 		renderUsage(p.usage, r.usage, KIND_LABEL[r.kind] ?? r.kind);
 	}
-}
-
-/** "claude-opus-5-5" -> "Opus 5.5": how the SDK names a model it lists under an alias. */
-function prettyModel(id: string): string {
-	const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/.exec(id);
-	if (!m) return id;
-	return `${cap(m[1]!)} ${m[2]}${m[3] ? `.${m[3]}` : ""}${m[4] ? " (1M)" : ""}`;
 }
 
 /** A model spec's display name: the listed name, else a prettified id. */
@@ -1187,19 +1180,10 @@ export function viewSubagent(role: Role, sub: Subagent | undefined) {
 	renderPanes();
 }
 
-/** Record a context event: a subagent's (parentId) goes to it, refreshing the bar if it is viewed; the main
- *  agent's (undefined: unknown) is shown unless a subagent is being viewed. */
-export function setContext(role: Role, ctx: (ContextUsage & { parentId?: string; model?: string; effort?: Effort }) | undefined) {
+/** Record the main agent's context use (undefined: unknown), shown unless a subagent is being viewed. A subagent's
+ *  goes to it in transcript.ts. */
+export function setContext(role: Role, ctx: ContextUsage | undefined) {
 	const p = panes[role];
-	if (ctx?.parentId) {
-		const sub = p.subagents.get(ctx.parentId);
-		if (!sub) return;
-		sub.ctx = ctx;
-		if (ctx.model) sub.model = ctx.model;
-		if (ctx.effort) sub.effort = ctx.effort;
-		if (p.viewing === sub) viewSubagent(role, sub);
-		return;
-	}
 	p.ctx = ctx;
 	if (!p.viewing) showMeter(role, ctx);
 }
