@@ -1,9 +1,10 @@
 /* Plan usage in a pane header: "5h 54% used · wk 22% used  on pace", with a hover/focus popover of every limit. */
 .usage { position: relative; display: inline-flex; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: default; }
 .usage[hidden] { display: none; }
-.summary { display: inline-flex; gap: 8px; align-items: baseline; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.used { font-variant-numeric: tabular-nums; }
-.pace { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.summary { display: inline-flex; gap: 8px; align-items: baseline; min-width: 0; overflow: hidden; }
+/* On a narrow pane the used text truncates first, so the pace pill (e.g. "Fable wk limit in ~3h") stays readable. */
+.used { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.pace { flex: none; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .ok { color: var(--ok); }
 .ahead { color: var(--clay); border-color: color-mix(in srgb, var(--clay) 40%, transparent); }
 .limit { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); font-weight: 500; }
