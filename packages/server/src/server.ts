@@ -302,7 +302,7 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 	switch (m.type) {
 		case "forkSession": {
 			if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
-			const { id: newId, session: s, note } = sessions.fork(id);
+			const { id: newId, session: s, note } = await sessions.fork(id);
 			reply({ type: "sessionCreated", id: newId, ...(note && { note }) });
 			return firstMessage(s, m);
 		}

@@ -171,10 +171,6 @@ export class ClaudeBackend implements Backend {
 		this.sessionId = opts.resumeSessionId;
 	}
 
-	currentSessionId(): string | undefined {
-		return this.sessionId;
-	}
-
 	async listModels(): Promise<ModelInfo[]> {
 		const q = this.idleQuery();
 		try {
@@ -521,6 +517,11 @@ export class ClaudeBackend implements Backend {
 		return JSON.stringify({ s: this.sessionId ?? null, u: this.nextPromptId });
 	}
 
+	async fork(): Promise<string | undefined> {
+		if (!this.sessionId) return undefined;
+		return (await forkSession(this.sessionId, { dir: this.opts.cwd })).sessionId;
+	}
+
 	/** Forks the checkpoint's session up to the entry before its prompt and continues the fork; the original session
 	 *  is left untouched, so earlier checkpoints stay valid. A prompt that opened its session just resets. */
 	async rewind(checkpoint: string): Promise<void> {
@@ -574,8 +575,6 @@ export class ClaudeBackend implements Backend {
 			...(this.fallbacks.length && { fallbackModel: this.fallbacks.join(",") }),
 			effort: this.effort,
 			resume: this.sessionId,
-			// Fork only off the session we were given; later turns continue the fork itself.
-			forkSession: !!this.opts.forkSession && !!this.sessionId && this.sessionId === this.opts.resumeSessionId,
 			abortController: abort,
 			includePartialMessages: true,
 			thinking: { type: "adaptive", display: "summarized" },

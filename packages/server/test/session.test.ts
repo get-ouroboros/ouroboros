@@ -563,6 +563,74 @@ test("btwClose disposes the side backend and drops its late output; reset and cl
 	expect(created[4]!.closed).toBe(true);
 });
 
+type Forkable = FakeBackend & { fork?: () => Promise<string | undefined> };
+
+/** Makes the builder's fork() controllable: resolves or rejects when the test says so. */
+function pendingFork(builder: Forkable) {
+	let resolve!: (id: string | undefined) => void;
+	let reject!: (e: Error) => void;
+	builder.fork = () =>
+		new Promise<string | undefined>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+	return { resolve: (id?: string) => resolve(id), reject: (e: Error) => reject(e) };
+}
+
+test("btw opens the side backend on the forked conversation", async () => {
+	const { session, created, builder: b } = setup();
+	const builder: Forkable = b;
+	builder.fork = async () => "forked-id";
+	await session.btw("builder", "q");
+	expect(created).toHaveLength(3);
+	expect(created[2]!.opts).toMatchObject({ side: true, resumeSessionId: "forked-id" });
+});
+
+test("a second btw during the fork is rejected and creates no second side backend", async () => {
+	const { session, created, builder: b } = setup();
+	const builder: Forkable = b;
+	const fork = pendingFork(builder);
+	const first = session.btw("builder", "one");
+	await expect(session.btw("builder", "two")).rejects.toThrow("still answering");
+	fork.resolve("f1");
+	await first;
+	expect(created).toHaveLength(3);
+	expect(created[2]!.prompts).toEqual(["one"]);
+	expect(created[2]!.opts?.resumeSessionId).toBe("f1");
+});
+
+test("btwClose during the fork cancels the btw; a later btw works", async () => {
+	const { session, created, builder: b } = setup();
+	const builder: Forkable = b;
+	const fork = pendingFork(builder);
+	const btwEvents: BtwEvent[] = [];
+	session.subscribeBtw((e) => btwEvents.push(e));
+	const first = session.btw("builder", "one");
+	await session.btwClose("builder");
+	fork.resolve("f1");
+	await first;
+	expect(created).toHaveLength(2);
+	expect(btwEvents.some((e) => e.kind === "user" || e.kind === "agent")).toBe(false);
+	builder.fork = async () => "f2";
+	await session.btw("builder", "two");
+	expect(created).toHaveLength(3);
+	expect(created[2]!.prompts).toEqual(["two"]);
+	expect(created[2]!.opts?.resumeSessionId).toBe("f2");
+});
+
+test("a failing fork leaves no stuck side chat", async () => {
+	const { session, created, builder: b } = setup();
+	const builder: Forkable = b;
+	const fork = pendingFork(builder);
+	const first = session.btw("builder", "one");
+	fork.reject(new Error("fork failed"));
+	await expect(first).rejects.toThrow("fork failed");
+	builder.fork = undefined;
+	await session.btw("builder", "two");
+	expect(created).toHaveLength(3);
+	expect(created[2]!.prompts).toEqual(["two"]);
+});
+
 test("formatAnswers writes one line per question, header first, with the Other text in place", () => {
 	const qs = [
 		{ question: "Which db?", header: "DB", multiSelect: false, options: [] },

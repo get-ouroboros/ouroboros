@@ -258,8 +258,6 @@ export interface BackendOptions {
 	askQuestion?: (questions: Question[]) => Promise<QuestionAnswer[] | undefined>;
 	/** Backend session to continue (Claude: SDK resume; agy: ACP session/resume or session/load). */
 	resumeSessionId?: string;
-	/** Claude only: continue resumeSessionId as a new forked session, leaving the original untouched. */
-	forkSession?: boolean;
 	/** Called when the backend's session id changes (undefined after reset), so it can be persisted. */
 	onSessionId?: (id: string | undefined) => void;
 	/** Warnings meant for the terminal, e.g. a session that could not be resumed. */
@@ -299,8 +297,9 @@ export interface Backend {
 	interrupt(): Promise<void>;
 	/** Plan usage limits for the current model; undefined when unavailable. Must not run a paid turn. */
 	usage?(): Promise<Usage | undefined>;
-	/** The backend's current session id, if it has one (Claude: the SDK session to resume or fork). */
-	currentSessionId?(): string | undefined;
+	/** A copy of the backend's current conversation as a new session the caller can resume (Claude: SDK forkSession);
+	 *  undefined when it has none yet. Absent when the backend cannot fork. */
+	fork?(): Promise<string | undefined>;
 	/** Marks the point just before the next send(): an opaque token rewind() can return the conversation to
 	 *  (dropping that send's prompt and everything after it). Absent when the backend cannot rewind. */
 	checkpoint?(): string;

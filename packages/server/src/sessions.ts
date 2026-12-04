@@ -56,11 +56,11 @@ export class SessionManager {
 	}
 
 	/** A new session in session `id`'s directory, built from its forkSource(): same models, efforts and loop settings,
-	 *  its transcript, and forks of its agents' conversations. The source session is left as it is. */
-	fork(id: string): ManagedSession & { note?: string } {
+	 *  its transcript, and copies of its agents' conversations. The source session is left as it is. */
+	async fork(id: string): Promise<ManagedSession & { note?: string }> {
 		const src = this.entries.get(id);
 		if (!src) throw new Error(`No session ${id}.`);
-		const fork = src.session.forkSource();
+		const fork = await src.session.forkSource();
 		return { ...this.add(this.newId(), undefined, src.session.cwd, fork), ...(fork.note && { note: fork.note }) };
 	}
 

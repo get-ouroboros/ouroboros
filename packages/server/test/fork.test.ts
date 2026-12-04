@@ -8,9 +8,8 @@ import { FakeBackend } from "./fake-backend.ts";
 /** A FakeBackend whose conversation id is its resume id, else one made up per backend. */
 class ConvBackend extends FakeBackend {
 	sid = this.opts?.resumeSessionId ?? `conv-${this.role}-${Math.random().toString(36).slice(2, 8)}`;
-	currentSessionId() {
-		return this.kind === "claude" ? this.sid : undefined;
-	}
+	/** Only Claude can fork: the copy is a new conversation id. */
+	fork = this.kind === "claude" ? async () => `fork-of-${this.sid}` : undefined;
 }
 
 const backends = new Map<string, Record<string, ConvBackend>>();
@@ -23,7 +22,7 @@ const manager = new SessionManager(
 		const spec = (role: string, fallback: string) => fork?.roles[role] ?? { spec: fallback };
 		return new Session({
 			create: (kind, o) => {
-				const b = new ConvBackend(kind, o.role, o.model, o.effort, [], { ...o, resumeSessionId: resume[o.role], forkSession: !!resume[o.role] });
+				const b = new ConvBackend(kind, o.role, o.model, o.effort, [], { ...o, resumeSessionId: resume[o.role] });
 				if (!o.side) own[o.role] = b;
 				return b;
 			},
@@ -74,8 +73,8 @@ test("forkSession opens a session that forks the source's conversations, models 
 	expect(fork.cwd).toBe(src.cwd);
 
 	const fb = backends.get(created.id)!;
-	expect(fb.builder!.opts?.resumeSessionId).toBe(srcBuilder.sid);
-	expect(fb.builder!.opts?.forkSession).toBe(true);
+	// The fork resumes its own copy of the conversation, not the source's.
+	expect(fb.builder!.opts?.resumeSessionId).toBe(`fork-of-${srcBuilder.sid}`);
 	expect(fb.simplifier!.opts?.resumeSessionId).toBeUndefined();
 	expect(fork.snapshot().roles.builder!.effort).toBe("high");
 	expect(fork.rounds).toBe(3);
@@ -90,9 +89,9 @@ test("forkSession opens a session that forks the source's conversations, models 
 	a.sock.close();
 });
 
-test("a fork of a session with no turns reports nothing unforked", () => {
+test("a fork of a session with no turns reports nothing unforked", async () => {
 	const fresh = manager.create();
-	const { note, session } = manager.fork(fresh.id);
+	const { note, session } = await manager.fork(fresh.id);
 	expect(note).toBeUndefined();
 	expect(session.history()).toEqual([]);
 });
@@ -102,7 +101,7 @@ test("a fork taken mid-turn closes the open turn in its transcript", async () =>
 	backends.get(s.id)!.builder!.replies.push("hang");
 	const running = s.session.chat("builder", "long task");
 	for (let i = 0; i < 100 && !s.session.busy; i++) await Bun.sleep(5);
-	const { session: fork } = manager.fork(s.id);
+	const { session: fork } = await manager.fork(s.id);
 	expect(fork.busy).toBe(false);
 	const h = fork.history();
 	const start = h.find((e) => e.type === "turn-start");
@@ -110,4 +109,14 @@ test("a fork taken mid-turn closes the open turn in its transcript", async () =>
 	expect(s.session.busy).toBe(true);
 	await s.session.stop();
 	await running;
+});
+
+test("forking a fork resumes the copy of the first fork's own conversation", async () => {
+	const a = manager.create();
+	await a.session.chat("builder", "one");
+	const b = await manager.fork(a.id);
+	const bSid = backends.get(b.id)!.builder!.sid;
+	expect(bSid).toBe(`fork-of-${backends.get(a.id)!.builder!.sid}`);
+	const c = await manager.fork(b.id);
+	expect(backends.get(c.id)!.builder!.opts?.resumeSessionId).toBe(`fork-of-${bSid}`);
 });

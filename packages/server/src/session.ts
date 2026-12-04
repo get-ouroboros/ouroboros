@@ -32,7 +32,7 @@ const isResetCommand = (text: string) => text.trim() === "/clear";
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "forkSession" | "fallbackModels" | "onOutstandingQuestion">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -85,7 +85,7 @@ export interface SessionFork {
 	roles: Partial<Record<Role, { spec: string; effort?: Effort }>>;
 	rounds: number;
 	finish: Finish;
-	/** Per role, the backend conversation to fork. */
+	/** Per role, the forked conversation (a copy made when the fork was taken) the new session resumes. */
 	resume: Partial<Record<Role, string>>;
 	restore: NonNullable<SessionOptions["restore"]>;
 	/** Names the roles whose conversation the fork can't continue (their backend can't fork): they start fresh. */
@@ -189,7 +189,7 @@ export class Session {
 	private titleSeq = 0;
 	private titleRequested = false;
 	/** Open side chats, one per role; each has its own throwaway backend. */
-	private btws: Partial<Record<Role, { backend: Backend; busy: boolean }>> = {};
+	private btws: Partial<Record<Role, { backend?: Backend; busy: boolean }>> = {};
 	private btwListeners = new Set<(e: BtwEvent) => void>();
 	/** The peer note each role last received (see SessionOptions.peers). */
 	private peersSeen: Partial<Record<Role, string>> = {};
@@ -383,19 +383,20 @@ export class Session {
 
 	/**
 	 * What a fork of this session starts from (SessionManager.fork): every role's current model and effort, the
-	 * backend conversation to fork where the role's backend can fork one (Claude; other kinds start fresh and are
-	 * named in `note`), the loop settings and the transcript. Works mid-turn: a Claude fork continues from the
-	 * last message the SDK has saved, and the fork's restore closes turns that were still open.
+	 * copy of the backend conversation where the role's backend can fork one (Claude; other kinds start fresh and
+	 * are named in `note`), the loop settings and the transcript. The conversation is copied now, so turns the
+	 * source runs later don't reach the fork. Works mid-turn: the copy holds what the SDK has saved so far, and
+	 * the fork's restore closes turns that were still open.
 	 */
-	forkSource(): SessionFork {
+	async forkSource(): Promise<SessionFork> {
 		const roles: SessionFork["roles"] = {};
 		const resume: SessionFork["resume"] = {};
 		const unforked: string[] = [];
 		for (const def of this.roleDefs) {
 			const b = this.backends[def.id];
-			const sessionId = b.kind === "claude" ? b.currentSessionId?.() : undefined;
-			// A Claude role without a conversation never ran, so it loses nothing; other kinds can't fork theirs.
-			if (b.kind !== "claude" && this.turnSeq > 0) unforked.push(def.label);
+			const sessionId = await b.fork?.();
+			// A role without a conversation yet never ran, so it loses nothing; a backend that can't fork loses its own.
+			if (!b.fork && this.turnSeq > 0) unforked.push(def.label);
 			roles[def.id] = { spec: `${b.kind}:${b.getModel()}`, effort: b.getEffort() };
 			if (sessionId) resume[def.id] = sessionId;
 		}
@@ -1051,35 +1052,43 @@ export class Session {
 	async btw(role: Role, text: string): Promise<void> {
 		this.assertPane(role);
 		if (!text.trim()) throw new Error("Type a question after /btw.");
-		let chat = this.btws[role];
-		if (chat?.busy) throw new Error("The side chat is still answering.");
-		if (!chat) {
+		let current = this.btws[role];
+		if (current?.busy) throw new Error("The side chat is still answering.");
+		if (!current) {
 			const main = this.backends[role]!;
 			const { kind } = main;
-			const resumeSessionId = kind === "claude" ? main.currentSessionId?.() : undefined;
-			const backend = this.o.create(kind, {
-				role,
-				model: main.getModel(),
-				effort: kind === "claude" ? main.getEffort() : undefined,
-				side: true,
-				resumeSessionId,
-				forkSession: !!resumeSessionId,
-				askPermission: async () => false,
-			});
-			chat = { backend, busy: false };
-			this.btws[role] = chat;
+			// Reserve the slot before the async fork so a concurrent btw is rejected and btwClose can cancel us.
+			const reserved: { backend?: Backend; busy: boolean } = { busy: true };
+			current = reserved;
+			this.btws[role] = reserved;
+			try {
+				const resumeSessionId = await main.fork?.();
+				if (this.btws[role] !== reserved) return; // closed or reset while forking
+				reserved.backend = this.o.create(kind, {
+					role,
+					model: main.getModel(),
+					effort: kind === "claude" ? main.getEffort() : undefined,
+					side: true,
+					resumeSessionId,
+					askPermission: async () => false,
+				});
+			} catch (e) {
+				if (this.btws[role] === reserved) delete this.btws[role];
+				throw e;
+			}
 		}
-		const current = chat;
-		const live = () => this.btws[role] === current;
-		current.busy = true;
+		const chat = current;
+		const backend = chat.backend!;
+		const live = () => this.btws[role] === chat;
+		chat.busy = true;
 		this.emitBtw({ type: "btw", kind: "user", role, text });
 		try {
-			const r = await current.backend.send(text, (event) => live() && this.emitBtw({ type: "btw", kind: "agent", role, event }));
+			const r = await backend.send(text, (event) => live() && this.emitBtw({ type: "btw", kind: "agent", role, event }));
 			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: r.stopReason });
 		} catch (e) {
 			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: "error", error: errorText(e) });
 		} finally {
-			current.busy = false;
+			chat.busy = false;
 		}
 	}
 
@@ -1090,8 +1099,8 @@ export class Session {
 		if (!chat) return;
 		delete this.btws[role];
 		this.emitBtw({ type: "btw", kind: "closed", role });
-		await chat.backend.interrupt().catch(() => {});
-		await chat.backend.close().catch(() => {});
+		await chat.backend?.interrupt().catch(() => {});
+		await chat.backend?.close().catch(() => {});
 	}
 
 	async close(): Promise<void> {
