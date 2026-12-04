@@ -1,6 +1,6 @@
 # Ouroboros
 
-A small coding-agent harness with a local web UI. Its main feature is the builder loop: a builder agent writes the code, a simplifier agent reviews the result and suggests simplifications without editing anything, and the builder then implements the suggestions it agrees with. You can also chat with either agent directly, and the output of both is streamed live, one at a time or side by side.
+A small coding-agent harness with a local web UI. Its main feature is the builder loop: a builder agent writes the code, a simplifier agent reviews the result, first for correctness and then for simplifications, without editing anything, and the builder then fixes the bugs it confirms and implements the simplifications it agrees with. You can also chat with either agent directly, and the output of both is streamed live, one at a time or side by side.
 
 ## Prerequisites
 
@@ -92,9 +92,9 @@ Claude agents (builder, simplifier and planner, but not /btw side chats) have a 
 ## How the loop works
 
 1. The builder gets the task.
-2. The simplifier gets the task and the builder's final message, is told to inspect the actual files and diff itself (as a Claude agent it can run read-only git commands such as `git diff` and `git log`, also as `git -C <dir> …` for a directory inside the session's directory, so a session started at the root can read any repository below it and one opened in a subdirectory only its own, and read-only GitHub CLI commands such as `gh pr view` and GET-only `gh api`, so it can read a pull request or review the task links to, alone or chained with `&&`, `||` or `;`, and no other shell commands), and replies with a short numbered list of behaviour-preserving simplifications (file, change, reason), or exactly `NO_SUGGESTIONS`.
-3. If there are suggestions, the builder receives them verbatim, implements the ones it agrees with, skips any that would change behaviour, re-runs the project's checks, and lists what it applied and skipped.
-4. Steps 2 and 3 repeat up to the round limit. The loop stops early when the simplifier has no suggestions or a turn is interrupted.
+2. The simplifier gets the task and the builder's final message, is told to inspect the actual files and diff itself (as a Claude agent it can run read-only git commands such as `git diff` and `git log`, also as `git -C <dir> …` for a directory inside the session's directory, so a session started at the root can read any repository below it and one opened in a subdirectory only its own, and read-only GitHub CLI commands such as `gh pr view` and GET-only `gh api`, so it can read a pull request or review the task links to, alone or chained with `&&`, `||` or `;`, and no other shell commands). It first checks the change for correctness (as a Claude agent, through at least one read-only `reviewer` subagent that checks correctness before simplifications), then looks for behaviour-preserving simplifications, and replies with a numbered list of bugs (file, failure scenario, fix) and one of simplifications (file, change, reason), or exactly `NO_SUGGESTIONS` if there are neither.
+3. If there are findings, the builder receives them verbatim, fixes the bugs it confirms are real, implements the simplifications it agrees with, skips any simplification that would change behaviour, re-runs the project's checks, and lists what it applied and skipped.
+4. Steps 2 and 3 repeat up to the round limit. The loop stops early when the simplifier has no findings or a turn is interrupted.
 
 ## Model specs
 
