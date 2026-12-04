@@ -59,7 +59,7 @@
 }
 @media (max-width: 640px) {
 	.sidebar, .sidebar.collapsed {
-		display: none; position: fixed; z-index: 21; /* above a floating panel (extend.module.css, 20) */ top: 52px; bottom: 0; left: 0; width: min(280px, 85vw);
+		display: none; position: fixed; z-index: 21; /* above a floating panel (extend.module.css, 20) */ top: 52px; bottom: var(--keyboard-inset, 0); left: 0; width: min(280px, 85vw);
 		padding: 12px 10px; visibility: visible; border-right-color: var(--line); box-shadow: var(--shadow-focus);
 	}
 	.sidebar.open { display: flex; }

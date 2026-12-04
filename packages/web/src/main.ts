@@ -2,6 +2,7 @@
 
 // Global tokens and reset first, so component modules (imported below) come after them in the cascade.
 import "./global.css";
+import { trackKeyboard } from "./keyboard.ts";
 import { guardPageDrops } from "./attachments.ts";
 import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
 import { renderBtw } from "./btw.ts";
@@ -164,6 +165,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 
 createPanes(renderState);
 guardPageDrops();
+trackKeyboard();
 initSidebar();
 initSettings();
 renderState();

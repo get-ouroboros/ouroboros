@@ -3,7 +3,7 @@
 .open[aria-expanded="true"] { color: var(--text); background: var(--raised); }
 .panel {
 	/* Below the page header (extend.ts tracks its height) so its buttons and the Sessions toggle stay reachable. */
-	position: fixed; top: var(--panel-top, 0); right: 0; bottom: 0; z-index: 20; width: min(420px, 100vw);
+	position: fixed; top: var(--panel-top, 0); right: 0; bottom: var(--keyboard-inset, 0); z-index: 20; width: min(420px, 100vw);
 	display: flex; flex-direction: column; background: var(--raised); border-left: 1px solid var(--line); box-shadow: var(--shadow-focus);
 }
 .panel[hidden] { display: none; }

@@ -52,7 +52,8 @@
 html, body { height: 100%; }
 body {
 	margin: 0;
-	height: 100dvh;
+	/* --viewport-height tracks the visual viewport (keyboard.ts) so the composer stays above an on-screen keyboard */
+	height: var(--viewport-height, 100dvh);
 	overflow: hidden;
 	display: grid;
 	/* minmax(0, ...) so the panes row never grows past the viewport and pushes the composer off-screen */
