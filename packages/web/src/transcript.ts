@@ -283,10 +283,11 @@ function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 	const box = root.appendChild(el("div", css.agentLog));
 	box.dataset.empty = "No output yet";
 	const parent = e.parentId ? p.subagents.get(e.parentId) : undefined;
-	const { card, item } = dockItem(role, turn, e, parent);
-	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true, card, item };
+	const { card, item, group } = dockItem(role, turn, e, parent);
+	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true, card, item, parent, group };
+	// Its card changes when a later turn adopts it (see adoptSubagent).
 	item.addEventListener("click", () => {
-		selectSubagent(role, card, sub);
+		selectSubagent(role, sub.card, sub);
 	});
 	box.addEventListener("scroll", () => {
 		sub.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
@@ -338,16 +339,17 @@ function agentCard(role: Role, turn: number): AgentCard {
 
 /** A subagent's row in its turn's sidebar list: a top-level one in the card's list (or its group), a nested one
  *  indented under its parent's row. */
-function dockItem(role: Role, turn: number, e: ToolEvent, parent?: Subagent): { card: AgentCard; item: HTMLButtonElement } {
+function dockItem(role: Role, turn: number, e: ToolEvent, parent?: Subagent): { card: AgentCard; item: HTMLButtonElement; group?: string } {
 	const card = parent?.card ?? agentCard(role, turn);
 	const row = enter(el("li"), css.spawn);
+	const group = parent ? undefined : agentGroup({ type: subagentTypeOf(e), name: e.name, summary: e.summary });
 	// A row's <li> holds its button and, after it, the list of its nested rows.
 	if (parent) (parent.item.nextElementSibling ?? parent.item.parentElement!.appendChild(el("ul", `${css.agentsList} ${css.agentsNested}`))).append(row);
-	else agentRowList(card, agentGroup({ type: subagentTypeOf(e), name: e.name, summary: e.summary }), row);
+	else agentRowList(card, group, row);
 	const item = row.appendChild(el("button", css.agentItem));
 	item.type = "button";
 	item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus));
-	return { card, item };
+	return { card, item, group };
 }
 
 /** Put a subagent's row into its group's list (making the group, under its heading, the first time), or ungrouped
@@ -413,6 +415,11 @@ function syncDockItem(role: Role, sub: Subagent, status: string) {
 	item.title = `${sub.name}: ${sub.summary}`;
 	setStatus(item, status);
 	syncSubagentTitle(sub);
+	syncCount(role, card);
+}
+
+/** Refresh a sidebar list's count of its subagents and how many still run. */
+function syncCount(role: Role, card: AgentCard) {
 	const subs = [...panes[role].subagents.values()].filter((x) => x.card === card);
 	const running = subs.filter((x) => x.status === "running").length;
 	card.count.textContent = `${subs.length} \u00b7 ${running ? `${running} running` : "all finished"}`;
@@ -453,9 +460,36 @@ function setSubagentStatus(role: Role, sub: Subagent, status: "started" | "compl
 	touched();
 }
 
-/** A finished subagent that works again (messaged, or continued) is running until it reports again. */
-function resumeSubagent(role: Role, sub: Subagent | undefined) {
-	if (sub && sub.status !== "running") setSubagentStatus(role, sub, "started");
+/** A finished subagent that works again (messaged, or continued) is running until it reports again, and is listed
+ *  with the turn it works in. */
+function resumeSubagent(role: Role, turn: number, sub: Subagent | undefined) {
+	if (!sub) return;
+	adoptSubagent(role, turn, sub);
+	if (sub.status !== "running") setSubagentStatus(role, sub, "started");
+}
+
+/** Move an earlier turn's subagent that the latest turn uses again (messages, or resumes) into that turn's sidebar
+ *  list, under the same group, with its nested rows; the sidebar shows only the latest turn's list, so it would
+ *  otherwise drop out of sight once that turn launches a subagent of its own. Its block stays where it was launched. */
+function adoptSubagent(role: Role, turn: number, sub: Subagent) {
+	const p = panes[role];
+	// Called for each of a subagent's events: already in this turn's list is the common case.
+	if (sub.card === p.turns.get(turn)?.agents) return;
+	if (turn < Math.max(...p.turns.keys())) return;
+	let top = sub;
+	while (top.parent) top = top.parent;
+	const old = top.card;
+	const row = top.item.parentElement!;
+	// A new card closes the old one's open subagent view; one of the moved subagents' is reopened from the new card.
+	const viewing = old.selected && row.contains(old.selected.item) ? old.selected : undefined;
+	const card = agentCard(role, turn);
+	if (old === card) return;
+	if (viewing && old.selected === viewing) selectSubagent(role, old, undefined);
+	agentRowList(card, top.group, row);
+	for (const x of p.subagents.values()) if (row.contains(x.item)) x.card = card;
+	syncCount(role, old);
+	syncCount(role, card);
+	if (viewing) selectSubagent(role, card, viewing);
 }
 
 /** A background task event about a subagent: a backgrounded one, or one messaged again (whose task reports under the
@@ -577,7 +611,7 @@ function agentMessage(role: Role, turn: number, e: Extract<AgentEvent, { type: "
 	// A subagent writing to someone we can't place is writing to its parent, the main agent.
 	const toMain = !target && !!e.parentId;
 	const toName = target?.name ?? (toMain ? cap(role) : e.to);
-	resumeSubagent(role, target);
+	resumeSubagent(role, turn, target);
 	const out = messageCard(`msg-out-${role}-${e.id}`, "Message", `to ${toName}`, `Message from ${fromName} to ${e.to}`, e.text);
 	if (target) linkToSubagent(role, out, target);
 	placeCard(role, turn, from, out);
@@ -1170,7 +1204,7 @@ export function renderEvent(e: SessionEvent): void {
 			// Anything else arriving where a thinking block streams means that thinking has finished.
 			if (a.type !== "thinking" && a.type !== "context") endThinking("parentId" in a && a.parentId ? panes[e.role].subagents.get(a.parentId) : panes[e.role].turns.get(e.turn));
 			// New work under a finished subagent means it was resumed (its final hand-back excepted).
-			if ((a.type === "text" || a.type === "thinking" || (a.type === "tool" && a.status === "started" && a.name !== HANDBACK)) && a.parentId) resumeSubagent(e.role, panes[e.role].subagents.get(a.parentId));
+			if ((a.type === "text" || a.type === "thinking" || (a.type === "tool" && a.status === "started" && a.name !== HANDBACK)) && a.parentId) resumeSubagent(e.role, e.turn, panes[e.role].subagents.get(a.parentId));
 			if (a.type === "text" || a.type === "thinking") {
 				if (!a.text) break;
 				// Subagent output we cannot place (no known subagent) is dropped, as before.

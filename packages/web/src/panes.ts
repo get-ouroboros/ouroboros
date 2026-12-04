@@ -93,6 +93,10 @@ export interface Subagent {
 	/** Its entry in the turn's sidebar subagent list (nested subagents sit under their parent's). */
 	card: AgentCard;
 	item: HTMLButtonElement;
+	/** The subagent that launched it, for a nested one. */
+	parent?: Subagent;
+	/** The sidebar group heading its row sits under (top-level only; see setAgentGrouping). */
+	group?: string;
 	/** Its own context use and model, once a response of its reports them. */
 	ctx?: ContextUsage;
 	model?: string;
