@@ -30,6 +30,50 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** /clear resets both agents (/new opens a new session in the web client instead). */
 const isResetCommand = (text: string) => text.trim() === "/clear";
 
+/** A parsed /tag command; undefined when the text is not one. Throws the usage error for a malformed /tag. */
+function parseTagCommand(text: string): { push: boolean; name?: string } | undefined {
+	// Any whitespace may follow /tag, as the composer allows (e.g. a newline).
+	const m = /^\/tag(?:\s+([\s\S]*))?$/.exec(text.trim());
+	if (!m) return undefined;
+	const words = m[1] ? m[1].split(/\s+/) : [];
+	const push = words[0] === "push";
+	const args = push ? words.slice(1) : words;
+	// One name, made of characters a git tag name can hold and a shell won't read as syntax.
+	if (args.length > 1 || (args[0] && !/^[\w][\w.+/-]*$/.test(args[0]))) throw new Error(TAG_USAGE);
+	return { push, ...(args[0] && { name: args[0] }) };
+}
+const TAG_USAGE = "Usage: /tag [push] [name]";
+
+/** What /tag sends the agent instead of the typed text. */
+export function tagPrompt(push: boolean, name?: string): string {
+	return (
+		"Create a new tag on the current commit (HEAD) of this git repository. " +
+		(name
+			? `Use exactly the name \`${name}\`. `
+			: "Choose the next name in the repository's existing tag scheme: inspect e.g. `git tag --sort=-creatordate`, " +
+				"`git describe --tags --abbrev=0` and the commits since that tag. Bump the semantic version as those commits " +
+				"warrant (breaking change: major, feature: minor, otherwise patch) and keep the existing prefix, such as `v`. " +
+				"If a version file (package.json etc.) names a version that has no tag yet, that version is the natural choice. " +
+				"With no tags at all, use the version file's version, or `v0.1.0`. ") +
+		"Use an annotated tag (`git tag -a <name> -m <short message>`) unless the repository's existing tags are lightweight. " +
+		"Never move, overwrite or delete a tag (no -f, no -d), and don't create a tag just to test a name; if the chosen " +
+		"name already exists, stop and say so. " +
+		"Don't commit, amend or create branches. If there are uncommitted changes, tag HEAD anyway and mention that they " +
+		"aren't part of the tag. If this isn't a git repository or HEAD has no commit, do nothing and say why. " +
+		(push
+			? "Once the tag exists, push only that tag (`git push <remote> refs/tags/<name>`) to the remote the current " +
+				"branch tracks, else `origin`, as a command of its own: never chain it to the `git tag` command, so a declined " +
+				"push can't keep the tag from being created. Never use `--tags`, `--force`, `--no-verify` or " +
+				"`--mirror`, and never push branches. If the push is declined for any reason (the permission check or " +
+				"auto-review blocks the command, the user denies it, or the remote rejects it: no remote, authentication " +
+				"failure, rejected ref, hook), don't retry it and don't look for another way to push (a different command, " +
+				"remote, URL or flags, a script, or asking a subagent). Don't delete the local tag either. Stop and reply " +
+				"saying that the tag was created locally but not pushed, why, and the exact command the user can run to push " +
+				"it. On success, reply with one line: the tag name, its commit, and the remote it was pushed to."
+			: "Don't push anything. Reply with one line: the tag name and the commit it points to.")
+	);
+}
+
 export type BackendFactory = (
 	kind: BackendKind,
 	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion">> & {
@@ -550,6 +594,16 @@ export class Session {
 		}
 	}
 
+	/** The /tag command text holds, if any, checked for where and how it was sent; throws when it can't be sent. Only
+	 *  the primary role can tag: the other roles run read-only. */
+	private checkTag(role: Role, text: string, attached: boolean): { push: boolean; name?: string } | undefined {
+		const tag = parseTagCommand(text);
+		if (!tag) return undefined;
+		if (role !== this.primary) throw new Error(`/tag works in the ${this.primary}'s composer only; the ${role} is read-only.`);
+		if (attached) throw new Error("Send /tag without attachments.");
+		return tag;
+	}
+
 	/** with: a model spec and/or effort to switch the role to first (a resend with other settings). */
 	async chat(role: Role, text: string, rawImages?: unknown, with_?: { spec?: string; effort?: Effort }, rawFiles?: unknown): Promise<void> {
 		this.assertPane(role);
@@ -559,6 +613,8 @@ export class Session {
 		const images = parseImages(rawImages);
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		if (!text.trim() && !images && !pending) throw new Error("Empty message.");
+		// Before anything changes: a refused /tag must not switch the model first.
+		const tag = this.checkTag(role, text, !!(images || pending));
 		if (with_?.spec !== undefined || with_?.effort !== undefined) {
 			this.assertIdle(role);
 			const b = this.backends[role]!;
@@ -579,6 +635,7 @@ export class Session {
 		// The message can be edited later: note where the conversation stood before it.
 		const checkpoint = this.backends[role]!.checkpoint?.();
 		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(files && { files }), ...(checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint }) });
+		if (tag) return this.chatTurn(role, tagPrompt(tag.push, tag.name));
 		if (role === this.primary) this.requestTitle(text);
 		await this.chatTurn(role, withFileNote(text, files), images);
 	}
@@ -639,6 +696,8 @@ export class Session {
 		this.assertIdle(role);
 		const old = this.log.find((e) => e.type === "user" && e.source === "chat" && e.role === role && e.mid === mid);
 		if (old?.type !== "user" || old.source !== "chat" || !old.checkpoint) throw new Error("That message can no longer be edited.");
+		// Refuse a /tag that chat() would refuse before rewinding, so the conversation isn't lost to it.
+		this.checkTag(role, text, !!(old.images?.length || old.files?.length));
 		const b = this.backends[role]!;
 		if (!b.rewind) throw new Error(`The ${role}'s backend cannot rewind its conversation.`);
 		await b.rewind(old.checkpoint);
@@ -813,6 +872,7 @@ export class Session {
 			if (!task?.trim() && rawImages === undefined && rawFiles === undefined) this.assertLoop();
 			return this.chat(this.primary, task ?? "", rawImages, undefined, rawFiles);
 		}
+		if (task && parseTagCommand(task)) return this.chat(this.primary, task, rawImages, undefined, rawFiles);
 		const images = parseImages(rawImages);
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		if (task && isResetCommand(task) && !images && !pending) return this.reset();
