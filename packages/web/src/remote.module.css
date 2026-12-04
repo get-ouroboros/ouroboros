@@ -3,7 +3,7 @@
 .remote[hidden] { display: none; }
 
 .pop {
-	position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: max-content; max-width: min(18rem, calc(100vw - 24px));
+	position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; width: max-content; max-width: min(18rem, calc(100vw - 24px));
 	padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text-soft);
 	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1); font-size: 12px; line-height: 1.5; white-space: normal;
 	opacity: 0; visibility: hidden; transform: translateY(2px); transition: opacity 0.12s, transform 0.12s, visibility 0s 0.12s;

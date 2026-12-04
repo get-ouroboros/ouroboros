@@ -24,7 +24,7 @@ export function renderRemote(url: string | undefined) {
 		document.addEventListener("pointerdown", (e) => {
 			if (badge && !badge.contains(e.target as Node)) badge.classList.remove(s.open!);
 		});
-		$("conn").after(badge);
+		$("cwd").after(badge);
 	}
 	const qr = el("img", s.qr);
 	qr.src = `data:image/svg+xml,${encodeURIComponent(renderSVG(url, { border: 2 }))}`;
