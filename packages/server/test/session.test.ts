@@ -250,10 +250,8 @@ test("history merges text deltas, skips state, and is bounded", async () => {
 
 test("reset and close", async () => {
 	const { session, builder, simplifier } = setup();
-	await session.reset("simplifier");
-	expect([builder.resets, simplifier.resets]).toEqual([0, 1]);
 	await session.reset();
-	expect([builder.resets, simplifier.resets]).toEqual([1, 2]);
+	expect([builder.resets, simplifier.resets]).toEqual([1, 1]);
 	expect(Object.keys(await session.listModels()).toSorted()).toEqual(["agy", "claude"]);
 	await session.close();
 	expect(builder.closed && simplifier.closed).toBe(true);
@@ -351,7 +349,7 @@ test("queued steer is prepended to the next loop prompt, and cleared on reset", 
 	await session.steer("builder", "dropped");
 	await session.stop();
 	await again;
-	await session.reset("builder");
+	await session.reset();
 	await session.chat("builder", "fresh");
 	expect(builder.prompts.at(-1)).toBe("fresh");
 });
@@ -558,7 +556,7 @@ test("btwClose disposes the side backend and drops its late output; reset and cl
 	await session.btw("simplifier", "again");
 	const side2 = created[4]!;
 	expect(side2.prompts).toEqual(["again"]);
-	await session.reset("simplifier");
+	await session.reset();
 	expect(side2.closed).toBe(true);
 	await session.btw("builder", "b");
 	await session.close();
@@ -647,7 +645,7 @@ test("reset resets the planner and drops its plan", async () => {
 	// The next message starts a fresh plan.
 	await session.planChat("add Z");
 	expect(planner.prompts.at(-1)).toContain("Request:\nadd Z");
-	await session.reset("builder");
+	await session.reset();
 	expect(planner.resets).toBe(2);
 });
 

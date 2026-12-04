@@ -340,8 +340,6 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.setRounds(Number(m.rounds));
 		case "setFinish":
 			return session.setFinish(m.finish);
-		case "reset":
-			return session.reset(m.role);
 		case "listModels":
 			return reply({ type: "models", models: await session.listModels() });
 		case "permission":

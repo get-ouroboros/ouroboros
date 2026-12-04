@@ -1107,12 +1107,10 @@ export class Session {
 		this.emitState();
 	}
 
-	async reset(role?: Role): Promise<void> {
-		if (role !== undefined) this.assertPane(role);
-		const roles = role ? [role] : this.panes;
-		for (const r of roles) this.assertIdle(r);
+	async reset(): Promise<void> {
+		for (const r of this.panes) this.assertIdle(r);
 		this.interrupted = undefined;
-		for (const r of roles) {
+		for (const r of this.panes) {
 			await this.btwClose(r);
 			await this.backends[r]!.reset();
 			this.steerQueue[r] = [];

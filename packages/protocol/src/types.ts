@@ -366,7 +366,6 @@ export type ClientMessage = { id?: string } & (
 	| { type: "setEffort"; role: AgentRole; effort: Effort }
 	| { type: "setRounds"; rounds: number }
 	| { type: "setFinish"; finish: Finish }
-	| { type: "reset"; role?: Role }
 	| { type: "listModels" }
 	/** Change settings: global keys are saved to settings.json, launch keys kept in memory; unknown keys are ignored. */
 	| { type: "setSettings"; settings: Partial<Settings> }
