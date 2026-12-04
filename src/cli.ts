@@ -30,7 +30,7 @@ Options:
                                conversations, models, cwd and Loop on/off) or a single saved
                                session; the id is printed when ouroboros exits
   --yolo                       skip permission prompts
-  --no-open                    don't open the browser
+  --open                       open the browser at startup
   -v, --version                print the version and exit
   -h, --help                   show this help
 
@@ -97,7 +97,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				remote: { type: "boolean" },
 				resume: { type: "string", short: "r" },
 				yolo: { type: "boolean" },
-				"no-open": { type: "boolean" },
+				open: { type: "boolean" },
 				version: { type: "boolean", short: "v" },
 				help: { type: "boolean", short: "h" },
 			},
@@ -106,7 +106,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: true, task: "", loopEnabled: true, resumeMore: [], warnings: [], flags: {} };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, planner: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], flags: {} };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
 
@@ -189,7 +189,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		cwd,
 		sessionCwd,
 		yolo: !!(v.yolo ?? saved?.yolo),
-		open: !v["no-open"],
+		open: !!v.open,
 		task: positionals.join(" ").trim(),
 		loopEnabled: saved?.loopEnabled !== false,
 		resume: saved,

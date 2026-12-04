@@ -39,7 +39,7 @@ Options:
 | `--remote` | Also serve the page to your tailnet over HTTPS through `tailscale serve`, for a phone; prints the URL and a QR code. See [Remote access](#remote-access) |
 | `-r`, `--resume <id>` | Resume a saved workspace (every session of a launch, printed on exit) or a single saved session. For a session (a workspace's first one): both agents' conversations, models, effort, rounds and working directory, plus the finish mode and Loop on/off. A session opened in a workspace resumes under its original launch directory, so the other workspaces stay available. Flags given alongside override the saved settings (`--cwd` makes the given directory the launch directory; the session keeps its saved directory if it is inside it, otherwise the given directory becomes the session's too); a role whose backend kind or cwd changes starts a new conversation |
 | `--yolo` | Skip permission prompts |
-| `--no-open` | Don't open the browser |
+| `--open` | Open the browser at startup (or press `b` while running) |
 | `-h`, `--help` | Show help |
 
 ### Remote access

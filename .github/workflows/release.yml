@@ -34,7 +34,7 @@ jobs:
           cp dist/ouroboros "$tmp/"
           cd "$tmp"
           ./ouroboros --help
-          ./ouroboros --no-open --port 4391 > server.log 2>&1 &
+          ./ouroboros --port 4391 > server.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:4391/ -o index.html && break; sleep 1; done
