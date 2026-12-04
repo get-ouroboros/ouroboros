@@ -471,7 +471,7 @@ function createPane(role: Role) {
 				if (!isOnline()) return;
 				p.input.value = "";
 				pinLog(p);
-				return askBtw(role, btw[1]?.trim() ?? "");
+				return askBtw(role, btw[1]?.trim() ?? "", p);
 			}
 			if ((!text && !p.attachments.count()) || p.send.disabled) return;
 			p.input.value = "";

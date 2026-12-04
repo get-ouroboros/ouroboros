@@ -136,7 +136,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderState();
 			break;
 		case "btw":
-			if (panes[m.role]) renderBtw(m);
+			if (panes[m.role]) renderBtw(m, panes[m.role]);
 			break;
 		case "sessions":
 			syncDrafts(m.sessions.map((x) => x.id));
