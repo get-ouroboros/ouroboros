@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BackendOptions, loadHistory, loadSaved, loadWorkspace, saveWorkspace, parseModelSpec, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
+import { type BackendOptions, DEFAULTS, loadHistory, loadSaved, loadWorkspace, saveWorkspace, parseModelSpec, Session, type SessionEvent, SessionStore, type SavedSession } from "@zolbooo/ouroboros-server";
 import { FakeBackend } from "../packages/server/test/fake-backend.ts";
 import { CliError, parseCli } from "../src/cli.ts";
 
@@ -37,9 +37,10 @@ test("parseCli: defaults and --help", () => {
 	expect(parseCli(["--remote"], noLoad).remote).toBe(true);
 	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
 	expect(c.builder.effort).toBe("medium");
-	expect(c.finish).toBe("commit");
+	expect(c.finish).toBe("multi");
+	expect(() => parseCli(["--finish", "commit"], noLoad)).toThrow(/--finish must be one of multi, pr, custom/);
 	expect(parseCli(["--finish", "pr"], noLoad).finish).toBe("pr");
-	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of commit, multi, pr, custom/);
+	expect(() => parseCli(["--finish", "merge"], noLoad)).toThrow(/--finish must be one of multi, pr, custom/);
 	expect(c.resume).toBeUndefined();
 	expect(parseCli(["-h"], noLoad).help).toBe(true);
 	expect(parseCli(["-v"], noLoad).version).toBe(true);
@@ -58,10 +59,10 @@ test("parseCli: --resume / -r loads the saved session, explicit flags win", () =
 	expect(c.builder).toEqual({ spec: "claude:claude-x", effort: "high" });
 	expect(c.simplifier).toEqual({ spec: "agy:gemini-y", effort: undefined });
 
-	const d = parseCli(["-r", "abc123", "--builder-effort", "max", "--rounds", "1", "--finish", "commit", "task", "here"], load);
+	const d = parseCli(["-r", "abc123", "--builder-effort", "max", "--rounds", "1", "--finish", "custom", "task", "here"], load);
 	expect(d.builder.effort).toBe("max");
 	expect(d.rounds).toBe(1);
-	expect(d.finish).toBe("commit");
+	expect(d.finish).toBe("custom");
 	expect(d.task).toBe("task here");
 });
 
@@ -129,6 +130,7 @@ test("a session saved with a planner role (before plan mode was removed) still r
 	const roles = { builder: { spec: "claude:m", effort: "high", sessionId: "c-1" }, simplifier: { spec: "agy:g", sessionId: "a-1" }, planner: { spec: "claude:claude-mythos-5-2", effort: "high", sessionId: "pl-1" } };
 	writeFileSync(join(dir, "p1.json"), JSON.stringify({ id: "p1", cwd: "/tmp", rounds: 2, finish: "commit", updatedAt: "", roles }));
 	const c = parseCli(["--resume", "p1"], (id) => loadSaved(id, dir));
+	expect(c.finish).toBe("multi"); // the removed "commit" finish reads as "multi"
 	expect(c.builder).toEqual({ spec: "claude:m", effort: "high" });
 	expect(c.simplifier).toEqual({ spec: "agy:g", effort: undefined });
 	expect(c.resume?.roles.builder?.sessionId).toBe("c-1");
@@ -137,6 +139,15 @@ test("a session saved with a planner role (before plan mode was removed) still r
 	const store = new SessionStore({ id: "p1", cwd: "/tmp", rounds: 2, roles: { builder: c.builder, simplifier: c.simplifier } }, dir);
 	store.setSessionId("builder", "c-1");
 	expect(Object.keys(loadSaved("p1", dir).roles)).toEqual(["builder", "simplifier"]);
+});
+
+test("a session saved with an unknown finish resumes with the --finish flag or the default", () => {
+	const dir = tmp();
+	const roles = { builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" } };
+	writeFileSync(join(dir, "f1.json"), JSON.stringify({ id: "f1", cwd: "/tmp", rounds: 2, finish: "merge", updatedAt: "", roles }));
+	expect(loadSaved("f1", dir).finish).toBeUndefined();
+	expect(parseCli(["--resume", "f1"], (id) => loadSaved(id, dir)).finish).toBe(DEFAULTS.finish);
+	expect(parseCli(["--resume", "f1", "--finish", "pr"], (id) => loadSaved(id, dir)).finish).toBe("pr");
 });
 
 test("session ids from the backends are persisted; state changes update the store", async () => {

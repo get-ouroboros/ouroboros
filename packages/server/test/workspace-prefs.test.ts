@@ -55,9 +55,9 @@ function tracked() {
 		builder: { spec: "claude:opus", effort: "low" },
 		simplifier: { spec: "agy:gemini-4-neon-medium" },
 		rounds: 2,
-		finish: "commit",
+		finish: "multi",
 	});
-	const store = new SessionStore({ id: "s1", cwd: "/tmp/x", rounds: 2, finish: "commit", roles: { builder: { spec: "claude:opus", effort: "low" }, simplifier: { spec: "agy:gemini-4-neon-medium" } } }, tmp());
+	const store = new SessionStore({ id: "s1", cwd: "/tmp/x", rounds: 2, finish: "multi", roles: { builder: { spec: "claude:opus", effort: "low" }, simplifier: { spec: "agy:gemini-4-neon-medium" } } }, tmp());
 	const writes: WorkspacePrefs[] = [];
 	trackChoices(session, store, (p) => writes.push(p));
 	return { session, writes };
@@ -74,7 +74,7 @@ test("trackChoices: a changed choice is reported with the full snapshot", () => 
 	session.setRounds(5);
 	expect(writes).toHaveLength(1);
 	expect(writes[0]!.rounds).toBe(5);
-	expect(writes[0]!.finish).toBe("commit");
+	expect(writes[0]!.finish).toBe("multi");
 	expect(writes[0]!.roles?.builder?.spec).toBe("claude:opus");
 	session.setRounds(5);
 	expect(writes).toHaveLength(1);
@@ -95,4 +95,12 @@ test("a Plan switch saved before plan mode was removed is dropped", () => {
 	expect(s.get("/a")).toEqual({ loopEnabled: false });
 	s.update("/a", { rounds: 1 });
 	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ "/a": { loopEnabled: false, rounds: 1 } });
+});
+
+test("workspace prefs saved with the removed \"commit\" finish load as \"multi\"", () => {
+	const file = join(tmp(), "prefs.json");
+	writeFileSync(file, JSON.stringify({ "/w": { finish: "commit", rounds: 2 }, "/x": { finish: "bogus" } }));
+	const store = new WorkspacePrefsStore(file);
+	expect(store.get("/w").finish).toBe("multi");
+	expect(store.get("/x").finish).toBeUndefined();
 });

@@ -92,12 +92,6 @@ const ATOMIC_COMMITS =
 
 /** The builder's last turn of a finished loop, by finish mode. */
 export const FINISH_PROMPTS: Record<Finish, string> = {
-	commit:
-		"The loop is finished. If this is a git repository with uncommitted changes from this session, stage only " +
-		"those changes (by path, or `git add -p` for files others also touched; never stage or revert changes you didn't " +
-		"make, since other sessions may share the directory) and commit them with a concise message: an imperative summary line of at most 72 characters, optionally followed by a blank line " +
-		"and a short body. Follow any commit conventions of the repository or user. If the tree is clean or this isn't " +
-		"a git repository, do nothing. Reply with one line saying what you did.",
 	multi:
 		"The loop is finished. If this is a git repository with uncommitted changes from this session, commit them " +
 		ATOMIC_COMMITS +
@@ -121,7 +115,7 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 		"did (with the pull request URL if you opened one). If a step fails, stop and say which step failed and why.",
 };
 
-const FINISH_PHASES: Record<Finish, string> = { commit: "Committing", multi: "Committing", pr: "Opening the pull request", custom: "Delivering the changes" };
+const FINISH_PHASES: Record<Finish, string> = { multi: "Committing", pr: "Opening the pull request", custom: "Delivering the changes" };
 
 /** A session's starting point for a fork of it (Session.forkSource). */
 export interface SessionFork {

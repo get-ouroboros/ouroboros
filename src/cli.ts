@@ -19,7 +19,7 @@ Options:
   --simplifier-model <spec>    simplifier model (default ${DEFAULTS.simplifier.kind}:${DEFAULTS.simplifier.model})
   --simplifier-effort <level>  same, for the simplifier
   --rounds <n>                 review/apply rounds per loop (default ${DEFAULTS.rounds})
-  --finish <commit|multi|pr|custom>  deliver a finished loop as a commit, atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
+  --finish <multi|pr|custom>   deliver a finished loop as atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  launch directory: the first session runs here, and folders inside it can be opened as workspaces
   --port <n>                   port on 127.0.0.1, reached via a random .localhost name (default ${DEFAULT_PORT}, or a free port if taken)
   --remote                     also serve the page to your tailnet over HTTPS via \`tailscale serve\` (for a phone); prints a QR code

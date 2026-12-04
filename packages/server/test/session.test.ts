@@ -106,10 +106,11 @@ test("effort errors from the backend surface; rounds are validated", async () =>
 	session.setRounds(4);
 	expect(session.snapshot().rounds).toBe(4);
 	expect(() => session.setRounds(-1)).toThrow();
-	expect(session.snapshot().finish).toBe("commit");
+	expect(session.snapshot().finish).toBe("multi");
 	session.setFinish("pr");
 	expect(session.snapshot().finish).toBe("pr");
 	expect(() => session.setFinish("merge" as never)).toThrow(/Finish must be one of/);
+	expect(() => session.setFinish("commit" as never)).toThrow(/Finish must be one of multi, pr, custom/);
 });
 
 test("a running loop rejects chat; stop ends it", async () => {
@@ -131,7 +132,7 @@ test("loop without a task reviews the builder's earlier work", async () => {
 	await session.chat("builder", "add a parser");
 	simplifier.replies = ["NO_SUGGESTIONS"];
 	await session.startLoop();
-	expect(builder.prompts).toEqual(["add a parser", FINISH_PROMPTS.commit]);
+	expect(builder.prompts).toEqual(["add a parser", FINISH_PROMPTS.multi]);
 	expect(simplifier.prompts[0]).toContain("I added parser.ts");
 });
 
@@ -139,7 +140,7 @@ test("a finished loop ends with a builder turn that commits or opens a PR, per t
 	const { session, builder, simplifier, events } = setup();
 	simplifier.replies = ["NO_SUGGESTIONS", "NO_SUGGESTIONS"];
 	await session.startLoop("add a parser");
-	expect(builder.prompts).toEqual(["add a parser", FINISH_PROMPTS.commit]);
+	expect(builder.prompts).toEqual(["add a parser", FINISH_PROMPTS.multi]);
 	expect(events).toContainEqual({ type: "phase", text: "Committing", role: "builder" });
 	session.setFinish("pr");
 	builder.replies = ["built", "https://example.com/pr/1"];
@@ -161,6 +162,7 @@ test("custom finish hands the builder the task, which says how to deliver", asyn
 
 test("multi-commit finish asks for separate atomic commits", async () => {
 	const { session, builder, simplifier } = setup();
+	session.setFinish("pr");
 	session.setFinish("multi");
 	simplifier.replies = ["NO_SUGGESTIONS"];
 	await session.startLoop("add a parser");

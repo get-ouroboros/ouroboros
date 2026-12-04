@@ -35,7 +35,6 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>", arg: true, complete: modelChoices },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
 	// Below /model so that "/m" still completes to it first.
-	{ name: "/commit", hint: "Finish loops with a commit on the current branch", finish: "commit" },
 	{ name: "/mc", hint: "Finish loops with a series of atomic commits, one concern each", finish: "multi" },
 	{ name: "/multi-commit", hint: "Finish loops with a series of atomic commits (same as /mc)", finish: "multi" },
 	{ name: "/pr", hint: "Finish loops by opening a pull request", finish: "pr" },
@@ -45,7 +44,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
 ];
 /** How each finish mode a command can set is named in its confirmation. */
-const FINISH_LABELS: Record<CommandFinish, string> = { commit: "a commit", multi: "a series of atomic commits", pr: "a pull request" };
+const FINISH_LABELS: Record<CommandFinish, string> = { multi: "a series of atomic commits", pr: "a pull request" };
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
 const loopPref = pref("loopMode", "on", ["on", "off"]);
 
@@ -188,7 +187,7 @@ const paneHtml = () => `
 			</span>
 			<input class="${c.custom} ${ui.mono}" data-q="custom" hidden placeholder="claude:… or agy:… then Enter" aria-label="Custom model spec">
 			<span class="${ui.spacer}" data-q="spacer"></span>
-			<select class="${c.finish} builder-only" data-q="finish" aria-label="When finished" title="How a finished loop delivers its changes"><option value="commit">Commit</option><option value="multi" title="A series of independent, atomic commits, each with a clearly separated concern">Multi-commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select>
+			<select class="${c.finish} builder-only" data-q="finish" aria-label="When finished" title="How a finished loop delivers its changes"><option value="multi" title="A series of independent, atomic commits, each with a clearly separated concern">Multi-commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select>
 			<span class="${c.loopWrap} builder-only">
 				<button type="button" class="${c.loopToggle}" data-q="loopToggle" aria-pressed="true" aria-haspopup="dialog" aria-expanded="false" title="When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder."></button>
 				<div class="${c.loopPop}" data-q="loopPop" role="dialog" aria-label="Loop settings" hidden>
@@ -407,7 +406,7 @@ function createPane(role: Role) {
 				if (!loopMode()) setLoop(true);
 				return flash(`Loop on with ${rounds} review round${rounds === 1 ? "" : "s"}.`);
 			}
-			// "/commit", "/mc" (or "/multi-commit"), "/pr": how finished loops deliver their changes, as the finish selector sets.
+			// "/mc" (or "/multi-commit"), "/pr": how finished loops deliver their changes, as the finish selector sets.
 			const finish = COMMANDS.find((cmd) => cmd.name === text)?.finish;
 			if (finish && role === primaryRole()) {
 				if (!hasLoop()) return flash("This session has no loop.");

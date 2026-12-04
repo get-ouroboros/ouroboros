@@ -318,13 +318,13 @@ export const DEFAULTS = {
 	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "medium" as Effort },
 	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
 	rounds: 2,
-	finish: "commit" as Finish,
+	finish: "multi" as Finish,
 };
 
-/** How a finished loop delivers its changes: a commit on the current branch, a pull request, or whatever the task
- *  itself asks for (custom). */
-export type Finish = "commit" | "multi" | "pr" | "custom";
-export const FINISHES: Finish[] = ["commit", "multi", "pr", "custom"];
+/** How a finished loop delivers its changes: atomic commits on the current branch (multi), a pull request, or
+ *  whatever the task itself asks for (custom). */
+export type Finish = "multi" | "pr" | "custom";
+export const FINISHES: Finish[] = ["multi", "pr", "custom"];
 
 /** Loop rounds: a whole number from 0 to 20. */
 export const isValidRounds = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 20;

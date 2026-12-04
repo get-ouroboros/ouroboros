@@ -80,7 +80,16 @@ export function loadSaved(id: string, dir = sessionsDir(), required: readonly Ro
 	const roles = s?.roles && typeof s.roles === "object" ? Object.values(s.roles) : [];
 	const ok = !!s?.cwd && roles.length > 0 && roles.every((r) => typeof r?.spec === "string" && !!r.spec) && required.every((r) => !!s.roles[r]?.spec);
 	if (!ok || (s.extra !== undefined && (typeof s.extra !== "object" || s.extra === null || Array.isArray(s.extra)))) throw new Error(`saved session "${id}" is malformed`);
+	const finish = savedFinish(s.finish);
+	if (finish) s.finish = finish;
+	else delete s.finish;
 	return s;
+}
+
+/** A saved finish mode as a current one: the removed plain "commit" mode reads as "multi"; anything unknown is undefined. */
+function savedFinish(v: unknown): Finish | undefined {
+	if (v === "commit") return "multi";
+	return typeof v === "string" && (FINISHES as string[]).includes(v) ? (v as Finish) : undefined;
 }
 
 /** The saved transcript of a session; undefined when there is none or it can't be read. */
@@ -255,7 +264,8 @@ function parsePrefs(v: unknown): WorkspacePrefs {
 	if (!v || typeof v !== "object" || Array.isArray(v)) return out;
 	const o = v as Record<string, unknown>;
 	if (isValidRounds(o.rounds)) out.rounds = o.rounds;
-	if (typeof o.finish === "string" && (FINISHES as string[]).includes(o.finish)) out.finish = o.finish as Finish;
+	const finish = savedFinish(o.finish);
+	if (finish) out.finish = finish;
 	if (typeof o.loopEnabled === "boolean") out.loopEnabled = o.loopEnabled;
 	if (o.roles && typeof o.roles === "object" && !Array.isArray(o.roles)) {
 		const roles: NonNullable<WorkspacePrefs["roles"]> = {};
