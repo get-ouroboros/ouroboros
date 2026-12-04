@@ -6,28 +6,40 @@ import t from "./transcript.module.css";
 export function renderRich(target: HTMLElement, text: string) {
 	target.classList.add(t.rich);
 	target.replaceChildren();
-	// Fences open and close at the start of a line (possibly indented, e.g. inside a list item); a ``` inside a
-	// sentence is not a fence. An unclosed fence (still streaming) runs to the end.
-	const fence = /^([ \t]*)```[^\n`]*(?:\n|$)([\s\S]*?)(?:^[ \t]*```[ \t]*$\n?|(?![\s\S]))/gm;
-	let last = 0;
-	for (const m of text.matchAll(fence)) {
-		blocks(target, text.slice(last, m.index));
-		const indent = m[1]!;
-		const code = m[2]!.replace(/\n$/, "");
-		target.append(el("pre", null, indent ? code.split("\n").map((l) => (l.startsWith(indent) ? l.slice(indent.length) : l.trimStart())).join("\n") : code));
-		last = m.index + m[0].length;
-	}
-	blocks(target, text.slice(last));
+	blocks(target, text);
 }
+
+const indentOf = (line: string) => line.length - line.trimStart().length;
+const FENCE = /^([ \t]*)(`{3,})[^\n`]*$/;
+
+/** An open list level: the list, its current item and the marker's column. */
+type Level = { list: HTMLOListElement | HTMLUListElement; li: HTMLElement; indent: number };
 
 function blocks(target: HTMLElement, text: string) {
 	let para: HTMLElement | null = null; // paragraph or list item that a plain following line continues
-	let list: HTMLOListElement | HTMLUListElement | null = null;
+	const stack: Level[] = []; // open (possibly nested) lists, outermost first
+	// Where an indented block goes: into the deepest open item whose text it is indented under, else the top level.
+	const container = (indent: number) => {
+		while (stack.length && indent < stack.at(-1)!.indent + 2) stack.pop();
+		return stack.at(-1)?.li ?? target;
+	};
 	const lines = text.split("\n");
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i]!;
+		const f = FENCE.exec(line);
+		if (f) {
+			// Fences open and close at the start of a line (possibly indented, e.g. inside a list item); a ``` inside
+			// a sentence is not a fence. An unclosed fence (still streaming) runs to the end.
+			const indent = f[1]!;
+			const close = new RegExp(`^[ \\t]*${f[2]}\`*[ \\t]*$`);
+			const code: string[] = [];
+			for (i++; i < lines.length && !close.test(lines[i]!); i++) code.push(lines[i]!);
+			para = null;
+			container(indent.length).append(el("pre", null, code.map((l) => (l.startsWith(indent) ? l.slice(indent.length) : l.trimStart())).join("\n")));
+			continue;
+		}
 		if (isRow(line) && isDivider(lines[i + 1])) {
-			para = list = null;
+			para = null;
 			const aligns = cells(lines[i + 1]!).map((c) => (/^:-+:$/.test(c) ? "center" : c.endsWith("-:") ? "right" : c.startsWith(":") ? "left" : ""));
 			const row = (src: string, tag: "th" | "td") => {
 				const tr = el("tr");
@@ -44,49 +56,53 @@ function blocks(target: HTMLElement, text: string) {
 			const body = table.appendChild(el("tbody"));
 			for (i += 2; i < lines.length && isRow(lines[i]!); i++) body.append(row(lines[i]!, "td"));
 			i--;
-			target.appendChild(el("div", t.tableWrap)).append(table);
+			container(indentOf(line)).appendChild(el("div", t.tableWrap)).append(table);
 			continue;
 		}
 		if (!line.trim()) {
-			para = list = null;
+			// A blank line ends the paragraph; a list stays open for indented content or the next item.
+			para = null;
 			continue;
 		}
 		if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
-			para = list = null;
+			para = null;
+			stack.length = 0;
 			target.append(el("hr"));
 			continue;
 		}
 		const h = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 		if (h) {
-			para = list = null;
+			para = null;
+			stack.length = 0;
 			inline(target.appendChild(el(`h${Math.min(6, h[1]!.length + 2)}` as "h3")), h[2]!);
 			continue;
 		}
-		const q = /^\s*>\s?(.*)$/.exec(line);
+		const q = /^(\s*)>\s?(.*)$/.exec(line);
 		if (q) {
 			// Consecutive quoted lines form one blockquote, rendered as markdown itself.
-			const quoted = [q[1]!];
+			const quoted = [q[2]!];
 			while (i + 1 < lines.length && /^\s*>/.test(lines[i + 1]!)) quoted.push(lines[++i]!.replace(/^\s*>\s?/, ""));
-			para = list = null;
-			blocks(target.appendChild(el("blockquote")), quoted.join("\n"));
+			para = null;
+			blocks(container(q[1]!.length).appendChild(el("blockquote")), quoted.join("\n"));
 			continue;
 		}
-		const li = /^\s*([-*•]|\d+[.)])\s+(.*)$/.exec(line);
+		const li = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/.exec(line);
 		if (li) {
-			const ordered = /\d/.test(li[1]!);
-			if (list?.tagName !== (ordered ? "OL" : "UL")) {
-				list = target.appendChild(ordered ? el("ol") : el("ul"));
-				if (list instanceof HTMLOListElement) list.start = parseInt(li[1]!, 10);
+			const indent = li[1]!.length;
+			const ordered = /\d/.test(li[2]!);
+			while (stack.length && stack.at(-1)!.indent > indent) stack.pop(); // close deeper levels
+			let top = stack.at(-1);
+			if (!top || top.indent !== indent || top.list.tagName !== (ordered ? "OL" : "UL")) {
+				const list = container(indent).appendChild(ordered ? el("ol") : el("ul"));
+				if (list instanceof HTMLOListElement) list.start = parseInt(li[2]!, 10);
+				stack.push((top = { list, li: list, indent }));
 			}
-			para = list.appendChild(el("li"));
-			inline(para, li[2]!);
+			top.li = para = top.list.appendChild(el("li"));
+			inline(para, li[3]!);
 			continue;
 		}
 		if (para) para.append(el("br"));
-		else {
-			para = target.appendChild(el("p"));
-			list = null;
-		}
+		else para = container(indentOf(line)).appendChild(el("p"));
 		inline(para, line.trim());
 	}
 }

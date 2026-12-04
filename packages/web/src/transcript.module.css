@@ -23,6 +23,7 @@
 .rich > * + :is(h3, h4, h5, h6) { margin-top: 1.3em; }
 .rich ul, .rich ol { padding-left: 1.5em; }
 .rich li + li { margin-top: 0.3em; }
+.rich li > :is(pre, ul, ol, p, blockquote, div) { margin-block: 0.4em 0; }
 .rich li::marker { color: var(--muted); }
 .rich strong { font-weight: 600; }
 .rich blockquote { margin-inline: 0; padding-left: 14px; border-left: 2px solid var(--line-strong); color: var(--text-soft); }

@@ -89,3 +89,15 @@ describe("inline code spans", () => {
 		expect(render("**[x.ts](file:///x.ts)** — remove `y`")).toBe("<p><strong><span>x.ts</span></strong> — remove <code>y</code></p>");
 	});
 });
+
+describe("lists", () => {
+	test("fences and sub-lists indented under an item stay inside it", () => {
+		const md = "1. **One.** Intro:\n   ```ts\n   const a = 1;\n   ```\n\n2. Two.\n   - Sub `x`.\n   - Sub two:\n     ```ts\n     f();\n     ```\n\n3. Three.\n\nAfter.";
+		expect(render(md)).toBe(
+			"<ol><li><strong>One.</strong> Intro:<pre>const a = 1;</pre></li><li>Two.<ul><li>Sub <code>x</code>.</li><li>Sub two:<pre>f();</pre></li></ul></li><li>Three.</li></ol><p>After.</p>",
+		);
+	});
+	test("an unindented fence after a list closes it", () => {
+		expect(render("- a\n```\ncode\n```\n- b")).toBe("<ul><li>a</li></ul><pre>code</pre><ul><li>b</li></ul>");
+	});
+});
