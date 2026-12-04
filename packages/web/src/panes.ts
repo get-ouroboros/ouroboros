@@ -82,11 +82,9 @@ export interface Subagent {
 	kind: string | null;
 	/** Whether the window follows new output (false once the user scrolls up in it). */
 	stick: boolean;
-	/** The kind of subagent (e.g. "implementer"), when the backend reports it. */
-	type?: string;
-	/** Its entry in the turn's sidebar subagent list (top-level subagents only). */
-	card?: AgentCard;
-	item?: HTMLButtonElement;
+	/** Its entry in the turn's sidebar subagent list (nested subagents sit under their parent's). */
+	card: AgentCard;
+	item: HTMLButtonElement;
 	/** Its own context use and model, once a response of its reports them. */
 	ctx?: ContextUsage;
 	model?: string;

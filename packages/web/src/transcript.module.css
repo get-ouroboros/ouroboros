@@ -189,6 +189,8 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .agentGroup { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 6px; }
 .agentGroupHead { padding: 2px 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
 .agentGroup > .agentsList { margin: 0; }
+/* subagents a subagent started, indented under its row with a guide line */
+.agentsNested { margin: 1px 0 0 13px; padding-left: 6px; border-left: 1px solid var(--line); }
 .agentItem, .agentsDetailTitle {
 	display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left;
 	border: 0; background: transparent; border-radius: 6px; padding: 4px 6px; font-size: 13px; line-height: 1.4;

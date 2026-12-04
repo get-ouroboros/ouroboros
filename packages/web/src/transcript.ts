@@ -271,7 +271,7 @@ const subagentTypeOf = (e: ToolEvent): string | undefined => e.subagentType ?? /
 
 /** Whether the subagent has a row in the sidebar: its card is still the one set in the sidebar slot (a replaced card has
  *  no parent). Not isConnected: during replay on page load the sidebar is not yet in the document. */
-const inSidebar = (sub: Subagent | undefined) => !!sub?.item?.closest(`.${css.agents}`)?.parentElement;
+const inSidebar = (sub: Subagent | undefined) => !!sub?.item.closest(`.${css.agents}`)?.parentElement;
 
 /** A subagent's inline block: a header (status, name, task, report preview) over a scrollable window of its transcript. */
 function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
@@ -281,7 +281,12 @@ function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 	head.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus), el("span", css.reportPreview));
 	const box = root.appendChild(el("div", css.agentLog));
 	box.dataset.empty = "No output yet";
-	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, type: subagentTypeOf(e), status: "running", box, block: null, kind: null, stick: true };
+	const parent = e.parentId ? p.subagents.get(e.parentId) : undefined;
+	const { card, item } = dockItem(role, turn, e, parent);
+	const sub: Subagent = { id: e.id, root, name: e.name, summary: e.summary, status: "running", box, block: null, kind: null, stick: true, card, item };
+	item.addEventListener("click", () => {
+		selectSubagent(role, card, sub);
+	});
 	box.addEventListener("scroll", () => {
 		sub.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
 	});
@@ -289,14 +294,12 @@ function subagentBlock(role: Role, turn: number, e: ToolEvent): Subagent {
 		if (root.open && sub.stick) box.scrollTop = box.scrollHeight;
 		touched();
 	});
-	const parent = e.parentId ? p.subagents.get(e.parentId) : undefined;
 	if (parent) placeIn(parent, root);
 	else {
 		const t = turnBox(role, turn);
 		t.box.append(enter(root));
 		t.block = null;
 		t.kind = "subagent";
-		dockItem(role, turn, sub);
 	}
 	p.subagents.set(e.id, sub);
 	return sub;
@@ -332,19 +335,18 @@ function agentCard(role: Role, turn: number): AgentCard {
 	return card;
 }
 
-/** A top-level subagent's row in its turn's sidebar list. */
-function dockItem(role: Role, turn: number, sub: Subagent) {
-	const card = agentCard(role, turn);
+/** A subagent's row in its turn's sidebar list: a top-level one in the card's list (or its group), a nested one
+ *  indented under its parent's row. */
+function dockItem(role: Role, turn: number, e: ToolEvent, parent?: Subagent): { card: AgentCard; item: HTMLButtonElement } {
+	const card = parent?.card ?? agentCard(role, turn);
 	const row = enter(el("li"), css.spawn);
-	agentRowList(card, agentGroup({ type: sub.type, name: sub.name, summary: sub.summary }), row);
+	// A row's <li> holds its button and, after it, the list of its nested rows.
+	if (parent) (parent.item.nextElementSibling ?? parent.item.parentElement!.appendChild(el("ul", `${css.agentsList} ${css.agentsNested}`))).append(row);
+	else agentRowList(card, agentGroup({ type: subagentTypeOf(e), name: e.name, summary: e.summary }), row);
 	const item = row.appendChild(el("button", css.agentItem));
 	item.type = "button";
 	item.append(el("span", css.mark), el("span", css.name), el("span", css.summary), el("span", css.agentStatus));
-	item.addEventListener("click", () => {
-		selectSubagent(role, card, sub);
-	});
-	sub.card = card;
-	sub.item = item;
+	return { card, item };
 }
 
 /** Put a subagent's row into its group's list (making the group, under its heading, the first time), or ungrouped
@@ -397,14 +399,13 @@ function selectSubagent(role: Role, card: AgentCard, sub: Subagent | undefined) 
 }
 
 function syncSubagentTitle(sub: Subagent) {
-	if (sub.card?.selected !== sub) return;
+	if (sub.card.selected !== sub) return;
 	sub.card.title.replaceChildren(el("span", css.name, sub.name), el("span", css.summary, sub.summary));
 }
 
 /** Refresh a subagent's sidebar row and its list's count. */
 function syncDockItem(role: Role, sub: Subagent, status: string) {
 	const { item, card } = sub;
-	if (!item || !card) return;
 	item.querySelector(`.${css.name}`)!.textContent = sub.name;
 	item.querySelector(`.${css.summary}`)!.textContent = sub.summary;
 	item.querySelector(`.${css.agentStatus}`)!.textContent = sub.status;
@@ -554,12 +555,12 @@ function agentMessage(role: Role, turn: number, e: Extract<AgentEvent, { type: "
 	const toName = target?.name ?? (toMain ? cap(role) : e.to);
 	resumeSubagent(role, target);
 	const out = messageCard(`msg-out-${role}-${e.id}`, "Message", `to ${toName}`, `Message from ${fromName} to ${e.to}`, e.text);
-	if (target?.card) linkToSubagent(role, out, target);
+	if (target) linkToSubagent(role, out, target);
 	placeCard(role, turn, from, out);
 	if (target || toMain) placeCard(role, turn, target, messageCard(`msg-in-${role}-${e.id}`, "Message", `from ${fromName}`, `Message from ${fromName}`, e.text));
 }
 
-/** Make a message card's recipient label open that subagent's view, when it has one (a top-level subagent). */
+/** Make a message card's recipient label open that subagent's view. */
 function linkToSubagent(role: Role, d: HTMLDetailsElement, sub: Subagent) {
 	const name = d.querySelector<HTMLElement>(`:scope > summary .${css.name}`)!;
 	const link = el("button", `${css.name} ${css.msgTo}`, name.textContent ?? "");
@@ -567,7 +568,6 @@ function linkToSubagent(role: Role, d: HTMLDetailsElement, sub: Subagent) {
 	link.title = `Open ${sub.name}`;
 	link.addEventListener("click", (ev) => {
 		ev.preventDefault(); // don't toggle the card
-		if (!sub.card) return;
 		selectSubagent(role, sub.card, sub);
 	});
 	name.replaceWith(link);
