@@ -752,3 +752,57 @@ test("/after with nothing running is a normal chat message", async () => {
 	await session.after("simplifier", "hello");
 	expect(simplifier.prompts).toEqual(["hello"]);
 });
+
+test("setImplementer updates the primary's implementers, validates and tells the page", () => {
+	const { session, builder, simplifier, events } = setup();
+	expect(session.snapshot().implementer).toEqual({ model: "sonnet", effort: "medium" });
+	expect(builder.implementer).toEqual({ model: "sonnet", effort: "medium" });
+	session.setImplementer({ effort: "high" });
+	expect(session.snapshot().implementer).toEqual({ model: "sonnet", effort: "high" });
+	session.setImplementer({ model: "opus" });
+	expect(session.snapshot().implementer).toEqual({ model: "opus", effort: "high" });
+	expect(builder.implementer).toEqual({ model: "opus", effort: "high" });
+	expect(simplifier.implementer).toBeUndefined();
+	expect(events).toContainEqual({ type: "info", role: "builder", text: "Implementers set to opus · high.", setting: "implementer" });
+	expect(() => session.setImplementer({ model: "not a model" })).toThrow(/Implementer model/);
+	expect(() => session.setImplementer({ model: "sonet" })).toThrow(/Implementer model/);
+	expect(() => session.setImplementer({ model: undefined, effort: "low" })).not.toThrow();
+	session.setImplementer({ effort: "high" });
+	expect(() => session.setImplementer({ effort: "huge" as never })).toThrow(/Unknown effort/);
+	expect(session.snapshot().implementer).toEqual({ model: "opus", effort: "high" });
+});
+
+test("setImplementer is allowed mid-turn and a new session starts from its option", async () => {
+	const { session, builder } = setup();
+	builder.replies = ["hang"];
+	const p = session.chat("builder", "go");
+	await Bun.sleep(5);
+	session.setImplementer({ model: "haiku" });
+	expect(builder.implementer?.model).toBe("haiku");
+	await session.stop();
+	await p;
+	const seen: FakeBackend[] = [];
+	const s2 = new Session({
+		create: (kind, o) => {
+			const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+			seen.push(b);
+			return b;
+		},
+		parseSpec,
+		cwd: "/tmp/x",
+		builder: { spec: "claude:opus" },
+		simplifier: { spec: "agy:gemini" },
+		implementer: { model: "fable", effort: "max" },
+	});
+	expect(seen[0]!.implementer).toEqual({ model: "fable", effort: "max" });
+	expect(seen[1]!.opts?.implementer).toBeUndefined();
+	expect((await s2.forkSource()).implementer).toEqual({ model: "fable", effort: "max" });
+	// Switching the builder to agy drops the implementers from the state and rejects changes.
+	await s2.setModel("builder", "agy:gemini");
+	expect(s2.snapshot().implementer).toBeUndefined();
+	expect(() => s2.setImplementer({ effort: "low" })).toThrow(/no implementer/);
+	// Switching back to Claude carries the settings.
+	await s2.setModel("builder", "claude:opus");
+	expect(s2.snapshot().implementer).toEqual({ model: "fable", effort: "max" });
+	expect(seen.at(-1)!.implementer).toEqual({ model: "fable", effort: "max" });
+});

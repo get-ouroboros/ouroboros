@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, FileRef, ImageAttachment, OutstandingQuestion, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -32,6 +32,9 @@ export interface SessionState {
 	/** rounds, finish, loop, canContinueLoop, canHandOver: present exactly when features.loop is on. */
 	rounds?: number;
 	finish?: Finish;
+	/** The primary agent's implementer subagents' model and effort; present exactly when its backend has them
+	 *  (Claude). */
+	implementer?: ImplementerSettings;
 	/** A loop is running. */
 	loop?: boolean;
 	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */

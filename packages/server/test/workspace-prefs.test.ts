@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionStore, trackChoices, WorkspacePrefsStore, type WorkspacePrefs } from "../src/persist.ts";
+import { loadSaved, SessionStore, trackChoices, WorkspacePrefsStore, type WorkspacePrefs } from "../src/persist.ts";
 import { Session } from "../src/session.ts";
 import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
@@ -103,4 +103,30 @@ test("workspace prefs saved with the removed \"commit\" finish load as \"multi\"
 	const store = new WorkspacePrefsStore(file);
 	expect(store.get("/w").finish).toBe("multi");
 	expect(store.get("/x").finish).toBeUndefined();
+});
+
+test("implementer prefs round-trip, drop invalid values and are tracked as a choice", () => {
+	const file = join(tmp(), "prefs.json");
+	const store = new WorkspacePrefsStore(file);
+	store.update("/a", { implementer: { model: "opus", effort: "high" } });
+	expect(store.get("/a").implementer).toEqual({ model: "opus", effort: "high" });
+	writeFileSync(file, JSON.stringify({ "/b": { implementer: { model: "bad model", effort: "high" } }, "/c": { implementer: { model: "haiku", effort: "huge" } }, "/d": { rounds: 2 } }));
+	const again = new WorkspacePrefsStore(file);
+	expect(again.get("/b").implementer).toBeUndefined();
+	expect(again.get("/c").implementer).toBeUndefined();
+	expect(again.get("/d")).toEqual({ rounds: 2 });
+	const { session, writes } = tracked();
+	session.setImplementer({ model: "opus" });
+	expect(writes).toHaveLength(1);
+	expect(writes[0]!.implementer).toEqual({ model: "opus", effort: "medium" });
+});
+
+test("SessionStore saves implementer and loadSaved ignores a malformed one", () => {
+	const dir = tmp();
+	const store = new SessionStore({ id: "s2", cwd: "/tmp/x", roles: { builder: { spec: "claude:opus", sessionId: "x" } } }, dir);
+	store.update({ builder: { spec: "claude:opus" } }, undefined, undefined, { model: "haiku", effort: "low" });
+	expect(loadSaved("s2", dir).implementer).toEqual({ model: "haiku", effort: "low" });
+	const f = join(dir, "s2.json");
+	writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), implementer: { model: "", effort: "low" } }));
+	expect(loadSaved("s2", dir).implementer).toBeUndefined();
 });

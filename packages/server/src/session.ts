@@ -6,7 +6,7 @@ import { parseFiles, saveFiles, withFileNote } from "./files.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, type ImageAttachment, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -76,7 +76,7 @@ export function tagPrompt(push: boolean, name?: string): string {
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -123,6 +123,7 @@ export interface SessionFork {
 	roles: Partial<Record<Role, { spec: string; effort?: Effort }>>;
 	rounds: number;
 	finish: Finish;
+	implementer: ImplementerSettings;
 	/** Per role, the forked conversation (a copy made when the fork was taken) the new session resumes. */
 	resume: Partial<Record<Role, string>>;
 	restore: NonNullable<SessionOptions["restore"]>;
@@ -151,6 +152,8 @@ export interface SessionOptions {
 	/** Loop rounds (default DEFAULTS.rounds); only used when features.loop is on. */
 	rounds?: number;
 	finish?: Finish;
+	/** The primary agent's implementer subagents (default DEFAULTS.implementer); used when its backend has them. */
+	implementer?: ImplementerSettings;
 	yolo?: boolean;
 	historyLimit?: number;
 	/** Writes a short title for the task (see title.ts). Without it the session has no generated title. */
@@ -220,6 +223,7 @@ export class Session {
 	private usageSeq: Record<string, number> = {};
 	rounds: number;
 	finish: Finish;
+	implementer: ImplementerSettings;
 	lastTask?: string;
 	lastBuilderText?: string;
 	title?: string;
@@ -235,6 +239,7 @@ export class Session {
 	constructor(private o: SessionOptions) {
 		this.rounds = o.rounds ?? DEFAULTS.rounds;
 		this.finish = o.finish ?? DEFAULTS.finish;
+		this.implementer = { ...(o.implementer ?? DEFAULTS.implementer) };
 		this.historyLimit = o.historyLimit ?? 5000;
 		this.extraData = o.extra;
 		this.roleDefs = roleOptions(o).map((r) => ({ ...r, label: r.label ?? cap(r.id) }));
@@ -410,6 +415,7 @@ export class Session {
 				canContinueLoop: !this.loopCtl && !!this.interrupted,
 				canHandOver: !!this.loopCtl && this.running[SIMPLIFIER] !== undefined,
 			}),
+			...(this.backends[this.primary]?.setImplementer && { implementer: { ...this.implementer } }),
 			lastTask: this.lastTask,
 			title: this.title,
 			roles,
@@ -440,7 +446,7 @@ export class Session {
 		}
 		const one = unforked.length === 1;
 		const note = unforked.length ? `${unforked.join(" and ")} can't fork ${one ? "its" : "their"} conversation and start${one ? "s" : ""} fresh.` : undefined;
-		return { roles, rounds: this.rounds, finish: this.finish, resume, restore: { events: this.history(), title: this.title, lastTask: this.lastTask }, ...(note && { note }) };
+		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, resume, restore: { events: this.history(), title: this.title, lastTask: this.lastTask }, ...(note && { note }) };
 	}
 
 	/** The session's sidebar entry, less its id. */
@@ -483,6 +489,7 @@ export class Session {
 			model,
 			...(fallbackModels && { fallbackModels }),
 			effort: kind === "claude" ? effort : undefined,
+			...(role === this.primary && { implementer: { ...this.implementer } }),
 			askPermission: (req) => this.askPermission(role, req),
 			askQuestion: (questions) => this.askQuestion(role, questions),
 			onOutstandingQuestion: (q) => void this.outstanding.push(q),
@@ -1039,6 +1046,22 @@ export class Session {
 		this.assertLoop();
 		if (!FINISHES.includes(finish)) throw new Error(`Finish must be one of ${FINISHES.join(", ")}.`);
 		this.finish = finish;
+		this.emitState();
+	}
+
+	/** Changes the model and/or effort of the primary agent's implementer subagents; applies from its next query, so
+	 *  it works mid-turn. Omitted fields keep their value. */
+	setImplementer(change: { model?: string; effort?: Effort }) {
+		const backend = this.backends[this.primary]!;
+		if (!backend.setImplementer) throw new Error(`The ${this.primary}'s backend has no implementer subagents.`);
+		const model = change.model ?? this.implementer.model;
+		const effort = change.effort ?? this.implementer.effort;
+		if (!isValidImplementerModel(model)) throw new Error("Implementer model must be an alias (sonnet, opus, haiku, fable), inherit, or a Claude model id (claude-…).");
+		if (!EFFORTS.includes(effort)) throw new Error(`Unknown effort "${effort}".`);
+		const next = { model, effort };
+		this.implementer = next;
+		backend.setImplementer({ ...next });
+		this.emit({ type: "info", role: this.primary, text: `Implementers set to ${next.model} · ${next.effort}.`, setting: "implementer" });
 		this.emitState();
 	}
 

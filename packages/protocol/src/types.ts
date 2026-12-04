@@ -254,6 +254,9 @@ export interface BackendOptions {
 	effort?: Effort;
 	/** Simplifier: must not modify files (Claude: read-only tools; agy: plan mode). */
 	readOnly: boolean;
+	/** The model and effort of the builder's `implementer` subagents (Claude, non-read-only backends only); default
+	 *  DEFAULTS.implementer. */
+	implementer?: ImplementerSettings;
 	/** Skip permission prompts entirely. */
 	yolo?: boolean;
 	/** Asked before a tool that is not auto-approved runs. Resolve true to allow. */
@@ -288,6 +291,9 @@ export interface Backend {
 	getEffort(): Effort | undefined;
 	/** On agy, switches to the sibling model id; throws if the id has no effort suffix. */
 	setEffort(effort: Effort): Promise<void>;
+	/** Changes the implementer subagents' model and effort; takes effect on the next query. Absent when the backend
+	 *  has no implementer subagents (agy). */
+	setImplementer?(settings: ImplementerSettings): void;
 	/** Run one turn in this backend's ongoing conversation. Never called concurrently. */
 	send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult>;
 	/** Inject a user message into the running turn. Resolves false if it could not be taken. A backend that can
@@ -314,11 +320,41 @@ export interface Backend {
 	close(): Promise<void>;
 }
 
+/** The builder's `implementer` subagents (Claude only). model: a Claude model alias ("sonnet", "opus", "haiku",
+ *  "fable"), "inherit" for the builder's own model, or a full Claude model id such as "claude-sonnet-5-5". */
+export interface ImplementerSettings {
+	model: string;
+	effort: Effort;
+}
+
+/** The implementer models the page offers; any Claude model id is accepted too (see isValidImplementerModel). */
+export const IMPLEMENTER_MODELS: readonly { id: string; label: string }[] = [
+	{ id: "inherit", label: "Same as builder" },
+	{ id: "fable", label: "Fable" },
+	{ id: "opus", label: "Opus" },
+	{ id: "sonnet", label: "Sonnet" },
+	{ id: "haiku", label: "Haiku" },
+];
+
+/** An implementer model: a listed alias (or "inherit"), or a Claude model id such as "claude-sonnet-5-5", including
+ *  Vertex ("claude-sonnet-4-5@20250929") and Bedrock ("us.anthropic.claude-sonnet-4-5-20250929-v1:0", "us-gov.anthropic.…") forms,
+ *  optionally with a "[1m]"-style suffix. Lowercase only. */
+export const isValidImplementerModel = (m: unknown): m is string =>
+	typeof m === "string" && (IMPLEMENTER_MODELS.some((x) => x.id === m) || /^(?:(?:[a-z][a-z-]*\.)?anthropic\.)?claude-[a-z0-9][a-z0-9.@:-]{0,90}(?:\[[a-z0-9]+\])?$/.test(m));
+
+/** `v` as implementer settings when it holds a valid model and effort; otherwise undefined. */
+export function parseImplementer(v: unknown): ImplementerSettings | undefined {
+	if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+	const { model, effort } = v as Record<string, unknown>;
+	return isValidImplementerModel(model) && EFFORTS.includes(effort as Effort) ? { model, effort: effort as Effort } : undefined;
+}
+
 export const DEFAULTS = {
 	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "medium" as Effort },
 	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
 	rounds: 2,
 	finish: "multi" as Finish,
+	implementer: { model: "sonnet", effort: "medium" } as ImplementerSettings,
 };
 
 /** How a finished loop delivers its changes: atomic commits on the current branch (multi), a pull request, or
@@ -370,6 +406,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "setEffort"; role: Role; effort: Effort }
 	| { type: "setRounds"; rounds: number }
 	| { type: "setFinish"; finish: Finish }
+	/** Change the primary agent's implementer subagents' model and/or effort (omitted fields keep their value). */
+	| { type: "setImplementer"; model?: string; effort?: Effort }
 	| { type: "listModels" }
 	/** Change settings: global keys are saved to settings.json, launch keys kept in memory; unknown keys are ignored. */
 	| { type: "setSettings"; settings: Partial<Settings> }

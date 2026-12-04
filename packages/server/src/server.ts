@@ -339,6 +339,8 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			return session.setRounds(Number(m.rounds));
 		case "setFinish":
 			return session.setFinish(m.finish);
+		case "setImplementer":
+			return session.setImplementer({ model: m.model, effort: m.effort });
 		case "listModels":
 			return reply({ type: "models", models: await session.listModels() });
 		case "permission":

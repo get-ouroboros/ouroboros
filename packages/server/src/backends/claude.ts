@@ -20,7 +20,7 @@ import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
-import { type AgentEvent, type Backend, type BackendOptions, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
@@ -34,7 +34,8 @@ type ToolInfo = Omit<Extract<AgentEvent, { type: "tool" }>, "type" | "id" | "sta
 
 const STATIC_MODELS = ["claude-mythos-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
-const IMPLEMENTER: AgentDefinition = {
+/** The builder's `implementer` subagent, running on the given model and effort. */
+const implementerAgent = ({ model, effort }: ImplementerSettings): AgentDefinition => ({
 	description:
 		"Implements a well-defined piece of code: give it the goal, the files involved and any constraints. " +
 		"It writes the code, checks it, and reports what it changed.",
@@ -43,9 +44,9 @@ const IMPLEMENTER: AgentDefinition = {
 		"make the changes, and check they work (type-check or run tests when that is cheap). " +
 		"Stay within the scope you were given. When done, report briefly which files you changed, " +
 		"what you changed, and anything left unfinished or uncertain.",
-	model: "sonnet",
-	effort: "medium",
-};
+	model,
+	effort,
+});
 
 const READ_ONLY_TOOLS = ["Read", "Grep", "Glob", "Bash"];
 
@@ -145,6 +146,7 @@ export class ClaudeBackend implements Backend {
 	private effort: Effort | undefined;
 	/** Models to fall back to, in order, while the current one is unavailable; cleared by an explicit setModel. */
 	private fallbacks: string[];
+	private implementer: ImplementerSettings;
 	private sessionId: string | undefined;
 	private window?: number; // context window the SDK reported for the current model
 	private contextUsed?: number; // last context count emitted
@@ -168,6 +170,7 @@ export class ClaudeBackend implements Backend {
 		this.role = opts.role;
 		this.model = opts.model;
 		this.fallbacks = [...(opts.fallbackModels ?? [])];
+		this.implementer = { ...(opts.implementer ?? DEFAULTS.implementer) };
 		this.effort = opts.effort;
 		const onQuestion = opts.onOutstandingQuestion;
 		if (onQuestion) this.questions = questionTools((q) => onQuestion({ ...q, role: this.role }));
@@ -223,6 +226,10 @@ export class ClaudeBackend implements Backend {
 
 	getEffort(): Effort | undefined {
 		return this.effort;
+	}
+
+	setImplementer(settings: ImplementerSettings): void {
+		this.implementer = { ...settings };
 	}
 
 	async setEffort(effort: Effort): Promise<void> {
@@ -585,7 +592,7 @@ export class ClaudeBackend implements Backend {
 			settingSources: ["user", "project", "local"],
 			systemPrompt: { type: "preset", preset: "claude_code", append: onFeedback ? `${append}\n\n${FEEDBACK_NOTE}${listFeedback ? ` ${FEEDBACK_LIST_NOTE}` : ""}` : append },
 		};
-		if (!readOnly) options.agents = { implementer: IMPLEMENTER };
+		if (!readOnly) options.agents = { implementer: implementerAgent(this.implementer) };
 		else {
 			options.tools = [...READ_ONLY_TOOLS, ...(reviewers ? ["Agent"] : [])];
 			if (reviewers) options.agents = { reviewer: REVIEWER };

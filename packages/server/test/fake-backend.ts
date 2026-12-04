@@ -1,6 +1,6 @@
 // In-memory Backend for tests. Replies are scripted; "hang" waits until interrupt().
 
-import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ImplementerSettings, ModelInfo, Role, TurnResult } from "@zolbooo/ouroboros-protocol/types";
 import { parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
 
 export type Reply = string | TurnResult | "hang" | ((prompt: string, onEvent: (e: AgentEvent) => void) => Promise<TurnResult>);
@@ -21,6 +21,9 @@ export class FakeBackend implements Backend {
 	private model: string;
 	private effort?: Effort;
 	private cancel?: () => void;
+	/** Like Claude, a "claude" fake has implementer subagents (from opts.implementer, else the defaults). */
+	implementer?: ImplementerSettings;
+	setImplementer?: (settings: ImplementerSettings) => void;
 
 	constructor(
 		readonly kind: BackendKind,
@@ -33,6 +36,10 @@ export class FakeBackend implements Backend {
 	) {
 		this.model = model;
 		this.effort = effort;
+		if (kind === "claude") {
+			this.implementer = opts?.implementer ?? { model: "sonnet", effort: "medium" };
+			this.setImplementer = (settings) => void (this.implementer = settings);
+		}
 	}
 
 	async listModels(): Promise<ModelInfo[]> {

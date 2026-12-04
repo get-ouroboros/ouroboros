@@ -38,6 +38,14 @@ test("the builder plans, may ask questions, and delegates to Sonnet implementers
 	expect(o.agents?.implementer).toMatchObject({ model: "sonnet", effort: "medium" });
 });
 
+test("the implementer subagent follows the options and setImplementer for the next query", () => {
+	const probe = new Probe({ ...base, implementer: { model: "claude-sonnet-5-5", effort: "high" } });
+	expect(probe.options().agents?.implementer).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
+	probe.setImplementer({ model: "inherit", effort: "low" });
+	expect(probe.options().agents?.implementer).toMatchObject({ model: "inherit", effort: "low" });
+	expect(new Probe({ ...base, readOnly: true }).options().agents?.implementer).toBeUndefined();
+});
+
 test("onFeedback turns on the harness feedback server, pre-allows its tool and adds the note; a fresh server each query", () => {
 	const probe = new Probe({ ...base, onFeedback: () => {} });
 	const o = probe.options();

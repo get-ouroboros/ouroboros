@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Session, SessionEvent, SessionState } from "./session.ts";
-import { type Effort, EFFORTS, type Finish, FINISHES, isValidRounds, type Role } from "@zolbooo/ouroboros-protocol/types";
+import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseImplementer, type Role } from "@zolbooo/ouroboros-protocol/types";
 
 export interface SavedRole {
 	/** `kind:model`. */
@@ -23,6 +23,7 @@ export interface SavedSession {
 	/** Loop settings; absent when the session has no loop. */
 	rounds?: number;
 	finish?: Finish;
+	implementer?: ImplementerSettings;
 	/** Loop on/off of the launch the session last ran in; absent when saved before it was stored. */
 	loopEnabled?: boolean;
 	yolo?: boolean;
@@ -83,6 +84,9 @@ export function loadSaved(id: string, dir = sessionsDir(), required: readonly Ro
 	const finish = savedFinish(s.finish);
 	if (finish) s.finish = finish;
 	else delete s.finish;
+	const implementer = parseImplementer(s.implementer);
+	if (implementer) s.implementer = implementer;
+	else delete s.implementer;
 	return s;
 }
 
@@ -123,6 +127,7 @@ export class SessionStore {
 		this.data = { ...init, updatedAt: new Date().toISOString(), roles };
 		if (init.rounds === undefined) delete this.data.rounds;
 		if (init.finish === undefined) delete this.data.finish;
+		if (init.implementer === undefined) delete this.data.implementer;
 	}
 
 	get id(): string {
@@ -141,14 +146,17 @@ export class SessionStore {
 		this.save();
 	}
 
-	/** Model/effort/rounds/finish changes. A different backend kind drops the role's session id. rounds and finish
-	 *  undefined (a session without the loop) leave them out of the saved file. Returns whether anything changed. */
-	update(roles: Partial<Record<Role, { spec: string; effort?: Effort }>>, rounds?: number, finish?: Finish): boolean {
-		let changed = rounds !== this.data.rounds || finish !== this.data.finish;
+	/** Model/effort/rounds/finish/implementer changes. A different backend kind drops the role's session id. rounds and finish
+	 *  undefined (a session without the loop) leave them out of the saved file; implementer undefined (a builder
+	 *  without implementers, such as agy) keeps the saved one. Returns whether anything changed. */
+	update(roles: Partial<Record<Role, { spec: string; effort?: Effort }>>, rounds?: number, finish?: Finish, implementer?: ImplementerSettings): boolean {
+		const cur = this.data.implementer;
+		let changed = rounds !== this.data.rounds || finish !== this.data.finish || (!!implementer && (implementer.model !== cur?.model || implementer.effort !== cur?.effort));
 		if (rounds === undefined) delete this.data.rounds;
 		else this.data.rounds = rounds;
 		if (finish === undefined) delete this.data.finish;
 		else this.data.finish = finish;
+		if (implementer) this.data.implementer = { ...implementer };
 		for (const [role, next] of Object.entries(roles)) {
 			if (!next) continue;
 			const cur = (this.data.roles[role] ??= { spec: next.spec, effort: next.effort });
@@ -251,6 +259,7 @@ export interface WorkspacePrefs {
 	roles?: Partial<Record<Role, { spec: string; effort?: Effort }>>;
 	rounds?: number;
 	finish?: Finish;
+	implementer?: ImplementerSettings;
 	/** The Loop switch's last position. */
 	loopEnabled?: boolean;
 }
@@ -266,6 +275,8 @@ function parsePrefs(v: unknown): WorkspacePrefs {
 	if (isValidRounds(o.rounds)) out.rounds = o.rounds;
 	const finish = savedFinish(o.finish);
 	if (finish) out.finish = finish;
+	const implementer = parseImplementer(o.implementer);
+	if (implementer) out.implementer = implementer;
 	if (typeof o.loopEnabled === "boolean") out.loopEnabled = o.loopEnabled;
 	if (o.roles && typeof o.roles === "object" && !Array.isArray(o.roles)) {
 		const roles: NonNullable<WorkspacePrefs["roles"]> = {};
@@ -307,7 +318,7 @@ export class WorkspacePrefsStore {
 }
 
 /** A session state's model and loop choices, as SessionStore.update takes them. */
-const choices = (s: SessionState) => [s.roles, s.rounds, s.finish] as const;
+const choices = (s: SessionState) => [s.roles, s.rounds, s.finish, s.implementer] as const;
 
 /**
  * Keeps `store` in step with `session`'s model and loop choices, and calls `onChange` with them whenever the
@@ -319,9 +330,9 @@ export function trackChoices(session: Session, store: SessionStore, onChange: (p
 	guard(() => store.update(...choices(session.snapshot())));
 	return session.subscribe((e) => {
 		if (e.type !== "state") return;
-		const [roles, rounds, finish] = choices(e.state);
+		const [roles, rounds, finish, implementer] = choices(e.state);
 		guard(() => {
-			if (store.update(roles, rounds, finish)) onChange({ roles, rounds, finish });
+			if (store.update(roles, rounds, finish, implementer)) onChange({ roles, rounds, finish, implementer });
 		});
 	});
 }
