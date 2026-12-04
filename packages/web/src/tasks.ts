@@ -161,6 +161,7 @@ function renderRow(role: Role, s: Strip, id: string) {
 	q(css.msgInput).setAttribute("aria-label", `Message to the main agent about stopping ${t.description || "the subagent"}`);
 	const body = q(css.body);
 	body.replaceChildren();
+	if (t.command) body.append(el("pre", css.command, t.command));
 	if (t.summary) body.append(el("p", css.summary, t.summary));
 	if (t.output) body.append(el("pre", css.output, t.output));
 	if (!t.summary && !t.output) body.append(el("span", css.empty, t.status === "running" ? "Running…" : `${statusText(t)}; no output.`));

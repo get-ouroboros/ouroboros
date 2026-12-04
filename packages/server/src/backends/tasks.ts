@@ -24,9 +24,11 @@ const SHELL_KINDS = /bash|shell|monitor/i;
 
 const AGENT_KIND = /agent/i;
 
-interface AgentInfo {
+/** What the tool call that started a task said: a subagent's type and report, or a shell task's command. */
+interface StartInfo {
 	type?: string;
 	report?: string;
+	command?: string;
 }
 
 /** The SDK's internal summary for a subagent whose report went to the main agent as a message. */
@@ -42,8 +44,9 @@ export class TaskTracker {
 	constructor(
 		private now: () => number = Date.now,
 		private readOutput: (file: string) => string | undefined = tailFile,
-		/** A subagent task's type and SubagentHandback report, if known (a subagent's task id is its agent id). */
-		private agentInfo: (taskId: string, toolId: string | undefined) => AgentInfo = () => ({}),
+		/** A subagent task's type and SubagentHandback report, or a shell task's command, if known (a subagent's task
+		 *  id is its agent id). */
+		private startInfo: (taskId: string, toolId: string | undefined) => StartInfo = () => ({}),
 	) {}
 
 	/** The task events a system message produces (none for other messages). */
@@ -102,7 +105,7 @@ export class TaskTracker {
 				if (note || AGENT_KIND.test(t.kind ?? "")) {
 					// A subagent's report: the SDK's summary is only a note that it was delivered elsewhere.
 					t.kind ??= "local_agent";
-					const report = this.agentInfo(t.id, t.toolId).report?.trim();
+					const report = this.startInfo(t.id, t.toolId).report?.trim();
 					if (report) t.output = report;
 				} else if (msg.output_file && (!t.kind || SHELL_KINDS.test(t.kind))) {
 					const out = this.readOutput(msg.output_file);
@@ -164,10 +167,9 @@ export class TaskTracker {
 
 	private emit(t: Tracked): TaskEvent[] {
 		if (!t.bg || t.hidden) return [];
-		if (!t.subagentType && AGENT_KIND.test(t.kind ?? "")) {
-			const type = this.agentInfo(t.id, t.toolId).type;
-			if (type) t.subagentType = type;
-		}
+		const { type, command } = this.startInfo(t.id, t.toolId);
+		if (type && !t.subagentType && AGENT_KIND.test(t.kind ?? "")) t.subagentType = type;
+		if (command) t.command = command;
 		const { bg: _b, hidden: _h, ...task } = t;
 		return [{ type: "task", ...task }];
 	}

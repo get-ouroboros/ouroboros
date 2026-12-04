@@ -118,6 +118,8 @@ export interface BackgroundTask {
 	/** For a subagent task: the subagent's type, e.g. "implementer". */
 	subagentType?: string;
 	description: string;
+	/** For a shell task (or Monitor): the full command it runs. */
+	command?: string;
 	/** The tool call that started it. */
 	toolId?: string;
 	/** The subagent tool call it runs under, if a subagent started it. */

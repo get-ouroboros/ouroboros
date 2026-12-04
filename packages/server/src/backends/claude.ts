@@ -279,6 +279,7 @@ export class ClaudeBackend implements Backend {
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		const subContext = new Map<string, number>(); // Agent tool id -> its subagent's last reported context
 		const subTypes = new Map<string, string>(); // Agent tool id -> its subagent_type
+		const commands = new Map<string, string>(); // Bash/Monitor tool id -> its command
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
 		let tokens: ContextTokens | undefined; // the last main-agent response's counts
@@ -287,6 +288,7 @@ export class ClaudeBackend implements Backend {
 		const tasks = new TaskTracker(undefined, undefined, (taskId, toolId) => ({
 			type: this.agentTypes.get(taskId) ?? (toolId ? subTypes.get(toolId) : undefined),
 			report: agentReports.get(taskId),
+			command: toolId ? commands.get(toolId) : undefined,
 		}));
 		// Every prompt has been answered but background tasks were still running: the turn stays open (the query, and
 		// so the tasks, end when it closes) and the model's replies to their notifications still belong to it.
@@ -352,6 +354,7 @@ export class ClaudeBackend implements Backend {
 						if (block.type === "tool_use") {
 							const args = (block.input ?? {}) as Record<string, unknown>;
 							if ((block.name === "Agent" || block.name === "Task") && typeof args.subagent_type === "string") subTypes.set(block.id, args.subagent_type);
+							if (typeof args.command === "string") commands.set(block.id, args.command);
 							const sent = agentMessage(block.name, args);
 							if (sent) {
 								messages.add(block.id);

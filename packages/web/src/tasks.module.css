@@ -23,6 +23,8 @@
 .body { padding: 4px 8px 8px; border-top: 1px solid var(--line); }
 .summary { color: var(--text-soft); margin: 0 0 4px; white-space: pre-wrap; }
 .output { margin: 0; padding: 6px 8px; background: var(--sunken); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow-y: auto; }
+.command { margin: 0 0 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10rem; overflow-y: auto; }
+.command::before { content: "$ "; color: var(--muted); }
 .empty { color: var(--muted); font-size: 12px; }
 @keyframes pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
