@@ -22,9 +22,10 @@ const COMMANDS: { name: string; hint: string; arg?: boolean }[] = [
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
+	{ name: "/now", hint: "Send as a plain message, without starting a loop or plan", arg: true },
+	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
 	{ name: "/plan", hint: "Toggle plan mode" },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true },
-	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
 	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
 	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
 ];
@@ -396,12 +397,6 @@ function createPane(role: Role) {
 				p.input.value = "";
 				return newSessionHere(newCmd[1]?.trim());
 			}
-			if (text === "/plan" && role === primaryRole()) {
-				if (!hasFeature("plan")) return flash("This session has no plan mode.");
-				p.input.value = "";
-				setPlan(!planMode);
-				return flash(`Plan mode ${planMode ? "on" : "off"}.`);
-			}
 			// "/loop": toggle the Loop switch; "/loop <n>": turn it on with n review rounds (0-20).
 			const loopCmd = /^\/loop(?:\s+(\S+))?$/.exec(text);
 			if (loopCmd && role === primaryRole()) {
@@ -419,11 +414,11 @@ function createPane(role: Role) {
 				if (!loopMode()) setLoop(true);
 				return flash(`Loop on with ${rounds} review round${rounds === 1 ? "" : "s"}.`);
 			}
-			if (text === "/rc" || text === "/remote-control") {
-				if (!isOnline()) return;
+			if (text === "/plan" && role === primaryRole()) {
+				if (!hasFeature("plan")) return flash("This session has no plan mode.");
 				p.input.value = "";
-				pinLog(p);
-				return enableRemoteControl(p.log);
+				setPlan(!planMode);
+				return flash(`Plan mode ${planMode ? "on" : "off"}.`);
 			}
 			// "/effort": show this agent's effort; "/effort <level>": set it (agy: switch to the sibling model id).
 			const effortCmd = /^\/effort(?:\s+(\S+))?$/.exec(text);
@@ -443,6 +438,12 @@ function createPane(role: Role) {
 				p.input.value = "";
 				return sendEffort(role, r.spec, effort, r.spec);
 			}
+			if (text === "/rc" || text === "/remote-control") {
+				if (!isOnline()) return;
+				p.input.value = "";
+				pinLog(p);
+				return enableRemoteControl(p.log, text);
+			}
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
 			if (btw) {
@@ -461,13 +462,15 @@ function createPane(role: Role) {
 				return flash(e instanceof Error ? e.message : String(e));
 			}
 			// "/after message": waits for the loop (or the running turn) to end, then goes as a turn of its own.
-			const after = /^\/after(?:\s+([\s\S]*))?$/.exec(text);
-			if (after) {
-				const body = after[1]?.trim() ?? "";
+			// "/now message": a plain chat turn even when Loop or Plan is on; a steer while the role is working.
+			const cmd = /^\/(after|now)(?:\s+([\s\S]*))?$/.exec(text);
+			if (cmd) {
+				const body = cmd[2]?.trim() ?? "";
 				if (!body && !images.length) {
 					p.input.value = text;
-					return flash("Type a message after /after.");
+					return flash(`Type a message after /${cmd[1]}.`);
 				}
+				if (cmd[1] === "now") return routeMessage(p, body, images, true);
 				pinLog(p);
 				return send({ type: "after", role, text: body, ...(images.length && { images }) });
 			}
@@ -1270,9 +1273,10 @@ function pinLog(p: Pane) {
 	p.log.scrollTop = p.log.scrollHeight;
 }
 
-/** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else plan, loop or chat. */
-function routeMessage(p: Pane, text: string, images: ImageAttachment[] = []) {
+/** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else plan, loop or chat. plain: a chat even when Loop or Plan would take it (/now). */
+function routeMessage(p: Pane, text: string, images: ImageAttachment[] = [], plain = false) {
 	const role = p.role;
+	const auto = !plain && role === primaryRole(); // Loop and Plan only take the primary role's messages
 	const extra = images.length ? { images } : {};
 	pinLog(p);
 	// During a loop a waiting role's message is queued for its next loop prompt.
@@ -1280,9 +1284,8 @@ function routeMessage(p: Pane, text: string, images: ImageAttachment[] = []) {
 		const v = p.viewing;
 		const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
 		send({ type: "steer", role, text, ...extra, ...to });
-	}
-	else if (role === primaryRole() && planOn()) send({ type: "plan", text, ...extra });
-	else send(role === primaryRole() && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+	} else if (auto && planOn()) send({ type: "plan", text, ...extra });
+	else send(auto && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
 }
 
 /** Send a message from outside the composer (its draft and attachments untouched); false when its Send is disabled. */
@@ -1382,9 +1385,11 @@ export function resendLocked(role: Role): boolean {
 }
 
 /** /rc: asks the server to serve the page on the tailnet, then shows the Phone URL (or why not) in the log. */
-async function enableRemoteControl(log: HTMLElement) {
+async function enableRemoteControl(log: HTMLElement, command: string) {
+	const said = el("div", `${tr.userWrap} ${tr.msg}`);
+	said.append(el("div", tr.user, command));
 	const note = el("div", tr.notice, "Starting remote control…");
-	log.append(note);
+	log.append(said, note);
 	let r: { url?: string; error?: string };
 	try {
 		r = await request<Extract<ServerMessage, { type: "remoteEnabled" }>>({ type: "enableRemote" } satisfies ClientMessage, { timeoutMs: 60_000 });
