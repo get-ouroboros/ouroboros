@@ -146,12 +146,42 @@ const INLINE = /(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)|`+|\*\*[^*\n]+\*\*|__[^_\n]+
 
 function inline(target: HTMLElement, text: string) {
 	let last = 0;
-	for (const m of text.matchAll(INLINE)) {
+	const re = new RegExp(INLINE); // own lastIndex: token() recurses into inline()
+	for (let m; (m = re.exec(text)); ) {
 		if (m.index > last) target.append(document.createTextNode(text.slice(last, m.index)));
-		last = m.index + m[0].length;
-		token(target, m[0], m[1]?.length);
+		const end = m[0][0] === "`" && m[0][1] !== "`" ? escapedSpanEnd(text, m.index) : 0;
+		if (end) {
+			token(target, text.slice(m.index, end).replaceAll("\\`", "`"), 1);
+			re.lastIndex = end;
+		} else token(target, m[0], m[1]?.length);
+		last = re.lastIndex;
 	}
 	if (last < text.length) target.append(document.createTextNode(text.slice(last)));
+}
+
+/**
+ * Agents write code holding template literals as `` `a = \`x ${`y`}\`` ``: not CommonMark, which has no escapes in
+ * code spans and would close the span at the first `\``. Where a single-backtick span's first `\`` opens something
+ * (no space after it, so `` `C:\` `` and `` `\` `` stay as they are), backticks are paired as escaped ones: the span
+ * runs to the bare backtick after they balance, and those in between are literal. Bare backticks inside belong to
+ * nested literals and so come in pairs; an odd count means separate spans ending in `\`, as in `` `C:\`, `D:\` ``.
+ * `start` is a single-backtick opener. Returns the end, or 0.
+ */
+function escapedSpanEnd(text: string, start: number): number {
+	let escaped = 0;
+	let nested = 0;
+	for (let j = start + 1; j < text.length && text[j] !== "\n"; j++) {
+		if (text[j] === "\\" && text[j + 1] === "`") {
+			if (++escaped === 1 && !/[^\s`]/.test(text[j + 2] ?? "")) return 0;
+			if (escaped % 2 === 0 && nested % 2) return 0;
+			j++;
+		} else if (text[j] === "`") {
+			if (!escaped) return 0; // a plain span: the regex already paired it
+			if (escaped % 2 === 0) return text[j + 1] === "`" ? 0 : j + 1;
+			nested++;
+		}
+	}
+	return 0;
 }
 
 /** One INLINE match; `fence` is the backtick run length when it is a code span. */

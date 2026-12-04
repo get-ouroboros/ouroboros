@@ -85,6 +85,28 @@ describe("inline code spans", () => {
 		expect(render("a ``b` c")).toBe("<p>a ``b` c</p>");
 	});
 
+	test("a span holding an escaped template literal stays one span", () => {
+		const md =
+			'compute it in `findingPrepare.title = why ?? \\`Start a reporter for ${n === 1 ? "the checked finding" : `each of the ${n} checked findings`}\\``. Since `syncLive()` now';
+		expect(render(md)).toBe(
+			'<p>compute it in <code>findingPrepare.title = why ?? `Start a reporter for ${n === 1 ? "the checked finding" : `each of the ${n} checked findings`}`</code>. Since <code>syncLive()</code> now</p>',
+		);
+		expect(render("a `foo(\\`x\\`) bar` b")).toBe("<p>a <code>foo(`x`) bar</code> b</p>");
+	});
+
+	test("spans ending in a backslash are not taken for escaped backticks", () => {
+		expect(render("path `C:\\` and `\\` here")).toBe("<p>path <code>C:\\</code> and <code>\\</code> here</p>");
+		expect(render("Copy `C:\\src\\`, `D:\\dst\\`, then run `make`.")).toBe(
+			"<p>Copy <code>C:\\src\\</code>, <code>D:\\dst\\</code>, then run <code>make</code>.</p>",
+		);
+		expect(render("Use `C:\\`, `D:\\` and `E`.")).toBe("<p>Use <code>C:\\</code>, <code>D:\\</code> and <code>E</code>.</p>");
+	});
+
+	test("an escaped span still streaming renders as CommonMark until it closes", () => {
+		expect(render("a `x = \\`y")).toBe("<p>a <code>x = \\</code>y</p>");
+		expect(render("a `x = \\`y\\``")).toBe("<p>a <code>x = `y`</code></p>");
+	});
+
 	test("other inline markup still works around code", () => {
 		expect(render("**[x.ts](file:///x.ts)** — remove `y`")).toBe("<p><strong><span>x.ts</span></strong> — remove <code>y</code></p>");
 	});
