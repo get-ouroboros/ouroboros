@@ -86,6 +86,10 @@
 .cmdMenu {
 	position: absolute; left: 8px; right: 8px; bottom: calc(100% + 6px); z-index: 5;
 	margin: 0; padding: 4px; list-style: none;
+	/* long lists (the models) scroll; --room is the space above the composer, set by script since the pane clips */
+	max-height: min(22rem, var(--room, 50dvh)); overflow-y: auto; overscroll-behavior: contain;
+	/* taps pick rather than select text or zoom; vertical swipes still scroll */
+	user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y;
 	background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-focus);
 	/* names and hints in two shared columns, so every hint starts at the same x */
 	display: grid; grid-template-columns: max-content 1fr;

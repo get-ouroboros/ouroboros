@@ -670,6 +670,11 @@ function initCommandHighlight(input: HTMLTextAreaElement, mirror: HTMLElement) {
 	input.addEventListener("scroll", () => (mirror.scrollTop = input.scrollTop));
 }
 
+/** The menu row an event landed in. Older WebKit can target a touch at the Text node inside a row's span. */
+function targetRow(t: EventTarget | null): Element | null {
+	return (t instanceof Element ? t : t instanceof Node ? t.parentElement : null)?.closest("li") ?? null;
+}
+
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
 function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) => boolean {
 	let matches: { name: string; hint: string; value: string }[] = [];
@@ -679,25 +684,133 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		matches = [];
 	};
 	const pick = (i: number) => {
-		const cmd = matches[i]!;
+		const cmd = matches[i];
+		if (!cmd) return;
 		p.input.value = cmd.value;
-		close();
-		p.input.focus();
+		if (document.activeElement !== p.input) p.input.focus({ preventScroll: true });
+		// As if typed: the draft is saved, and update() offers what comes next, e.g. the models after "/model ".
+		p.input.dispatchEvent(new Event("input", { bubbles: true }));
 	};
+	const rowIndex = (li: Element | null | undefined) => (li?.parentElement === list ? [...list.children].indexOf(li) : -1);
+	// When the list last scrolled under a finger (or momentum); scrolls select() makes itself don't count.
+	let scrolledAt = -Infinity;
+	let ownScrollTop = 0;
+	list.addEventListener("scroll", () => list.scrollTop !== ownScrollTop && (scrolledAt = performance.now()), { passive: true });
+	const select = (i: number, scroll: boolean) => {
+		active = i;
+		for (const [j, li] of [...list.children].entries()) li.setAttribute("aria-selected", String(j === i));
+		if (scroll) list.children[i]?.scrollIntoView({ block: "nearest" });
+		ownScrollTop = list.scrollTop;
+	};
+	// The pane clips the menu, so cap it to the room above the composer (less the 6px gap and a margin).
+	const sizeRoom = () => {
+		const room = Math.max(0, p.form.getBoundingClientRect().top - p.root.getBoundingClientRect().top - 14);
+		list.style.setProperty("--room", `${room}px`);
+	};
+	// The pane shrinks when the iPhone keyboard opens (keyboard.ts), and the composer grows with its text.
+	const resized = new ResizeObserver(() => list.hidden || sizeRoom());
+	resized.observe(p.root);
+	resized.observe(p.form);
+
+	// A press on the menu keeps it open even if the textarea blurs before the click lands. Every press
+	// resets it, and a press that never becomes a click (long press, drag away) clears it once released.
+	let pressing = false;
+	let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+	const release = () => {
+		clearTimeout(releaseTimer);
+		pressing = false;
+		// A press that turned into a scroll or a drag away: close as the blur would have.
+		if (document.activeElement !== p.input) close();
+	};
+	document.addEventListener(
+		"pointerdown",
+		(e) => {
+			clearTimeout(releaseTimer);
+			pressing = e.button === 0 && list.contains(e.target as Node);
+		},
+		true,
+	);
+	// Runs after any click the release produces, which cancels it.
+	document.addEventListener("pointerup", () => pressing && (releaseTimer = setTimeout(release)));
+	list.addEventListener("pointercancel", release);
+	// Mouse: keep the textarea focused.
+	list.addEventListener("mousedown", (e) => e.preventDefault());
+	// A click or tap on a row picks it; one between rows just returns to typing.
+	const activate = (li: Element | null | undefined) => {
+		clearTimeout(releaseTimer);
+		pressing = false;
+		const i = rowIndex(li);
+		if (i >= 0) pick(i);
+		else p.input.focus({ preventScroll: true });
+	};
+	// Set when touchend turns a touch down: the browser's own tap slop may still make a click of it.
+	let ignoreClickUntil = 0;
+	// Mouse, trackpad and assistive-technology activation.
+	list.addEventListener("click", (e) => {
+		if (performance.now() < ignoreClickUntil && (e as PointerEvent).pointerType !== "mouse") return;
+		activate(targetRow(e.target));
+	});
+
+	// Touch: a tap is handled on touchend, whose preventDefault keeps iOS Safari from blurring the textarea
+	// (and bouncing the keyboard) and suppresses the emulated mouse events and click. A finger that moved,
+	// or a list that scrolled or was still scrolling (a touch that stops momentum stops it at once, so
+	// scrollTop alone can't tell), is a scroll, not a pick.
+	let tap: { id: number; x: number; y: number; scrollTop: number; li: Element | null } | undefined;
+	const tapTouch = (e: TouchEvent) => [...e.changedTouches].find((t) => t.identifier === tap?.id);
+	const moved = (t: Touch) => !tap || Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 10 || list.scrollTop !== tap.scrollTop;
+	list.addEventListener(
+		"touchstart",
+		(e) => {
+			const t = e.touches.length === 1 && performance.now() - scrolledAt > 100 ? e.changedTouches[0] : undefined;
+			tap = t && { id: t.identifier, x: t.clientX, y: t.clientY, scrollTop: list.scrollTop, li: targetRow(e.target) };
+		},
+		{ passive: true },
+	);
+	list.addEventListener(
+		"touchmove",
+		(e) => {
+			const t = tapTouch(e);
+			if (t && moved(t)) tap = undefined;
+		},
+		{ passive: true },
+	);
+	list.addEventListener("touchcancel", () => {
+		tap = undefined;
+		release();
+	});
+	list.addEventListener(
+		"touchend",
+		(e) => {
+			const t = tapTouch(e);
+			const li = tap?.li;
+			const isTap = t && !moved(t);
+			tap = undefined;
+			if (!isTap) {
+				ignoreClickUntil = performance.now() + 500;
+				return release();
+			}
+			e.preventDefault();
+			activate(li);
+		},
+		{ passive: false },
+	);
+	// The row under the mouse is the selected one, so Enter never picks a different row than it shows.
+	list.addEventListener("pointermove", (e) => {
+		if (e.pointerType !== "mouse") return;
+		const i = rowIndex(targetRow(e.target));
+		if (i >= 0) select(i, false);
+	});
+
 	const render = () => {
 		list.replaceChildren(
-			...matches.map((cmd, i) => {
+			...matches.map((cmd) => {
 				const li = el("li", c.cmd);
 				li.setAttribute("role", "option");
-				li.setAttribute("aria-selected", String(i === active));
 				li.append(el("span", `${c.cmdName} ${ui.mono}`, cmd.name), el("span", c.cmdHint, cmd.hint));
-				li.addEventListener("mousedown", (e) => {
-					e.preventDefault();
-					pick(i);
-				});
 				return li;
 			}),
 		);
+		select(active, true);
 	};
 	const update = () => {
 		const v = p.input.value;
@@ -717,16 +830,18 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		}
 		active = 0;
 		list.hidden = !matches.length;
+		if (matches.length) sizeRoom();
 		render();
 	};
 	p.input.addEventListener("input", update);
-	p.input.addEventListener("blur", close);
+	p.input.addEventListener("blur", () => pressing || close());
+	// Sending clears the field without an input event.
+	p.form.addEventListener("submit", close);
 	return (ev) => {
 		if (list.hidden || ev.isComposing) return false;
-		if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-			active = (active + (ev.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
-			render();
-		} else if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey && !ev.altKey)) pick(active);
+		const n = matches.length;
+		if (ev.key === "ArrowDown" || ev.key === "ArrowUp") select((active + (ev.key === "ArrowDown" ? 1 : n - 1)) % n, true);
+		else if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey && !ev.altKey)) pick(active);
 		else if (ev.key === "Escape") close();
 		else return false;
 		ev.preventDefault();
