@@ -1172,8 +1172,7 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		}
 		case "phase":
-			// The opening build is the builder's alone: in the simplifier pane it would head nothing.
-			appendAll(e.text === "build" ? primaryRole() : undefined, () => el("div", css.phase, cap(e.text)));
+			appendAll(e.role, () => el("div", css.phase, cap(e.text)));
 			break;
 		case "loop-end": {
 			const cost = e.costUsd != null ? ` · ${money(e.costUsd)}` : "";

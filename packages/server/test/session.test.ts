@@ -140,12 +140,12 @@ test("a finished loop ends with a builder turn that commits or opens a PR, per t
 	simplifier.replies = ["NO_SUGGESTIONS", "NO_SUGGESTIONS"];
 	await session.startLoop("add a parser");
 	expect(builder.prompts).toEqual(["add a parser", FINISH_PROMPTS.commit]);
-	expect(events).toContainEqual({ type: "phase", text: "Committing" });
+	expect(events).toContainEqual({ type: "phase", text: "Committing", role: "builder" });
 	session.setFinish("pr");
 	builder.replies = ["built", "https://example.com/pr/1"];
 	await session.startLoop("add more");
 	expect(builder.prompts.slice(2)).toEqual(["add more", FINISH_PROMPTS.pr]);
-	expect(events).toContainEqual({ type: "phase", text: "Opening the pull request" });
+	expect(events).toContainEqual({ type: "phase", text: "Opening the pull request", role: "builder" });
 	expect(events.filter((e) => e.type === "turn-start" && e.role === "builder")).toHaveLength(4);
 });
 
@@ -156,7 +156,7 @@ test("custom finish hands the builder the task, which says how to deliver", asyn
 	await session.startLoop("add a parser, then open a draft PR");
 	expect(builder.prompts[1]).toContain(FINISH_PROMPTS.custom);
 	expect(builder.prompts[1]).toContain("open a draft PR");
-	expect(events).toContainEqual({ type: "phase", text: "Delivering the changes" });
+	expect(events).toContainEqual({ type: "phase", text: "Delivering the changes", role: "builder" });
 });
 
 test("multi-commit finish asks for separate atomic commits", async () => {

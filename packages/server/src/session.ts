@@ -857,10 +857,10 @@ export class Session {
 	/** One more builder turn that commits, opens a pull request, or does what the task asked, per the finish setting. */
 	private async finishTurn(signal: AbortSignal, task?: string): Promise<void> {
 		if (signal.aborted) return;
-		this.emit({ type: "phase", text: FINISH_PHASES[this.finish] });
+		const b = this.primary;
+		this.emit({ type: "phase", text: FINISH_PHASES[this.finish], role: b });
 		// Custom mode carries the task, since it says how to deliver.
 		const prompt = this.finish === "custom" && task ? `${FINISH_PROMPTS.custom}\n\nOriginal task:\n${task}` : FINISH_PROMPTS[this.finish];
-		const b = this.primary;
 		this.beginTurn(b);
 		try {
 			this.endTurn(b, await this.withSteers(b).send(prompt, (e) => this.onAgentEvent(b, e)));
@@ -974,7 +974,7 @@ export class Session {
 				signal: ctl.signal,
 				handedOver: () => this.handingOver,
 				onEvent: (role, e) => this.onAgentEvent(pane(role), e),
-				onPhase: (text) => this.emit({ type: "phase", text }),
+				onPhase: (text, role) => this.emit({ type: "phase", text, ...(role && { role: pane(role) }) }),
 				onTurnStart: (role) => this.beginTurn(pane(role)),
 				onTurnEnd: (role, result) => this.endTurn(pane(role), result),
 			});

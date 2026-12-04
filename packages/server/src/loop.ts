@@ -17,7 +17,7 @@ export interface LoopOptions {
 	builder: Pick<Backend, "send" | "interrupt">;
 	simplifier: Pick<Backend, "send" | "interrupt">;
 	onEvent: (role: Role, e: AgentEvent) => void;
-	onPhase: (phase: string) => void;
+	onPhase: (phase: string, role?: Role) => void;
 	/** Optional hooks around each agent turn (the session uses them to tag events with turn ids). */
 	onTurnStart?: (role: Role) => void;
 	onTurnEnd?: (role: Role, result: TurnResult) => void;
@@ -147,7 +147,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 		const start: LoopStep = o.resume?.step ?? (o.skipBuild ? { phase: "review", round: 1 } : { phase: "build" });
 		if (o.signal?.aborted) return finish(0, "cancelled", "cancelled", start);
 		if (start.phase === "build") {
-			o.onPhase("build");
+			o.onPhase("build", "builder");
 			const r = await turn("builder", o.task!);
 			const h = halt(r);
 			if (h) return finish(0, h, failed(h, "builder"), start);

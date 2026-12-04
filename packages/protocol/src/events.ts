@@ -86,7 +86,8 @@ export type SessionEvent =
 	| { type: "turn-start"; role: Role; turn: number; agent?: "planner"; model?: string }
 	| { type: "agent"; role: Role; turn: number; event: AgentEvent }
 	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number }
-	| { type: "phase"; text: string }
+	/** role: set when the phase heads one pane only (the opening build, the finish turn); otherwise it shows in every pane. */
+	| { type: "phase"; text: string; role?: Role }
 	| { type: "loop-end"; rounds: number; stopped: string; costUsd?: number }
 	/** Questions the role's agents queued with submit_question, shown once the loop (or the turn, with no loop)
 	 *  finished; one event per pane. */
