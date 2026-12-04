@@ -6,6 +6,7 @@
 import type { Role, SessionSummary } from "@zolbooo/ouroboros-protocol";
 import { send, sessionId, switchSession } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
+import { version } from "../package.json";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
@@ -146,7 +147,7 @@ export function initSidebar() {
 		if (root !== undefined) openFolderDialog(root);
 	});
 	list = el("ul", s.list);
-	nav.append(folderButton, list);
+	nav.append(folderButton, list, el("p", s.version, `Ouroboros v${version}`));
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
