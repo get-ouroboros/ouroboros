@@ -438,7 +438,26 @@ export type ClientMessage = { id?: string } & (
 	| { type: "stopTask"; role: Role; taskId: string; message?: string }
 	/** Delete a feedback entry by its id; every client then gets the updated { type: "feedback" } list. */
 	| { type: "deleteFeedback"; feedbackId: string }
+	/** Attach this client to the session's terminal (a shell in its cwd), starting the shell if none runs, sized
+	 *  cols x rows. Replies { type: "termData", reset: true } with the scrollback so far; this client then gets the
+	 *  shell's output live until termDetach or disconnect. */
+	| { type: "termOpen"; cols: number; rows: number }
+	/** Stop sending this client the terminal's output (the panel was hidden); the shell keeps running. */
+	| { type: "termDetach" }
+	/** Keystrokes (or pasted text) for the session's shell. */
+	| { type: "termInput"; data: string }
+	/** Resize the session's terminal; the last client to resize wins. */
+	| { type: "termResize"; cols: number; rows: number }
+	/** Kill the session's shell; attached clients get termExit. The next termOpen starts a fresh one. */
+	| { type: "termKill" }
 );
+
+/** Server -> client messages of a session's terminal, sent only to the clients attached to it (termOpen). */
+export type TerminalMessage =
+	/** Shell output, decoded as UTF-8. reset: the reply to termOpen; clear the screen, then write data (the scrollback). */
+	| { type: "termData"; data: string; reset?: boolean }
+	/** The shell exited (or was killed); the next termOpen starts a fresh one. */
+	| { type: "termExit"; code: number | null; signal?: string };
 
 /** One session in the sidebar list: { type: "sessions", sessions, root? } is broadcast to every client on connect and
  *  whenever a session is added, removed, retitled or starts or stops working. root is present when the server has a

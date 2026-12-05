@@ -6,6 +6,7 @@ import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
 import type { SettingsStore } from "./settings.ts";
+import { TerminalManager } from "./terminal.ts";
 import type { WakeLock } from "./wakelock.ts";
 import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@zolbooo/ouroboros-protocol/types";
 
@@ -57,6 +58,8 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	remote?: { hostname: string };
 	/** Handles { type: "enableRemote" }: serves the page remotely, resolving to its URL. Without it, the request fails. */
 	onEnableRemote?: () => Promise<string>;
+	/** argv of the terminal's shell instead of $SHELL -l (tests). */
+	terminalShell?: string[];
 }
 
 /** What an `onMessage` handler gets besides the message. */
@@ -74,6 +77,8 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
+/** Clients attached to a session's terminal (termOpen), as opposed to those merely showing the session. */
+const termTopic = (id: string) => `term:${id}`;
 
 /** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
 function checkRemoteHost(hostname: string) {
@@ -84,7 +89,7 @@ function checkRemoteHost(hostname: string) {
 	return h;
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote, version }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote, version, terminalShell }: ServerOptions<M>) {
 	if (!isLocalHost(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	// Set at startup or later by enableRemote.
 	let remoteHost = remote && checkRemoteHost(remote.hostname);
@@ -102,6 +107,11 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list(), ...(sessions.root && { root: sessions.root }) });
 	const settingsMsg = () => settings && JSON.stringify({ type: "settings", settings: settings.get(), ...(wakeLock && { status: wakeLock.status() }) });
 	const feedbackMsg = () => feedback && JSON.stringify({ type: "feedback", entries: feedback.list(), path: feedback.path });
+
+	const terminals = new TerminalManager({
+		data: (id, data) => server.publish(termTopic(id), JSON.stringify({ type: "termData", data })),
+		exit: (id, code, signal) => server.publish(termTopic(id), JSON.stringify({ type: "termExit", code, ...(signal && { signal }) })),
+	}, terminalShell);
 
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
@@ -195,7 +205,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				// Every direct reply echoes the request id, unless it carries an `id` of its own.
 				const reply = (msg: unknown) => send(withId(msg, reqId));
-				handle(sessions, ws.data.id, settings, feedback, workspacePrefs, onMessage, onEnableRemote, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				handle(sessions, ws, terminals, settings, feedback, workspacePrefs, onMessage, onEnableRemote, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -222,6 +232,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			if (e.type === "removed") {
 				attached.get(e.id)?.();
 				attached.delete(e.id);
+				terminals.dispose(e.id);
 			}
 			server.publish(GLOBAL_TOPIC, sessionsMsg());
 		}),
@@ -258,6 +269,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			for (const u of unsubs) u?.();
 			for (const off of attached.values()) off();
 			attached.clear();
+			terminals.disposeAll();
 			server.stop(true);
 		},
 	};
@@ -274,8 +286,10 @@ const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e in
 const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
 	m.prompt ? (m.loop ? s.startLoop(m.prompt) : s.chat(s.primary, m.prompt)) : undefined;
 
-async function handle(sessions: SessionManager, id: string, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+/** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
+async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<{ id: string }>, terminals: TerminalManager, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
+	const id = ws.data.id;
 	if (m.type === "newSession") {
 		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
 		if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
@@ -364,6 +378,20 @@ async function handle(sessions: SessionManager, id: string, settings: SettingsSt
 			}
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
+		// The terminal cases stay synchronous, so a termKill and the termOpen right after it (restart) run in order.
+		case "termOpen": {
+			const scrollback = terminals.open(id, session.cwd, m.cols, m.rows);
+			ws.subscribe(termTopic(id));
+			return reply({ type: "termData", data: scrollback, reset: true });
+		}
+		case "termDetach":
+			return void ws.unsubscribe(termTopic(id));
+		case "termInput":
+			return terminals.input(id, m.data);
+		case "termResize":
+			return terminals.resize(id, m.cols, m.rows);
+		case "termKill":
+			return terminals.kill(id);
 		default: {
 			const type = (m as { type?: unknown }).type;
 			if (typeof type === "string" && onMessage && (await onMessage(m as never, {
