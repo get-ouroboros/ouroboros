@@ -186,7 +186,6 @@ const paneHtml = () => `
 	<div class="${s.notifyAsk}" data-q="notifyAsk" role="group" aria-label="Notifications" hidden><span>Notify you when work finishes or needs you?</span><button type="button" class="${ui.primary}" data-q="notifyYes">Notify me</button><button type="button" class="${ui.ghost}" data-q="notifyNo">Not now</button></div>
 	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
 	<form class="${c.composer}" data-q="form">
-		<div class="${c.escHint}" data-q="escHint" role="status" hidden>Press Esc again to stop</div>
 		<ul class="${c.cmdMenu}" role="listbox" aria-label="Commands" data-q="menu" hidden></ul>
 		<div class="${c.field}"><div class="${c.mirror}" data-q="mirror" aria-hidden="true"></div><textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea></div>
 		<div class="${c.bar}" data-q="bar">
@@ -206,7 +205,7 @@ const paneHtml = () => `
 			</span>
 			<span class="${c.context}" data-q="context" role="meter" tabindex="0" aria-valuemin="0" aria-valuemax="100" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="${c.contextTrack}" cx="8" cy="8" r="6.5" pathLength="100"/><circle class="${c.contextFill}" cx="8" cy="8" r="6.5" pathLength="100"/></svg><span data-q="contextPct"></span><span class="${c.contextPop}" data-q="contextPop" role="tooltip"></span></span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
-			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop"></button>
+			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop (Ctrl+C)"></button>
 		</div>
 	</form>`;
 
@@ -227,7 +226,7 @@ let controlsPane: Pane | undefined;
 export function createPanes(renderState: () => void) {
 	rerender = renderState;
 	$("panes").className = s.panes;
-	initEscapeStop();
+	initCtrlCStop();
 }
 
 /**
@@ -665,39 +664,43 @@ function initSubagentReturn(p: Pane) {
 	);
 }
 
-const ESC_WINDOW_MS = 2000;
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** Input types that hold no text, so there is nothing in them to copy. */
+const NO_TEXT = /^(checkbox|radio|range|file|color|button|submit|reset|image)$/;
 
 /**
- * Escape twice to stop: with an agent working, a first Escape (focus in its pane, or nowhere in particular)
- * shows a hint by the composer and a second one within two seconds stops it. Escapes already handled by a
- * dialog, popover or menu are left alone.
+ * Whether Ctrl+C may be a Copy: text selected in the focused text field (one without selection support, such as a
+ * number input, counts, as its value may be selected), or, focus being elsewhere, on the page.
  */
-function initEscapeStop() {
-	let armed: { pane: Pane; hint: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined;
-	const disarm = () => {
-		if (!armed) return;
-		clearTimeout(armed.timer);
-		armed.hint.hidden = true;
-		armed = undefined;
-	};
+function hasSelection(focused: Element | null): boolean {
+	if (focused instanceof HTMLTextAreaElement || (focused instanceof HTMLInputElement && !NO_TEXT.test(focused.type)))
+		return focused.selectionStart === null || focused.selectionStart !== focused.selectionEnd;
+	return !!window.getSelection()?.toString();
+}
+
+/**
+ * Ctrl+C to stop, as in a terminal: with an agent working, Ctrl+C (focus in its pane, or nowhere in particular)
+ * stops it. Off the Mac, where Ctrl+C is also Copy, it copies instead while text is selected. Ignored while a
+ * modal dialog is open.
+ */
+function initCtrlCStop() {
 	document.addEventListener("keydown", (ev) => {
-		if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+		if (!ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+		// ev.key follows the layout (AZERTY, Dvorak); off Latin layouts (Cyrillic, Greek) fall back to the physical key.
+		const key = ev.key ?? "";
+		if (key.toLowerCase() !== "c" && (/^[a-z]$/i.test(key) || ev.code !== "KeyC")) return;
+		if (ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
 		const focused = document.activeElement;
+		if (!IS_MAC && hasSelection(focused)) return;
 		let pane = shownPanes().find((x) => x.root.contains(focused));
 		if (!pane && (!focused || focused === document.body)) {
 			const stoppable = shownPanes().filter((x) => x.root.classList.contains("can-stop") && x.root.offsetParent);
 			pane = stoppable.length === 1 ? stoppable[0] : undefined;
 		}
-		if (!pane?.root.classList.contains("can-stop")) return disarm();
-		if (armed?.pane === pane) {
-			disarm();
-			send({ type: "stop" });
-			return;
-		}
-		disarm();
-		const hint = pane.root.querySelector<HTMLElement>('[data-q="escHint"]')!;
-		hint.hidden = false;
-		armed = { pane, hint, timer: setTimeout(disarm, ESC_WINDOW_MS) };
+		if (!pane?.root.classList.contains("can-stop")) return;
+		ev.preventDefault();
+		send({ type: "stop" });
 	});
 }
 
