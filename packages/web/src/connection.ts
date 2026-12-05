@@ -21,9 +21,14 @@ export function flash(text: string) {
 	flashTimer = setTimeout(() => ($("flash").textContent = ""), 6000);
 }
 
-export function send(msg: ClientMessage) {
-	if (!isOnline()) return flash("Not connected.");
+/** Send a message to the server; false (after flashing a notice) when not connected. */
+export function send(msg: ClientMessage): boolean {
+	if (!isOnline()) {
+		flash("Not connected.");
+		return false;
+	}
 	ws!.send(JSON.stringify(msg));
+	return true;
 }
 
 export interface ConnectionHandlers {
