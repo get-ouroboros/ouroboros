@@ -4,7 +4,7 @@ import { modelEffortLabel, prettyModel } from "./modelName.ts";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@zolbooo/ouroboros-protocol";
 import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
-import { flash, isOnline, send } from "./connection.ts";
+import { flash, isOnline, send, sessionId } from "./connection.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
@@ -132,6 +132,8 @@ export interface Pane {
 	usage: HTMLElement;
 	/** Progress indicator above the composer, shown while the agent works. */
 	busy: HTMLElement;
+	/** "Press Ctrl+C again to stop", shown after a first Ctrl+C. */
+	stopHint: HTMLElement;
 	/** Context budget meter in the composer bar; hidden while unknown. */
 	context: HTMLElement;
 	/** The main agent's context use, shown in the meter unless a subagent is being viewed. */
@@ -186,6 +188,7 @@ const paneHtml = () => `
 	<div class="${s.notifyAsk}" data-q="notifyAsk" role="group" aria-label="Notifications" hidden><span>Notify you when work finishes or needs you?</span><button type="button" class="${ui.primary}" data-q="notifyYes">Notify me</button><button type="button" class="${ui.ghost}" data-q="notifyNo">Not now</button></div>
 	<div class="${s.progress}" data-q="busy" role="status" hidden>${ouroborosSvg()}<span class="${s.progressLabels}"><span class="${s.progressLabel}">Working</span></span></div>
 	<form class="${c.composer}" data-q="form">
+		<div class="${c.stopHint}" data-q="stopHint" role="status" hidden>Press Ctrl+C again to stop</div>
 		<ul class="${c.cmdMenu}" role="listbox" aria-label="Commands" data-q="menu" hidden></ul>
 		<div class="${c.field}"><div class="${c.mirror}" data-q="mirror" aria-hidden="true"></div><textarea rows="1" aria-label="Message" aria-autocomplete="list" data-q="input"></textarea></div>
 		<div class="${c.bar}" data-q="bar">
@@ -205,7 +208,7 @@ const paneHtml = () => `
 			</span>
 			<span class="${c.context}" data-q="context" role="meter" tabindex="0" aria-valuemin="0" aria-valuemax="100" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="${c.contextTrack}" cx="8" cy="8" r="6.5" pathLength="100"/><circle class="${c.contextFill}" cx="8" cy="8" r="6.5" pathLength="100"/></svg><span data-q="contextPct"></span><span class="${c.contextPop}" data-q="contextPop" role="tooltip"></span></span>
 			<button type="submit" class="${c.send} ${ui.round} ${ui.primary}" data-q="send" aria-label="Send" title="Send"></button>
-			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop (Ctrl+C)"></button>
+			<button type="button" class="${c.stopTurn} ${ui.round} ${ui.primary}" data-q="stopTurn" aria-label="Stop" title="Stop (Ctrl+C twice)"></button>
 		</div>
 	</form>`;
 
@@ -304,6 +307,7 @@ function createPane(role: Role) {
 			handOver: q("handOver"),
 			usage: q("usage"),
 			busy: q("busy"),
+			stopHint: q("stopHint"),
 			context: q("context"),
 			rounds: q("rounds"),
 			finish: q("finish"),
@@ -664,6 +668,7 @@ function initSubagentReturn(p: Pane) {
 	);
 }
 
+const STOP_WINDOW_MS = 2000;
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Input types that hold no text, so there is nothing in them to copy. */
@@ -679,10 +684,20 @@ function hasSelection(focused: Element | null): boolean {
 	return !!window.getSelection()?.toString();
 }
 
+/** A first Ctrl+C waiting for its second: the pane and session it was pressed in. */
+let stopArmed: { pane: Pane; session: string | undefined; timer: ReturnType<typeof setTimeout> } | undefined;
+
+function disarmStop() {
+	if (!stopArmed) return;
+	clearTimeout(stopArmed.timer);
+	stopArmed.pane.stopHint.hidden = true;
+	stopArmed = undefined;
+}
+
 /**
- * Ctrl+C to stop, as in a terminal: with an agent working, Ctrl+C (focus in its pane, or nowhere in particular)
- * stops it. Off the Mac, where Ctrl+C is also Copy, it copies instead while text is selected. Ignored while a
- * modal dialog is open.
+ * Ctrl+C twice to stop: with an agent working, a first Ctrl+C (focus in its pane, or nowhere in particular) shows
+ * a hint by the composer and a second one within two seconds stops it. Off the Mac, where Ctrl+C is also Copy, it
+ * copies instead while text is selected. Ignored while a modal dialog is open.
  */
 function initCtrlCStop() {
 	document.addEventListener("keydown", (ev) => {
@@ -692,15 +707,24 @@ function initCtrlCStop() {
 		if (key.toLowerCase() !== "c" && (/^[a-z]$/i.test(key) || ev.code !== "KeyC")) return;
 		if (ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
 		const focused = document.activeElement;
-		if (!IS_MAC && hasSelection(focused)) return;
+		if (!IS_MAC && hasSelection(focused)) return disarmStop();
 		let pane = shownPanes().find((x) => x.root.contains(focused));
 		if (!pane && (!focused || focused === document.body)) {
 			const stoppable = shownPanes().filter((x) => x.root.classList.contains("can-stop") && x.root.offsetParent);
 			pane = stoppable.length === 1 ? stoppable[0] : undefined;
 		}
-		if (!pane?.root.classList.contains("can-stop")) return;
+		if (!pane?.root.classList.contains("can-stop")) return disarmStop();
 		ev.preventDefault();
-		send({ type: "stop" });
+		// A held key repeats: only a second, separate press stops.
+		if (ev.repeat) return;
+		if (stopArmed?.pane === pane && stopArmed.session === sessionId) {
+			disarmStop();
+			send({ type: "stop" });
+			return;
+		}
+		disarmStop();
+		pane.stopHint.hidden = false;
+		stopArmed = { pane, session: sessionId, timer: setTimeout(disarmStop, STOP_WINDOW_MS) };
 	});
 }
 
@@ -972,6 +996,8 @@ export function renderPanes() {
 		p.tab.classList.toggle(s.isBusy, busy);
 		// During a loop either pane can stop it, even between turns.
 		p.root.classList.toggle("can-stop", busy || inLoop);
+		// Nothing left to stop, or another session on show: drop a pending first Ctrl+C and its hint.
+		if (stopArmed?.pane === p && (!(busy || inLoop) || stopArmed.session !== sessionId)) disarmStop();
 		// Queued steers wait for the next loop prompt; "Send now" is for chat turns only.
 		p.root.classList.toggle("in-loop", inLoop);
 		p.input.placeholder = placeholder(role, busy, inLoop);
