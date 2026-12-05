@@ -1145,16 +1145,29 @@ function questionCard(e: Extract<SessionEvent, { type: "question" }>) {
 	const actions = card.appendChild(el("div", css.permActions));
 	const submit = actions.appendChild(el("button", ui.primary, "Submit"));
 	const dismiss = actions.appendChild(el("button", null, "Dismiss"));
+	// Enter in an "Other" field submits the card once every question has an answer (an "Other" counts only with
+	// text in its field); until then it moves focus to the first question still unanswered, or to its blank field.
+	const onEnter = (ev: KeyboardEvent) => {
+		if (ev.key !== "Enter" || ev.isComposing || ev.repeat) return;
+		ev.preventDefault();
+		const next = groups.find((g) => !g.inputs.some((i) => i.checked) || (!g.other.hidden && !g.other.value.trim()));
+		if (next) (next.other.hidden ? next.inputs[0] : next.other)?.focus();
+		else submit.click();
+	};
+	for (const g of groups) g.other.onkeydown = onEnter;
+	// Once a reply has gone out, the buttons stay off until question-resolved replaces the card, so a second
+	// click or Enter can't send it again. Offline, send only flashes a notice, so they stay on to retry.
+	const reply = (answers?: QuestionAnswer[]) => {
+		if (send({ type: "question", id: e.id, answers })) submit.disabled = dismiss.disabled = true;
+	};
 	submit.onclick = () =>
-		send({
-			type: "question",
-			id: e.id,
-			answers: groups.map(({ inputs, other }) => {
+		reply(
+			groups.map(({ inputs, other }) => {
 				const selected = inputs.filter((i) => i.checked).map((i) => i.value);
 				return selected.includes(OTHER_OPTION) ? { selected, other: other.value } : { selected };
 			}),
-		});
-	dismiss.onclick = () => send({ type: "question", id: e.id });
+		);
+	dismiss.onclick = () => reply();
 	(card as HTMLElement & { questions?: Question[] }).questions = e.questions;
 	return card;
 }
