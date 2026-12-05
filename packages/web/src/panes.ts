@@ -1668,7 +1668,6 @@ export function resendForm(role: Role, text: string, attachments: Taken, done: (
 	form.addEventListener("keydown", (ev) => {
 		if (ev.key !== "Escape") return;
 		ev.preventDefault();
-		ev.stopPropagation();
 		done();
 	});
 	return form;

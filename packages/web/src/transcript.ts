@@ -886,11 +886,10 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 		send({ type: "edit", role, mid, text: t });
 		close(false);
 	});
-	// Escape cancels, and is handled here so it doesn't also count towards Escape-twice-to-stop.
+	// Escape cancels.
 	form.addEventListener("keydown", (ev) => {
 		if (ev.key !== "Escape" || ev.isComposing) return;
 		ev.preventDefault();
-		ev.stopPropagation();
 		close(true);
 	});
 	input.addEventListener("keydown", (ev) => {
