@@ -147,7 +147,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			const path = compiled ? compiled.web[file] : webDir && `${webDir}/${file}`;
 			const body = path ? Bun.file(path) : undefined;
 			const headers = {
-				"Content-Security-Policy": `default-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws://${host}${remoteHost !== undefined ? ` wss://${remoteAuthority(srv.port!)}` : ""}; frame-ancestors 'none'`,
+				"Content-Security-Policy": `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://${host}${remoteHost !== undefined ? ` wss://${remoteAuthority(srv.port!)}` : ""}; frame-ancestors 'none'`,
 				"Cache-Control": "no-store",
 				"X-Content-Type-Options": "nosniff",
 			};
