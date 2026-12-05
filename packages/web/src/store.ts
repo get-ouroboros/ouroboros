@@ -1,6 +1,6 @@
 // Shared client state: what the server last told us, plus persisted UI preferences.
 
-import { type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type Settings, type SessionSummary } from "@zolbooo/ouroboros-protocol";
+import { type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type Settings, type SessionSummary, type TerminalMessage } from "@zolbooo/ouroboros-protocol";
 import type { FeedbackMessage } from "./feedback.ts";
 import type { SettingsMessage } from "./settings.ts";
 
@@ -22,7 +22,8 @@ export type ServerMessage =
 	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. */
 	| { type: "remote"; url?: string }
 	| SettingsMessage
-	| FeedbackMessage;
+	| FeedbackMessage
+	| TerminalMessage;
 
 export const store = {
 	state: null as SessionState | null,

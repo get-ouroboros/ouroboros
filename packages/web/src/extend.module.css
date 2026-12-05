@@ -25,7 +25,8 @@
    narrowed down to 360px when the room is short) only while the panes keep at least 360px beside it (counting the
    sessions sidebar); otherwise it floats like overlay. */
 :global(body[data-panel-docked]) .docked { width: var(--panel-width, 420px); z-index: 5; box-shadow: none; }
-:global(body[data-panel-docked]) :global(#panes) { margin-right: var(--panel-width, 420px); }
+:global(body[data-panel-docked]) :global(#panes),
+:global(body[data-panel-docked]) :global(#terminal) { margin-right: var(--panel-width, 420px); }
 /* addHeaderButton({ primary: true }): the accent button at the header's size. */
 .action { padding: 4px 12px; }
 /* Narrow screens: a button with an icon shows only the icon (its aria-label and title still name it). */

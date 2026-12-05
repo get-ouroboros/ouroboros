@@ -1,0 +1,18 @@
+/* Terminal panel: docked under the panes (placement in global.css), resizable from its top edge. */
+.panel {
+	position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+	height: var(--terminal-height, 280px); max-height: calc(var(--viewport-height, 100dvh) * 0.8); background: var(--sunken); border-top: 1px solid var(--line);
+}
+/* A taller hit area than the visible 1px border, straddling it. */
+.handle { position: absolute; z-index: 1; top: -4px; left: 0; right: 0; height: 9px; cursor: ns-resize; touch-action: none; }
+.handle::after { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--clay); opacity: 0; transition: opacity 0.15s; }
+.handle:hover::after, .handle:focus-visible::after, .handle.dragging::after { opacity: 1; }
+.handle:focus-visible { outline: none; }
+.head { display: flex; align-items: center; gap: 8px; flex: none; padding: 4px 8px 4px 16px; min-width: 0; }
+.label { font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); flex: none; }
+.cwd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.action { flex: none; display: grid; place-items: center; padding: 4px; border-radius: 6px; color: var(--muted); }
+/* the header button, like the Sessions one */
+.toggle { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 4px 10px; }
+.toggle[aria-expanded="true"] { color: var(--text); background: var(--raised); }
+.host { flex: 1; min-height: 0; min-width: 0; padding: 0 0 6px 16px; overflow: hidden; }

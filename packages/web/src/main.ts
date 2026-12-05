@@ -16,6 +16,7 @@ import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes
 import { initSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions, setVersion } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
+import { handleTerminalMessage, initTerminal, syncTerminalCwd, terminalConnected } from "./terminal.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
 /** `animateTitle` is false for the state that follows a session's history, so its title appears without typing. */
@@ -27,6 +28,7 @@ function renderState(animateTitle = true) {
 	if (!state) return;
 	if (state.title) showTitle(state.title, animateTitle);
 	$("cwd").textContent = state.cwd;
+	syncTerminalCwd(state.cwd);
 	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
 }
 
@@ -141,6 +143,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderSessions(m.sessions, m.root);
 			syncDiscuss();
 			break;
+		case "termData":
+		case "termExit":
+			handleTerminalMessage(m);
+			break;
 		case "dirs":
 			// The reply to a listDirs request; its promise (extend.ts request) consumes it.
 			break;
@@ -168,6 +174,7 @@ guardPageDrops();
 trackKeyboard();
 initSidebar();
 initSettings();
+initTerminal();
 renderState();
 
 if (token) {
@@ -178,6 +185,7 @@ if (token) {
 		},
 		open: () => {
 			send({ type: "listModels" });
+			terminalConnected();
 			notifyConnection(true);
 		},
 		close: () => {
