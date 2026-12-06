@@ -6,6 +6,7 @@ import { trackKeyboard } from "./keyboard.ts";
 import { guardPageDrops } from "./attachments.ts";
 import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
 import { detachBtw, renderBtw } from "./btw.ts";
+import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
@@ -157,8 +158,12 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "rejected":
 			if (m.id?.startsWith("ntfy-")) showNtfyRejected(m.message);
+			else if (isUnknownTypeRejection(m.message)) showOutdated(store.restartable);
 			else flash(m.message);
 			renderState();
+			break;
+		case "outdated":
+			showOutdated(store.restartable);
 			break;
 		case "btw":
 			if (panes[m.role]) renderBtw(m, panes[m.role]);

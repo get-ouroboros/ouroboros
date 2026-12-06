@@ -237,8 +237,8 @@ describe("addHeaderButton", () => {
 			const plain = addHeaderButton({ id: "plain", label: "Plain", title: "Tip" }).button as unknown as FakeEl;
 			const top = (g.document as { getElementById: (id: string) => FakeEl }).getElementById("top");
 			const ids = top.children.map((c) => c.id || c.attrs["aria-label"] || c.tagName);
-			expect(ids).toEqual(["h1", "flash", "conn", "header-run", "P", "header-plain", "cwd"]);
-			expect(panel.button as unknown).toBe(top.children[4]);
+			expect(ids).toEqual(["h1", "flash", "outdated", "conn", "header-run", "P", "header-plain", "cwd"]);
+			expect(panel.button as unknown).toBe(top.children[5]);
 			expect(run.attrs["aria-label"]).toBe("Run");
 			expect(run.title).toBe("Run");
 			expect(plain.title).toBe("Tip");

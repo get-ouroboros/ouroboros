@@ -14,7 +14,7 @@ function addMissing(parent: HTMLElement, tag: string, id: string, attrs: Record<
 }
 
 /**
- * Creates the page shell an index.html may leave out: header#top (h1, #flash, #conn, #cwd),
+ * Creates the page shell an index.html may leave out: header#top (h1, #flash, #outdated, #conn, #cwd),
  * nav#sessions and main#panes. Elements already present are kept; idempotent.
  */
 export function ensureShell() {
@@ -31,6 +31,7 @@ export function ensureShell() {
 		top.prepend(h1);
 	}
 	addMissing(top, "span", "flash", { role: "status" });
+	addMissing(top, "span", "outdated", { role: "status", hidden: "" });
 	addMissing(top, "span", "conn");
 	addMissing(top, "span", "cwd", { title: "Working directory" });
 	if (!document.getElementById("sessions")) {

@@ -16,6 +16,8 @@ export type ServerMessage =
 	| { type: "version"; version: string; boot?: string }
 	| { type: "models"; models: Partial<Record<BackendKind, ModelInfo[]>> }
 	| { type: "rejected"; message: string; id?: string }
+	/** The page on disk was rebuilt after this server started: the server may not know what the page sends. */
+	| { type: "outdated" }
 	| { type: "sessions"; sessions: SessionSummary[]; root?: string; folders?: string[] }
 	| ({ type: "dirs"; id?: string } & DirListing)
 	| { type: "sessionCreated"; id: string; note?: string }

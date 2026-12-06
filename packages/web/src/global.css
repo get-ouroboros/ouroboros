@@ -156,10 +156,16 @@ summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 #terminal { grid-column: 2; grid-row: 3; }
 #top { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--line); min-width: 0; }
 #top h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 19px/1.2 var(--serif); letter-spacing: -0.01em; flex: 0 1 auto; }
-#flash, #conn { color: var(--danger); font-size: 12.5px; }
+#flash, #conn, #outdated { color: var(--danger); font-size: 12.5px; }
+#outdated { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cwd { font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @media (max-width: 640px) {
 	#panes, #terminal { grid-column: 1 / -1; }
 	#top { padding-inline: 12px; gap: 10px; }
 	#top h1 { display: none; }
+	/* Phones can't hover for the title: the restart notice gets a line of its own under the header row. Wrapping only
+	   while it shows, with #cwd at a zero basis so its full path width doesn't push the row's own items onto new lines. */
+	#top:has(#outdated:not([hidden])) { flex-wrap: wrap; }
+	#top:has(#outdated:not([hidden])) #cwd { flex: 1 1 0; text-align: right; }
+	#outdated { flex: 1 0 100%; order: 1; white-space: normal; }
 }
