@@ -456,8 +456,13 @@ if (keys) {
 	process.stdin.resume();
 }
 
+// A terminal escape sequence: CSI (arrows, F-keys with modifiers, cursor reports), SS3 (F1–F4) or Alt+key. Its
+// last character may be a bound key (F3 is "\x1bOR"), so these are dropped before matching. Ctrl+C/D are kept.
+// oxlint-disable-next-line no-control-regex
+const ESCAPE_SEQUENCE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|O[@-~]|[^\x03\x04])/g;
+
 function onKey(data: string) {
-	for (const key of data.toLowerCase()) {
+	for (const key of data.replace(ESCAPE_SEQUENCE, "").toLowerCase()) {
 		if (key === "\x03" || key === "\x04") void quit();
 		else if (quitting) continue;
 		else if (key === "b") openBrowser();
