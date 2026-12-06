@@ -26,8 +26,6 @@ let fit: FitAddon | undefined;
 /** The xterm modules load on first open, keeping them out of the page's initial load. */
 let loading: Promise<void> | undefined;
 let isOpen = false;
-/** The shell exited: the next Enter starts a new one. */
-let exited = false;
 let height = DEFAULT_HEIGHT;
 
 /** The visual viewport: on iOS an on-screen keyboard shrinks it (and the body, keyboard.ts) but not innerHeight. */
@@ -98,11 +96,6 @@ function ensureTerm(): Promise<void> {
 		// Ctrl+` toggles the panel (see initTerminal); keep it from reaching the shell as a NUL byte.
 		x.attachCustomKeyEventHandler((ev) => !isToggleKey(ev));
 		x.onData((data) => {
-			if (exited) {
-				// Enter after the shell ended starts a new one; anything else is ignored.
-				if (data.includes("\r")) attach();
-				return;
-			}
 			if (isOnline()) send({ type: "termInput", data });
 		});
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -129,7 +122,6 @@ function ensureTerm(): Promise<void> {
 function attach() {
 	if (!term || !fit || !isOpen || !isOnline()) return;
 	fit.fit();
-	exited = false;
 	send({ type: "termOpen", cols: term.cols, rows: term.rows });
 }
 
@@ -223,10 +215,9 @@ export function initTerminal() {
 	restart.setAttribute("aria-label", "Restart the shell");
 	restart.append(icon("loop"));
 	restart.addEventListener("click", () => {
-		if (!isOnline()) return;
-		send({ type: "termKill" });
-		attach();
-		term?.focus();
+		if (!term || !isOnline()) return;
+		send({ type: "termRestart", cols: term.cols, rows: term.rows });
+		term.focus();
 	});
 	const close = el("button", `${ui.ghost} ${s.action}`);
 	close.type = "button";
@@ -277,17 +268,12 @@ export function terminalConnected() {
 
 /** Routes a termData / termExit message to the terminal. */
 export function handleTerminalMessage(m: TerminalMessage) {
-	if (!term) return;
-	if (m.type === "termData") {
-		// A fresh attach (also after a restart, whose kill reports the old shell's exit just before this), or a new
-		// shell another client started after the exit: clear the exit notice and take input again.
-		if (m.reset || exited) {
-			term.reset();
-			exited = false;
-		}
-		term.write(m.data);
+	if (m.type === "termExit") {
+		// The shell ended: close the panel like VS Code does; the next open starts a fresh shell.
+		if (isOpen) void setOpen(false, panel.contains(document.activeElement));
 		return;
 	}
-	exited = true;
-	term.write("\r\n\x1b[2m[Process exited — press Enter to restart]\x1b[0m\r\n");
+	if (!term) return;
+	if (m.reset) term.reset();
+	term.write(m.data);
 }
