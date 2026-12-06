@@ -1,11 +1,16 @@
 import { expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_SETTINGS, type GlobalSettings } from "../src/settings.ts";
-import { LID_NOTICE, WakeLock, type WakeLockDeps } from "../src/wakelock.ts";
+import { FileLidHolders, LID_NOTICE, WakeLock, type WakeLockDeps } from "../src/wakelock.ts";
 
 function fake(lidResult: number | Error = 0) {
 	const log: string[] = [];
 	let live = 0;
 	const timers: (() => void)[] = [];
+	const others = { held: false };
+	const holders: string[] = [];
 	const deps: WakeLockDeps = {
 		spawn: (cmd) => {
 			log.push(`spawn ${cmd.join(" ")}`);
@@ -21,10 +26,14 @@ function fake(lidResult: number | Error = 0) {
 			timers.push(fn);
 			return () => log.push("cancel");
 		},
+		lidHolders: {
+			claim: () => void holders.push("claim"),
+			release: () => (holders.push("release"), others.held),
+		},
 		platform: "darwin",
 		pid: 42,
 	};
-	return { deps, log, timers, live: () => live };
+	return { deps, log, holders, others, timers, live: () => live };
 }
 const lock = (f: ReturnType<typeof fake>, s: Partial<GlobalSettings> = {}) => new WakeLock({ ...DEFAULT_SETTINGS, ...s }, f.deps);
 
@@ -117,4 +126,109 @@ test("does nothing off macOS", () => {
 	const w = lock(f);
 	w.setBusy(true);
 	expect(f.log).toEqual([]);
+});
+
+test("releasing while another process holds the switch leaves lid sleep disabled", () => {
+	const f = fake();
+	const w = lock(f, { allowClosedDisplaySleep: false });
+	w.setBusy(true);
+	f.others.held = true;
+	w.setBusy(false);
+	expect(f.log).not.toContain("lid 0");
+	expect(f.holders).toEqual(["claim", "release"]);
+	expect(w.status().lidSleepBlocked).toBe(false);
+});
+
+test("the last holder to release restores lid sleep", () => {
+	const f = fake();
+	const w = lock(f, { allowClosedDisplaySleep: false });
+	w.setBusy(true);
+	w.setBusy(false);
+	expect(f.log.at(-1)).toBe("lid 0");
+});
+
+test("dispose leaves the switch alone while another process holds it", () => {
+	const f = fake();
+	const w = lock(f, { allowClosedDisplaySleep: false });
+	w.setBusy(true);
+	f.others.held = true;
+	w.dispose();
+	expect(f.log).not.toContain("lid 0");
+	expect(f.holders).toEqual(["claim", "release"]);
+	expect(w.status().lidSleepBlocked).toBe(false);
+});
+
+test("the re-assert tick renews the claim", () => {
+	const f = fake();
+	const w = lock(f, { allowClosedDisplaySleep: false });
+	w.setBusy(true);
+	f.timers[0]!();
+	expect(f.holders).toEqual(["claim", "claim"]);
+});
+
+test("a failed lid switch leaves no claim behind", () => {
+	const f = fake(0xe00002c1);
+	const w = lock(f, { allowClosedDisplaySleep: false });
+	w.setBusy(true);
+	expect(f.holders).toEqual(["claim", "release"]);
+});
+
+function holderDir(run: (dir: string) => void) {
+	const dir = mkdtempSync(join(tmpdir(), "lid-holders-"));
+	try {
+		run(dir);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test("FileLidHolders claims <dir>/<pid> and removes it on release", () => {
+	holderDir((root) => {
+		const dir = join(root, "lid-holders");
+		const h = new FileLidHolders(dir, 100, () => true);
+		h.claim();
+		expect(existsSync(join(dir, "100"))).toBe(true);
+		expect(h.release()).toBe(false);
+		expect(existsSync(join(dir, "100"))).toBe(false);
+	});
+});
+
+test("FileLidHolders reports another fresh live holder and keeps its file", () => {
+	holderDir((dir) => {
+		writeFileSync(join(dir, "200"), "200");
+		const h = new FileLidHolders(dir, 100, () => true);
+		h.claim();
+		expect(h.release()).toBe(true);
+		expect(readdirSync(dir)).toEqual(["200"]);
+	});
+});
+
+test("FileLidHolders drops dead and stale holders", () => {
+	holderDir((dir) => {
+		writeFileSync(join(dir, "200"), "200");
+		expect(new FileLidHolders(dir, 100, () => false).release()).toBe(false);
+		expect(existsSync(join(dir, "200"))).toBe(false);
+		writeFileSync(join(dir, "300"), "300");
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(join(dir, "300"), old, old);
+		expect(new FileLidHolders(dir, 100, () => true).release()).toBe(false);
+		expect(existsSync(join(dir, "300"))).toBe(false);
+	});
+});
+
+test("FileLidHolders claim renews a claim's mtime", () => {
+	holderDir((dir) => {
+		const h = new FileLidHolders(dir, 100, () => true);
+		h.claim();
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(join(dir, "100"), old, old);
+		h.claim();
+		expect(new FileLidHolders(dir, 7, () => true).release()).toBe(true);
+	});
+});
+
+test("FileLidHolders fails open when the directory is missing", () => {
+	holderDir((dir) => {
+		expect(new FileLidHolders(join(dir, "nope"), 100, () => true).release()).toBe(false);
+	});
 });

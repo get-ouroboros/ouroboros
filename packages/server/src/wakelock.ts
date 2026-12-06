@@ -1,9 +1,13 @@
 // Keeps the Mac awake while agents work, like Amphetamine: `caffeinate` while busy, and optionally the
 // IOPMrootDomain clamshell-sleep switch so a closed lid doesn't sleep it either. That switch needs no root:
-// it's the same unprivileged IOKit user-client call Amphetamine makes.
+// it's the same unprivileged IOKit user-client call Amphetamine makes. That switch is one system-wide boolean, so
+// processes sharing it register in a holder directory and only the last one out restores it.
 
 import { dlopen, FFIType } from "bun:ffi";
+import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { GlobalSettings, WakeLockStatus } from "@get-ouroboros/ouroboros-protocol/types";
+import { appHome } from "./persist.ts";
 
 /** The settings the wake lock follows (GlobalSettings and Settings both satisfy it). */
 export type WakeLockSettings = Pick<GlobalSettings, "preventSleep" | "allowClosedDisplaySleep">;
@@ -19,8 +23,65 @@ export interface WakeLockDeps {
 	setLidSleepDisabled(disabled: boolean): number;
 	/** Calls fn every ms milliseconds; returns a cancel function. */
 	every(ms: number, fn: () => void): () => void;
+	/** The processes sharing the system-wide lid switch. */
+	lidHolders: LidHolders;
 	platform: string;
 	pid: number;
+}
+
+/** The processes that hold the lid switch, so one going idle doesn't re-enable lid sleep under another. */
+export interface LidHolders {
+	/** Registers this process as a holder, or renews its claim (recreating it if another process dropped it as stale). */
+	claim(): void;
+	/** Drops this process's claim; true when another live process still holds the switch. */
+	release(): boolean;
+}
+
+/** A holder's claim older than this is stale (a crashed holder whose pid was reused). */
+const HOLDER_STALE_MS = 30_000;
+
+const pidAlive = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (e) {
+		return (e as NodeJS.ErrnoException).code === "EPERM";
+	}
+};
+
+/** Holders as files `<dir>/<pid>`, shared between ouroboros processes. Every file error is swallowed (fail open). */
+export class FileLidHolders implements LidHolders {
+	constructor(
+		private dir: string,
+		private pid: number,
+		private isAlive: (pid: number) => boolean = pidAlive,
+	) {}
+
+	claim() {
+		try {
+			mkdirSync(this.dir, { recursive: true });
+			writeFileSync(join(this.dir, String(this.pid)), String(this.pid));
+		} catch {}
+	}
+
+	release(): boolean {
+		try {
+			unlinkSync(join(this.dir, String(this.pid)));
+		} catch {}
+		let others = false;
+		try {
+			for (const name of readdirSync(this.dir)) {
+				const pid = Number(name);
+				if (!Number.isInteger(pid) || pid <= 0 || pid === this.pid) continue;
+				const file = join(this.dir, name);
+				try {
+					if (this.isAlive(pid) && Date.now() - statSync(file).mtimeMs <= HOLDER_STALE_MS) others = true;
+					else unlinkSync(file);
+				} catch {}
+			}
+		} catch {}
+		return others;
+	}
 }
 
 /** IOPMrootDomain user-client selector, from XNU iokit/IOKit/pwr_mgt/IOPMLibDefs.h. */
@@ -62,6 +123,7 @@ export const defaultDeps = (): WakeLockDeps => {
 			t.unref();
 			return () => clearInterval(t);
 		},
+		lidHolders: new FileLidHolders(join(appHome(), "lid-holders"), process.pid),
 		platform: process.platform,
 		pid: process.pid,
 	};
@@ -122,7 +184,8 @@ export class WakeLock {
 	private releaseLid() {
 		this.cancelReassert?.();
 		this.cancelReassert = undefined;
-		this.setLid(false);
+		// The switch is system-wide: leave it set while another process still holds it.
+		if (!this.deps.lidHolders.release()) this.setLid(false);
 		this.lidBlocked = false;
 	}
 
@@ -152,11 +215,16 @@ export class WakeLock {
 		const wantLid = want && !this.settings.allowClosedDisplaySleep;
 		if (wantLid !== this.lidBlocked) {
 			if (wantLid) {
+				this.deps.lidHolders.claim();
 				if (this.setLid(true)) {
 					this.lidBlocked = true;
 					// Something else (another app, pmset) may flip it back; keep re-asserting while we hold it.
-					this.cancelReassert = this.deps.every(REASSERT_MS, () => void this.setLid(true));
+					this.cancelReassert = this.deps.every(REASSERT_MS, () => {
+						this.deps.lidHolders.claim();
+						this.setLid(true);
+					});
 				} else {
+					this.deps.lidHolders.release();
 					this.notice = LID_NOTICE;
 				}
 			} else {
