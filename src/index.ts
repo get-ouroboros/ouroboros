@@ -326,14 +326,17 @@ const serve = (p: number) =>
 		webDir,
 		workspacePrefs,
 		onEnableRemote: () => enableRemote(),
-		onMessage: async (msg, ctx) => {
+		// /restart rebuilds the web UI the server serves from disk, so only a source checkout has it.
+		...(!isCompiled && {
+			onRestart: async () => {
+				await devRestart();
+				return () => restart("Restarting…").catch((e) => printError((e as Error).message));
+			},
+		}),
+		onMessage: async (msg) => {
 			if (msg.type === "checkUpdate") await updater.check();
 			else if (msg.type === "installUpdate") await updater.install();
-			else if (msg.type === "restart") {
-				const error = await devRestart();
-				ctx.reply({ type: "restarted", ...(error && { error }) });
-				if (!error) setTimeout(() => void restart("Restarting…").catch((e) => printError((e as Error).message)), 100);
-			} else return false;
+			else return false;
 			return true;
 		},
 		onConnect: (send) => send({ type: "update", status: updater.get() }),
@@ -466,28 +469,23 @@ function onKey(data: string) {
 	}
 }
 
-let rebuilding = false;
-/** /restart (source checkout only): rebuilds the web UI, which the server serves from disk. Resolves to why the
- *  restart can't go ahead, or undefined when it can. On success it keeps `rebuilding` set, so no second /restart
- *  rebuilds the UI under the restarting server before restart() sets `quitting`. */
-async function devRestart(): Promise<string | undefined> {
-	if (isCompiled) return "/restart is only available when running from source.";
-	if (quitting || rebuilding) return "ouroboros is already restarting or shutting down.";
-	rebuilding = true;
+/** /restart (source checkout only): rebuilds the web UI, which the server serves from disk. Throws why the restart
+ *  can't go ahead. The server lets only one /restart run at a time. */
+async function devRestart() {
+	if (quitting) throw new Error("ouroboros is shutting down.");
+	printStatus("Rebuilding the web UI…");
+	let out: string, err: string, code: number;
 	try {
-		printStatus("Rebuilding the web UI…");
 		const build = Bun.spawn([process.execPath, "run", "build"], { cwd: `${import.meta.dir}/..`, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-		const [out, err, code] = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text(), build.exited]);
-		// Ctrl+C during the build: quit() is already shutting down.
-		if (quitting) return "ouroboros is shutting down.";
-		if (code === 0) return undefined;
-		rebuilding = false;
-		const tail = `${out}\n${err}`.trim().split("\n").slice(-20).join("\n");
-		return `the build failed (exit ${code}):\n${tail}`;
+		[out, err, code] = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text(), build.exited]);
 	} catch (e) {
-		rebuilding = false;
-		return `couldn't run the build: ${(e as Error).message}`;
+		throw new Error(`couldn't run the build: ${(e as Error).message}`, { cause: e });
 	}
+	// Ctrl+C during the build: quit() is already shutting down.
+	if (quitting) throw new Error("ouroboros is shutting down.");
+	if (code === 0) return;
+	const tail = `${out}\n${err}`.trim().split("\n").slice(-20).join("\n");
+	throw new Error(`the build failed (exit ${code}):\n${tail}`);
 }
 
 /** Replaces this process with a new one on the same URL (the installed new version, or a fresh run of the source):
