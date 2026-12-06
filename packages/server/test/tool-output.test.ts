@@ -7,6 +7,12 @@ describe("toolOutput with JSON strings", () => {
 		expect(toolOutput([{ type: "text", text: '{"text":"hi"}' }])).toBe("hi");
 	});
 
+	test("unwraps agy's native shell result with a snake_case exit_code", () => {
+		const text = "Command exited with code 0.\n\nCommand output:\nOn branch main\r\n";
+		expect(toolOutput(JSON.stringify({ output: text, exit_code: 0 }, null, 2))).toBe(text);
+		expect(toolOutput({ output: text, exit_code: 1 })).toBe(text);
+	});
+
 	test("unwraps nested JSON text", () => {
 		expect(toolOutput(JSON.stringify({ result: JSON.stringify({ message: "done" }) }))).toBe("done");
 	});

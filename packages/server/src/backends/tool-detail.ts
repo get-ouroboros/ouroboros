@@ -77,6 +77,8 @@ function flatten(v: unknown): string {
 }
 
 const TEXT_KEYS = ["text", "content", "message", "output", "result", "stdout"];
+/** Status fields that may sit beside a wrapper's text without making it more than a wrapper. */
+const META_KEYS = ["type", "status", "success", "isError", "exitCode", "exit_code"];
 
 /**
  * A string that is itself JSON (as agy often returns) made readable: the text it carries when it has one,
@@ -102,8 +104,9 @@ function jsonString(v: string, depth = 0): string | undefined {
 function readableObject(o: Record<string, unknown>, depth: number): string | undefined {
 	const keys = Object.keys(o);
 	const k = TEXT_KEYS.find((key) => typeof o[key] === "string" && (o[key] as string).trim());
-	// Only unwrap when the text field is the substance, not one field among many.
-	if (k && keys.every((x) => TEXT_KEYS.includes(x) || ["type", "status", "success", "isError", "exitCode"].includes(x))) {
+	// Only unwrap when the text field is the substance, not one field among many. (agy's native ACP server
+	// reports a shell result as {"output": …, "exit_code": N}; its output text already states the code.)
+	if (k && keys.every((x) => TEXT_KEYS.includes(x) || META_KEYS.includes(x))) {
 		const inner = o[k] as string;
 		return jsonString(inner, depth + 1) ?? inner;
 	}
