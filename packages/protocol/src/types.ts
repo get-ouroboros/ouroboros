@@ -459,9 +459,11 @@ export type TerminalMessage =
 	/** The shell exited (or was killed); the next termOpen starts a fresh one. */
 	| { type: "termExit"; code: number | null; signal?: string };
 
-/** One session in the sidebar list: { type: "sessions", sessions, root? } is broadcast to every client on connect and
+/** One session in the sidebar list: { type: "sessions", sessions, root?, folders? } is broadcast to every client on connect and
  *  whenever a session is added, removed, retitled or starts or stops working. root is present when the server has a
- *  workspace root (sessions can then run in directories inside it). */
+ *  workspace root (sessions can then run in directories inside it). folders, present with root, lists the folders that
+ *  have had a session in this workspace (absolute paths, oldest first), including ones from a resumed workspace, so the
+ *  sidebar can keep showing a folder after its last session is closed. */
 export interface SessionSummary {
 	id: string;
 	/** The session's absolute working directory. */

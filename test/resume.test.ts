@@ -300,6 +300,20 @@ test("saveWorkspace / loadWorkspace: round-trip, missing file, invalid id", () =
 	expect(() => loadWorkspace("../x", dir)).toThrow(/invalid workspace id/);
 });
 
+test("saveWorkspace / loadWorkspace: folders round-trip; malformed folders are dropped", () => {
+	const dir = tmp();
+	saveWorkspace("w1", ["a1"], dir, undefined, ["/x/a", "/x/b"]);
+	expect(loadWorkspace("w1", dir)?.folders).toEqual(["/x/a", "/x/b"]);
+	saveWorkspace("w2", ["a1"], dir, undefined, []);
+	expect(loadWorkspace("w2", dir)?.folders).toBeUndefined();
+	writeFileSync(join(dir, "w3.workspace.json"), JSON.stringify({ id: "w3", sessions: ["a1"], folders: ["/ok", 3, null] }));
+	expect(loadWorkspace("w3", dir)?.folders).toEqual(["/ok"]);
+	writeFileSync(join(dir, "w4.workspace.json"), JSON.stringify({ id: "w4", sessions: ["a1"], folders: "nope" }));
+	expect(loadWorkspace("w4", dir)?.folders).toBeUndefined();
+	expect(parseCli(["--resume", "w1"], () => saved(process.cwd()), (id) => loadWorkspace(id, dir)).folders).toEqual(["/x/a", "/x/b"]);
+	expect(parseCli([], () => saved(process.cwd())).folders).toEqual([]);
+});
+
 test("parseCli: --resume <workspace id> resumes the primary session and lists the others", () => {
 	const root = tmp();
 	const sub = join(root, "sub");

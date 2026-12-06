@@ -21,14 +21,25 @@ export type ManagerEvent = { type: "added" | "removed" | "changed"; id: string }
 export class SessionManager {
 	private entries = new Map<string, ManagedSession & { unsub: () => void }>();
 	private listeners = new Set<(e: ManagerEvent) => void>();
+	private seenFolders = new Set<string>();
 
 	/** `build` makes the sessions created by create(); without it only add() works. `root` is the workspace root:
-	 *  with it, create() and dirs() can open directories inside it. */
+	 *  with it, create() and dirs() can open directories inside it. `folders` are the folders a resumed workspace
+	 *  had sessions in (absolute or relative to the root): they are listed first, in order, and ones that no longer
+	 *  resolve inside the root are dropped. Without a root they are ignored. */
 	constructor(
 		private build?: SessionBuilder,
 		private newId: () => string = newSessionId,
 		readonly root?: string,
-	) {}
+		folders: Iterable<string> = [],
+	) {
+		if (root === undefined) return;
+		for (const d of folders) {
+			try {
+				this.seenFolders.add(resolveWorkspace(root, d).cwd);
+			} catch {}
+		}
+	}
 
 	/** Adds a session built by `build` (default: the manager's builder) under `id`. */
 	add(id: string, build: SessionBuilder | undefined = this.build, cwd?: string, fork?: SessionFork): ManagedSession {
@@ -45,8 +56,14 @@ export class SessionManager {
 		});
 		const entry = { id, session, unsub };
 		this.entries.set(id, entry);
+		this.seenFolders.add(session.cwd);
 		this.emit({ type: "added", id });
 		return entry;
+	}
+
+	/** The folders (absolute paths) that have had a session, oldest first. Closing sessions never removes one. */
+	folders(): string[] {
+		return [...this.seenFolders];
 	}
 
 	/** A new session in `path` (inside the root, absolute or relative to it), or the builder's default directory. */

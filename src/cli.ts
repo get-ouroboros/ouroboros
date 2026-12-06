@@ -71,6 +71,8 @@ export interface CliConfig {
 	resumeMore: SavedSession[];
 	/** Problems with a resumed workspace's sessions that were skipped. */
 	warnings: string[];
+	/** Absolute paths of the folders a resumed workspace had sessions in (empty otherwise). */
+	folders: string[];
 	/** Settings given by a flag: these win over a workspace's saved preferences. */
 	flags: Partial<Record<"builder" | "simplifier" | "rounds" | "finish" | "implementerModel" | "implementerEffort", boolean>>;
 }
@@ -114,7 +116,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
 	const { values: v, positionals } = args;
-	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, implementer: DEFAULTS.implementer, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], flags: {} };
+	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, implementer: DEFAULTS.implementer, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], folders: [], flags: {} };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
 
@@ -206,6 +208,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		server: address,
 		resumeMore,
 		warnings,
+		folders: workspace?.folders ?? [],
 		flags: {
 			builder: v["builder-model"] !== undefined || v["builder-effort"] !== undefined,
 			simplifier: v["simplifier-model"] !== undefined || v["simplifier-effort"] !== undefined,

@@ -104,7 +104,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		sessions.add("main", () => single);
 	}
 	let connected = false;
-	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list(), ...(sessions.root && { root: sessions.root }) });
+	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list(), ...(sessions.root && { root: sessions.root, folders: sessions.folders() }) });
 	const settingsMsg = () => settings && JSON.stringify({ type: "settings", settings: settings.get(), ...(wakeLock && { status: wakeLock.status() }) });
 	const feedbackMsg = () => feedback && JSON.stringify({ type: "feedback", entries: feedback.list(), path: feedback.path });
 

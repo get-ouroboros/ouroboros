@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
@@ -230,4 +230,88 @@ test("a session is listed as empty until its first turn starts", async () => {
 	await session.chat("builder", "hello");
 	expect(m.list()[0]!.empty).toBeUndefined();
 	await m.closeAll();
+});
+
+const folderManager = (root?: string, folders: string[] = []) =>
+	new SessionManager((id, peers, cwd = root ?? "/tmp/nf") => peerSession(id, peers, cwd, `f-${id}`), () => `f${++seq}`, root, folders);
+
+test("folders: seeded in order, then recorded by first appearance, and kept after closing", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	mkdirSync(join(root, "a"));
+	mkdirSync(join(root, "b"));
+	try {
+		const wm = folderManager(root, [join(root, "b")]);
+		expect(wm.folders()).toEqual([join(root, "b")]);
+		wm.create();
+		const a = wm.create("a");
+		wm.create("b");
+		expect(wm.folders()).toEqual([join(root, "b"), root, join(root, "a")]);
+		await wm.close(a.id);
+		expect(wm.folders()).toContain(join(root, "a"));
+		await wm.closeAll();
+		expect(wm.folders()).toContain(join(root, "a"));
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("folders: seeds drop missing and out-of-root entries and normalise duplicates", () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	const outside = mkdtempSync(join(tmpdir(), "sessions-outside-"));
+	mkdirSync(join(root, "a"));
+	mkdirSync(join(root, "b"));
+	writeFileSync(join(root, "file"), "x");
+	try {
+		const wm = folderManager(root, [join(root, "b") + "/", join(root, "gone"), outside, join(root, "file"), join(root, "a"), join(root, "b"), join(root, "a", "..", "b")]);
+		expect(wm.folders()).toEqual([join(root, "b"), join(root, "a")]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("folders: ignored without a root", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	try {
+		const wm = folderManager(undefined, [dir]);
+		expect(wm.folders()).toEqual([]);
+		wm.add("x");
+		expect(wm.folders()).toEqual(["/tmp/nf"]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("the sessions message carries folders with a root (kept after closing) and omits them without one", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-ws-"));
+	mkdirSync(join(root, "sub"));
+	const wm = folderManager(root);
+	wm.create();
+	const plain = folderManager();
+	plain.create();
+	const srv = startServer({ sessions: wm, port: 0, token: "secret" });
+	const srv2 = startServer({ sessions: plain, port: 0, token: "secret" });
+	try {
+		const a = await connect(undefined, srv);
+		expect((await a.waitFor((m) => m.type === "sessions")).folders).toEqual([root]);
+		a.sock.send(JSON.stringify({ type: "newSession", cwd: "sub" }));
+		const { id } = await a.waitFor((m) => m.type === "sessionCreated");
+		expect(await a.waitFor((m) => m.type === "sessions" && m.sessions.length === 2 && m.folders?.length === 2)).toMatchObject({ folders: [root, join(root, "sub")] });
+		a.sock.send(JSON.stringify({ type: "closeSession", id }));
+		const after = await a.waitFor((m) => m.type === "sessions" && m.sessions.length === 1 && m.sessions[0].cwd === root && m !== a.msgs[0] && a.msgs.indexOf(m) > a.msgs.findIndex((x) => x.type === "sessionCreated"));
+		expect(after.folders).toEqual([root, join(root, "sub")]);
+
+		const b = await connect(undefined, srv2);
+		const list = await b.waitFor((m) => m.type === "sessions");
+		expect("folders" in list).toBe(false);
+		expect("root" in list).toBe(false);
+		a.sock.close();
+		b.sock.close();
+	} finally {
+		srv.stop();
+		srv2.stop();
+		await wm.closeAll();
+		await plain.closeAll();
+		rmSync(root, { recursive: true, force: true });
+	}
 });

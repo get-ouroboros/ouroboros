@@ -208,18 +208,21 @@ const sessions = new SessionManager(
 	},
 	newSessionId,
 	cwd,
+	// Folders a resumed workspace had sessions in, so they keep their order.
+	cfg.folders,
 );
 // The open sessions that have started, primary first (closed sessions are no longer in the manager).
 const workspaceSessions = () => sessions.all().map((e) => e.id).filter((id) => stores.get(id)?.started);
 const saveWorkspaceFile = () =>
 	safeSave(() => {
 		const ids = workspaceSessions();
-		if (ids.length) saveWorkspace(workspaceId, ids, undefined, serverAddress);
+		if (ids.length) saveWorkspace(workspaceId, ids, undefined, serverAddress, sessions.folders());
 	});
 sessions.subscribe((e) => {
-	// A session that starts out resumable (a fork) joins the workspace at once. Before the server is up, the
-	// launch's own sessions are still being added; the workspace file is written once it is.
-	if (e.type === "added" && serverAddress && stores.get(e.id)?.started) saveWorkspaceFile();
+	// A new session may be a fork that starts out resumable, or the first in a new folder: either way the workspace
+	// file (skipped while no session has started) is updated at once. Before the server is up, the launch's own
+	// sessions are still being added; the workspace file is written once it is.
+	if (e.type === "added" && serverAddress) saveWorkspaceFile();
 	if (e.type === "removed") {
 		safeSave(() => stores.get(e.id)?.flushHistory());
 		// A session the user closed is no longer part of the workspace.

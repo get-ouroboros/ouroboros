@@ -223,6 +223,8 @@ export interface SavedWorkspace {
 	sessions: string[];
 	/** The launch's page address (a ServerAddress), stored as-is; the CLI checks it before reusing it. */
 	server?: unknown;
+	/** Absolute paths of the folders that had sessions, in order of first appearance. */
+	folders?: string[];
 	updatedAt: string;
 }
 
@@ -238,13 +240,14 @@ export function loadWorkspace(id: string, dir = sessionsDir()): SavedWorkspace |
 	const w = JSON.parse(text) as SavedWorkspace;
 	if (!w || !Array.isArray(w.sessions) || !w.sessions.length || !w.sessions.every((s) => typeof s === "string" && isValidId(s)))
 		throw new Error(`saved workspace "${id}" is malformed`);
-	return { ...w, id };
+	const { folders, ...rest } = w;
+	return { ...rest, id, ...(Array.isArray(folders) && { folders: folders.filter((f): f is string => typeof f === "string") }) };
 }
 
 /** Writes the launch's workspace file: its open, started sessions' ids, primary first. */
-export function saveWorkspace(id: string, sessions: string[], dir = sessionsDir(), server?: unknown) {
+export function saveWorkspace(id: string, sessions: string[], dir = sessionsDir(), server?: unknown, folders?: string[]) {
 	mkdirSync(dir, { recursive: true });
-	const data: SavedWorkspace = { id, sessions, server, updatedAt: new Date().toISOString() };
+	const data: SavedWorkspace = { id, sessions, server, ...(folders?.length && { folders }), updatedAt: new Date().toISOString() };
 	// It may hold the page's token: readable by the user only.
 	writeAtomic(join(dir, `${id}.workspace.json`), data, "\t", 0o600);
 }
