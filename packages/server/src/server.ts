@@ -91,6 +91,8 @@ function checkRemoteHost(hostname: string) {
 
 export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote, version, terminalShell }: ServerOptions<M>) {
 	if (!isLocalHost(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
+	// This process's id, sent with the version so a page can tell a restart that kept the version.
+	const boot = crypto.randomUUID();
 	// Set at startup or later by enableRemote.
 	let remoteHost = remote && checkRemoteHost(remote.hostname);
 	// Whether the proxy is serving remoteHost: pages then get { type: "remote", url } (on connect and on change).
@@ -175,7 +177,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				ws.send(JSON.stringify({ type: "replay", events: session.history() }));
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
 				ws.send(sessionsMsg());
-				if (version) ws.send(JSON.stringify({ type: "version", version }));
+				if (version) ws.send(JSON.stringify({ type: "version", version, boot }));
 				const sm = settingsMsg();
 				if (sm) ws.send(sm);
 				const fm = feedbackMsg();

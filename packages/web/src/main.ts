@@ -77,8 +77,9 @@ function setTaskTitle(text: string, animate: boolean) {
 
 /** A session's history, held until the state that follows it says which panes there are. */
 let pendingReplay: ServerMessage[] | undefined;
-/** The server version first seen by this page load. */
+/** The server version and process id first seen by this page load. */
 let seenVersion: string | undefined;
+let seenBoot: string | undefined;
 /** Whether the primary composer got focus after its pane was first made. */
 let focused = false;
 
@@ -129,10 +130,12 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		}
 		case "version":
-			// After an upgrade the server restarts and the socket reconnects to the new version: reload so the page
-			// runs its UI (this page's old code could misread a newer protocol).
-			if (seenVersion && seenVersion !== m.version) location.reload();
+			// After an upgrade or a restart the server restarts and the socket reconnects to the new process: reload
+			// so the page runs its UI (this page's old code could misread a newer protocol). A restart from source keeps
+			// the version, so the process's boot id tells it apart.
+			if ((seenVersion && seenVersion !== m.version) || (seenBoot && m.boot && seenBoot !== m.boot)) location.reload();
 			seenVersion ??= m.version;
+			seenBoot ??= m.boot;
 			setVersion(m.version);
 			break;
 		case "update":

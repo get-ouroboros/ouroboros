@@ -86,6 +86,23 @@ function ws(path: string, h: Record<string, string>) {
 	return fetch(`${base}${path}`, { headers: upgradeHeaders(h) });
 }
 
+test("the version message carries a boot id that is the same per server and new per server process", async () => {
+	const a = startServer({ session, port: 0, token: "secret", version: "1.0.0" });
+	const b = startServer({ session, port: 0, token: "secret", version: "1.0.0" });
+	try {
+		const [a1, a2, b1] = await Promise.all([connect(a), connect(a), connect(b)]);
+		const [va1, va2, vb1] = await Promise.all([a1, a2, b1].map((c) => c.waitFor((m) => m.type === "version")));
+		for (const c of [a1, a2, b1]) c.sock.close();
+		expect(va1.version).toBe("1.0.0");
+		expect(typeof va1.boot).toBe("string");
+		expect(va2.boot).toBe(va1.boot);
+		expect(vb1.boot).not.toBe(va1.boot);
+	} finally {
+		a.stop();
+		b.stop();
+	}
+});
+
 test("WebSocket upgrade needs a same-origin Origin, the right Host, and the token", async () => {
 	const origin = base;
 	expect((await ws("/ws?token=secret", { Origin: "http://evil.example" })).status).toBe(403);
