@@ -6,8 +6,8 @@ import s from "./btw.module.css";
 import { GRAB, type Rect, clampPos, foldTarget, rectPx } from "./btwRect.ts";
 import { flash, send } from "./connection.ts";
 import { el, icon, spinner, ui } from "./dom.ts";
-import { renderRich } from "./markdown.ts";
 import { storageKey } from "./store.ts";
+import { streamText } from "./stream.ts";
 import t from "./transcript.module.css";
 
 /** What the side chat needs from its pane: an element to open near and one to refocus on close. */
@@ -22,8 +22,12 @@ interface Drawer {
 	log: HTMLElement;
 	working: HTMLElement;
 	input: HTMLTextAreaElement;
-	/** The block being streamed into (a thinking trace or the answer), and its text so far. */
-	block?: { kind: "text" | "thinking"; node: HTMLElement; text: string };
+	/** The block being streamed into (a thinking trace or the answer); stream.ts reveals its text. */
+	block?: { kind: "text" | "thinking"; node: HTMLElement };
+	/** Whether the log follows new output: false once the user scrolls up from the bottom. */
+	stick: boolean;
+	/** Watches the log and each entry, re-pinning the log to its bottom as they grow while stick is set. */
+	grown: ResizeObserver;
 	busy: boolean;
 	head: HTMLElement;
 	hide: HTMLButtonElement;
@@ -231,6 +235,22 @@ function open(role: Role, host: BtwHost): Drawer {
 	head.append(el("h3", s.title, "By the way"), el("span", s.note, "Not part of the main conversation; discarded on close"), hide, close);
 	const log = el("div", s.log);
 	log.setAttribute("role", "log");
+	// Follow growth while pinned to the bottom: streamed text revealing, entries arriving, the window resizing or expanding.
+	let lastTop = 0;
+	const grown = new ResizeObserver(() => {
+		if (!d.stick || d.minimized || !log.clientHeight) return;
+		log.scrollTop = log.scrollHeight;
+		lastTop = log.scrollTop;
+	});
+	grown.observe(log);
+	log.addEventListener("scroll", () => {
+		// The log's size changes on its own as the window collapses or resizes, so a scroll event that finds it
+		// away from the bottom unpins it only if the user actually scrolled up.
+		if (d.minimized || !log.clientHeight) return;
+		if (log.scrollHeight - log.scrollTop - log.clientHeight < 40) d.stick = true;
+		else if (log.scrollTop < lastTop) d.stick = false;
+		lastTop = log.scrollTop;
+	});
 	const working = el("div", s.working);
 	working.setAttribute("role", "status");
 	working.append(spinner(), el("span", null, "Thinking"));
@@ -300,7 +320,7 @@ function open(role: Role, host: BtwHost): Drawer {
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(() => saveRect(root), 250);
 	}).observe(root);
-	const d: Drawer = { host, root, log, working, input, busy: false, head, hide, minimized: false };
+	const d: Drawer = { host, root, log, working, input, busy: false, stick: true, grown, head, hide, minimized: false };
 	syncHide(d);
 	drawers[role] = d;
 	return d;
@@ -325,10 +345,13 @@ export function closeBtw(role: Role) {
 	d.host.input.focus();
 }
 
+/** Adds an entry to the log, fading it in (the class comes off afterwards so moving it never replays the animation). */
 function append(d: Drawer, node: HTMLElement) {
-	const stick = d.log.scrollHeight - d.log.scrollTop - d.log.clientHeight < 40;
+	node.classList.add(t.enter);
+	node.addEventListener("animationend", () => node.classList.remove(t.enter), { once: true });
 	d.log.append(node);
-	if (stick) d.log.scrollTop = d.log.scrollHeight;
+	// Its first notification (now that it has a size) pins the log if it should follow.
+	d.grown.observe(node);
 }
 
 /** Finishes the block being streamed into; a thinking trace stops animating. */
@@ -371,18 +394,15 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 					// Styled like the main pane's thinking trace: always expanded, its rule breathing while it streams.
 					const trace = el("div", t.thinking);
 					trace.dataset.live = "";
-					d.block = { kind: a.type, node: trace.appendChild(el("div", t.body)), text: "" };
+					d.block = { kind: a.type, node: trace.appendChild(el("div", t.body)) };
 					append(d, trace);
 				} else {
-					d.block = { kind: a.type, node: el("div", t.text), text: "" };
+					d.block = { kind: a.type, node: el("div", t.text) };
 					append(d, d.block.node);
 				}
 			}
-			d.block.text += a.text;
-			// A thinking trace shows as trimmed plain text, the answer as rendered markdown.
-			if (d.block.kind === "thinking") d.block.node.textContent = d.block.text.trim();
-			else renderRich(d.block.node, d.block.text);
-			if (d.log.scrollHeight - d.log.scrollTop - d.log.clientHeight < 120) d.log.scrollTop = d.log.scrollHeight;
+			// Revealed like the main pane's replies, the newest words fading in: a thinking trace as trimmed plain text, the answer as rendered markdown.
+			streamText(d.block.node, a.text, false, d.block.kind === "thinking");
 			break;
 		}
 		case "end":
