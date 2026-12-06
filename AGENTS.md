@@ -9,3 +9,10 @@ Use **Bun only** in this repository.
 - Do not use npm, pnpm, yarn, or npx, and do not commit their lockfiles or config
   (`package-lock.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `yarn.lock`).
   `bun.lock` is the only lockfile.
+
+## Documentation
+
+`docs/` is a git submodule: the site repository
+[get-ouroboros/get-ouroboros.github.io](https://github.com/get-ouroboros/get-ouroboros.github.io), which deploys
+<https://get-ouroboros.github.io/> when its `main` is pushed. Commit docs changes inside `docs/` (in that
+repository) first, then commit the updated `docs` submodule pointer here.

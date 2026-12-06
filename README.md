@@ -35,3 +35,5 @@ bun run build
 bun run test
 bun run docs:dev   # the documentation site
 ```
+
+The documentation lives in [get-ouroboros/get-ouroboros.github.io](https://github.com/get-ouroboros/get-ouroboros.github.io), checked out here as the `docs` submodule. Clone with `--recurse-submodules` (or run `git submodule update --init`) and run `bun install --cwd docs` before `bun run docs:dev`. Commit and push docs changes in the submodule first, then commit the updated `docs` pointer here; pushing the site repository's `main` deploys the site.

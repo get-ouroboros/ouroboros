@@ -19,9 +19,9 @@
     "publish:packages": "bun scripts/publish-packages.ts",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
-    "docs:dev": "vitepress dev docs",
-    "docs:build": "vitepress build docs",
-    "docs:preview": "vitepress preview docs"
+    "docs:dev": "bun run --cwd docs dev",
+    "docs:build": "bun run --cwd docs build",
+    "docs:preview": "bun run --cwd docs preview"
   },
   "keywords": [],
   "author": "",
@@ -37,8 +37,7 @@
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "oxlint": "^1.96.0",
-    "typescript": "^7.0.2",
-    "vitepress": "^1.6.4"
+    "typescript": "^7.0.2"
   },
   "bin": {
     "ouroboros": "src/index.ts"
