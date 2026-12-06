@@ -2,7 +2,7 @@
   "name": "@zolbooo/ouroboros-protocol",
   "version": "0.1.1",
   "description": "Types, events and pure helpers shared by the Ouroboros server and web UI",
-  "license": "ISC",
+  "license": "Apache-2.0",
   "type": "module",
   "repository": {
     "type": "git",

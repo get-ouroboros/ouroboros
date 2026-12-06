@@ -63,6 +63,6 @@ export default defineConfig({
 			pattern: "https://github.com/zolbooo/ouroboros/edit/main/docs/:path",
 			text: "Edit this page on GitHub",
 		},
-		footer: { message: "Released under the ISC License.", copyright: "Ouroboros" },
+		footer: { message: "Released under the Apache License 2.0.", copyright: "Ouroboros" },
 	},
 });

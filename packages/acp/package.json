@@ -2,7 +2,7 @@
   "name": "@zolbooo/ouroboros-acp",
   "version": "0.1.1",
   "description": "Ouroboros agent backend for Google Antigravity (agy) over the Agent Client Protocol",
-  "license": "ISC",
+  "license": "Apache-2.0",
   "type": "module",
   "repository": {
     "type": "git",

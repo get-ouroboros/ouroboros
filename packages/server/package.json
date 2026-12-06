@@ -2,7 +2,7 @@
   "name": "@zolbooo/ouroboros-server",
   "version": "0.1.1",
   "description": "Ouroboros sessions, builder/simplifier loop, agent backends and local HTTP/WebSocket server (Bun)",
-  "license": "ISC",
+  "license": "Apache-2.0",
   "type": "module",
   "repository": {
     "type": "git",
