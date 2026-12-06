@@ -10,7 +10,7 @@ import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
-import { notifySessions } from "./notify.ts";
+import { initNotify, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { initSettings, openSettings, renderSettings } from "./settings.ts";
@@ -201,6 +201,7 @@ initSettings();
 initTerminal();
 setCommandRunner((cmd) => void runInTerminal(cmd));
 renderState();
+initNotify();
 
 if (token) {
 	connect({

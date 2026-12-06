@@ -1,6 +1,5 @@
-import type { SessionEvent, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
+import { eventNotification, notificationTask, type SessionEvent, type SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { sessionId, switchSession } from "./connection.ts";
-import { cap } from "./dom.ts";
 import { pref, store } from "./store.ts";
 
 const asked = pref("ouroboros.notifyAsked", "no", ["no", "yes"] as const);
@@ -8,24 +7,56 @@ const asked = pref("ouroboros.notifyAsked", "no", ["no", "yes"] as const);
 /** Whether to offer desktop notifications: supported, undecided, and not already declined in the app. */
 export const shouldOfferNotify = () => "Notification" in window && Notification.permission === "default" && asked.get() === "no";
 
+/** The service worker registration, once ready (https only). */
+let registration: ServiceWorkerRegistration | undefined;
+
 /** Answer the in-app notification question. "Yes" must run from a click: browsers only allow the prompt from a user gesture. */
 export function answerNotify(yes: boolean) {
 	asked.set("yes");
-	if (yes && "Notification" in window && Notification.permission === "default") void Notification.requestPermission();
+	if (yes && "Notification" in window && Notification.permission === "default") {
+		void Notification.requestPermission().catch(() => {});
+	}
+}
+
+/** Register the service worker (remote https origin only). */
+export function initNotify() {
+	try {
+		if (location.protocol === "https:" && "serviceWorker" in navigator) {
+			navigator.serviceWorker
+				.register("/sw.js", { scope: "/" })
+				.then(() => navigator.serviceWorker.ready)
+				.then((r) => (registration = r))
+				.catch(() => {});
+		}
+	} catch {
+		// Never block startup.
+	}
 }
 
 /** Shows `title` with the conversation's title as the first body line, so it is clear which task the notification is
  *  about. `other`: a session not on show, whose title is used and which a click switches to. */
 function show(title: string, detail: string, other?: SessionSummary) {
-	if (!("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
-	const task = other ? (other.title ?? other.lastTask) : store.state?.title;
-	const body = task ? `${task}\n${detail}` : detail;
-	const n = new Notification(title, { body, icon: document.querySelector<HTMLLinkElement>("link[rel=icon]")?.href, tag: other ? `ouroboros-session-${other.id}` : "ouroboros-done" });
-	n.onclick = () => {
-		window.focus();
-		n.close();
-		if (other) switchSession(other.id);
-	};
+	try {
+		if (!("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
+		const task = notificationTask(other ? (other.title ?? other.lastTask) : store.state?.title);
+		const body = task ? `${task}\n${detail}` : detail;
+		const tag = other ? `ouroboros-session-${other.id}` : "ouroboros-done";
+		const icon = document.querySelector<HTMLLinkElement>("link[rel=icon]")?.href;
+		if (registration) {
+			const url = new URL(location.href);
+			if (other) url.searchParams.set("session", other.id);
+			void registration.showNotification(title, { body, icon, tag, data: { url: url.href } }).catch(() => {});
+			return;
+		}
+		const n = new Notification(title, { body, icon, tag });
+		n.onclick = () => {
+			window.focus();
+			n.close();
+			if (other) switchSession(other.id);
+		};
+	} catch {
+		// A notification bug must never stop events from rendering.
+	}
 }
 
 /** The previous session list, by id; undefined until the first list arrives (that one only seeds it). */
@@ -47,14 +78,6 @@ export function notifySessions(next: SessionSummary[]) {
 
 /** Notify when work finishes while the window is unfocused: once per loop, or per standalone turn. */
 export function notifyEvent(e: SessionEvent) {
-	if (e.type === "turn-end") {
-		if (store.state?.loop) return;
-		const ok = e.stopReason === "end_turn" || e.stopReason === "success";
-		const what = e.stopReason === "cancelled" ? "was interrupted" : ok ? "finished" : `stopped: ${e.stopReason}`;
-		show(`${cap(e.role)} ${what}`, "Your task is done.");
-	} else if (e.type === "loop-end") {
-		show(e.stopped === "error" ? "Task failed" : "Task done", `${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`);
-	} else if (e.type === "permission" || e.type === "question") {
-		show(`${cap(e.role)} needs you`, e.type === "permission" ? `Permission: ${e.tool}` : "Has a question for you");
-	}
+	const n = eventNotification(e, !!store.state?.loop && e.type === "turn-end");
+	if (n) show(n.title, n.detail);
 }
