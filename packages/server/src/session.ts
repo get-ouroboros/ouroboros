@@ -544,7 +544,8 @@ export class Session {
 		const canContinue = result.stopReason === "cancelled" && continuable;
 		if (canContinue) this.continuable[role] = true;
 		for (const [id, t] of this.bgTasks) if (t.role === role) this.bgTasks.delete(id);
-		if (role === this.primary && result.text.trim()) this.lastBuilderText = result.text;
+		// A failed turn's text ends in its error, which is no builder message to show a reviewer.
+		if (role === this.primary && result.stopReason !== "error" && result.text.trim()) this.lastBuilderText = result.text;
 		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd, ...(canContinue && { canContinue }) });
 		this.emitState();
 		if (this.usageTimer) void this.refreshUsage(role);

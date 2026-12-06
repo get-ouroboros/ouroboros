@@ -136,6 +136,17 @@ test("loop without a task reviews the builder's earlier work", async () => {
 	expect(simplifier.prompts[0]).toContain("I added parser.ts");
 });
 
+test("a failed builder turn's error text is not the message a later review reads", async () => {
+	const { session, builder, simplifier } = setup();
+	builder.replies = ["I added parser.ts", { text: "Checking.\n⚠ NOT_FOUND (code 404): Requested entity was not found.", stopReason: "error" }];
+	await session.chat("builder", "add a parser");
+	await session.chat("builder", "and tests");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.startLoop();
+	expect(simplifier.prompts[0]).toContain("I added parser.ts");
+	expect(simplifier.prompts[0]).not.toContain("NOT_FOUND");
+});
+
 test("a finished loop ends with a builder turn that commits or opens a PR, per the finish setting", async () => {
 	const { session, builder, simplifier, events } = setup();
 	simplifier.replies = ["NO_SUGGESTIONS", "NO_SUGGESTIONS"];
