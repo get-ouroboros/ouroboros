@@ -5,6 +5,9 @@
 import { dlopen, FFIType } from "bun:ffi";
 import type { GlobalSettings, WakeLockStatus } from "@zolbooo/ouroboros-protocol/types";
 
+/** The settings the wake lock follows (GlobalSettings and Settings both satisfy it). */
+export type WakeLockSettings = Pick<GlobalSettings, "preventSleep" | "allowClosedDisplaySleep">;
+
 interface Child {
 	kill(): void;
 }
@@ -77,7 +80,7 @@ export class WakeLock {
 	private listeners = new Set<(s: WakeLockStatus) => void>();
 
 	constructor(
-		private settings: GlobalSettings,
+		private settings: WakeLockSettings,
 		private deps: WakeLockDeps = defaultDeps(),
 	) {}
 
@@ -88,7 +91,7 @@ export class WakeLock {
 		this.apply();
 	}
 
-	setSettings(s: GlobalSettings) {
+	setSettings(s: WakeLockSettings) {
 		this.settings = s;
 		this.notice = undefined;
 		this.apply();
