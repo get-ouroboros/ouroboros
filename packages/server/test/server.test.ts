@@ -76,6 +76,26 @@ test.if(built)("serves the built page and its assets for its random .localhost, 
 	expect((await fetch(`${base}/../package.json`)).status).toBe(404);
 });
 
+test.if(built)("serves the service worker, manifest and app icons from the web root, the manifest named after appName", async () => {
+	const sw = await fetch(`${base}/sw.js`);
+	expect(sw.status).toBe(200);
+	expect(sw.headers.get("content-type")).toContain("text/javascript");
+	for (const icon of ["/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"]) {
+		const res = await fetch(`${base}${icon}`);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toContain("image/png");
+	}
+	expect((await fetch(`${base}/favicon.svg`)).status).toBe(404);
+	const named = startServer({ session, port: 0, token: "secret", webDir, appName: "Acme" });
+	try {
+		const res = await fetch(`http://127.0.0.1:${named.port}/manifest.webmanifest`);
+		expect(res.headers.get("content-type")).toContain("application/manifest+json");
+		expect(await res.json()).toMatchObject({ name: "Acme", short_name: "Acme", display: "standalone" });
+	} finally {
+		named.stop();
+	}
+});
+
 test.if(!built)("asks for a build when packages/web/dist is missing", async () => {
 	const res = await fetch(`${base}/`);
 	expect(res.status).toBe(500);

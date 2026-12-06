@@ -14,7 +14,8 @@ import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMess
 export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_FILE_BYTES) * 4) / 3) + 1024 * 1024;
 
 /** "/" or a hashed Vite asset; anything else (including path traversal) is not served. */
-const webFile = (path: string) => (path === "/" ? "index.html" : /^\/assets\/[\w.-]+$/.test(path) && !path.includes("..") ? path.slice(1) : undefined);
+const ROOT_FILES = new Set(["/sw.js", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"]);
+const webFile = (path: string) => (path === "/" ? "index.html" : ROOT_FILES.has(path) ? path.slice(1) : /^\/assets\/[\w.-]+$/.test(path) && !path.includes("..") ? path.slice(1) : undefined);
 
 /** A client message the server does not know, as `onMessage` gets it: unchecked beyond having a string `type`. */
 export type CustomMessage = { type: string; [key: string]: unknown };
@@ -165,6 +166,18 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				const html = (await body.text()).replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(appName)}</title>`).replace(/<h1>[^<]*<\/h1>/, `<h1>${escapeHtml(appName)}</h1>`);
 				return new Response(html, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
 			}
+			if (file === "manifest.webmanifest") {
+				let text = await body.text();
+				if (appName) {
+					try {
+						text = JSON.stringify({ ...JSON.parse(text), name: appName, short_name: appName });
+					} catch {
+						// served as is
+					}
+				}
+				return new Response(text, { headers: { ...headers, "Content-Type": "application/manifest+json" } });
+			}
+			if (file === "sw.js") return new Response(body, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
 			return new Response(body, { headers });
 		},
 		websocket: {
