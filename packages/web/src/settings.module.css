@@ -9,3 +9,14 @@
 .status { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
 .notice { margin: 10px 0 0; font-size: 12.5px; color: var(--danger); }
 .actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+.section { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sectionTitle { margin: 0 0 8px; font: 500 14px/1.3 var(--sans, inherit); }
+.field { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; margin-bottom: 8px; }
+.fieldLabel { font-size: 12.5px; color: var(--text-soft); }
+.input { border: 1px solid var(--line); border-radius: 6px; background: transparent; padding: 5px 8px; min-width: 0; }
+.inline { display: flex; gap: 8px; align-items: flex-end; }
+.inline button { flex: none; margin-bottom: 8px; }
+.testRow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.testResult { font-size: 12.5px; color: var(--muted); }
+.testResult.bad { color: var(--danger); }
+.section .hint { margin-top: 8px; }

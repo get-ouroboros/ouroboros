@@ -2,12 +2,15 @@
 
 import { compiled } from "./compiled.ts";
 import type { FeedbackStore } from "./feedback.ts";
+import { publishNtfy } from "./ntfy.ts";
 import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
-import type { SettingsStore } from "./settings.ts";
+import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
 import { TerminalManager } from "./terminal.ts";
 import type { WakeLock } from "./wakelock.ts";
+import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
+import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
 import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Largest WebSocket message: a full set of base64 images and files plus text. */
@@ -74,6 +77,12 @@ export interface MessageContext {
 	reply: (msg: unknown) => void;
 }
 
+/** Per-socket data: the session shown, and whether the page is in the foreground (no phone notification then). */
+interface WsData {
+	id: string;
+	active: boolean;
+}
+
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const topic = (id: string) => `session:${id}`;
@@ -116,6 +125,10 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		exit: (cwd, code, signal) => server.publish(termTopic(cwd), JSON.stringify({ type: "termExit", code, ...(signal && { signal }) })),
 	}, terminalShell);
 
+	/** Open sockets; ntfy notifications are only sent while none of them is active (a page in the foreground notifies itself). */
+	const sockets = new Set<Bun.ServerWebSocket<WsData>>();
+	const anyActive = () => [...sockets].some((w) => w.data.active);
+
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port,
@@ -134,7 +147,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				if (req.headers.get("origin") !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
 				if (url.searchParams.get("token") !== token) return new Response("Unauthorized: bad token\n", { status: 401 });
 				const id = sessions.get(url.searchParams.get("session")).id;
-				return srv.upgrade(req, { data: { id } }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
+				return srv.upgrade(req, { data: { id, active: false } }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
 			}
 			if (url.pathname === "/read-image") {
 				// Preview of an image file an agent read; only paths recorded from read tool calls are served.
@@ -181,12 +194,13 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			return new Response(body, { headers });
 		},
 		websocket: {
-			data: {} as { id: string },
+			data: {} as WsData,
 			maxPayloadLength: MAX_MESSAGE_BYTES,
 			open(ws) {
 				// The session may have closed between upgrade and open: fall back to the first one.
 				const { id, session } = sessions.get(ws.data.id);
 				ws.data.id = id;
+				sockets.add(ws);
 				ws.send(JSON.stringify({ type: "replay", events: session.history() }));
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
 				ws.send(sessionsMsg());
@@ -204,6 +218,9 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 					onFirstConnect?.();
 				}
 			},
+			close(ws) {
+				sockets.delete(ws);
+			},
 			message(ws, raw) {
 				const send = (msg: unknown) => ws.send(JSON.stringify(msg));
 				let m: ClientMessage | undefined;
@@ -220,7 +237,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				// Every direct reply echoes the request id, unless it carries an `id` of its own.
 				const reply = (msg: unknown) => send(withId(msg, reqId));
-				handle(sessions, ws, terminals, settings, feedback, workspacePrefs, onMessage, onEnableRemote, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				handle(sessions, ws, terminals, settings, clickUrl, feedback, workspacePrefs, onMessage, onEnableRemote, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -229,11 +246,36 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const sm = settingsMsg();
 		if (sm) server.publish(GLOBAL_TOPIC, sm);
 	};
+	/** The page's address for a session in a notification: only while `tailscale serve` serves it (a dead link would
+	 *  only leak the token). */
+	const clickUrl = (id?: string) => {
+		const u = remoteLive ? remoteUrl() : undefined;
+		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
+	};
+	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
+	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
+		try {
+			const cfg = settings?.get();
+			if (!cfg?.ntfyUrl || anyActive()) return;
+			const n = eventNotification(e, e.type === "turn-end" && !!session.snapshot().loop);
+			if (!n) return;
+			const task = notificationTask(session.title ?? session.lastTask);
+			const failed = e.type === "turn-end" ? !(e.stopReason === "end_turn" || e.stopReason === "success") : e.type === "loop-end" && e.stopped === "error";
+			const click = clickUrl(id);
+			void publishNtfy(
+				{ url: cfg.ntfyUrl, token: cfg.ntfyToken },
+				{ title: n.title, message: task ? `${task}\n${n.detail}` : n.detail, priority: n.urgent ? 4 : 3, ...(click && { click }), tags: [n.urgent ? "warning" : failed ? "x" : "white_check_mark"] },
+			).catch(() => {});
+		} catch {
+			// a notification must never break the session
+		}
+	};
 	/** Per-session event forwarding, set up for every session as it is added. */
 	const attached = new Map<string, () => void>();
 	const attach = (id: string) => {
 		const { session } = sessions.get(id);
 		const offs = [session.subscribe((e) => server.publish(topic(id), JSON.stringify(e))), session.subscribeBtw((e) => server.publish(topic(id), JSON.stringify(e)))];
+		if (settings) offs.push(session.subscribe((e) => notifyPhone(id, session, e)));
 		session.startUsagePolling();
 		attached.set(id, () => {
 			for (const off of offs) off();
@@ -303,9 +345,28 @@ const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
 	m.prompt ? (m.loop ? s.startLoop(m.prompt) : s.chat(s.primary, m.prompt)) : undefined;
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
-async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<{ id: string }>, terminals: TerminalManager, settings: SettingsStore | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<WsData>, terminals: TerminalManager, settings: SettingsStore | undefined, clickUrl: () => string | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
+	if (m.type === "active") {
+		ws.data.active = m.active === true;
+		return;
+	}
+	if (m.type === "ntfyTest") {
+		if (!settings) throw new Error("Settings are not available.");
+		const saved = settings.get();
+		try {
+			// The fields as typed, when given: the test must not depend on whether saving them has gone through yet.
+			const ntfyUrl = m.url === undefined ? saved.ntfyUrl : parseNtfyUrl(m.url);
+			const ntfyToken = m.token === undefined ? saved.ntfyToken : parseNtfyToken(m.token);
+			if (!ntfyUrl) return reply({ type: "ntfyTested", error: "Set an ntfy topic URL first." });
+			const click = clickUrl();
+			await publishNtfy({ url: ntfyUrl, token: ntfyToken }, { title: "Ouroboros test", message: "Notifications from Ouroboros will arrive here.", ...(click && { click }) });
+			return reply({ type: "ntfyTested" });
+		} catch (e) {
+			return reply({ type: "ntfyTested", error: (e as Error).message });
+		}
+	}
 	if (m.type === "newSession") {
 		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
 		if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");

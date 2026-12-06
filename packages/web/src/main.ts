@@ -10,10 +10,10 @@ import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
-import { initNotify, notifySessions } from "./notify.ts";
+import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
-import { initSettings, openSettings, renderSettings } from "./settings.ts";
+import { initSettings, openSettings, renderSettings, showNtfyRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
 import { setCommandRunner } from "./markdown.ts";
@@ -127,6 +127,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderPanes();
 			break;
 		}
+		case "ntfyTested":
+			showNtfyTested(m);
+			break;
 		case "version":
 			// After an upgrade or a restart the server restarts and the socket reconnects to the new process: reload
 			// so the page runs its UI (this page's old code could misread a newer protocol). A restart from source keeps
@@ -145,7 +148,8 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderFeedback(m);
 			break;
 		case "rejected":
-			flash(m.message);
+			if (m.id?.startsWith("ntfy-")) showNtfyRejected(m.message);
+			else flash(m.message);
 			renderState();
 			break;
 		case "btw":
@@ -213,6 +217,7 @@ if (token) {
 			send({ type: "listModels" });
 			terminalConnected();
 			notifyConnection(true);
+			notifyActive(true);
 		},
 		close: () => {
 			renderState();

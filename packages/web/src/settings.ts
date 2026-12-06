@@ -1,6 +1,6 @@
 // Settings dialog: keep-awake and update-check options that apply to every session and launch (saved in ~/.ouroboros/settings.json).
 
-import type { GlobalSettings, Settings, WakeLockStatus } from "@get-ouroboros/ouroboros-protocol";
+import type { GlobalSettings, NtfyTestedMessage, Settings, WakeLockStatus } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { $, el, ui } from "./dom.ts";
 import s from "./settings.module.css";
@@ -52,10 +52,13 @@ export function initSettings() {
 	const updates = updateSection();
 	updates.append(checkboxRow(CHECK_UPDATES));
 	dialog.append(updates);
+	dialog.append(phoneSection());
 	const actions = dialog.appendChild(el("div", s.actions));
 	const close = actions.appendChild(el("button", null, "Done"));
 	close.type = "button";
 	close.addEventListener("click", () => dialog.close());
+	// Done, Escape: save what was typed. Safari doesn't move focus to a clicked button, so no change event fired.
+	dialog.addEventListener("close", saveNtfy);
 	document.body.append(dialog);
 	dialogEl = dialog;
 	button.addEventListener("click", () => openSettings());
@@ -74,6 +77,110 @@ function checkboxRow(o: Option): HTMLLabelElement {
 	return row;
 }
 
+type NtfyKey = "ntfyUrl" | "ntfyToken";
+let ntfyUrl: HTMLInputElement;
+let ntfyToken: HTMLInputElement;
+let testResult: HTMLSpanElement;
+/** The ntfy values the server last sent, to tell whether a field has unsaved changes. */
+const savedNtfy: Record<NtfyKey, string> = { ntfyUrl: "", ntfyToken: "" };
+
+/** Saves the field of `key` if it differs from the saved value. A rejection (an invalid value) comes back with an
+ *  "ntfy-" id and is shown in the dialog (showNtfyRejected). */
+function saveField(key: NtfyKey) {
+	const value = (key === "ntfyUrl" ? ntfyUrl : ntfyToken).value.trim();
+	if (value !== savedNtfy[key]) send({ type: "setSettings", settings: { [key]: value }, id: `ntfy-${key}` });
+}
+function saveNtfy() {
+	saveField("ntfyUrl");
+	saveField("ntfyToken");
+}
+
+/** A labelled text field that saves `key` with setSettings when committed: on change (blur) or Enter. */
+function textField(key: NtfyKey, label: string, type: "url" | "password", placeholder?: string) {
+	const wrap = el("div", s.field);
+	const input = el("input", s.input);
+	input.type = type;
+	input.id = `settings-${key}`;
+	input.autocomplete = "off";
+	input.spellcheck = false;
+	if (placeholder) input.placeholder = placeholder;
+	const lab = el("label", s.fieldLabel, label);
+	lab.htmlFor = input.id;
+	input.addEventListener("change", () => saveField(key));
+	input.addEventListener("keydown", (e) => {
+		if (e.key === "Enter") saveField(key);
+	});
+	wrap.append(lab, input);
+	return { wrap, input };
+}
+
+/** "Phone notifications": publish finished-work and needs-you events to an ntfy topic. */
+function phoneSection(): HTMLElement {
+	const section = el("section", s.section);
+	section.setAttribute("aria-labelledby", "settings-phone");
+	const h = el("h3", s.sectionTitle, "Phone notifications");
+	h.id = "settings-phone";
+	const url = textField("ntfyUrl", "ntfy topic URL", "url", "https://ntfy.sh/your-topic");
+	ntfyUrl = url.input;
+	const random = el("button", ui.ghost, "Random topic");
+	random.type = "button";
+	random.addEventListener("click", () => {
+		const bytes = crypto.getRandomValues(new Uint8Array(17));
+		const topic = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").slice(0, 22);
+		// Keep a self-hosted server, including a path it is served under (https://example.com/ntfy/<topic>).
+		let server = "https://ntfy.sh";
+		try {
+			const u = new URL(ntfyUrl.value.trim());
+			if (u.host !== "ntfy.sh" && /^https?:$/.test(u.protocol)) server = `${u.origin}${u.pathname.replace(/\/[^/]*$/, "")}`;
+		} catch {}
+		ntfyUrl.value = `${server}/ouroboros-${topic}`;
+		ntfyUrl.dispatchEvent(new Event("change"));
+	});
+	const urlRow = el("div", s.inline);
+	urlRow.append(url.wrap, random);
+	const token = textField("ntfyToken", "Access token (optional)", "password");
+	ntfyToken = token.input;
+	ntfyToken.autocomplete = "new-password";
+	const test = el("button", ui.primary, "Send test");
+	test.type = "button";
+	testResult = el("span", s.testResult);
+	testResult.setAttribute("role", "status");
+	testResult.setAttribute("aria-live", "polite");
+	test.addEventListener("click", () => {
+		testResult.textContent = "";
+		testResult.classList.remove(s.bad!);
+		// Save the fields, and test them as typed: a value the server rejects is reported by the test too.
+		saveNtfy();
+		if (!send({ type: "ntfyTest", url: ntfyUrl.value.trim(), token: ntfyToken.value.trim() })) showNtfyTested({ type: "ntfyTested", error: "Not connected." });
+	});
+	const testRow = el("div", s.testRow);
+	testRow.append(test, testResult);
+	section.append(
+		h,
+		urlRow,
+		token.wrap,
+		testRow,
+		el(
+			"p",
+			s.hint,
+			"Install the ntfy app on your phone and subscribe to this topic. You're notified when a task finishes or an agent needs you, while no Ouroboros page is in the foreground. On ntfy.sh anyone who knows the topic can read it: keep it random, or use your own server with a token.",
+		),
+	);
+	return section;
+}
+
+/** The reply to "Send test": shown next to the button. */
+export function showNtfyTested(m: NtfyTestedMessage) {
+	if (!testResult) return;
+	testResult.textContent = m.error ? m.error : "Sent — check your phone.";
+	testResult.classList.toggle(s.bad!, !!m.error);
+}
+
+/** A rejected ntfy setting (an "ntfy-" request id): shown in the dialog, since the page's flash line is behind it. */
+export function showNtfyRejected(message: string) {
+	showNtfyTested({ type: "ntfyTested", error: message });
+}
+
 /** Opens the dialog (the sidebar's "Update available" pill does). */
 export function openSettings() {
 	if (!dialogEl || dialogEl.open) return;
@@ -84,7 +191,11 @@ export function openSettings() {
 export function renderSettings(m: SettingsMessage) {
 	button.disabled = false;
 	const { settings, status } = m;
-	for (const o of [...OPTIONS, CHECK_UPDATES]) boxes[o.key].checked = settings[o.key];
+	for (const o of [...OPTIONS, CHECK_UPDATES]) boxes[o.key].checked = settings[o.key] as boolean;
+	for (const [key, input] of [["ntfyUrl", ntfyUrl], ["ntfyToken", ntfyToken]] as const) {
+		savedNtfy[key] = settings[key] ?? "";
+		if (document.activeElement !== input) input.value = savedNtfy[key];
+	}
 	boxes.allowClosedDisplaySleep.disabled = !settings.preventSleep;
 	statusLine.textContent = !status
 		? ""

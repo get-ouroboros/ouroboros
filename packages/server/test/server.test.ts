@@ -392,3 +392,144 @@ test("setRemoteLive: pages get the remote URL on connect and when it changes", a
 		later.stop();
 	}
 });
+
+/** A fake ntfy server: records the publishes it gets and answers with `status`. */
+function fakeNtfy(status = 200) {
+	const got: { path: string; body: any }[] = [];
+	const srv = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(req) {
+			got.push({ path: new URL(req.url).pathname, body: await req.json() });
+			return status === 200 ? Response.json({ id: "x" }) : Response.json({ error: "forbidden" }, { status });
+		},
+	});
+	return { got, srv, url: `http://127.0.0.1:${srv.port}/my-topic` };
+}
+
+function ntfyServer(ntfyUrl: string, extra: Partial<Parameters<typeof startServer>[0]> = {}) {
+	const dir = mkdtempSync(join(tmpdir(), "ntfy-srv-"));
+	const settings = new SettingsStore(join(dir, "settings.json"));
+	settings.update({ ntfyUrl });
+	const s = new Session({
+		create: (kind, o) => new FakeBackend(kind, o.role, o.model, o.effort, [], o),
+		parseSpec: (spec) => ({ kind: spec.split(":")[0] as BackendKind, model: spec.split(":")[1]! }),
+		cwd: "/tmp",
+		builder: { spec: "claude:opus" },
+		simplifier: { spec: "agy:gemini" },
+		rounds: 1,
+	});
+	const srv = startServer({ session: s, port: 0, token: "secret", settings, ...extra });
+	const emit = (e: unknown) => (s as unknown as { emit(e: unknown): void }).emit(e);
+	return { s, srv, emit, settings, cleanup: () => (srv.stop(), rmSync(dir, { recursive: true, force: true })) };
+}
+
+test("ntfy: events publish only while no page is active", async () => {
+	const fake = fakeNtfy();
+	const t = ntfyServer(fake.url);
+	try {
+		const c = await connect(t.srv);
+		t.emit({ type: "permission", id: "p1", role: "builder", tool: "Bash", summary: "ls" });
+		t.emit({ type: "loop-end", rounds: 2, stopped: "no-suggestions" });
+		t.emit({ type: "turn-end", role: "builder", stopReason: "end_turn" });
+		await Bun.sleep(100);
+		expect(fake.got.map((g) => g.path)).toEqual(["/", "/", "/"]);
+		const [perm, loop, turn] = fake.got.map((g) => g.body);
+		expect(perm).toMatchObject({ topic: "my-topic", title: "Builder needs you", priority: 4 });
+		expect(perm.message).toContain("Permission: Bash");
+		expect(perm.click).toBeUndefined();
+		expect(loop).toMatchObject({ title: "Task done", priority: 3 });
+		expect(turn.title).toBe("Builder finished");
+
+		c.sock.send(JSON.stringify({ type: "active", active: true }));
+		await Bun.sleep(50);
+		t.emit({ type: "permission", id: "p2", role: "builder", tool: "Bash", summary: "ls" });
+		await Bun.sleep(50);
+		expect(fake.got).toHaveLength(3);
+
+		c.sock.send(JSON.stringify({ type: "active", active: false }));
+		await Bun.sleep(50);
+		t.emit({ type: "permission", id: "p3", role: "builder", tool: "Bash", summary: "ls" });
+		await Bun.sleep(50);
+		expect(fake.got).toHaveLength(4);
+
+		c.sock.send(JSON.stringify({ type: "active", active: true }));
+		await Bun.sleep(50);
+		c.sock.close();
+		await Bun.sleep(100);
+		t.emit({ type: "permission", id: "p4", role: "builder", tool: "Bash", summary: "ls" });
+		await Bun.sleep(50);
+		expect(fake.got).toHaveLength(5);
+	} finally {
+		t.cleanup();
+		fake.srv.stop(true);
+	}
+});
+
+test("ntfy: only the first line of a long task is sent, and click needs remote control", async () => {
+	const fake = fakeNtfy();
+	const t = ntfyServer(fake.url, { remote: { hostname: "mac.example.ts.net" } });
+	try {
+		(t.s as unknown as { lastTask: string }).lastTask = `${"x".repeat(300)}\nsecond line`;
+		t.emit({ type: "loop-end", rounds: 1, stopped: "no-suggestions" });
+		await Bun.sleep(100);
+		const lines = fake.got[0]!.body.message.split("\n");
+		expect(lines).toHaveLength(2);
+		expect([...lines[0]].length).toBeLessThanOrEqual(120);
+		expect(fake.got[0]!.body.message).not.toContain("second line");
+		expect(fake.got[0]!.body.click).toMatch(/^https:\/\/mac\.example\.ts\.net.*\?token=secret&session=/);
+		// Once tailscale serve stops, the link would be dead: it is left out.
+		t.srv.setRemoteLive(false);
+		t.emit({ type: "loop-end", rounds: 1, stopped: "no-suggestions" });
+		await Bun.sleep(100);
+		expect(fake.got).toHaveLength(2);
+		expect(fake.got[1]!.body.click).toBeUndefined();
+	} finally {
+		t.cleanup();
+		fake.srv.stop(true);
+	}
+});
+
+test("ntfyTest replies with success or the reason it failed; invalid settings are rejected", async () => {
+	const ok = fakeNtfy();
+	const denied = fakeNtfy(403);
+	const t = ntfyServer(ok.url);
+	try {
+		const c = await connect(t.srv);
+		c.sock.send(JSON.stringify({ type: "ntfyTest", id: "t1" }));
+		const r1 = await c.waitFor((m) => m.type === "ntfyTested" && m.id === "t1");
+		expect(r1.error).toBeUndefined();
+		expect(ok.got[0]!.body).toMatchObject({ title: "Ouroboros test", message: "Notifications from Ouroboros will arrive here." });
+
+		t.settings.update({ ntfyUrl: denied.url });
+		c.sock.send(JSON.stringify({ type: "ntfyTest", id: "t2" }));
+		expect((await c.waitFor((m) => m.type === "ntfyTested" && m.id === "t2")).error).toContain("403");
+
+		t.settings.update({ ntfyUrl: "" });
+		c.sock.send(JSON.stringify({ type: "ntfyTest", id: "t3" }));
+		expect((await c.waitFor((m) => m.type === "ntfyTested" && m.id === "t3")).error).toBe("Set an ntfy topic URL first.");
+
+		// The fields as typed are tested, whatever is saved; they are validated like setSettings.
+		c.sock.send(JSON.stringify({ type: "ntfyTest", url: ` ${ok.url} `, token: "", id: "t5" }));
+		expect((await c.waitFor((m) => m.type === "ntfyTested" && m.id === "t5")).error).toBeUndefined();
+		expect(ok.got).toHaveLength(2);
+		c.sock.send(JSON.stringify({ type: "ntfyTest", url: "ftp://x/y", id: "t6" }));
+		expect((await c.waitFor((m) => m.type === "ntfyTested" && m.id === "t6")).error).toContain("http");
+
+		c.sock.send(JSON.stringify({ type: "setSettings", settings: { ntfyUrl: "ftp://x/y" }, id: "t4" }));
+		expect((await c.waitFor((m) => m.type === "rejected" && m.id === "t4")).message).toContain("http");
+		expect(t.settings.get().ntfyUrl).toBe("");
+		c.sock.close();
+	} finally {
+		t.cleanup();
+		ok.srv.stop(true);
+		denied.srv.stop(true);
+	}
+});
+
+test("ntfyTest is rejected without settings", async () => {
+	const c = await connect();
+	c.sock.send(JSON.stringify({ type: "ntfyTest", id: "x" }));
+	expect((await c.waitFor((m) => m.type === "rejected" && m.id === "x")).message).toBe("Settings are not available.");
+	c.sock.close();
+});

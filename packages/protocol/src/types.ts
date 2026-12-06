@@ -420,6 +420,13 @@ export interface SteerTarget {
 	name: string;
 }
 
+/** Server -> page: the reply to ntfyTest. error: why the test notification could not be sent. */
+export interface NtfyTestedMessage {
+	type: "ntfyTested";
+	error?: string;
+	id?: string;
+}
+
 /** Any client message may also carry a client-supplied request `id` (see above). */
 export type ClientMessage = { id?: string } & (
 	/** spec/effort: switch the role's model and/or effort (as setModel/setEffort would) before sending. */
@@ -464,6 +471,11 @@ export type ClientMessage = { id?: string } & (
 	| { type: "btwClose"; role: Role }
 	/** Serve the page to the tailnet (like --remote); replies { type: "remoteEnabled", url } or { ..., error }. */
 	| { type: "enableRemote" }
+	/** Whether this page is visible and focused; the server sends no phone notification (ntfy) while any page is. */
+	| { type: "active"; active: boolean }
+	/** Send a test notification; replies { type: "ntfyTested" } or { ..., error }. url/token: the Settings fields as
+	 *  typed (validated like setSettings), else the saved settings. */
+	| { type: "ntfyTest"; url?: string; token?: string }
 	/** Start another session; replies { type: "sessionCreated", id }. cwd is the workspace root or a directory inside
 	 *  it, absolute or relative to the root (default: the root). prompt is sent to the new session's main agent as its
 	 *  first message: a loop task when loop is set and the session has the loop, else a plain chat message. */
@@ -589,6 +601,10 @@ export interface GlobalSettings {
 	allowClosedDisplaySleep: boolean;
 	/** Check for a newer version at startup and every 6 hours ($OUROBOROS_NO_UPDATE_CHECK turns this off regardless). */
 	checkUpdates: boolean;
+	/** The ntfy topic URL phone notifications are published to (e.g. https://ntfy.sh/<topic>); "" turns them off. */
+	ntfyUrl: string;
+	/** Access token for the ntfy server (sent as a Bearer token); "" for none. */
+	ntfyToken: string;
 }
 /** Settings of one launch (a running server): shared by its sessions, kept in memory, never written to settings.json. */
 export interface LaunchSettings {

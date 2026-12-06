@@ -1,5 +1,5 @@
 import { eventNotification, notificationTask, type SessionEvent, type SessionSummary } from "@get-ouroboros/ouroboros-protocol";
-import { sessionId, switchSession } from "./connection.ts";
+import { isOnline, send, sessionId, switchSession } from "./connection.ts";
 import { pref, store } from "./store.ts";
 
 const asked = pref("ouroboros.notifyAsked", "no", ["no", "yes"] as const);
@@ -18,7 +18,16 @@ export function answerNotify(yes: boolean) {
 	}
 }
 
-/** Register the service worker (remote https origin only). */
+let sentActive: boolean | undefined;
+/** Tell the server whether this page is visible and focused (the server skips phone notifications while one is). `force`: a new connection. */
+export function notifyActive(force = false) {
+	if (!isOnline()) return;
+	const active = document.visibilityState === "visible" && document.hasFocus();
+	if (!force && active === sentActive) return;
+	if (send({ type: "active", active })) sentActive = active;
+}
+
+/** Register the service worker (remote https origin only) and watch for the page becoming (in)active. */
 export function initNotify() {
 	try {
 		if (location.protocol === "https:" && "serviceWorker" in navigator) {
@@ -28,6 +37,9 @@ export function initNotify() {
 				.then((r) => (registration = r))
 				.catch(() => {});
 		}
+		document.addEventListener("visibilitychange", () => notifyActive());
+		window.addEventListener("focus", () => notifyActive());
+		window.addEventListener("blur", () => notifyActive());
 	} catch {
 		// Never block startup.
 	}
