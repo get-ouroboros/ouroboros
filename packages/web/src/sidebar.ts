@@ -328,8 +328,8 @@ export async function closeCurrentSession(): Promise<void> {
 }
 
 /** Start a session in the folder of the one on show (the composer's /new), with an optional first message. */
-export function newSessionHere(prompt?: string, loop?: boolean) {
-	newSession(onShow?.session.cwd, prompt, loop);
+export function newSessionHere(prompt?: string, loop?: boolean): boolean {
+	return newSession(onShow?.session.cwd, prompt, loop);
 }
 
 /** The composer's "/open" completions for `raw`; none when the server has no workspace. */
@@ -345,8 +345,8 @@ export function openTyped(typed?: string): string | undefined {
 }
 
 /** Start a session in `cwd` (the default directory when omitted or the server has no workspace root), with an optional first message. */
-export function newSession(cwd?: string, prompt?: string, loop?: boolean) {
-	send({ type: "newSession", cwd: (root !== undefined && cwd) || undefined, ...(prompt && { prompt, loop }) });
+export function newSession(cwd?: string, prompt?: string, loop?: boolean): boolean {
+	return send({ type: "newSession", cwd: (root !== undefined && cwd) || undefined, ...(prompt && { prompt, loop }) });
 }
 
 /** A lone session with nothing in it yet (what closing the last session leaves): listed as no sessions. */

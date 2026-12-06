@@ -10,6 +10,7 @@ import { modelEffortLabel } from "./modelName.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
+import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { notifyEvent } from "./notify.ts";
@@ -1344,6 +1345,12 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
+			else if (a.type === "suggestion") {
+				const t = turnBox(e.role, e.turn);
+				t.box.append(enter(suggestionCard(a)));
+				t.kind = "suggestion";
+				touched();
+			}
 			else if (a.type === "context") {
 				if (a.parentId) subagentContext(e.role, a.parentId, a);
 				else setContext(e.role, a);

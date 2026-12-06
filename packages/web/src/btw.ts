@@ -8,6 +8,7 @@ import { flash, send } from "./connection.ts";
 import { el, icon, spinner, ui } from "./dom.ts";
 import { storageKey } from "./store.ts";
 import { streamText } from "./stream.ts";
+import { suggestionCard } from "./suggestion.ts";
 import t from "./transcript.module.css";
 
 /** What the side chat needs from its pane: an element to open near and one to refocus on close. */
@@ -391,6 +392,11 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 			// Anything else top-level (a tool call, say) ends a thinking trace, so the next one starts its own block.
 			// An answer carries on across tool calls.
 			if (a.type !== "thinking" && a.type !== "context" && d.block?.kind === "thinking") endBlock(d);
+			if (a.type === "suggestion") {
+				endBlock(d);
+				append(d, suggestionCard(a));
+				break;
+			}
 			if ((a.type !== "text" && a.type !== "thinking") || !a.text) break;
 			if (d.block?.kind !== a.type) {
 				// A whitespace-only delta doesn't open a block, which would show empty.
