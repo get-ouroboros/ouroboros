@@ -656,6 +656,23 @@ test("ntfy: only the first line of a long task is sent, and click needs remote c
 	}
 });
 
+for (const [appName, name] of [["sec-ouroboros", "sec-ouroboros"], ["  ", "Ouroboros"]] as const) {
+	test(`ntfyTest names the app by appName (${JSON.stringify(appName)} → ${name})`, async () => {
+		const ok = fakeNtfy();
+		const t = ntfyServer(ok.url, { appName });
+		try {
+			const c = await connect(t.srv);
+			c.sock.send(JSON.stringify({ type: "ntfyTest", id: "t1" }));
+			expect((await c.waitFor((m) => m.type === "ntfyTested" && m.id === "t1")).error).toBeUndefined();
+			expect(ok.got[0]!.body).toMatchObject({ title: `${name} test`, message: `Notifications from ${name} will arrive here.` });
+			c.sock.close();
+		} finally {
+			t.cleanup();
+			ok.srv.stop(true);
+		}
+	});
+}
+
 test("ntfyTest replies with success or the reason it failed; invalid settings are rejected", async () => {
 	const ok = fakeNtfy();
 	const denied = fakeNtfy(403);

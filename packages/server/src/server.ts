@@ -114,7 +114,9 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, remote, onEnableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
+	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
+	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
 	// disk per request, so a rebuild under a running server serves a newer page than this process understands; remembering the
 	// page we started with lets us tell each new socket (see `outdated` in `open`).
@@ -307,7 +309,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart };
+	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -402,12 +404,13 @@ const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e in
 const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
 	m.prompt ? (m.loop ? s.startLoop(m.prompt) : s.chat(s.primary, m.prompt)) : undefined;
 
-/** What the message handler needs from the server: set up once per server. */
+/** What the message handler needs from the server: set up once per server. `appName` is the name to show, never blank. */
 interface HandleContext {
 	sessions: SessionManager;
 	terminals: TerminalManager;
 	settings: SettingsStore | undefined;
 	clickUrl: () => string | undefined;
+	appName: string;
 	feedback: FeedbackStore | undefined;
 	workspacePrefs: WorkspacePrefsStore | undefined;
 	onMessage: ServerOptions<never>["onMessage"];
@@ -417,7 +420,7 @@ interface HandleContext {
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, terminals, settings, clickUrl, feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart } = ctx;
+	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	if (m.type === "active") {
@@ -433,7 +436,7 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 			const ntfyToken = m.token === undefined ? saved.ntfyToken : parseNtfyToken(m.token);
 			if (!ntfyUrl) return reply({ type: "ntfyTested", error: "Set an ntfy topic URL first." });
 			const click = clickUrl();
-			await publishNtfy({ url: ntfyUrl, token: ntfyToken }, { title: "Ouroboros test", message: "Notifications from Ouroboros will arrive here.", ...(click && { click }) });
+			await publishNtfy({ url: ntfyUrl, token: ntfyToken }, { title: `${appName} test`, message: `Notifications from ${appName} will arrive here.`, ...(click && { click }) });
 			return reply({ type: "ntfyTested" });
 		} catch (e) {
 			return reply({ type: "ntfyTested", error: (e as Error).message });
