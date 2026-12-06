@@ -41,6 +41,8 @@
 .bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; margin-left: -6px; }
 /* model + effort picker: a summary button over a two-step popover (models, then an effort slider) */
 .pickerWrap, .loopWrap { position: relative; flex: 0 1 auto; min-width: 0; display: flex; }
+/* never narrower than the icon-only toggle (8px padding either side of a 14px icon, plus its border), so the icon stays inside its pill */
+.loopWrap { min-width: 32px; }
 .picker {
 	border: 0; border-radius: 6px; padding: 4px 22px 4px 6px; color: var(--text-soft);
 	min-width: 0; max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
