@@ -27,7 +27,8 @@ type CommandFinish = Exclude<Finish, "custom">;
 const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: () => boolean }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
-	{ name: "/clear", hint: "Reset both agents" },
+	{ name: "/clear", hint: "Reset this agent" },
+	{ name: "/clear-all", hint: "Reset every agent" },
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh) },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
@@ -945,9 +946,11 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 			// An exact match is complete: don't offer the longer specs that contain it.
 			matches = choices.some((m) => m.name.toLowerCase() === typed) ? [] : choices.map((m) => ({ ...m, value: `${cmd.name} ${m.name}` }));
 		} else {
-			// Commands that take an argument leave a space after the name, ready for it.
-			matches = /^\/\S*$/.test(v)
-				? COMMANDS.filter((entry) => entry.name.startsWith(v) && entry.name !== v && (!entry.available || entry.available())).map((entry) => {
+			// Commands that take an argument leave a space after the name, ready for it. An exact match is complete
+			// (Enter sends it): don't offer the longer names that start with it, e.g. /clear-all for /clear.
+			const available = COMMANDS.filter((entry) => !entry.available || entry.available());
+			matches = /^\/\S*$/.test(v) && !available.some((entry) => entry.name === v)
+				? available.filter((entry) => entry.name.startsWith(v)).map((entry) => {
 						const status = entry.status?.();
 						return { name: entry.name, hint: status ? `${entry.hint} (${status})` : entry.hint, value: entry.arg ? `${entry.name} ` : entry.name };
 					})
