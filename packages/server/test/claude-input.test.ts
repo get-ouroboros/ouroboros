@@ -37,11 +37,15 @@ test("without uuids the queue count decides, and unread messages keep the turn o
 	input.push("build");
 	expect(input.answered(undefined, 1)).toBe(false);
 	// Not yet read by the CLI: still pending even though it reports nothing queued.
-	expect(input.answered(undefined, 0)).toBe(false);
+	expect(input.answered(undefined, 0, true)).toBe(false);
 	const it = input.messages();
 	const m = await it.next();
 	expect(m.value?.message.content).toBe("build");
-	expect(input.answered(undefined, 0)).toBe(true);
+	// A reply with no model output is not ours (e.g. a stale task notification's turn).
+	expect(input.answered(undefined, 0, false)).toBe(false);
+	expect(input.answered(undefined, 0, true)).toBe(true);
+	// Once every prompt is answered, a later result (a background task's wake-up) answers too, output or not.
+	expect(input.answered(undefined, 0, false)).toBe(true);
 });
 
 test("steer messages carry priority next", async () => {

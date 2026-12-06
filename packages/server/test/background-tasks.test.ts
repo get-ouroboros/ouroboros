@@ -173,3 +173,17 @@ test("a subagent task shows its type and its SubagentHandback report, never the 
 	expect(ev?.output).toBeUndefined();
 	expect(ev?.subagentType).toBeUndefined();
 });
+
+test("a result for a stale task notification, with no uuids and no model output, does not end the turn", async () => {
+	const b = new Scripted();
+	const turn = b.send("build", () => {});
+	await b.ready;
+	// On resume the CLI answers a stale notification before the prompt; its result names no user message.
+	const stale = { ...result, user_message_uuid: undefined };
+	b.q!.push(notified("old", "stopped"), stale);
+	await tick();
+	b.q!.push(text("the reply"), result);
+	const r = await turn;
+	expect(r.text).toBe("the reply");
+	expect(r.stopReason).toBe("end_turn");
+});

@@ -21,10 +21,13 @@ export class ScriptedQuery {
 		this.wake?.();
 	}
 	async *gen(): AsyncGenerator<SDKMessage> {
-		await this.prompt[Symbol.asyncIterator]().next();
+		const first = await this.prompt[Symbol.asyncIterator]().next();
+		const uuid = first.value?.uuid;
 		while (!this.closed) {
 			const m = this.queue.shift();
-			if (m) yield m;
+			// A result answers the prompt, as the CLI's does; a test sets user_message_uuid itself (even to undefined) to differ.
+			if (m?.type === "result" && uuid && !("user_message_uuid" in m)) yield { ...m, user_message_uuid: uuid };
+			else if (m) yield m;
 			else await new Promise<void>((r) => (this.wake = r));
 		}
 	}

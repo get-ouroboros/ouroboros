@@ -337,6 +337,7 @@ export class ClaudeBackend implements Backend {
 		// Every prompt has been answered but background tasks were still running: the turn stays open (the query, and
 		// so the tasks, end when it closes) and the model's replies to their notifications still belong to it.
 		let waiting = false;
+		let replied = false; // the model produced top-level output since the last result
 		let idle = false; // the CLI said it is idle since the last result
 		let waitUntil: number | undefined; // when waiting on tasks stops (taskWaitMs), from the first wait
 		const emitContext = (used: number) => {
@@ -371,13 +372,17 @@ export class ClaudeBackend implements Backend {
 				if (msg.type === "stream_event") {
 					if (!top) continue;
 					const ev = msg.event;
-					if (ev.type === "message_start") streamed.add(ev.message.id);
+					if (ev.type === "message_start") {
+						streamed.add(ev.message.id);
+						replied = true;
+					}
 					else if (ev.type === "content_block_start" && ev.content_block.type === "text") newBlock = true;
 					else if (ev.type === "content_block_delta") {
 						if (ev.delta.type === "text_delta") emitText(ev.delta.text);
 						else if (ev.delta.type === "thinking_delta") onEvent({ type: "thinking", text: ev.delta.thinking });
 					}
 				} else if (msg.type === "assistant") {
+					if (top) replied = true;
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
 					// Only the main agent's requests fill this conversation's context; subagents have their own.
 					if (top) {
@@ -479,7 +484,8 @@ export class ClaudeBackend implements Backend {
 					// A steer either folds into the running turn or, if it arrived too late, runs as its own
 					// turn with its own result. Keep reading until every message we sent has been answered.
 					const uuids = msg.user_message_uuids ?? (msg.user_message_uuid ? [msg.user_message_uuid] : undefined);
-					const answered = input.answered(uuids, msg.queued_turn_count);
+					const answered = input.answered(uuids, msg.queued_turn_count, replied);
+					replied = false;
 					if (msg.subtype === "success" && !msg.is_error) {
 						if (!answered) continue;
 						// Background tasks still running: keep reading. When one settles the CLI wakes the model,
@@ -727,10 +733,12 @@ export class InputStream {
 	}
 
 	/** Record a result; true when no sent message is left unanswered. The caller ends the stream. */
-	answered(uuids: string[] | undefined, queuedTurns = 0): boolean {
+	answered(uuids: string[] | undefined, queuedTurns = 0, output = false): boolean {
 		if (!uuids) {
-			// Older CLI without per-result uuids: trust its queue count.
-			if (queuedTurns > 0 || this.queue.length) return false;
+			// Older CLI without per-result uuids: trust its queue count. While a prompt is unanswered, a result with no
+			// model output is not a reply to it but to something the CLI queued ahead of it (a stale background-task
+			// notification on resume).
+			if (queuedTurns > 0 || this.queue.length || (this.pending.size && !output)) return false;
 			this.pending.clear();
 		}
 		this.consumed(uuids ?? []);
