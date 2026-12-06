@@ -88,6 +88,37 @@ const TASK_NOTE =
 	"directory. Unless it explicitly asks you to remember something or to change how you work, it is not a " +
 	"preference to save to memory or a rule about your own behavior.\n</system-reminder>\n\n";
 
+// The research mode's subagent: investigates one question or area, read-only (see RESEARCH_APPEND). Its tools are
+// set per query: the read-only ones the researcher itself gets, without AskUserQuestion and Agent.
+const RESEARCHER: Omit<AgentDefinition, "tools"> = {
+	description:
+		"Investigates one question or area of the codebase, read-only, and looks things up on the web when useful. Give " +
+		"it the question, where to look and what you already know. It reports findings with file and line references " +
+		"and never edits files.",
+	prompt:
+		"You are a researcher. Investigate the question or area you are given: read the code, search it, run read-only " +
+		"commands and look things up on the web when that helps. Report what you found with file and line references, " +
+		"and say what you could not confirm. Never edit files or change anything. Stay within your question.",
+};
+// Added to the researcher's prompt when Bash runs in the read-only sandbox (see SIMPLIFIER_SANDBOX).
+const RESEARCHER_SANDBOX = " Bash runs in a read-only sandbox, so you may run the relevant test or script to confirm a finding.";
+
+// Put in front of each prompt while research mode is on (instead of TASK_NOTE): the conversation so far may be full of
+// building tasks, which would otherwise read as a precedent for editing.
+const RESEARCH_NOTE =
+	"<system-reminder>\nThe message below is a question to investigate and answer in the chat. Don't edit files or " +
+	"change anything, even if earlier messages in this conversation did.\n</system-reminder>\n\n";
+
+const RESEARCH_APPEND =
+	"You are in research mode: the user switched you from building to researching. Investigate and answer: read the " +
+	"code, search it, run read-only commands and look things up on the web when useful. Report your findings in the " +
+	"chat with file and line references. Never edit files or change anything (no commits, installs or writes); your " +
+	"tools are read-only. If the user asks for a change, explain how it could be done, and say they can send " +
+	"/research to switch back to building. For a broad question, split the investigation among parallel " +
+	"`researcher` subagents, giving each a clear, self-contained question, and check what they report against the " +
+	"code. ";
+const RESEARCH_END = "Always print your full answer in the chat reply; never save it to a file.";
+
 const BUILDER_APPEND =
 	"You plan and orchestrate. For a new task: first read enough of the code to understand it, and if anything " +
 	"important is ambiguous, ask the user clarifying questions with AskUserQuestion before changing anything. Then " +
@@ -145,7 +176,8 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * Adjust the Claude Agent SDK options before each query starts. `idle` is true for the queries that never run a
 	 * turn (model listing and usage lookups) and false for every turn's query (after the default options are built).
 	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
-	 * default is to use them unchanged. A read-only backend's options hold a `tools` list, the read-only Bash gate and
+	 * default is to use them unchanged. In research mode the builder's options are read-only too, plus web search, the
+	 * `researcher` agent and its hook. A read-only backend's options hold a `tools` list, the read-only Bash gate and
 	 * (for the simplifier) the reviewer agent and its hook; see {@link reviewers} and {@link readOnlyBash} to drop
 	 * them without replacing them. A turn's options may already hold `mcpServers` (the feedback, question and wait tools, and with `suggestSessions` the suggest tool) and
 	 * `hooks.PreToolUse` (the feedback tool's hooks, which approve it and tell which subagent filed an entry, and
@@ -167,7 +199,7 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 */
 	reviewers?: boolean;
 	/**
-	 * Whether a read-only backend (`readOnly` or `side`; ignored otherwise) gets Bash, gated to read-only git and gh
+	 * Whether a read-only backend (`readOnly` or `side`, or the builder in research mode; ignored otherwise) gets Bash, gated to read-only git and gh
 	 * commands, `ls`, `find` and `rg`. Undefined or true keeps the default. False leaves Bash out of the tools (the
 	 * reviewer agent's too), drops the gate and the Bash sentences of the role prompt. Dropping them never adds
 	 * capability.
@@ -178,13 +210,14 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * command, the kernel blocks writes to the working directory and the network is blocked (only the read-only gh
 	 * commands, which run outside the sandbox, reach GitHub). Undefined
 	 * uses the sandbox when this machine can run it. False never does: Bash stays limited to the allowlist. True
-	 * forces it on whatever the machine (the query fails if it can't run). Ignored for the builder and when
+	 * forces it on whatever the machine (the query fails if it can't run). Ignored for the builder outside research mode and when
 	 * `readOnlyBash` is false.
 	 */
 	readOnlySandbox?: boolean;
 	/**
 	 * The note put in front of each prompt (see TASK_NOTE): a string replaces it, false drops it. Undefined keeps the
-	 * default: the note for the builder, a side-question note for a /btw side chat, none for the read-only simplifier.
+	 * default: the note for the builder (the research note while research mode is on), a side-question note for a /btw
+	 * side chat, none for the read-only simplifier.
 	 */
 	taskNote?: string | false;
 	/**
@@ -195,10 +228,11 @@ export interface ClaudeBackendOptions extends BackendOptions {
 }
 
 /** The note put in front of each prompt for these options; "" for none. */
-export function taskNoteFor({ taskNote, readOnly, side }: Pick<ClaudeBackendOptions, "taskNote" | "readOnly" | "side">): string {
+export function taskNoteFor({ taskNote, readOnly, side, research }: Pick<ClaudeBackendOptions, "taskNote" | "readOnly" | "side" | "research">): string {
 	if (taskNote !== undefined) return taskNote || "";
 	if (side) return SIDE_NOTE;
-	return readOnly ? "" : TASK_NOTE;
+	if (readOnly) return "";
+	return research ? RESEARCH_NOTE : TASK_NOTE;
 }
 
 export class ClaudeBackend implements Backend {
@@ -210,6 +244,10 @@ export class ClaudeBackend implements Backend {
 	 * `/implementer` only when the primary backend has it.
 	 */
 	readonly setImplementer?: (settings: ImplementerSettings) => void;
+	/** Switches research mode on or off for the next turn (see Backend.setResearch). Absent on a read-only backend. */
+	readonly setResearch?: (on: boolean) => void;
+	/** Research mode: read-only tools plus web search, the research prompt, no implementers. Never set when read-only. */
+	private research = false;
 	private model: string;
 	private effort: Effort | undefined;
 	/** Models to fall back to, in order, while the current one is unavailable; cleared by an explicit setModel. */
@@ -243,7 +281,11 @@ export class ClaudeBackend implements Backend {
 		this.model = opts.model;
 		this.fallbacks = [...(opts.fallbackModels ?? [])];
 		this.implementer = { ...(opts.implementer ?? DEFAULTS.implementer) };
-		if (!opts.readOnly && !opts.side) this.setImplementer = (settings) => void (this.implementer = { ...settings });
+		if (!opts.readOnly && !opts.side) {
+			this.setImplementer = (settings) => void (this.implementer = { ...settings });
+			this.research = !!opts.research;
+			this.setResearch = (on) => void (this.research = on);
+		}
 		this.effort = opts.effort;
 		const onQuestion = opts.onOutstandingQuestion;
 		if (onQuestion) this.questions = questionTools((q) => onQuestion({ ...q, role: this.role }));
@@ -368,7 +410,7 @@ export class ClaudeBackend implements Backend {
 		const abort = new AbortController();
 		// Streaming input, so steer() can push messages into the live query.
 		const input = new InputStream();
-		input.push(taskNoteFor(this.opts) + prompt, undefined, images, undefined, promptId);
+		input.push(taskNoteFor({ ...this.opts, research: this.research }) + prompt, undefined, images, undefined, promptId);
 		// Ends this query's wait_for_sessions calls the moment the turn is stopped or ends, without the abort's grace.
 		const waits = new AbortController();
 		const tools = new Map<string, ToolInfo>();
@@ -705,15 +747,18 @@ export class ClaudeBackend implements Backend {
 		const { yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		// A /btw side chat is read-only whatever the factory passed.
 		const readOnly = this.opts.readOnly || !!this.opts.side;
+		// Research mode (the builder only) reads like the read-only simplifier for tools, plus the web and `researcher`s.
+		const research = this.research && !readOnly;
+		const limited = readOnly || research;
 		let agents: Options["agents"]; // this query's agent definitions, after configure
 		// The simplifier (not a /btw side chat, also read-only) may split its review among reviewer subagents.
 		const reviewers = readOnly && !this.opts.side && this.opts.reviewers !== false;
-		const bash = readOnly && this.opts.readOnlyBash !== false;
+		const bash = limited && this.opts.readOnlyBash !== false;
 		const sandboxed = bash && (this.opts.readOnlySandbox ?? sandboxAvailable());
 		const sandbox = sandboxed ? readOnlySandbox(cwd) : undefined;
 		const bashNote = sandboxed ? SIMPLIFIER_SANDBOX : bash ? SIMPLIFIER_BASH : "";
-		const role = this.opts.side ? SIDE_APPEND : readOnly ? `${SIMPLIFIER_ROLE}${bashNote}${SIMPLIFIER_END}` : BUILDER_APPEND;
-		const waitForPeers = readOnly ? undefined : this.opts.waitForPeers;
+		const role = this.opts.side ? SIDE_APPEND : research ? `${RESEARCH_APPEND}${bashNote}${RESEARCH_END}` : readOnly ? `${SIMPLIFIER_ROLE}${bashNote}${SIMPLIFIER_END}` : BUILDER_APPEND;
+		const waitForPeers = limited ? undefined : this.opts.waitForPeers;
 		const suggestNote = this.opts.side ? SUGGEST_NOTES.side : readOnly ? SUGGEST_NOTES.simplifier : SUGGEST_NOTES.builder;
 		const append = [
 			reviewers ? `${role} ${REVIEWERS_NOTE}` : role,
@@ -738,11 +783,16 @@ export class ClaudeBackend implements Backend {
 			settingSources: ["user", "project", "local"],
 			systemPrompt: { type: "preset", preset: "claude_code", append },
 		};
-		if (!readOnly) options.agents = { implementer: implementerAgent(this.implementer) };
+		const readTools = bash ? READ_ONLY_TOOLS_WITH_BASH : READ_ONLY_TOOLS;
+		if (sandbox) options.sandbox = sandbox.options;
+		if (research) {
+			const tools = [...readTools, "WebSearch", "WebFetch"];
+			options.tools = [...tools, "AskUserQuestion", "Agent"];
+			options.agents = { researcher: { ...RESEARCHER, tools, ...(sandboxed && { prompt: RESEARCHER.prompt + RESEARCHER_SANDBOX }) } };
+		} else if (!readOnly) options.agents = { implementer: implementerAgent(this.implementer) };
 		else {
-			options.tools = [...(bash ? READ_ONLY_TOOLS_WITH_BASH : READ_ONLY_TOOLS), ...(reviewers ? ["Agent"] : [])];
+			options.tools = [...readTools, ...(reviewers ? ["Agent"] : [])];
 			if (reviewers) options.agents = { reviewer: !bash ? { ...REVIEWER, tools: READ_ONLY_TOOLS } : sandboxed ? { ...REVIEWER, prompt: REVIEWER.prompt + REVIEWER_SANDBOX } : REVIEWER };
-			if (sandbox) options.sandbox = sandbox.options;
 			// A side chat never delegates, whatever its forked history did.
 			if (this.opts.side) options.disallowedTools = ["Agent", "Task"];
 		}
@@ -759,6 +809,7 @@ export class ClaudeBackend implements Backend {
 		if (bash) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBashGate(cwd, sandbox)] });
 		// The Agent tool also offers built-in and user-defined agents, which may edit files; allow only the reviewer.
 		if (reviewers) preToolUse.push({ matcher: "^(Agent|Task)$", hooks: [reviewerOnly] });
+		if (research) preToolUse.push({ matcher: "^(Agent|Task)$", hooks: [subagentOnly("researcher")] });
 		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
 		// A hook, not a bare allowedTools entry, approves the feedback tool: allowedTools would shadow canUseTool
 		// (the SDK warns CLAUDE_SDK_CAN_USE_TOOL_SHADOWED), and a hook's allow holds in every permission mode.
@@ -818,11 +869,16 @@ const readOnlyBashGate =
 		return { hookSpecificOutput: reason ? deny(reason) : { hookEventName: "PreToolUse", permissionDecision: "allow" } };
 	};
 
+/** Denies Agent calls for any subagent type but the given read-only one. */
+export const subagentOnly =
+	(allowed: string): HookCallback =>
+	async (h) => {
+		const type = (h as { tool_input?: { subagent_type?: unknown } }).tool_input?.subagent_type;
+		return type === allowed ? {} : { hookSpecificOutput: deny(`Only \`${allowed}\` subagents may be spawned here: call Agent with subagent_type "${allowed}".`) };
+	};
+
 /** Denies Agent calls for any subagent type but the read-only reviewer. */
-export const reviewerOnly: HookCallback = async (h) => {
-	const type = (h as { tool_input?: { subagent_type?: unknown } }).tool_input?.subagent_type;
-	return type === "reviewer" ? {} : { hookSpecificOutput: deny('Only `reviewer` subagents may be spawned here: call Agent with subagent_type "reviewer".') };
-};
+export const reviewerOnly = subagentOnly("reviewer");
 
 /** A PreToolUse hook's output denying the call, with the reason the model sees. */
 const deny = (reason: string) => ({ hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason });

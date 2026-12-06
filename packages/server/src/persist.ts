@@ -27,6 +27,8 @@ export interface SavedSession {
 	rounds?: number;
 	finish?: Finish;
 	implementer?: ImplementerSettings;
+	/** Research mode was on (the builder read-only); absent when off. Restored with the session, not a workspace preference. */
+	research?: true;
 	/** Loop on/off of the launch the session last ran in; absent when saved before it was stored. */
 	loopEnabled?: boolean;
 	yolo?: boolean;
@@ -90,6 +92,7 @@ export function loadSaved(id: string, dir = sessionsDir(), required: readonly Ro
 	const implementer = parseImplementer(s.implementer);
 	if (implementer) s.implementer = implementer;
 	else delete s.implementer;
+	if (s.research !== true) delete s.research;
 	return s;
 }
 
@@ -131,6 +134,7 @@ export class SessionStore {
 		if (init.rounds === undefined) delete this.data.rounds;
 		if (init.finish === undefined) delete this.data.finish;
 		if (init.implementer === undefined) delete this.data.implementer;
+		if (!init.research) delete this.data.research;
 	}
 
 	get id(): string {
@@ -186,6 +190,14 @@ export class SessionStore {
 	}
 
 	/** The launch's Loop on/off, so --resume starts with it. */
+	/** Research mode of the session (saved as true while on, left out otherwise); not a workspace preference. */
+	setResearch(on: boolean) {
+		if (!!this.data.research === on) return;
+		if (on) this.data.research = true;
+		else delete this.data.research;
+		this.save();
+	}
+
 	setLoopEnabled(on: boolean) {
 		if (this.data.loopEnabled === on) return;
 		this.data.loopEnabled = on;
@@ -345,11 +357,17 @@ const choices = (s: SessionState) => [s.roles, s.rounds, s.finish, s.implementer
  * save (e.g. to report a failed write). Returns the unsubscribe function.
  */
 export function trackChoices(session: Session, store: SessionStore, onChange: (prefs: WorkspacePrefs) => void, guard: (fn: () => void) => void = (fn) => fn()): () => void {
-	guard(() => store.update(...choices(session.snapshot())));
+	const initial = session.snapshot();
+	guard(() => {
+		store.update(...choices(initial));
+		store.setResearch(!!initial.research);
+	});
 	return session.subscribe((e) => {
 		if (e.type !== "state") return;
 		const [roles, rounds, finish, implementer] = choices(e.state);
 		guard(() => {
+			// Research mode belongs to the session only: it is saved, but is not a workspace preference.
+			store.setResearch(!!e.state.research);
 			if (store.update(roles, rounds, finish, implementer)) onChange({ roles, rounds, finish, implementer });
 		});
 	});

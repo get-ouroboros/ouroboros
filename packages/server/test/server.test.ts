@@ -699,3 +699,14 @@ test("ntfyTest is rejected without settings", async () => {
 	expect((await c.waitFor((m) => m.type === "rejected" && m.id === "x")).message).toBe("Settings are not available.");
 	c.sock.close();
 });
+
+test("setResearch from a client toggles research mode; a non-boolean `on` is rejected", async () => {
+	const { sock, waitFor } = await connect();
+	sock.send(JSON.stringify({ type: "setResearch", on: "yes", id: "res-bad" }));
+	expect((await waitFor((m) => m.type === "rejected" && m.id === "res-bad")).message).toMatch(/boolean `on`/);
+	sock.send(JSON.stringify({ type: "setResearch", on: true }));
+	expect(await waitFor((m) => m.type === "state" && m.state.research === true)).toBeTruthy();
+	sock.send(JSON.stringify({ type: "setResearch", on: false }));
+	expect(await waitFor((m) => m.type === "state" && m.state.research === false)).toBeTruthy();
+	sock.close();
+});

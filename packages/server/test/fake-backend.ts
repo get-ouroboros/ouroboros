@@ -24,6 +24,9 @@ export class FakeBackend implements Backend {
 	/** Like Claude, a "claude" fake has implementer subagents (from opts.implementer, else the defaults). */
 	implementer?: ImplementerSettings;
 	setImplementer?: (settings: ImplementerSettings) => void;
+	/** A "claude" fake has a research mode (from opts.research, else off). */
+	research = false;
+	setResearch?: (on: boolean) => void;
 
 	constructor(
 		readonly kind: BackendKind,
@@ -39,6 +42,8 @@ export class FakeBackend implements Backend {
 		if (kind === "claude") {
 			this.implementer = opts?.implementer ?? { model: "sonnet", effort: "medium" };
 			this.setImplementer = (settings) => void (this.implementer = settings);
+			this.research = !!opts?.research;
+			this.setResearch = (on) => void (this.research = on);
 		}
 	}
 

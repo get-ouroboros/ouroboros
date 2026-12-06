@@ -114,11 +114,14 @@ const safeSave = (fn: () => void) => {
 const onNotice = printWarning;
 
 /** A session's models, efforts, rounds, finish mode and implementers: the launch's flags, or a resumed workspace session's saved ones. */
-type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "rounds" | "finish" | "implementer">;
+type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "rounds" | "finish" | "implementer"> & {
+	/** Research mode on at the start: a resumed session's or a fork's, never a workspace preference. */
+	research?: boolean;
+};
 
 /** A session's starting settings from `saved` (a resumed session's own, or its directory's preferences), except
  *  those given by a flag in `flags`, which keep the launch's value. */
-function settingsFrom(saved: WorkspacePrefs, flags: CliConfig["flags"] = {}): SessionSettings {
+function settingsFrom(saved: WorkspacePrefs & { research?: boolean }, flags: CliConfig["flags"] = {}): SessionSettings {
 	const role = (r: "builder" | "simplifier") => {
 		const s = saved.roles?.[r];
 		return !flags[r] && s ? { spec: s.spec, effort: s.effort } : cfg[r];
@@ -129,6 +132,7 @@ function settingsFrom(saved: WorkspacePrefs, flags: CliConfig["flags"] = {}): Se
 		rounds: !flags.rounds && saved.rounds !== undefined ? saved.rounds : cfg.rounds,
 		finish: !flags.finish && saved.finish !== undefined ? saved.finish : cfg.finish,
 		implementer: implementerFrom(saved.implementer, cfg.implementer, flags),
+		...(saved.research && { research: true }),
 	};
 }
 
@@ -149,6 +153,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		rounds: opts.rounds,
 		finish: opts.finish,
 		implementer: opts.implementer,
+		...(opts.research && { research: true }),
 		yolo: cfg.yolo,
 		loopEnabled: settings.get().loopEnabled,
 		roles: { builder: { ...opts.builder, ...resume.builder }, simplifier: { ...opts.simplifier, ...resume.simplifier } },
@@ -186,6 +191,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		rounds: opts.rounds,
 		finish: opts.finish,
 		implementer: opts.implementer,
+		research: opts.research,
 		yolo: cfg.yolo,
 		generateTitle,
 		// Taken before create() uses up resume: a role whose conversation isn't resumed can't continue a turn.
@@ -258,7 +264,7 @@ sessions.subscribe((e) => {
 	// Busy while any session is.
 	wakeLock.setBusy(sessions.busy);
 });
-const first = sessions.add(cfg.resume?.id ?? newSessionId(), (id, peers) => buildSession(id, peers, cfg.sessionCwd, resumeIds, cfg.resume ? loadHistory(cfg.resume.id) : undefined, cfg.resume ? cfg : undefined));
+const first = sessions.add(cfg.resume?.id ?? newSessionId(), (id, peers) => buildSession(id, peers, cfg.sessionCwd, resumeIds, cfg.resume ? loadHistory(cfg.resume.id) : undefined, cfg.resume ? { ...cfg, research: cfg.resume.research } : undefined));
 // A resumed workspace's other sessions, each with its own saved models and conversations.
 for (const saved of cfg.resumeMore) {
 	try {

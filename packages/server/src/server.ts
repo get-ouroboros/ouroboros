@@ -463,6 +463,7 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<WsData>,
 			return session.chat(m.role, String(m.text ?? ""), m.images, {
 				...(typeof m.spec === "string" && m.spec.trim() && { spec: m.spec }),
 				...(m.effort !== undefined && { effort: m.effort }),
+				...(m.research === true && { research: true }),
 			}, m.files);
 		case "steer":
 			return session.steer(m.role, String(m.text ?? ""), m.images, m.to, undefined, m.files);
@@ -494,6 +495,9 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<WsData>,
 			return session.setRounds(Number(m.rounds));
 		case "setFinish":
 			return session.setFinish(m.finish);
+		case "setResearch":
+			if (typeof m.on !== "boolean") throw new Error("setResearch needs a boolean `on`.");
+			return session.setResearch(m.on);
 		case "setImplementer":
 			return session.setImplementer({ model: m.model, effort: m.effort });
 		case "listModels":

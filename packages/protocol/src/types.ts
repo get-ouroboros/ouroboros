@@ -276,6 +276,8 @@ export interface BackendOptions {
 	/** The model and effort of the builder's `implementer` subagents (Claude, non-read-only backends only); default
 	 *  DEFAULTS.implementer. */
 	implementer?: ImplementerSettings;
+	/** Start in research mode (see Backend.setResearch); ignored for read-only and side backends. */
+	research?: boolean;
 	/** Skip permission prompts entirely. */
 	yolo?: boolean;
 	/** Asked before a tool that is not auto-approved runs. Resolve true to allow. */
@@ -340,6 +342,10 @@ export interface Backend {
 	/** Changes the implementer subagents' model and effort; takes effect on the next query. Absent when the backend
 	 *  has no implementer subagents (agy). */
 	setImplementer?(settings: ImplementerSettings): void;
+	/** Switches the agent between its own role and research mode (read-only tools plus web search/fetch, a research
+	 *  prompt, no implementers); takes effect from the next turn; the conversation is kept. Absent when the backend has
+	 *  no research mode (agy). */
+	setResearch?(on: boolean): void;
 	/** Run one turn in this backend's ongoing conversation. Never called concurrently. */
 	send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult>;
 	/** Inject a user message into the running turn. Resolves false if it could not be taken. A backend that can
@@ -435,8 +441,9 @@ export interface NtfyTestedMessage {
 
 /** Any client message may also carry a client-supplied request `id` (see above). */
 export type ClientMessage = { id?: string } & (
-	/** spec/effort: switch the role's model and/or effort (as setModel/setEffort would) before sending. */
-	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; spec?: string; effort?: Effort }
+	/** spec/effort: switch the role's model and/or effort (as setModel/setEffort would) before sending. research: turn
+	 *  research mode on first (the primary only; /research <question>), refusing the message if it can't be. */
+	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; spec?: string; effort?: Effort; research?: true }
 	/** to: a subagent of the role the message is meant for; the role's main agent is asked to forward it. */
 	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; to?: SteerTarget }
 	/** Queue a message for the role to get as a turn of its own once the loop (or its running turn) ends; sent at
@@ -461,6 +468,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "setEffort"; role: Role; effort: Effort }
 	| { type: "setRounds"; rounds: number }
 	| { type: "setFinish"; finish: Finish }
+	/** Turn research mode on or off (the builder idle, no loop). */
+	| { type: "setResearch"; on: boolean }
 	/** Change the primary agent's implementer subagents' model and/or effort (omitted fields keep their value). */
 	| { type: "setImplementer"; model?: string; effort?: Effort }
 	| { type: "listModels" }

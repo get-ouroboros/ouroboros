@@ -37,6 +37,8 @@ export interface SessionState {
 	/** The primary agent's implementer subagents' model and effort; present exactly when its backend has them
 	 *  (Claude). */
 	implementer?: ImplementerSettings;
+	/** Research mode (the builder only reads and answers); present only when the primary's backend supports it. */
+	research?: boolean;
 	/** A loop is running. */
 	loop?: boolean;
 	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */

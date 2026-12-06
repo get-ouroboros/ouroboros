@@ -71,9 +71,11 @@ export function tagPrompt(push: boolean, name?: string): string {
 	);
 }
 
+const RESEARCH_LOOP_ERROR = "Research mode is on: send /research to turn it off before running the loop.";
+
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion" | "suggestSessions">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion" | "suggestSessions">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -124,6 +126,8 @@ export interface SessionFork {
 	rounds: number;
 	finish: Finish;
 	implementer: ImplementerSettings;
+	/** Research mode was on in the source; the fork starts in it too. */
+	research?: boolean;
 	/** Per role, the forked conversation (a copy made when the fork was taken) the new session resumes. */
 	resume: Partial<Record<Role, string>>;
 	restore: NonNullable<SessionOptions["restore"]>;
@@ -154,6 +158,8 @@ export interface SessionOptions {
 	finish?: Finish;
 	/** The primary agent's implementer subagents (default DEFAULTS.implementer); used when its backend has them. */
 	implementer?: ImplementerSettings;
+	/** Start with the primary agent in research mode (a restored saved session or a fork); dropped when its backend has none. */
+	research?: boolean;
 	yolo?: boolean;
 	historyLimit?: number;
 	/** Writes a short title for the task (see title.ts). Without it the session has no generated title. */
@@ -242,6 +248,9 @@ export class Session {
 	rounds: number;
 	finish: Finish;
 	implementer: ImplementerSettings;
+	/** Research mode: the primary only reads and answers in the chat (see Backend.setResearch). Kept in step with the
+	 *  primary's backend: change it through setResearch only. */
+	private research = false;
 	lastTask?: string;
 	lastBuilderText?: string;
 	title?: string;
@@ -258,6 +267,7 @@ export class Session {
 		this.rounds = o.rounds ?? DEFAULTS.rounds;
 		this.finish = o.finish ?? DEFAULTS.finish;
 		this.implementer = { ...(o.implementer ?? DEFAULTS.implementer) };
+		this.research = !!o.research;
 		this.historyLimit = o.historyLimit ?? 5000;
 		this.extraData = o.extra;
 		this.roleDefs = roleOptions(o).map((r) => ({ ...r, label: r.label ?? cap(r.id) }));
@@ -279,6 +289,8 @@ export class Session {
 			const { kind, model } = o.parseSpec(cfg.spec);
 			this.backends[cfg.id] = this.make(cfg.id, kind, model, cfg.effort, !cfg.explicit);
 		}
+		// A backend without a research mode (agy) can't start in it.
+		if (!this.backends[this.primary]?.setResearch) this.research = false;
 		if (o.restore) this.restore(o.restore);
 	}
 
@@ -444,10 +456,12 @@ export class Session {
 				rounds: this.rounds,
 				finish: this.finish,
 				loop: !!this.loopCtl,
-				canContinueLoop: !this.loopCtl && !!this.interrupted,
+				// In research mode the loop can't run, so there is nothing to continue until it is turned off.
+				canContinueLoop: !this.loopCtl && !this.research && !!this.interrupted,
 				canHandOver: !!this.loopCtl && this.running[SIMPLIFIER] !== undefined,
 			}),
 			...(this.backends[this.primary]?.setImplementer && { implementer: { ...this.implementer } }),
+			...(this.backends[this.primary]?.setResearch && { research: this.research }),
 			lastTask: this.lastTask,
 			title: this.title,
 			roles,
@@ -478,7 +492,7 @@ export class Session {
 		}
 		const one = unforked.length === 1;
 		const note = unforked.length ? `${unforked.join(" and ")} can't fork ${one ? "its" : "their"} conversation and start${one ? "s" : ""} fresh.` : undefined;
-		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, resume, restore: { events: this.history(), title: this.title, lastTask: this.lastTask }, ...(note && { note }) };
+		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, ...(this.research && { research: true }), resume, restore: { events: this.history(), title: this.title, lastTask: this.lastTask }, ...(note && { note }) };
 	}
 
 	/** The session's sidebar entry, less its id. */
@@ -521,7 +535,7 @@ export class Session {
 			model,
 			...(fallbackModels && { fallbackModels }),
 			effort: kind === "claude" ? effort : undefined,
-			...(role === this.primary && { implementer: { ...this.implementer } }),
+			...(role === this.primary && { implementer: { ...this.implementer }, ...(this.research && { research: true }) }),
 			askPermission: (req) => this.askPermission(role, req),
 			askQuestion: (questions) => this.askQuestion(role, questions),
 			onOutstandingQuestion: (q) => void this.outstanding.push(q),
@@ -649,13 +663,15 @@ export class Session {
 	private checkTag(role: Role, text: string, attached: boolean): { push: boolean; name?: string } | undefined {
 		const tag = parseTagCommand(text);
 		if (!tag) return undefined;
+		if (this.research) throw new Error("Research mode is on: /tag is unavailable. Send /research to turn it off first.");
 		if (role !== this.primary) throw new Error(`/tag works in the ${this.primary}'s composer only; the ${role} is read-only.`);
 		if (attached) throw new Error("Send /tag without attachments.");
 		return tag;
 	}
 
-	/** with: a model spec and/or effort to switch the role to first (a resend with other settings). */
-	async chat(role: Role, text: string, rawImages?: unknown, with_?: { spec?: string; effort?: Effort }, rawFiles?: unknown): Promise<void> {
+	/** with: a model spec and/or effort to switch the role to first (a resend with other settings); research: turn
+	 *  research mode on first (/research <question>), so the message never reaches a builder that can change files. */
+	async chat(role: Role, text: string, rawImages?: unknown, with_?: { spec?: string; effort?: Effort; research?: boolean }, rawFiles?: unknown): Promise<void> {
 		this.assertPane(role);
 		// Validate the message, switch model/effort if asked (a reset command just resets), check its images against
 		// the model, save its files, show it, request a title, then run the turn. Without images, files or a switch
@@ -663,7 +679,9 @@ export class Session {
 		const images = parseImages(rawImages);
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		if (!text.trim() && !images && !pending) throw new Error("Empty message.");
-		// Before anything changes: a refused /tag must not switch the model first.
+		// Before anything changes: a refused /tag must not switch the model or research mode first.
+		if (with_?.research && role !== this.primary) throw new Error(`/research works in the ${this.primary}'s composer only.`);
+		if (with_?.research && parseTagCommand(text)) throw new Error("/tag is unavailable in research mode.");
 		const tag = this.checkTag(role, text, !!(images || pending));
 		if (with_?.spec !== undefined || with_?.effort !== undefined) {
 			this.assertIdle(role);
@@ -671,6 +689,7 @@ export class Session {
 			if (with_.spec !== undefined && with_.spec.trim() !== `${b.kind}:${b.getModel()}`) await this.setModel(role, with_.spec);
 			if (with_.effort !== undefined && with_.effort !== this.backends[role]!.getEffort()) await this.setEffort(role, with_.effort);
 		}
+		if (with_?.research) this.setResearch(true);
 		const reset = this.resetIfCommand(role, text, !!(images || pending));
 		if (reset) return reset;
 		this.assertIdle(role);
@@ -777,7 +796,7 @@ export class Session {
 		if (reset) return reset;
 		// A message that started a loop reruns it (a /tag goes to chat, as from the composer). The loop runs every
 		// role, so they must all be idle.
-		const rerun = old.loop && this.features.loop && !tag;
+		const rerun = old.loop && this.features.loop && !tag && !this.research;
 		// A loop message also takes back the other loop roles' part in it: they go back to where they stood when it
 		// was sent, and their later events go too.
 		const others = Object.entries(old.checkpoints ?? {}).flatMap(([r, cp]) => (cp !== undefined && r !== role && this.backends[r]?.rewind ? [[r, cp] as const] : []));
@@ -1000,6 +1019,11 @@ export class Session {
 
 	/** Without a task: review+apply rounds on the work the builder has already done. */
 	async startLoop(task?: string, rawImages?: unknown, rawFiles?: unknown): Promise<void> {
+		// Research mode: a task is a plain question to the primary; there is no loop to run.
+		if (this.research) {
+			if (!task?.trim() && rawImages === undefined && rawFiles === undefined) throw new Error(RESEARCH_LOOP_ERROR);
+			return this.chat(this.primary, task ?? "", rawImages, undefined, rawFiles);
+		}
 		// Without the loop feature a task is a plain message to the primary role.
 		if (!this.features.loop) {
 			if (!task?.trim() && rawImages === undefined && rawFiles === undefined) this.assertLoop();
@@ -1038,6 +1062,7 @@ export class Session {
 
 	/** Continue the last stopped loop: re-run the interrupted step (with a note saying so), then the remaining ones. */
 	async continueLoop(): Promise<void> {
+		if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
 		this.assertLoop();
 		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		const it = this.interrupted;
@@ -1166,17 +1191,22 @@ export class Session {
 		const { kind, model } = this.o.parseSpec(spec.trim());
 		const old = this.backends[role]!;
 		let text: string;
+		let researchOff = false;
 		if (kind === old.kind) {
 			await old.setModel(model);
 			text = `Model set to ${kind}:${model}.`;
 		} else {
 			const effort = kind !== "claude" || role === SIMPLIFIER ? undefined : cfg.effort ?? DEFAULTS.builder.effort;
 			this.backends[role] = this.make(role, kind, model, effort, false);
+			if (role === this.primary && this.research && !this.backends[role].setResearch) {
+				this.research = false;
+				researchOff = true;
+			}
 			this.interrupted = undefined;
 			this.continuable[role] = false;
 			if (role === this.primary) this.lastBuilderText = undefined;
 			await old.close().catch(() => {});
-			text = `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.`;
+			text = `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.${researchOff ? " It has no research mode, so research mode was turned off." : ""}`;
 		}
 		this.emit({ type: "info", role, text, setting: `model:${role}` });
 		this.usage[role] = undefined;
@@ -1213,6 +1243,25 @@ export class Session {
 		this.implementer = next;
 		backend.setImplementer({ ...next });
 		this.emit({ type: "info", role: this.primary, text: `Implementers set to ${next.model} · ${next.effort}.`, setting: "implementer" });
+		this.emitState();
+	}
+
+	/** Turns research mode on or off for the primary agent: it keeps its conversation but only reads and answers in the
+	 *  chat. Needs the primary idle and no loop running. */
+	setResearch(on: boolean) {
+		const role = this.primary;
+		const backend = this.backends[role]!;
+		this.assertIdle(role);
+		if (!backend.setResearch) throw new Error(`The ${role}'s backend (${backend.kind}:${backend.getModel()}) has no research mode.`);
+		if (on === this.research) return;
+		this.research = on;
+		backend.setResearch(on);
+		this.emit({
+			type: "info",
+			role,
+			text: on ? "Research mode on: the builder only reads and answers in the chat. Send /research to go back to building." : "Research mode off: the builder can change files again.",
+			setting: "research",
+		});
 		this.emitState();
 	}
 
