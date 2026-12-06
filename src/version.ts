@@ -20,6 +20,12 @@ export function gitCommit(): string | undefined {
 	return git("status", "--porcelain") ? `${hash} (dev)` : hash;
 }
 
+/** Running the compiled release executable (`bun run compile`), as opposed to `bun src/index.ts` in a checkout. */
+export const isCompiled = typeof OUROBOROS_COMMIT === "string";
+
+/** The bare package version, e.g. "0.1.1". */
+export const PACKAGE_VERSION: string = pkg.version;
+
 const commit = typeof OUROBOROS_COMMIT === "string" ? OUROBOROS_COMMIT : gitCommit();
 
 /** e.g. "0.1.1 37e8d64 (dev)", or just "0.1.1" when the commit is unknown. */

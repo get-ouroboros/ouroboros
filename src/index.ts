@@ -11,6 +11,7 @@ import {
 	loadHistory,
 	loadSaved,
 	type ServerAddress,
+	isServerAddress,
 	loadWorkspace,
 	resolveWorkspace,
 	newSessionId,
@@ -30,8 +31,9 @@ import {
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
-import { CliError, HELP, implementerFrom, parseCli, type CliConfig } from "./cli.ts";
-import { VERSION } from "./version.ts";
+import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, type CliConfig } from "./cli.ts";
+import { Updater } from "./update.ts";
+import { isCompiled, PACKAGE_VERSION, VERSION } from "./version.ts";
 import { findTailnet, type Tailnet, type TailnetProxy } from "./tailscale.ts";
 
 function fail(msg: string): never {
@@ -45,6 +47,22 @@ try {
 } catch (e) {
 	if (e instanceof CliError) fail(e.message);
 	throw e;
+}
+// An update restart passes the old process's address (host, port, token) so the open pages reconnect to the same URL.
+// Read once and removed, so the agents' child processes don't inherit it.
+const restartAddress = (() => {
+	const raw = process.env.OUROBOROS_RESTART_ADDRESS;
+	delete process.env.OUROBOROS_RESTART_ADDRESS;
+	try {
+		const a: unknown = raw && JSON.parse(raw);
+		return isServerAddress(a) ? a : undefined;
+	} catch {
+		return undefined;
+	}
+})();
+if (restartAddress) {
+	cfg.server = restartAddress;
+	cfg.port = restartAddress.port;
 }
 if (cfg.version) {
 	console.log(`ouroboros ${VERSION}`);
@@ -280,6 +298,8 @@ let quitting = false;
 let proxy: TailnetProxy | undefined;
 let enabling: Promise<string> | undefined;
 process.on("exit", () => proxy?.stop());
+// Binary: the page can install a new release. Source checkout: it only reports new upstream commits.
+const updater = new Updater({ mode: isCompiled ? "binary" : "source", current: PACKAGE_VERSION, restart: (version) => restart(version) });
 const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUSE";
 const serve = (p: number) =>
 	startServer({
@@ -294,6 +314,13 @@ const serve = (p: number) =>
 		webDir,
 		workspacePrefs,
 		onEnableRemote: () => enableRemote(),
+		onMessage: async (msg) => {
+			if (msg.type === "checkUpdate") await updater.check();
+			else if (msg.type === "installUpdate") await updater.install();
+			else return false;
+			return true;
+		},
+		onConnect: (send) => send({ type: "update", status: updater.get() }),
 		onFirstConnect: () => {
 			if (task) first.session.startLoop(task).catch((e) => printError((e as Error).message));
 		},
@@ -336,7 +363,7 @@ function enableRemote(ts?: Tailnet): Promise<string> {
 		void p.exited.then(() => {
 			if (proxy === p) {
 				proxy = undefined;
-				server.setRemoteLive(false);
+				if (!quitting) server.setRemoteLive(false);
 			}
 			if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
 		});
@@ -361,6 +388,17 @@ if (tailscale) {
 		fail(`--remote: ${(e as Error).message}`);
 	}
 } else printRunning();
+// Every client sees status changes; the terminal gets one line when a new version is first found.
+let announced: string | undefined;
+updater.subscribe((status) => {
+	server.publish({ type: "update", status });
+	const a = status.available;
+	if (!a || a.version === announced) return;
+	announced = a.version;
+	if (a.installable) printStatus(`Update available: v${a.version} — open Settings in the page to install it.`);
+	else printStatus(status.mode === "source" ? `${a.version} has new commits: ${a.hint}` : `Update available: v${a.version}. ${a.hint ?? ""}`.trim());
+});
+updater.start();
 const openBrowser = () => {
 	const cmd = process.platform === "darwin" ? ["open"] : ["xdg-open"];
 	try {
@@ -387,22 +425,63 @@ if (cfg.open) openBrowser();
 if (keys) {
 	process.stdin.setRawMode(true);
 	process.stdin.setEncoding("utf8");
-	process.stdin.on("data", (data: string) => {
-		for (const key of data.toLowerCase()) {
-			if (key === "\x03" || key === "\x04") void quit();
-			else if (quitting) continue;
-			else if (key === "b") openBrowser();
-			else if (key === "c") void copyUrl();
-			else if (key === "r") {
-				if (proxy) printStatus("Remote control is already on.");
-				else {
-					printStatus("Turning on remote control…");
-					enableRemote().catch((e) => printWarning(`remote control: ${(e as Error).message}`));
-				}
+	process.stdin.on("data", onKey);
+	process.stdin.resume();
+}
+
+function onKey(data: string) {
+	for (const key of data.toLowerCase()) {
+		if (key === "\x03" || key === "\x04") void quit();
+		else if (quitting) continue;
+		else if (key === "b") openBrowser();
+		else if (key === "c") void copyUrl();
+		else if (key === "r") {
+			if (proxy) printStatus("Remote control is already on.");
+			else {
+				printStatus("Turning on remote control…");
+				enableRemote().catch((e) => printWarning(`remote control: ${(e as Error).message}`));
 			}
 		}
-	});
-	process.stdin.resume();
+	}
+}
+
+/** Replaces this process with the installed new version, on the same URL: like quit(), but then starts the new
+ *  executable and stays as a thin wrapper until it exits (Bun has no exec), passing its exit code on. */
+async function restart(version: string) {
+	if (quitting) throw new Error("ouroboros is shutting down.");
+	quitting = true;
+	updater.stop();
+	console.log();
+	printStatus(`Restarting into v${version}…`);
+	server.stop();
+	const oldProxy = proxy;
+	const hadRemote = !!oldProxy;
+	oldProxy?.stop();
+	await Promise.all([sessions.closeAll(), oldProxy && Promise.race([oldProxy.exited, Bun.sleep(5000)])]);
+	flushHistory();
+	if (keys) {
+		process.stdin.off("data", onKey);
+		process.stdin.setRawMode(false);
+		process.stdin.pause();
+	}
+	const args = relaunchArgs(cfg, workspaceSessions().length ? workspaceId : undefined, hadRemote);
+	let child: Bun.Subprocess;
+	try {
+		child = Bun.spawn([process.execPath, ...args], {
+			stdio: ["inherit", "inherit", "inherit"],
+			env: { ...process.env, OUROBOROS_RESTART_ADDRESS: JSON.stringify(serverAddress) },
+		});
+	} catch (e) {
+		printError(`couldn't start the new version: ${(e as Error).message}`);
+		printResumeHint();
+		process.exit(1);
+	}
+	// The child shares the terminal's process group and gets Ctrl+C itself.
+	process.off("SIGINT", quit);
+	process.on("SIGINT", () => {});
+	process.off("SIGTERM", quit);
+	process.on("SIGTERM", () => child.kill("SIGTERM"));
+	void child.exited.then((code) => process.exit(code));
 }
 
 async function quit() {

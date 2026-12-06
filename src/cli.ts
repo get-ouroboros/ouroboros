@@ -219,3 +219,24 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		},
 	};
 }
+
+/**
+ * The arguments a self-update relaunches ouroboros with. A launch that has started sessions (`workspaceId`, the
+ * id its workspace file is saved under) resumes that workspace, which carries every session's settings. Otherwise
+ * nothing is saved, so the new process gets the settings the launch was given as flags, but never its task (it
+ * may already have run) or --open (the page is open already).
+ */
+export function relaunchArgs(cfg: CliConfig, workspaceId: string | undefined, remote: boolean): string[] {
+	if (workspaceId) return ["--resume", workspaceId, ...(remote ? ["--remote"] : [])];
+	const { flags } = cfg;
+	const args = ["--cwd", cfg.cwd];
+	if (flags.builder) args.push("--builder-model", cfg.builder.spec, ...(cfg.builder.effort ? ["--builder-effort", cfg.builder.effort] : []));
+	if (flags.simplifier) args.push("--simplifier-model", cfg.simplifier.spec, ...(cfg.simplifier.effort ? ["--simplifier-effort", cfg.simplifier.effort] : []));
+	if (flags.rounds) args.push("--rounds", String(cfg.rounds));
+	if (flags.finish) args.push("--finish", cfg.finish);
+	if (flags.implementerModel) args.push("--implementer-model", cfg.implementer.model);
+	if (flags.implementerEffort) args.push("--implementer-effort", cfg.implementer.effort);
+	if (cfg.yolo) args.push("--yolo");
+	if (remote) args.push("--remote");
+	return args;
+}
