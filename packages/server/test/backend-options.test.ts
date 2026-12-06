@@ -105,7 +105,7 @@ test("listFeedback adds list_feedback to the harness server, pre-allows it (read
 	const toolsOf = (o: Options) => (o.mcpServers!.harness as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;
 	for (const opts of [base, { ...base, role: "simplifier" as const, readOnly: true }]) {
 		const o = new Probe({ ...opts, onFeedback: () => {}, listFeedback: () => [] }).options();
-		expect(Object.keys(toolsOf(o)).sort()).toEqual(["list_feedback", "submit_feedback"]);
+		expect(Object.keys(toolsOf(o)).toSorted()).toEqual(["list_feedback", "submit_feedback"]);
 		expect(toolsOf(o).submit_feedback!.description).toContain("list_feedback");
 		expect(o.hooks?.PreToolUse?.find((m) => m.matcher === FEEDBACK_LIST_TOOL)?.hooks).toHaveLength(1);
 		expect(appendOf(o)).toContain(`${FEEDBACK_NOTE} ${FEEDBACK_LIST_NOTE}`);

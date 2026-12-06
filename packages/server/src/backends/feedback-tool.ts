@@ -76,7 +76,7 @@ export function formatFeedbackList(entries: FeedbackEntry[], query?: string, cat
 	const hits = entries
 		.filter((e) => !category || e.category === category)
 		.filter((e) => !q || [e.title, e.details, e.suggestion ?? ""].some((t) => t.toLowerCase().includes(q)))
-		.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+		.toSorted((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
 		.slice(0, LIST_MAX);
 	if (!hits.length) return q || category ? "No matching feedback filed yet." : "No feedback filed yet.";
 	return hits
