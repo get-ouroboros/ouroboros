@@ -95,8 +95,9 @@ function saveNtfy() {
 	saveField("ntfyToken");
 }
 
-/** A labelled text field that saves `key` with setSettings when committed: on change (blur) or Enter. */
-function textField(key: NtfyKey, label: string, type: "url" | "password", placeholder?: string) {
+/** A labelled text field that saves `key` with setSettings when committed: on change (blur) or Enter. `action`, if
+ *  given, sits at the end of the label line, so the input keeps the full width on a phone. */
+function textField(key: NtfyKey, label: string, type: "url" | "password", placeholder?: string, action?: HTMLElement) {
 	const wrap = el("div", s.field);
 	const input = el("input", s.input);
 	input.type = type;
@@ -110,7 +111,11 @@ function textField(key: NtfyKey, label: string, type: "url" | "password", placeh
 	input.addEventListener("keydown", (e) => {
 		if (e.key === "Enter") saveField(key);
 	});
-	wrap.append(lab, input);
+	if (action) {
+		const head = el("div", s.fieldHead);
+		head.append(lab, action);
+		wrap.append(head, input);
+	} else wrap.append(lab, input);
 	return { wrap, input };
 }
 
@@ -120,9 +125,7 @@ function phoneSection(): HTMLElement {
 	section.setAttribute("aria-labelledby", "settings-phone");
 	const h = el("h3", s.sectionTitle, "Phone notifications");
 	h.id = "settings-phone";
-	const url = textField("ntfyUrl", "ntfy topic URL", "url", "https://ntfy.sh/your-topic");
-	ntfyUrl = url.input;
-	const random = el("button", ui.ghost, "Random topic");
+	const random = el("button", `${ui.ghost} ${s.fieldAction}`, "Random topic");
 	random.type = "button";
 	random.addEventListener("click", () => {
 		const bytes = crypto.getRandomValues(new Uint8Array(17));
@@ -136,8 +139,8 @@ function phoneSection(): HTMLElement {
 		ntfyUrl.value = `${server}/ouroboros-${topic}`;
 		ntfyUrl.dispatchEvent(new Event("change"));
 	});
-	const urlRow = el("div", s.inline);
-	urlRow.append(url.wrap, random);
+	const url = textField("ntfyUrl", "ntfy topic URL", "url", "https://ntfy.sh/your-topic", random);
+	ntfyUrl = url.input;
 	const token = textField("ntfyToken", "Access token (optional)", "password");
 	ntfyToken = token.input;
 	ntfyToken.autocomplete = "new-password";
@@ -157,7 +160,7 @@ function phoneSection(): HTMLElement {
 	testRow.append(test, testResult);
 	section.append(
 		h,
-		urlRow,
+		url.wrap,
 		token.wrap,
 		testRow,
 		el(
