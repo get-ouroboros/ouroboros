@@ -1,10 +1,11 @@
 // "Updates" section of the Settings dialog: the version, the last check and, when a newer one exists, a button that
 // has the server download it and restart. Hidden until the server sends its first { type: "update" } message.
 
-import type { SessionSummary, UpdateStatus } from "@zolbooo/ouroboros-protocol";
+import type { UpdateStatus } from "@zolbooo/ouroboros-protocol";
 import { confirmDialog } from "./confirm.ts";
 import { send } from "./connection.ts";
 import { el, ui } from "./dom.ts";
+import { store } from "./store.ts";
 import s from "./update.module.css";
 import { installText, statusText } from "./updateText.ts";
 
@@ -17,8 +18,6 @@ const section = el("section", s.section);
 section.hidden = true;
 section.setAttribute("aria-label", "Updates");
 let latest: UpdateStatus | undefined;
-/** How many sessions were working in the last sessions message (an update stops their agents). */
-let busyCount = 0;
 
 const name = el("span", s.name);
 const check = el("button", ui.ghost, "Check now");
@@ -45,14 +44,11 @@ section.append(head, status, bar, row, hint);
 /** The section's element, for the Settings dialog to place. */
 export const updateSection = () => section;
 
-export function noteBusy(sessions: SessionSummary[]) {
-	busyCount = sessions.filter((x) => x.busy).length;
-}
-
 async function install(u: UpdateStatus) {
 	const a = u.available;
 	if (!a) return;
-	const warn = busyCount ? ` ${busyCount} session${busyCount === 1 ? " is" : "s are"} working; their agents will be stopped.` : "";
+	const busy = store.busySessions;
+	const warn = busy ? ` ${busy} session${busy === 1 ? " is" : "s are"} working; their agents will be stopped.` : "";
 	const ok = await confirmDialog({
 		title: `Update to v${a.version}?`,
 		body: `Ouroboros will download the update and restart. Open pages reconnect automatically.${warn}`,

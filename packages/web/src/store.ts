@@ -32,6 +32,8 @@ export const store = {
 	models: {} as Partial<Record<BackendKind, ModelInfo[]>>,
 	/** The global and launch settings from the server's last "settings" message (null until it arrives). */
 	settings: null as Settings | null,
+	/** How many sessions were working in the last "sessions" message. */
+	busySessions: 0,
 };
 
 /** A role's label from the session state (e.g. "Builder"), else its id capitalised. */

@@ -17,7 +17,7 @@ import { initSettings, openSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
 import { handleTerminalMessage, initTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
-import { noteBusy, renderUpdate } from "./update.ts";
+import { renderUpdate } from "./update.ts";
 import { badgeLabel } from "./updateText.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
@@ -152,7 +152,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "sessions":
 			syncDrafts(m.sessions.map((x) => x.id));
 			notifySessions(m.sessions);
-			noteBusy(m.sessions);
+			store.busySessions = m.sessions.filter((x) => x.busy).length;
 			renderSessions(m.sessions, m.root, m.folders);
 			syncDiscuss();
 			break;
