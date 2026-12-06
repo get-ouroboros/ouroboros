@@ -22,8 +22,8 @@ interface Drawer {
 	log: HTMLElement;
 	working: HTMLElement;
 	input: HTMLTextAreaElement;
-	/** The answer being streamed into, and its text so far. */
-	answer?: { node: HTMLElement; text: string };
+	/** The block being streamed into (a thinking trace or the answer), and its text so far. */
+	block?: { kind: "text" | "thinking"; node: HTMLElement; text: string };
 	busy: boolean;
 	head: HTMLElement;
 	hide: HTMLButtonElement;
@@ -331,6 +331,12 @@ function append(d: Drawer, node: HTMLElement) {
 	if (stick) d.log.scrollTop = d.log.scrollHeight;
 }
 
+/** Finishes the block being streamed into; a thinking trace stops animating. */
+function endBlock(d: Drawer) {
+	if (d.block?.kind === "thinking") delete d.block.node.parentElement?.dataset.live;
+	d.block = undefined;
+}
+
 export function renderBtw(e: BtwEvent, host: BtwHost) {
 	if (e.kind === "closed") {
 		const d = drawers[e.role];
@@ -344,27 +350,46 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 	if (d.minimized) d.root.classList.add(s.unread);
 	switch (e.kind) {
 		case "user":
-			d.answer = undefined;
+			endBlock(d);
 			append(d, el("div", `${t.user} ${s.user}`, e.text));
 			d.busy = true;
 			d.root.classList.add(s.busy);
 			d.working.hidden = false;
 			break;
-		case "agent":
-			if (e.event.type !== "text" || e.event.parentId) break;
-			if (!d.answer) {
-				d.answer = { node: el("div", t.text), text: "" };
-				append(d, d.answer.node);
+		case "agent": {
+			const a = e.event;
+			if ("parentId" in a && a.parentId) break;
+			// Anything else top-level (a tool call, say) ends a thinking trace, so the next one starts its own block.
+			// An answer carries on across tool calls.
+			if (a.type !== "thinking" && a.type !== "context" && d.block?.kind === "thinking") endBlock(d);
+			if ((a.type !== "text" && a.type !== "thinking") || !a.text) break;
+			if (d.block?.kind !== a.type) {
+				// A whitespace-only delta doesn't open a block, which would show empty.
+				if (!a.text.trim()) break;
+				endBlock(d);
+				if (a.type === "thinking") {
+					// Styled like the main pane's thinking trace: always expanded, its rule breathing while it streams.
+					const trace = el("div", t.thinking);
+					trace.dataset.live = "";
+					d.block = { kind: a.type, node: trace.appendChild(el("div", t.body)), text: "" };
+					append(d, trace);
+				} else {
+					d.block = { kind: a.type, node: el("div", t.text), text: "" };
+					append(d, d.block.node);
+				}
 			}
-			d.answer.text += e.event.text;
-			renderRich(d.answer.node, d.answer.text);
+			d.block.text += a.text;
+			// A thinking trace shows as trimmed plain text, the answer as rendered markdown.
+			if (d.block.kind === "thinking") d.block.node.textContent = d.block.text.trim();
+			else renderRich(d.block.node, d.block.text);
 			if (d.log.scrollHeight - d.log.scrollTop - d.log.clientHeight < 120) d.log.scrollTop = d.log.scrollHeight;
 			break;
+		}
 		case "end":
 			d.busy = false;
 			d.root.classList.remove(s.busy);
 			d.working.hidden = true;
-			d.answer = undefined;
+			endBlock(d);
 			if (e.error) append(d, el("div", t.error, e.error));
 			else if (e.stopReason === "cancelled") append(d, el("div", s.stopped, "Stopped"));
 			else if (e.stopReason !== "end_turn") append(d, el("div", t.error, `Stopped: ${e.stopReason}`));
