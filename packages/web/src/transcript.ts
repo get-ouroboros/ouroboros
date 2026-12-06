@@ -113,13 +113,8 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 		}
 		t.kind = kind;
 	}
-	if (kind === "thinking") {
-		const body = t.block;
-		// Keep the raw stream aside and show it trimmed, so no blank line trails (or leads) the trace.
-		const all = (body.dataset.raw ?? "") + text;
-		body.dataset.raw = all;
-		body.textContent = all.trim();
-	} else streamText(t.block, text, replaying);
+	// Thinking reveals like a reply, but as trimmed plain text rather than markdown.
+	streamText(t.block, text, replaying, kind === "thinking");
 	touched();
 }
 

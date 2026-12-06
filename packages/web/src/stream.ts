@@ -18,6 +18,8 @@ interface StreamState {
 	shown: number;
 	/** Recently revealed runs, oldest first: [length, time revealed]. */
 	fresh: [number, number][];
+	/** Shown as trimmed plain text (thinking traces) rather than rendered markdown. */
+	plain: boolean;
 }
 
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -37,10 +39,11 @@ export function onStreamFrame(fn: () => void) {
 	onFrame = fn;
 }
 
-/** Append text to a block. With instant (history replay, reduced motion) it is shown on the next frame, unanimated. */
-export function streamText(block: HTMLElement, text: string, instant = false) {
+/** Append text to a block. With instant (history replay, reduced motion) it is shown on the next frame, unanimated.
+ * With plain, the block shows the text trimmed and unrendered (a thinking trace) instead of as markdown. */
+export function streamText(block: HTMLElement, text: string, instant = false, plain = false) {
 	let st = streams.get(block);
-	if (!st) streams.set(block, (st = { text: "", shown: 0, fresh: [] }));
+	if (!st) streams.set(block, (st = { text: "", shown: 0, fresh: [], plain }));
 	st.text += text;
 	if (instant || reduceMotion.matches) st.shown = st.text.length;
 	active.add(block);
@@ -80,7 +83,18 @@ function bareReply(text: string): string {
 	return text.replace(/[\s*`.]+/g, " ").trim();
 }
 
+/** Each recent run with an opacity by its age, newest first. */
+function fadeRuns(st: StreamState, now: number) {
+	return st.fresh
+		.map(([len, at]) => {
+			const t = Math.min(1, (now - at) / FADE_MS);
+			return { len, opacity: 0.1 + 0.9 * (1 - (1 - t) ** 2) };
+		})
+		.reverse();
+}
+
 function render(b: HTMLElement, st: StreamState, now: number) {
+	if (st.plain) return renderPlain(b, st, now);
 	const bare = bareReply(st.text);
 	if (bare === NO_SUGGESTIONS) {
 		// Show the marker as a check and a plain description, unanimated.
@@ -96,11 +110,24 @@ function render(b: HTMLElement, st: StreamState, now: number) {
 	renderRich(b, st.text.slice(0, st.shown));
 	// Walk the rendered text backwards, giving each recent run an opacity by its age. Markdown markers
 	// make DOM offsets differ slightly from text offsets; near the tail that is harmless.
-	const runs = st.fresh.map(([len, at]) => {
-		const t = Math.min(1, (now - at) / FADE_MS);
-		return { len, opacity: 0.1 + 0.9 * (1 - (1 - t) ** 2) };
+	const runs = fadeRuns(st, now);
+	if (runs.length) fadeTail(b, runs);
+}
+
+/** A thinking trace: the revealed prefix trimmed, so no blank line leads or trails it, with the same fading tail. */
+function renderPlain(b: HTMLElement, st: StreamState, now: number) {
+	const shown = st.text.slice(0, st.shown);
+	const text = shown.trim();
+	b.textContent = text;
+	if (!text) return;
+	// Trailing whitespace was trimmed away, so take it off the newest runs before fading the tail.
+	let cut = shown.length - shown.trimEnd().length;
+	const runs = fadeRuns(st, now).map((r) => {
+		const take = Math.min(cut, r.len);
+		cut -= take;
+		return { ...r, len: r.len - take };
 	});
-	if (runs.length) fadeTail(b, runs.toReversed());
+	if (runs.length) fadeTail(b, runs);
 }
 
 function fadeTail(root: HTMLElement, runs: { len: number; opacity: number }[]) {
