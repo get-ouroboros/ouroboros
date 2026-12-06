@@ -23,8 +23,9 @@ import type { StopControls } from "./tasks.ts";
 type Complete = (role: Role, typed: string, raw: string, refresh: () => void) => { name: string; hint: string }[];
 /** The finish modes a composer command can set (`finish`: the mode it sets, as the finish selector does). */
 type CommandFinish = Exclude<Finish, "custom">;
-/** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). status: the current setting, shown after the hint. */
-const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: () => boolean }[] = [
+/** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). status: the current setting, shown after the hint.
+ *  aliases: shorter names that run the same command; the menu lists them in brackets after the name and matches them too. */
+const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: () => boolean }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset this agent" },
@@ -34,8 +35,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
-	{ name: "/q", hint: "Ask a question as a plain message, without starting a loop", arg: true },
-	{ name: "/question", hint: "Ask a question as a plain message, without starting a loop (same as /q)", arg: true },
+	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined },
@@ -43,14 +43,16 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
 	{ name: "/implementer", hint: "Show or set the implementer subagents' model and effort; /implementer <model> [effort]", arg: true, complete: implementerChoices },
 	// Below /model so that "/m" still completes to it first.
-	{ name: "/mc", hint: "Finish loops with a series of atomic commits, one concern each", finish: "multi" },
-	{ name: "/multi-commit", hint: "Finish loops with a series of atomic commits (same as /mc)", finish: "multi" },
+	{ name: "/multi-commit", aliases: ["/mc"], hint: "Finish loops with a series of atomic commits, one concern each", finish: "multi" },
 	{ name: "/pr", hint: "Finish loops by opening a pull request", finish: "pr" },
 	// No arg flag: picking /tag leaves no space, so Enter sends it rather than picking "push"; a typed space offers it.
 	{ name: "/tag", hint: "Ask the builder to tag the current commit; /tag push also pushes it, /tag [push] <name> names it", complete: tagChoices },
-	{ name: "/rc", hint: "Serve this page to your tailnet for a phone" },
-	{ name: "/remote-control", hint: "Serve this page to your tailnet for a phone (same as /rc)" },
+	{ name: "/remote-control", aliases: ["/rc"], hint: "Serve this page to your tailnet for a phone" },
 ];
+/** The command a typed word names, by its name or one of its aliases. */
+function findCommand(word: string) {
+	return COMMANDS.find((cmd) => cmd.name === word || cmd.aliases?.includes(word));
+}
 /** How each finish mode a command can set is named in its confirmation. */
 const FINISH_LABELS: Record<CommandFinish, string> = { multi: "a series of atomic commits", pr: "a pull request" };
 /** "/loop"'s current setting, e.g. "now on, 3 rounds"; none when the session has no loop. */
@@ -453,7 +455,7 @@ function createPane(role: Role) {
 				return flash(`Loop on with ${rounds} review round${rounds === 1 ? "" : "s"}.`);
 			}
 			// "/mc" (or "/multi-commit"), "/pr": how finished loops deliver their changes, as the finish selector sets.
-			const finish = COMMANDS.find((cmd) => cmd.name === text)?.finish;
+			const finish = findCommand(text)?.finish;
 			if (finish && role === primaryRole()) {
 				if (!hasLoop()) return flash("This session has no loop.");
 				if (!isOnline()) return;
@@ -809,7 +811,8 @@ function initCtrlCStop() {
 /** A leading known command, e.g. "/btw" in "/btw why?": the part the composer highlights. */
 function commandPrefix(text: string): string {
 	const word = text.split(/\s/, 1)[0]!;
-	return COMMANDS.some((cmd) => cmd.name === word && (!cmd.available || cmd.available())) ? word : "";
+	const cmd = findCommand(word);
+	return cmd && (!cmd.available || cmd.available()) ? word : "";
 }
 
 /** Paints the textarea's text in a mirror behind it, with a leading command highlighted. Catches every
@@ -982,7 +985,7 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		const v = p.input.value;
 		const arg = /^(\/\S+)\s+(\S*(?:\s+\S*)?)$/.exec(v);
 		const argCmd = arg?.[1];
-		const cmd = argCmd ? COMMANDS.find((x) => x.name === argCmd) : undefined;
+		const cmd = argCmd ? findCommand(argCmd) : undefined;
 		if (arg && cmd?.complete && (cmd.twoWords || !/\s/.test(arg[2]!))) {
 			const typed = arg[2]!.toLowerCase();
 			const choices = cmd.complete(p.role, typed, arg[2]!, () => document.activeElement === p.input && update());
@@ -991,11 +994,14 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		} else {
 			// Commands that take an argument leave a space after the name, ready for it. An exact match is complete
 			// (Enter sends it): don't offer the longer names that start with it, e.g. /clear-all for /clear.
+			// A row shows the full name with its aliases in brackets, matches on either, and picks the full name.
 			const available = COMMANDS.filter((entry) => !entry.available || entry.available());
-			matches = /^\/\S*$/.test(v) && !available.some((entry) => entry.name === v)
-				? available.filter((entry) => entry.name.startsWith(v)).map((entry) => {
+			const names = (entry: (typeof COMMANDS)[number]) => [entry.name, ...(entry.aliases ?? [])];
+			matches = /^\/\S*$/.test(v) && !available.some((entry) => names(entry).includes(v))
+				? available.filter((entry) => names(entry).some((n) => n.startsWith(v))).map((entry) => {
 						const status = entry.status?.();
-						return { name: entry.name, hint: status ? `${entry.hint} (${status})` : entry.hint, value: entry.arg ? `${entry.name} ` : entry.name };
+						const name = entry.aliases?.length ? `${entry.name} (${entry.aliases.join(", ")})` : entry.name;
+						return { name, hint: status ? `${entry.hint} (${status})` : entry.hint, value: entry.arg ? `${entry.name} ` : entry.name };
 					})
 				: [];
 		}
