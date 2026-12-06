@@ -360,6 +360,12 @@ function endBlock(d: Drawer) {
 	d.block = undefined;
 }
 
+/** Drops every side-chat window without telling the server: the page now shows another session, whose socket they must not talk to. */
+export function detachBtw() {
+	for (const d of Object.values(drawers)) d?.root.remove();
+	for (const r of Object.keys(drawers) as Role[]) delete drawers[r];
+}
+
 export function renderBtw(e: BtwEvent, host: BtwHost) {
 	if (e.kind === "closed") {
 		const d = drawers[e.role];

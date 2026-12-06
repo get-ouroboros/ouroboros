@@ -5,7 +5,7 @@ import "./global.css";
 import { trackKeyboard } from "./keyboard.ts";
 import { guardPageDrops } from "./attachments.ts";
 import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
-import { renderBtw } from "./btw.ts";
+import { detachBtw, renderBtw } from "./btw.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
@@ -222,6 +222,7 @@ initNotify();
 
 if (token) {
 	connect({
+		switched: detachBtw,
 		message: (m) => {
 			// Extensions observe after the page has handled the message.
 			if (!handle(m)) observeMessage(m as CustomMessage);

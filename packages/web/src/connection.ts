@@ -35,6 +35,8 @@ export interface ConnectionHandlers {
 	message: (m: ServerMessage) => void;
 	open: () => void;
 	close: () => void;
+	/** The page is about to show another session (called before reconnecting). */
+	switched?: () => void;
 }
 
 export function connect(h: ConnectionHandlers) {
@@ -58,7 +60,9 @@ export function connect(h: ConnectionHandlers) {
 /** Shows another session: records it in the URL and reconnects, so its replay and state load. */
 export function switchSession(id: string) {
 	if (id === sessionId && isOnline()) return;
+	const changed = id !== sessionId;
 	sessionId = id;
+	if (changed) handlers?.switched?.();
 	const url = new URL(location.href);
 	url.searchParams.set("session", id);
 	history.replaceState(null, "", url);
