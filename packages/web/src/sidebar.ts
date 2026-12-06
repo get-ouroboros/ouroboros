@@ -20,7 +20,8 @@ let toggle: HTMLButtonElement;
 let folderButton: HTMLButtonElement;
 /** The launch directory, once a sessions message has brought it. */
 let root: string | undefined;
-/** Folders that have had a session since the root was set, so closing a folder's last session keeps its heading. */
+/** Folders that have had a session, so closing a folder's last session keeps its heading: the server's list (which a
+ *  resumed workspace restores) when it sends one, else the ones seen here since the root was set. */
 const seenFolders = new Set<string>();
 /** The open folder (the launch directory, or one that has had a session) whose last path segment is `name`. */
 export const openFolder = (name: string) => [root, ...seenFolders].find((d) => d?.split("/").filter(Boolean).at(-1) === name);
@@ -265,13 +266,15 @@ export function newSession(cwd?: string, prompt?: string, loop?: boolean) {
 /** A lone session with nothing in it yet (what closing the last session leaves): listed as no sessions. */
 const isBlankOnly = (xs: SessionSummary[]) => xs.length === 1 && !!xs[0]!.empty;
 
-export function renderSessions(next: SessionSummary[], nextRoot?: string) {
+export function renderSessions(next: SessionSummary[], nextRoot?: string, folders?: string[]) {
 	// The session on show was closed elsewhere: move to the first one.
 	if (sessionId && next.length && !next.some((x) => x.id === sessionId)) return switchSession(next[0]!.id);
 	// The session shown: the one in the URL (known to be listed by now), else the server's default (the first).
 	const current = sessionId ?? next[0]?.id;
-	if (nextRoot !== root) seenFolders.clear();
+	// The server's folder list, when it sends one, replaces ours: after a restart it may have dropped deleted folders.
+	if (folders !== undefined || nextRoot !== root) seenFolders.clear();
 	root = nextRoot;
+	for (const f of folders ?? []) seenFolders.add(f);
 	for (const x of next) seenFolders.add(x.cwd);
 	folderButton.hidden = root === undefined;
 	const groups = groupSessions(isBlankOnly(next) ? [] : next, root, seenFolders);

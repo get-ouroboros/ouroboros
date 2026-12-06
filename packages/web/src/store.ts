@@ -15,7 +15,7 @@ export type ServerMessage =
 	| { type: "version"; version: string }
 	| { type: "models"; models: Partial<Record<BackendKind, ModelInfo[]>> }
 	| { type: "rejected"; message: string; id?: string }
-	| { type: "sessions"; sessions: SessionSummary[]; root?: string }
+	| { type: "sessions"; sessions: SessionSummary[]; root?: string; folders?: string[] }
 	| ({ type: "dirs"; id?: string } & DirListing)
 	| { type: "sessionCreated"; id: string; note?: string }
 	| { type: "remoteEnabled"; url?: string; error?: string; id?: string }

@@ -140,7 +140,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "sessions":
 			syncDrafts(m.sessions.map((x) => x.id));
 			notifySessions(m.sessions);
-			renderSessions(m.sessions, m.root);
+			renderSessions(m.sessions, m.root, m.folders);
 			syncDiscuss();
 			break;
 		case "termData":
