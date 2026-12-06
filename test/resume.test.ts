@@ -51,9 +51,6 @@ test("parseCli: defaults and --help", () => {
 	expect([rcd.remote, rcd.task]).toEqual([true, "rc fix"]);
 	const rp = parseCli(["fix", "rc"], noLoad);
 	expect([rp.remote, rp.task]).toEqual([false, "fix rc"]);
-	// Older versions relaunch a self-update with --remote.
-	const rr = parseCli(["--remote", "fix"], noLoad);
-	expect([rr.remote, rr.task]).toEqual([true, "fix"]);
 	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
 	expect(c.builder.effort).toBe("medium");
 	expect(c.finish).toBe("multi");

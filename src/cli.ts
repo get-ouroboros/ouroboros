@@ -107,8 +107,6 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				finish: { type: "string" },
 				cwd: { type: "string" },
 				port: { type: "string" },
-				// Undocumented alias of `rc`: versions before it relaunch a self-update with --remote.
-				remote: { type: "boolean" },
 				resume: { type: "string", short: "r" },
 				yolo: { type: "boolean" },
 				open: { type: "boolean" },
@@ -122,9 +120,8 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	const { values: v } = args;
 	// The command is the first positional, unless `--` came before it (`ouroboros -- rc …` is a task starting with rc).
 	const first = args.tokens.find((t) => t.kind === "positional" || t.kind === "option-terminator");
-	const command = first?.kind === "positional" && (first.value === "rc" || first.value === "remote-control");
-	const positionals = command ? args.positionals.slice(1) : args.positionals;
-	const remote = command || !!v.remote;
+	const remote = first?.kind === "positional" && (first.value === "rc" || first.value === "remote-control");
+	const positionals = remote ? args.positionals.slice(1) : args.positionals;
 	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, implementer: DEFAULTS.implementer, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], folders: [], flags: {} };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
