@@ -81,6 +81,11 @@ let pendingReplay: ServerMessage[] | undefined;
 /** The server version and process id first seen by this page load. */
 let seenVersion: string | undefined;
 let seenBoot: string | undefined;
+/** Reloads when the server process is a different one than this page first saw (a restart keeps the version). */
+function checkBoot(boot: string | undefined) {
+	if (seenBoot && boot && seenBoot !== boot) location.reload();
+	seenBoot ??= boot;
+}
 /** Whether the primary composer got focus after its pane was first made, or after this page started a session. */
 let focused = false;
 
@@ -134,13 +139,16 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			// After an upgrade or a restart the server restarts and the socket reconnects to the new process: reload
 			// so the page runs its UI (this page's old code could misread a newer protocol). A restart from source keeps
 			// the version, so the process's boot id tells it apart.
-			if ((seenVersion && seenVersion !== m.version) || (seenBoot && m.boot && seenBoot !== m.boot)) location.reload();
+			if (seenVersion && seenVersion !== m.version) location.reload();
 			seenVersion ??= m.version;
-			seenBoot ??= m.boot;
+			checkBoot(m.boot);
 			setVersion(m.version);
 			break;
+		case "restartable":
+			store.restartable = true;
+			checkBoot(m.boot);
+			break;
 		case "update":
-			store.sourceCheckout = m.status.mode === "source";
 			renderUpdate(m);
 			setUpdateBadge(badgeLabel(m.status));
 			break;
@@ -219,6 +227,8 @@ if (token) {
 			if (!handle(m)) observeMessage(m as CustomMessage);
 		},
 		open: () => {
+			// The server may have restarted without onRestart; a restartable one says so again right away.
+			store.restartable = false;
 			send({ type: "listModels" });
 			terminalConnected();
 			notifyConnection(true);

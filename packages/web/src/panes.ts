@@ -24,13 +24,13 @@ type Complete = (role: Role, typed: string, raw: string, refresh: () => void) =>
 /** The finish modes a composer command can set (`finish`: the mode it sets, as the finish selector does). */
 type CommandFinish = Exclude<Finish, "custom">;
 /** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). status: the current setting, shown after the hint. */
-const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined; dev?: boolean }[] = [
+const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: () => boolean }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset both agents" },
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh) },
-	{ name: "/restart", hint: "Rebuild and restart ouroboros, resuming every chat (dev mode)", dev: true },
+	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 	{ name: "/now", hint: "Send as a plain message, without starting a loop", arg: true },
@@ -545,10 +545,10 @@ function createPane(role: Role) {
 				pinLog(p);
 				return enableRemoteControl(p.log, text);
 			}
-			if (text === "/restart" && store.sourceCheckout) {
+			if (text === "/restart" && store.restartable) {
 				if (!isOnline()) return;
 				if (store.busySessions || store.state?.busy) {
-					const ok = await confirmDialog({ title: "Restart ouroboros?", body: "Agents are working; restarting stops them.", confirmLabel: "Restart" });
+					const ok = await confirmDialog({ title: "Restart the server?", body: "Agents are working; restarting stops them.", confirmLabel: "Restart" });
 					// The connection may have dropped while the dialog was open.
 					if (!ok || !isOnline()) return;
 				}
@@ -765,7 +765,7 @@ function initCtrlCStop() {
 /** A leading known command, e.g. "/btw" in "/btw why?": the part the composer highlights. */
 function commandPrefix(text: string): string {
 	const word = text.split(/\s/, 1)[0]!;
-	return COMMANDS.some((cmd) => cmd.name === word && (!cmd.dev || store.sourceCheckout)) ? word : "";
+	return COMMANDS.some((cmd) => cmd.name === word && (!cmd.available || cmd.available())) ? word : "";
 }
 
 /** Paints the textarea's text in a mirror behind it, with a leading command highlighted. Catches every
@@ -947,7 +947,7 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		} else {
 			// Commands that take an argument leave a space after the name, ready for it.
 			matches = /^\/\S*$/.test(v)
-				? COMMANDS.filter((entry) => entry.name.startsWith(v) && entry.name !== v && (!entry.dev || store.sourceCheckout)).map((entry) => {
+				? COMMANDS.filter((entry) => entry.name.startsWith(v) && entry.name !== v && (!entry.available || entry.available())).map((entry) => {
 						const status = entry.status?.();
 						return { name: entry.name, hint: status ? `${entry.hint} (${status})` : entry.hint, value: entry.arg ? `${entry.name} ` : entry.name };
 					})
@@ -1754,11 +1754,11 @@ export function resendLocked(role: Role): boolean {
 	return !isOnline() || !state?.roles[role] || state.roles[role].turn != null || !!state.loop;
 }
 
-/** /restart (dev mode): the server rebuilds the web UI and restarts; the socket then reconnects to the new process and the page reloads. */
+/** /restart: the server restarts; the socket then reconnects to the new process and the page reloads. */
 async function restartHarness(log: HTMLElement, command: string) {
 	const said = el("div", `${tr.userWrap} ${tr.msg}`);
 	said.append(el("div", tr.user, command));
-	const note = el("div", tr.notice, "Rebuilding the web UI and restarting…");
+	const note = el("div", tr.notice, "Restarting…");
 	log.append(said, note);
 	let r: { error?: string };
 	try {

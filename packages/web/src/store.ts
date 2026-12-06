@@ -21,6 +21,8 @@ export type ServerMessage =
 	| { type: "sessionCreated"; id: string; note?: string }
 	| { type: "remoteEnabled"; url?: string; error?: string; id?: string }
 	| { type: "restarted"; error?: string; id?: string }
+	/** Sent on connect when the server handles /restart (ServerOptions.onRestart); boot is the process's id. */
+	| { type: "restartable"; boot: string }
 	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. */
 	| { type: "remote"; url?: string }
 	| SettingsMessage
@@ -36,8 +38,8 @@ export const store = {
 	settings: null as Settings | null,
 	/** How many sessions were working in the last "sessions" message. */
 	busySessions: 0,
-	/** The server runs from a source checkout (dev mode, from the last "update" message): the only mode with /restart. */
-	sourceCheckout: false,
+	/** The server handles /restart (from its last "restartable" message). */
+	restartable: false,
 };
 
 /** A role's label from the session state (e.g. "Builder"), else its id capitalised. */
