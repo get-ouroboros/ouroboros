@@ -1,3 +1,7 @@
+# Builds the docs and publishes them to the get-ouroboros/get-ouroboros.github.io
+# repo (the org's root GitHub Pages site). PAGES_DEPLOY_KEY is the private half of
+# a deploy key with write access on get-ouroboros/get-ouroboros.github.io; the
+# public half is added to that repo's deploy keys.
 name: Docs
 
 on:
@@ -12,15 +16,13 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,17 +31,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run docs:build
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: peaceiris/actions-gh-pages@v4
         with:
-          path: docs/.vitepress/dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          deploy_key: ${{ secrets.PAGES_DEPLOY_KEY }}
+          external_repository: get-ouroboros/get-ouroboros.github.io
+          publish_branch: main
+          publish_dir: docs/.vitepress/dist
+          force_orphan: true
+          enable_jekyll: false
+          user_name: github-actions[bot]
+          user_email: 41898282+github-actions[bot]@users.noreply.github.com

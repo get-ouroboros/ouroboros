@@ -1,13 +1,13 @@
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
-	base: "/ouroboros/",
+	base: "/",
 	title: "Ouroboros",
 	description: "Coding-agent harness with a local web UI and a builder/simplifier loop",
 	cleanUrls: true,
 	lastUpdated: true,
 	appearance: true,
-	head: [["link", { rel: "icon", type: "image/svg+xml", href: "/ouroboros/favicon.svg" }]],
+	head: [["link", { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }]],
 	themeConfig: {
 		nav: [
 			{ text: "Guide", link: "/guide/getting-started", activeMatch: "/guide/" },

@@ -5,10 +5,10 @@ A small coding-agent harness with a local web UI. Its main feature is the builde
 ## Install
 
 ```sh
-curl -fsSL https://zolbooo.github.io/ouroboros/install.sh | sh
+curl -fsSL https://get-ouroboros.github.io/install.sh | sh
 ```
 
-macOS on Apple Silicon. To run from source, see [Getting started](https://zolbooo.github.io/ouroboros/guide/getting-started).
+macOS on Apple Silicon. To run from source, see [Getting started](https://get-ouroboros.github.io/guide/getting-started).
 
 ## Quick start
 
@@ -20,12 +20,12 @@ ouroboros --remote              # also serve the page to your phone through Tail
 
 ## Documentation
 
-Full documentation is at <https://zolbooo.github.io/ouroboros/>:
+Full documentation is at <https://get-ouroboros.github.io/>:
 
-- [Getting started](https://zolbooo.github.io/ouroboros/guide/getting-started)
-- [CLI options](https://zolbooo.github.io/ouroboros/guide/cli)
-- [How the loop works](https://zolbooo.github.io/ouroboros/guide/loop)
-- [Embedding the packages](https://zolbooo.github.io/ouroboros/reference/embedding)
+- [Getting started](https://get-ouroboros.github.io/guide/getting-started)
+- [CLI options](https://get-ouroboros.github.io/guide/cli)
+- [How the loop works](https://get-ouroboros.github.io/guide/loop)
+- [Embedding the packages](https://get-ouroboros.github.io/reference/embedding)
 
 ## Development
 

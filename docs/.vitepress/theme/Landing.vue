@@ -2,7 +2,7 @@
 import { ref } from "vue";
 import { withBase } from "vitepress";
 
-const installCmd = "curl -fsSL https://zolbooo.github.io/ouroboros/install.sh | sh";
+const installCmd = "curl -fsSL https://get-ouroboros.github.io/install.sh | sh";
 const copied = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
 

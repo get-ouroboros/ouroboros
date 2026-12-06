@@ -1,11 +1,11 @@
 #!/bin/sh
-# Ouroboros installer: https://zolbooo.github.io/ouroboros/
-#   curl -fsSL https://zolbooo.github.io/ouroboros/install.sh | sh
+# Ouroboros installer: https://get-ouroboros.github.io/
+#   curl -fsSL https://get-ouroboros.github.io/install.sh | sh
 # Env: OUROBOROS_VERSION (e.g. 0.17.0), OUROBOROS_INSTALL_DIR (default ~/.local/bin)
 set -eu
 
 REPO="get-ouroboros/ouroboros"
-DOCS="https://zolbooo.github.io/ouroboros"
+DOCS="https://get-ouroboros.github.io"
 
 say() { printf '%s\n' "$*"; }
 err() { printf 'error: %s\n' "$*" >&2; }
