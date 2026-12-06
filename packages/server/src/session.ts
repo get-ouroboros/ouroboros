@@ -187,6 +187,17 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The number in a prefixed id such as "p12" (0 when there is none). */
 const idNumber = (id: string) => Number(id.slice(1)) || 0;
 
+/** Whether the event is a chat message of the role that requested the session's title, if the role is the primary:
+ *  one with text that is not a /tag. A malformed /tag in a log can only predate /tag (chat refuses one), when it was
+ *  sent as text. */
+function titled(e: SessionEvent, role: Role): boolean {
+	if (e.type !== "user" || e.source !== "chat" || e.role !== role || !e.text.trim()) return false;
+	try {
+		return !parseTagCommand(e.text);
+	} catch {
+		return true;
+	}
+}
 /** A chat message that started a loop. */
 const isLoopMsg = (e: SessionEvent): e is Extract<SessionEvent, { type: "user"; source: "chat" }> => e.type === "user" && e.source === "chat" && !!e.loop;
 
@@ -257,6 +268,8 @@ export class Session {
 	/** Bumped on reset so a title generated for the old conversation is dropped. */
 	private titleSeq = 0;
 	private titleRequested = false;
+	/** Whether the message that titled the session was trimmed off the log (historyLimit), so no edit can replace it. */
+	private titleTrimmed = false;
 	/** Open side chats, one per role; each has its own throwaway backend. */
 	private btws: Partial<Record<Role, { backend?: Backend; busy: boolean }>> = {};
 	private btwListeners = new Set<(e: BtwEvent) => void>();
@@ -325,6 +338,8 @@ export class Session {
 	private restore(r: NonNullable<SessionOptions["restore"]>) {
 		this.title = r.title;
 		this.titleRequested = !!r.title;
+		// A saved log as long as the limit may have lost its start (and the titling message) before it was saved.
+		this.titleTrimmed = !!r.title && r.events.length >= this.historyLimit;
 		this.lastTask = r.lastTask;
 		const open = new Map<number, Role>();
 		// Per role: whether its last turn can be continued (still open, or ended with canContinue).
@@ -373,7 +388,13 @@ export class Session {
 		const resumed = (role: Role) => this.panes.includes(role) && (!r.resumed || r.resumed.includes(role));
 		for (const [turn, role] of open) this.log.push({ type: "turn-end", role, turn, stopReason: "cancelled", ...(resumed(role) && { canContinue: true }) });
 		for (const [role, ok] of lastEnd) if (ok && resumed(role)) this.continuable[role] = true;
-		if (this.log.length > this.historyLimit) this.log.splice(0, this.log.length - this.historyLimit);
+		this.trimLog();
+	}
+
+	/** Drops the oldest events past historyLimit, noting when the message that titled the session goes. */
+	private trimLog() {
+		if (this.log.length <= this.historyLimit) return;
+		for (const e of this.log.splice(0, this.log.length - this.historyLimit)) if (titled(e, this.primary)) this.titleTrimmed = true;
 	}
 
 	// --- events ---
@@ -425,7 +446,7 @@ export class Session {
 				}
 			}
 		}
-		if (this.log.length > this.historyLimit) this.log.splice(0, this.log.length - this.historyLimit);
+		this.trimLog();
 	}
 
 	/** An image file an agent read (path as given in the tool input), with its MIME type; undefined for anything else. */
@@ -843,6 +864,14 @@ export class Session {
 			const last = this.log.slice(0, i).findLast(isLoopMsg);
 			this.lastTask = last && loopTask(last.text, last.images, last.files);
 		}
+		// The title came from the primary's first titled message: when that goes, the new text titles the session
+		// again. The old title shows until the new one arrives; when none will be requested (a /tag, no title
+		// generator) it goes now.
+		if (role === this.primary && !this.titleTrimmed && !this.log.slice(0, i).some((e) => titled(e, role))) {
+			this.titleRequested = false;
+			this.titleSeq++;
+			if (tag || !this.o.generateTitle) this.title = undefined;
+		}
 		// Later events of the panes not rewound stay; role-less ones (loop phases, notes for every pane) go, except the
 		// resolutions of other panes' prompts.
 		// The resolutions of a rewound pane's outstanding-questions blocks above the message stay too: one sent after
@@ -1008,13 +1037,15 @@ export class Session {
 		if (!gen || this.titleRequested || !text.trim()) return;
 		this.titleRequested = true;
 		const seq = this.titleSeq;
-		gen(text, this.o.cwd)
-			.then((title) => {
-				if (!title || seq !== this.titleSeq) return;
-				this.title = title;
-				this.emitState();
-			})
-			.catch(() => {});
+		// The session has no title yet, or one for an edited-away first message: replace it either way, clearing a
+		// stale one when no new title comes.
+		const set = (title: string | undefined) => {
+			title ||= undefined;
+			if (seq !== this.titleSeq || title === this.title) return;
+			this.title = title;
+			this.emitState();
+		};
+		gen(text, this.o.cwd).then(set, () => set(undefined));
 	}
 
 	/** Without a task: review+apply rounds on the work the builder has already done. */
@@ -1298,6 +1329,7 @@ export class Session {
 			this.lastTask = undefined;
 			this.title = undefined;
 			this.titleRequested = false;
+			this.titleTrimmed = false;
 			this.titleSeq++;
 		}
 		this.log = this.log.filter((e) => !("role" in e) || e.role !== r);

@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session, type SessionEvent } from "../src/session.ts";
+import { Session, type SessionEvent, type SessionOptions } from "../src/session.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -23,7 +23,8 @@ const cwd = mkdtempSync(join(tmpdir(), "ouroboros-edit-"));
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
 /** rewindingSimplifier: the simplifier can rewind too (as a Claude one can). */
-function setup(rewindingSimplifier = false) {
+/** extra: more session options (a title generator, a saved transcript to restore, a history limit). */
+function setup(rewindingSimplifier = false, extra: Partial<SessionOptions> = {}) {
 	const created: FakeBackend[] = [];
 	const session = new Session({
 		create: (kind, o) => {
@@ -38,6 +39,7 @@ function setup(rewindingSimplifier = false) {
 		cwd,
 		builder: { spec: "claude:opus" },
 		simplifier: { spec: "agy:gemini" },
+		...extra,
 	});
 	const live: SessionEvent[] = [];
 	session.subscribe((e) => live.push(e));
@@ -340,4 +342,141 @@ test("a simplifier rewind failure is noted only once the edit goes through", asy
 	await expect(session.edit("builder", old.mid!, "/tag v1")).rejects.toThrow("busy");
 	expect(live.some((e) => e.type === "info" && e.role === "simplifier")).toBe(false);
 	await session.stop();
+});
+
+const mid = (session: Session, text: string) => {
+	const e = session.history().find((x) => x.type === "user" && x.text === text);
+	if (e?.type !== "user" || e.source !== "chat" || !e.mid) throw new Error(`${text} is not editable`);
+	return e.mid;
+};
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test("editing the first message titles the session again from the new text", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, { generateTitle: async (text) => (asked.push(text), `T ${text}`) });
+	await session.chat("builder", "one");
+	await session.chat("builder", "two");
+	await settle();
+	expect(session.summary().title).toBe("T one");
+
+	// A later message keeps the title.
+	await session.edit("builder", mid(session, "two"), "TWO");
+	await settle();
+	expect(session.summary().title).toBe("T one");
+
+	await session.edit("builder", mid(session, "one"), "ONE");
+	await settle();
+	expect(asked).toEqual(["one", "ONE"]);
+	expect(session.summary().title).toBe("T ONE");
+});
+
+test("a stale title goes when the edited first message gets none", async () => {
+	let fail = false;
+	const { session } = setup(false, { generateTitle: async (text) => (fail ? undefined : `T ${text}`) });
+	await session.chat("builder", "one");
+	await settle();
+	fail = true;
+	await session.edit("builder", mid(session, "one"), "ONE");
+	await settle();
+	expect(session.summary().title).toBeUndefined();
+});
+
+test("a title still on its way for the edited first message is dropped", async () => {
+	const pending: ((t: string) => void)[] = [];
+	const { session } = setup(false, { generateTitle: (text) => new Promise((r) => pending.push(() => r(`T ${text}`))) });
+	await session.chat("builder", "one");
+	await session.edit("builder", mid(session, "one"), "ONE");
+	pending[1]!("");
+	await settle();
+	pending[0]!("");
+	await settle();
+	expect(session.summary().title).toBe("T ONE");
+});
+
+const titler = (asked: string[] = []) => ({ generateTitle: async (text: string) => (asked.push(text), `T ${text}`) });
+
+test("a stale title goes when the title generator fails for the edited first message", async () => {
+	let fail = false;
+	const { session } = setup(false, { generateTitle: async (text) => (fail ? Promise.reject(new Error("down")) : `T ${text}`) });
+	await session.chat("builder", "one");
+	await settle();
+	fail = true;
+	await session.edit("builder", mid(session, "one"), "ONE");
+	await settle();
+	expect(session.summary().title).toBeUndefined();
+});
+
+test("editing the first message into /tag clears the title; the next message titles the session", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.chat("builder", "one");
+	await settle();
+	await session.edit("builder", mid(session, "one"), "/tag v1");
+	expect(session.summary().title).toBeUndefined();
+	await session.chat("builder", "next");
+	await settle();
+	expect(asked).toEqual(["one", "next"]);
+	expect(session.summary().title).toBe("T next");
+});
+
+test("the message that titled the session is the first with text that is not a /tag", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.chat("builder", "", [IMG]);
+	await session.chat("builder", "/tag v1");
+	await session.chat("builder", "one");
+	await settle();
+	expect(session.summary().title).toBe("T one");
+	await session.edit("builder", mid(session, "one"), "ONE");
+	await settle();
+	expect(asked).toEqual(["one", "ONE"]);
+	expect(session.summary().title).toBe("T ONE");
+});
+
+test("editing the loop task that titled the session titles it again", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.startLoop("make it");
+	await settle();
+	await session.edit("builder", loopMsg(session.history(), "make it").mid!, "make it better");
+	await settle();
+	expect(asked).toEqual(["make it", "make it better"]);
+	expect(session.summary().title).toBe("T make it better");
+});
+
+test("without a title generator, editing the first message of a restored session drops its title", async () => {
+	const { session: old } = setup();
+	await old.chat("builder", "one");
+	const { session } = setup(false, { restore: { events: old.history(), title: "Old title" } });
+	expect(session.summary().title).toBe("Old title");
+	await session.edit("builder", mid(session, "one"), "ONE");
+	expect(session.summary().title).toBeUndefined();
+});
+
+test("a title whose message was trimmed off the history stays when the oldest message left is edited", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, { ...titler(asked), historyLimit: 12 });
+	await session.chat("builder", "one");
+	for (const t of ["two", "three", "four", "five"]) await session.chat("builder", t);
+	await settle();
+	expect(users(session.history())[0]).not.toBe("builder:one");
+	const first = users(session.history())[0]!.slice("builder:".length);
+	await session.edit("builder", mid(session, first), "edited");
+	await settle();
+	expect(asked).toEqual(["one"]);
+	expect(session.summary().title).toBe("T one");
+});
+
+test("a malformed /tag in a restored transcript does not break editing a later message", async () => {
+	const { session: old } = setup();
+	await old.chat("builder", "one");
+	await old.chat("builder", "two");
+	const events = old.history().map((e) => (e.type === "user" && e.text === "one" ? { ...e, text: "/tag a b" } : e));
+	const asked: string[] = [];
+	const { session, builder } = setup(false, { ...titler(asked), restore: { events, title: "Old title" } });
+	await session.edit("builder", mid(session, "two"), "TWO");
+	await settle();
+	expect(builder.prompts).toEqual(["TWO"]);
+	expect(asked).toEqual([]);
+	expect(session.summary().title).toBe("Old title");
 });
