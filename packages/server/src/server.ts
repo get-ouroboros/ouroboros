@@ -378,11 +378,19 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<{ id: st
 			}
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
-		// The terminal cases stay synchronous, so a termKill and the termOpen right after it (restart) run in order.
+		// The terminal cases stay synchronous, so a termKill or termRestart and the termOpen or termInput right after it run in order.
 		case "termOpen": {
 			const scrollback = terminals.open(id, session.cwd, m.cols, m.rows);
 			ws.subscribe(termTopic(id));
 			return reply({ type: "termData", data: scrollback, reset: true });
+		}
+		case "termRestart": {
+			terminals.restart(id, session.cwd, m.cols, m.rows);
+			ws.subscribe(termTopic(id));
+			// ws.publish skips the sender, who gets the reset as the reply: once each.
+			const reset = { type: "termData", data: "", reset: true };
+			ws.publish(termTopic(id), JSON.stringify(reset));
+			return reply(reset);
 		}
 		case "termDetach":
 			return void ws.unsubscribe(termTopic(id));

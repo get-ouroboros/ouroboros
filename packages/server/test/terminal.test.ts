@@ -117,6 +117,42 @@ test("termOpen right after termKill (restart) starts a fresh shell, not the dyin
 	a.sock.close();
 });
 
+test("termRestart gives every attached client a reset and a fresh shell, without termExit", async () => {
+	const a = await connect("other");
+	const b = await connect("other");
+	for (const c of [a, b]) {
+		c.send({ type: "termOpen", cols: 80, rows: 24 });
+		await c.waitFor((m) => m.reset);
+	}
+	a.send({ type: "termInput", data: "echo oldpid=$$=\n" });
+	// The evaluated $$, not the PTY's echo of the typed command.
+	for (let i = 0; i < 300 && !/oldpid=\d+=/.test(a.text()); i++) await Bun.sleep(10);
+	const pid = (c: typeof a) => /(?:old|new)pid=(\d+)=\r?\n/.exec(c.text().replaceAll("\r", ""))?.[1];
+	const oldPid = pid(a);
+	a.msgs.length = 0;
+	b.msgs.length = 0;
+	a.send({ type: "termRestart", cols: 90, rows: 20 });
+	a.send({ type: "termInput", data: "echo newpid=$$=\n" });
+	for (let i = 0; i < 300 && !/newpid=\d+=/.test(a.text()); i++) await Bun.sleep(10);
+	await b.waitFor((m) => m.reset);
+	await Bun.sleep(200);
+	for (const c of [a, b]) {
+		expect(c.msgs.filter((m) => m.reset).length).toBe(1);
+		expect(c.msgs.some((m) => m.type === "termExit")).toBe(false);
+	}
+	expect(a.msgs.find((m) => m.reset).data).toBe("");
+	for (let i = 0; i < 300 && !/newpid=\d+=/.test(b.text()); i++) await Bun.sleep(10);
+	expect(b.text()).toMatch(/newpid=\d+=/);
+	expect(oldPid).toBeDefined();
+	expect(pid(a)).toBeDefined();
+	expect(pid(a)).not.toBe(oldPid);
+	a.send({ type: "termKill" });
+	await a.waitFor((m) => m.type === "termExit");
+	await b.waitFor((m) => m.type === "termExit");
+	a.sock.close();
+	b.sock.close();
+});
+
 test("the shell starts in the session's working directory", async () => {
 	const a = await connect("dir");
 	a.send({ type: "termOpen", cols: 80, rows: 24 });

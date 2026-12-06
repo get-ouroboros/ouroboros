@@ -97,15 +97,28 @@ export class TerminalManager {
 	 *  fresh shell rather than attaching to the dying one. An interactive shell ignores SIGTERM, so it gets SIGHUP
 	 *  (what closing a terminal window sends), and SIGKILL if it hangs on. */
 	kill(id: string) {
+		this.stop(id, false);
+	}
+
+	private stop(id: string, silent: boolean) {
 		const sh = this.shells.get(id);
 		if (!sh) return;
-		this.flush(id, sh);
+		if (silent) clearTimeout(sh.timer);
+		else this.flush(id, sh);
 		this.shells.delete(id);
 		sh.killed = true;
 		sh.proc.kill("SIGHUP");
 		setTimeout(() => sh.proc.exitCode === null && sh.proc.signalCode === null && sh.proc.kill("SIGKILL"), 1000).unref();
 		void sh.proc.exited.then(() => sh.term.close());
-		this.cb.exit(id, null, "SIGHUP");
+		if (!silent) this.cb.exit(id, null, "SIGHUP");
+	}
+
+	/** Replaces the session's shell with a fresh one, reporting no exit and dropping the old one's unsent output. */
+	restart(id: string, cwd: string, cols: unknown, rows: unknown) {
+		size(cols, "cols");
+		size(rows, "rows");
+		this.stop(id, true);
+		this.open(id, cwd, cols, rows);
 	}
 
 	/** Kills the session's shell without reporting an exit (the session is gone). */

@@ -450,13 +450,18 @@ export type ClientMessage = { id?: string } & (
 	| { type: "termResize"; cols: number; rows: number }
 	/** Kill the session's shell; attached clients get termExit. The next termOpen starts a fresh one. */
 	| { type: "termKill" }
+	/** Replace the session's shell with a fresh one in the session's cwd, sized cols x rows, without any termExit
+	 *  (so no panel closes). Subscribes the sender like termOpen; every attached client, the sender included, gets
+	 *  { type: "termData", reset: true, data: "" }. */
+	| { type: "termRestart"; cols: number; rows: number }
 );
 
 /** Server -> client messages of a session's terminal, sent only to the clients attached to it (termOpen). */
 export type TerminalMessage =
-	/** Shell output, decoded as UTF-8. reset: the reply to termOpen; clear the screen, then write data (the scrollback). */
+	/** Shell output, decoded as UTF-8. reset: the reply to termOpen, or the broadcast of a termRestart; clear the screen, then write data (the scrollback). */
 	| { type: "termData"; data: string; reset?: boolean }
-	/** The shell exited (or was killed); the next termOpen starts a fresh one. */
+	/** The shell ended (it exited on its own, or termKill): clients close their terminal panel. The next termOpen
+	 *  starts a fresh shell. A termRestart does not send this. */
 	| { type: "termExit"; code: number | null; signal?: string };
 
 /** One session in the sidebar list: { type: "sessions", sessions, root?, folders? } is broadcast to every client on connect and
