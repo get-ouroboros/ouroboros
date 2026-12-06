@@ -34,6 +34,9 @@ for (const dir of PACKAGES) {
 		continue;
 	}
 	console.log(`publishing ${name}@${version}${dryRun ? " (dry run)" : ""}`);
+	// Ship the repository's license in each package; npm packs a LICENSE file in the package root.
+	await Bun.write(`${cwd}/LICENSE`, Bun.file(`${root}/LICENSE`));
 	const proc = Bun.spawnSync(["bun", "publish", "--registry", REGISTRY, ...(dryRun ? ["--dry-run"] : [])], { cwd, stdio: ["inherit", "inherit", "inherit"] });
+	await Bun.file(`${cwd}/LICENSE`).delete();
 	if (proc.exitCode !== 0) process.exit(proc.exitCode ?? 1);
 }
