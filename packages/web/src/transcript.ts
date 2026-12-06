@@ -942,7 +942,7 @@ function forwardButton(role: Role, reply: string): HTMLElement {
 	return bar;
 }
 
-/** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. */
+/** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. Each can be answered, left empty or marked "Keep assumption" (the agent's assumption stands; it is told nothing). */
 function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string): HTMLElement {
 	const box = el("form", css.outstanding);
 	if (id) box.id = `outstanding-${id}`;
@@ -955,22 +955,32 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string
 		if (q.context) renderRich(li.appendChild(el("div", css.outstandingContext)), q.context);
 		const answer = el("textarea", css.outstandingAnswer);
 		answer.rows = 1;
-		answer.placeholder = "Your answer (leave empty to skip)";
 		answer.setAttribute("aria-label", `Answer to: ${q.question}`);
-		if (q.options?.length) {
-			const ul = li.appendChild(el("ul", css.outstandingOptions));
-			for (const o of q.options) {
-				const pick = ul.appendChild(el("li")).appendChild(el("button", css.outstandingPick, o));
-				pick.type = "button";
-				pick.title = "Use this answer";
-				pick.onclick = () => {
-					answer.value = o;
-					answer.focus();
-				};
-			}
+		const ul = el("ul", css.outstandingOptions);
+		const keep = el("button", `${css.outstandingPick} ${css.outstandingKeep}`, "Keep assumption");
+		keep.type = "button";
+		keep.title = "The agent's assumption is fine: tell it nothing";
+		const setKept = (on: boolean) => {
+			keep.setAttribute("aria-pressed", String(on));
+			answer.disabled = on;
+			answer.placeholder = on ? "Keeping the agent's assumption" : "Your answer (leave empty to skip)";
+			if (on) answer.value = "";
+		};
+		setKept(false);
+		keep.onclick = () => setKept(keep.getAttribute("aria-pressed") !== "true");
+		for (const o of q.options ?? []) {
+			const pick = ul.appendChild(el("li")).appendChild(el("button", css.outstandingPick, o));
+			pick.type = "button";
+			pick.title = "Use this answer";
+			pick.onclick = () => {
+				setKept(false);
+				answer.value = o;
+				answer.focus();
+			};
 		}
-		li.append(answer);
-		return answer;
+		ul.appendChild(el("li")).append(keep);
+		li.append(ul, answer);
+		return { answer, keep };
 	});
 	const actions = box.appendChild(el("div", css.permActions));
 	const submit = actions.appendChild(el("button", ui.primary, "Send answers"));
@@ -986,16 +996,21 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string
 	box.onsubmit = (ev) => {
 		ev.preventDefault();
 		const parts = qs.flatMap((q, i) => {
-			const a = answers[i]!.value.trim();
+			const a = answers[i]!.answer.value.trim();
 			return a ? [`> ${q.question.replace(/\n/g, "\n> ")}\n\n${a}`] : [];
 		});
-		if (!parts.length) return flash("Type an answer to at least one question.");
-		const text = `${ANSWERS_HEAD}${parts.length === 1 ? "" : "s"}:\n\n${parts.join("\n\n")}`;
-		if (!sendMessage(role, text)) return flash("Can't send right now.");
-		for (const a of answers) a.disabled = true;
+		const kept = answers.some((a) => a.keep.getAttribute("aria-pressed") === "true");
+		if (!parts.length && !kept) return flash("Type an answer or keep the assumption for at least one question.");
+		// Only kept questions: nothing to tell the agent, so just resolve the block.
+		if (parts.length) {
+			const text = `${ANSWERS_HEAD}${parts.length === 1 ? "" : "s"}:\n\n${parts.join("\n\n")}`;
+			if (!sendMessage(role, text)) return flash("Can't send right now.");
+		}
+		// An older block has no id to resolve on the server: collapse it here only.
+		if (!id) return resolveOutstandingBlock(box, true);
+		if (!send({ type: "resolveOutstanding", role, id, answered: true })) return;
+		for (const { answer } of answers) answer.disabled = true;
 		for (const b of box.querySelectorAll("button")) b.disabled = true;
-		if (id) send({ type: "resolveOutstanding", role, id, answered: true });
-		else resolveOutstandingBlock(box, true);
 	};
 	return box;
 }

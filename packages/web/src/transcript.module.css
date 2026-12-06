@@ -342,5 +342,10 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 /* Long options wrap inside the chip instead of overflowing the card (buttons are nowrap globally). */
 .outstandingPick { font-size: 13px; padding: 3px 10px; border-radius: 14px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .outstandingPick:hover:not(:disabled) { border-color: var(--clay); }
+/* pressed stays readable once the block is resolved and the chip disabled */
+.outstandingKeep[aria-pressed="true"], .outstandingKeep[aria-pressed="true"]:hover:not(:disabled) { border-color: var(--clay); background: color-mix(in srgb, var(--clay) 14%, transparent); }
+.outstandingKeep[aria-pressed="true"]:disabled { opacity: 0.8; }
 .outstandingAnswer { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; resize: vertical; field-sizing: content; }
+/* an empty disabled answer (kept, or skipped once resolved) reads as inactive; global CSS doesn't dim textareas */
+.outstandingAnswer:disabled:placeholder-shown { opacity: 0.45; cursor: default; }
 .outstanding .permActions { margin-top: 12px; }
