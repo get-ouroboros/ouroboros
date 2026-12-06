@@ -605,6 +605,8 @@ export interface DirListing {
 export interface GlobalSettings {
 	/** Keep the Mac awake while any agent turn or loop is running. */
 	preventSleep: boolean;
+	/** Let the display sleep (and the screensaver start) while the Mac is held awake for a task. */
+	allowDisplaySleep: boolean;
 	/** Let the Mac sleep when its display (lid) is closed, even while awake for a task. */
 	allowClosedDisplaySleep: boolean;
 	/** Check for a newer version at startup and every 6 hours ($OUROBOROS_NO_UPDATE_CHECK turns this off regardless). */
@@ -628,6 +630,8 @@ export interface WakeLockStatus {
 	awake: boolean;
 	/** Closed-display sleep is disabled (IOPMrootDomain clamshell state). */
 	lidSleepBlocked: boolean;
+	/** The display (and screensaver) is kept awake too: the held caffeinate has -d. */
+	displaySleepBlocked: boolean;
 	/** Why a requested behavior isn't in effect, if it isn't. */
 	notice?: string;
 }

@@ -214,7 +214,7 @@ let serverAddress: ServerAddress | undefined;
 let awake = settings.get();
 settings.subscribe((s) => {
 	// Only keep-awake changes reach the wake lock; a Loop toggle would otherwise retry caffeinate and lid sleep.
-	if (s.preventSleep !== awake.preventSleep || s.allowClosedDisplaySleep !== awake.allowClosedDisplaySleep) wakeLock.setSettings(s);
+	if (s.preventSleep !== awake.preventSleep || s.allowDisplaySleep !== awake.allowDisplaySleep || s.allowClosedDisplaySleep !== awake.allowClosedDisplaySleep) wakeLock.setSettings(s);
 	awake = s;
 	// Loop on/off belongs to the launch: every session's file carries it for --resume.
 	for (const store of stores.values()) safeSave(() => store.setLoopEnabled(s.loopEnabled));

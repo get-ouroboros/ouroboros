@@ -30,10 +30,10 @@ test("update saves known keys, ignores others, and survives a reload", () => {
 	const seen: unknown[] = [];
 	store.subscribe((s) => seen.push(s));
 	store.update({ allowClosedDisplaySleep: false, preventSleep: "yes", bogus: true });
-	expect(store.get()).toEqual({ preventSleep: true, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" });
-	expect(seen).toEqual([{ preventSleep: true, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" }]);
-	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: true, allowClosedDisplaySleep: false, checkUpdates: true, ntfyUrl: "", ntfyToken: "" });
-	expect(new SettingsStore(path).get()).toEqual({ preventSleep: true, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" });
+	expect(store.get()).toEqual({ preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" });
+	expect(seen).toEqual([{ preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" }]);
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: false, checkUpdates: true, ntfyUrl: "", ntfyToken: "" });
+	expect(new SettingsStore(path).get()).toEqual({ preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" });
 	// Owner-only: it holds the ntfy topic and token.
 	expect(statSync(path).mode & 0o777).toBe(0o600);
 });
@@ -73,7 +73,7 @@ test("launch settings stay in memory and never touch the file", () => {
 	store.update({ loopEnabled: "yes" });
 	expect(store.get().loopEnabled).toBe(true);
 	store.update({ preventSleep: false });
-	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: false, allowClosedDisplaySleep: true, checkUpdates: true, ntfyUrl: "", ntfyToken: "" });
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: false, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, ntfyUrl: "", ntfyToken: "" });
 	expect(new SettingsStore(path).get().loopEnabled).toBe(true);
 });
 
@@ -82,9 +82,9 @@ test("old keys in the file are ignored and dropped on the next save", () => {
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, JSON.stringify({ preventSleep: false, models: { builder: { spec: "claude:opus" } }, loop: { enabled: false, rounds: 3 }, loopEnabled: false }));
 	const store = new SettingsStore(path);
-	expect(store.get()).toEqual({ preventSleep: false, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" });
+	expect(store.get()).toEqual({ preventSleep: false, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" });
 	store.update({ allowClosedDisplaySleep: false, checkUpdates: false });
-	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: false, allowClosedDisplaySleep: false, checkUpdates: false, ntfyUrl: "", ntfyToken: "" });
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: false, allowDisplaySleep: false, allowClosedDisplaySleep: false, checkUpdates: false, ntfyUrl: "", ntfyToken: "" });
 	expect(new SettingsStore(path).get().checkUpdates).toBe(false);
 });
 

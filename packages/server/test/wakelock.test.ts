@@ -42,7 +42,7 @@ test("one caffeinate while busy, stopped when idle again", () => {
 	const w = lock(f);
 	w.setBusy(true);
 	w.setBusy(true);
-	expect(f.log).toEqual(["spawn /usr/bin/caffeinate -i -s -w 42"]);
+	expect(f.log).toEqual(["spawn /usr/bin/caffeinate -d -i -s -w 42"]);
 	w.setBusy(false);
 	w.setBusy(false);
 	expect(f.live()).toBe(0);
@@ -67,11 +67,11 @@ test("closed-display sleep is blocked via IOPMrootDomain and restored", () => {
 	const f = fake();
 	const w = lock(f, { allowClosedDisplaySleep: false });
 	w.setBusy(true);
-	expect(f.log).toEqual(["spawn /usr/bin/caffeinate -i -s -w 42", "lid 1"]);
-	expect(w.status()).toEqual({ awake: true, lidSleepBlocked: true });
+	expect(f.log).toEqual(["spawn /usr/bin/caffeinate -d -i -s -w 42", "lid 1"]);
+	expect(w.status()).toEqual({ awake: true, lidSleepBlocked: true, displaySleepBlocked: true });
 	w.setBusy(false);
 	expect(f.log.slice(2)).toEqual(["kill", "cancel", "lid 0"]);
-	expect(w.status()).toEqual({ awake: false, lidSleepBlocked: false });
+	expect(w.status()).toEqual({ awake: false, lidSleepBlocked: false, displaySleepBlocked: false });
 	w.setBusy(true);
 	w.dispose();
 	expect(f.log.slice(-3)).toEqual(["kill", "cancel", "lid 0"]);
@@ -88,7 +88,7 @@ for (const [name, result] of [
 		const seen: unknown[] = [];
 		w.subscribe((s) => seen.push(s));
 		w.setBusy(true);
-		expect(w.status()).toEqual({ awake: true, lidSleepBlocked: false, notice: LID_NOTICE });
+		expect(w.status()).toEqual({ awake: true, lidSleepBlocked: false, displaySleepBlocked: true, notice: LID_NOTICE });
 		expect(seen.at(-1)).toEqual(w.status());
 		expect(f.timers).toHaveLength(0);
 		w.setBusy(false);
@@ -111,13 +111,36 @@ test("toggling allowClosedDisplaySleep mid-task flips lid state without restarti
 	const f = fake();
 	const w = lock(f, { allowClosedDisplaySleep: true });
 	w.setBusy(true);
-	expect(f.log).toEqual(["spawn /usr/bin/caffeinate -i -s -w 42"]);
+	expect(f.log).toEqual(["spawn /usr/bin/caffeinate -d -i -s -w 42"]);
 	w.setSettings({ ...DEFAULT_SETTINGS, allowClosedDisplaySleep: false });
-	expect(w.status()).toEqual({ awake: true, lidSleepBlocked: true });
+	expect(w.status()).toEqual({ awake: true, lidSleepBlocked: true, displaySleepBlocked: true });
 	w.setSettings({ ...DEFAULT_SETTINGS, allowClosedDisplaySleep: true });
-	expect(w.status()).toEqual({ awake: true, lidSleepBlocked: false });
+	expect(w.status()).toEqual({ awake: true, lidSleepBlocked: false, displaySleepBlocked: true });
 	expect(f.log.slice(1)).toEqual(["lid 1", "cancel", "lid 0"]);
 	expect(f.live()).toBe(1);
+});
+
+test("allowDisplaySleep omits -d", () => {
+	const f = fake();
+	const w = lock(f, { allowDisplaySleep: true });
+	w.setBusy(true);
+	expect(f.log).toEqual(["spawn /usr/bin/caffeinate -i -s -w 42"]);
+	expect(w.status().displaySleepBlocked).toBe(false);
+});
+
+test("toggling allowDisplaySleep mid-task respawns caffeinate once", () => {
+	const f = fake();
+	const w = lock(f);
+	w.setBusy(true);
+	expect(w.status().displaySleepBlocked).toBe(true);
+	w.setSettings({ ...DEFAULT_SETTINGS, allowDisplaySleep: true });
+	expect(f.log).toEqual(["spawn /usr/bin/caffeinate -d -i -s -w 42", "kill", "spawn /usr/bin/caffeinate -i -s -w 42"]);
+	expect(w.status().displaySleepBlocked).toBe(false);
+	w.setSettings({ ...DEFAULT_SETTINGS, allowDisplaySleep: true });
+	expect(f.live()).toBe(1);
+	expect(f.log).toHaveLength(3);
+	w.setBusy(false);
+	expect(w.status().displaySleepBlocked).toBe(false);
 });
 
 test("does nothing off macOS", () => {

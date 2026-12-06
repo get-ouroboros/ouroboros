@@ -1,7 +1,8 @@
-// Keeps the Mac awake while agents work, like Amphetamine: `caffeinate` while busy, and optionally the
-// IOPMrootDomain clamshell-sleep switch so a closed lid doesn't sleep it either. That switch needs no root:
-// it's the same unprivileged IOKit user-client call Amphetamine makes. That switch is one system-wide boolean, so
-// processes sharing it register in a holder directory and only the last one out restores it.
+// Keeps the Mac awake while agents work, like Amphetamine: `caffeinate` while busy (with -d, unless display sleep is
+// allowed, so the display stays on and the screensaver doesn't start), and optionally the IOPMrootDomain
+// clamshell-sleep switch so a closed lid doesn't sleep it either. That switch needs no root: it's the same
+// unprivileged IOKit user-client call Amphetamine makes. That switch is one system-wide boolean, so processes sharing
+// it register in a holder directory and only the last one out restores it.
 
 import { dlopen, FFIType } from "bun:ffi";
 import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import type { GlobalSettings, WakeLockStatus } from "@get-ouroboros/ouroboros-pr
 import { appHome } from "./persist.ts";
 
 /** The settings the wake lock follows (GlobalSettings and Settings both satisfy it). */
-export type WakeLockSettings = Pick<GlobalSettings, "preventSleep" | "allowClosedDisplaySleep">;
+export type WakeLockSettings = Pick<GlobalSettings, "preventSleep" | "allowDisplaySleep" | "allowClosedDisplaySleep">;
 
 interface Child {
 	kill(): void;
@@ -136,6 +137,8 @@ const REASSERT_MS = 10_000;
 export class WakeLock {
 	private busy = false;
 	private child?: Child;
+	/** Whether the running caffeinate was started with -d. */
+	private childHoldsDisplay = false;
 	private lidBlocked = false;
 	private notice?: string;
 	private cancelReassert?: () => void;
@@ -160,7 +163,7 @@ export class WakeLock {
 	}
 
 	status(): WakeLockStatus {
-		return { awake: !!this.child, lidSleepBlocked: this.lidBlocked, ...(this.notice && { notice: this.notice }) };
+		return { awake: !!this.child, lidSleepBlocked: this.lidBlocked, displaySleepBlocked: !!this.child && this.childHoldsDisplay, ...(this.notice && { notice: this.notice }) };
 	}
 
 	subscribe(fn: (s: WakeLockStatus) => void): () => void {
@@ -200,17 +203,22 @@ export class WakeLock {
 	private apply() {
 		if (this.deps.platform !== "darwin") return;
 		const want = this.busy && this.settings.preventSleep;
+		const holdDisplay = !this.settings.allowDisplaySleep;
 		// Order: caffeinate starts before lid sleep is disabled, and is killed before it's restored.
+		// A running caffeinate whose -d flag no longer matches the setting is replaced.
+		if (this.child && (!want || this.childHoldsDisplay !== holdDisplay)) {
+			this.child.kill();
+			this.child = undefined;
+		}
 		if (want && !this.child) {
-			// -i: no idle sleep; -s: no system sleep on AC power; -w: exits with us even if we're killed.
+			// -d: no display sleep (keeps the screensaver off); -i: no idle sleep; -s: no system sleep on AC power;
+			// -w: exits with us even if we're killed.
 			try {
-				this.child = this.deps.spawn(["/usr/bin/caffeinate", "-i", "-s", "-w", String(this.deps.pid)]);
+				this.child = this.deps.spawn(["/usr/bin/caffeinate", ...(holdDisplay ? ["-d"] : []), "-i", "-s", "-w", String(this.deps.pid)]);
+				this.childHoldsDisplay = holdDisplay;
 			} catch (e) {
 				this.notice = `Could not start caffeinate: ${(e as Error).message}`;
 			}
-		} else if (!want && this.child) {
-			this.child.kill();
-			this.child = undefined;
 		}
 		const wantLid = want && !this.settings.allowClosedDisplaySleep;
 		if (wantLid !== this.lidBlocked) {

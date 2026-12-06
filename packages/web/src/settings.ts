@@ -17,6 +17,7 @@ type Option = { key: keyof GlobalSettings; label: string; hint: string };
 /** Keep-awake options: listed first, followed by the wake lock's status and notice lines. */
 const OPTIONS: Option[] = [
 	{ key: "preventSleep", label: "Prevent sleep until the task is done", hint: "Keeps the Mac awake while any agent turn or loop is running." },
+	{ key: "allowDisplaySleep", label: "Allow display sleep", hint: "Turn on to let the screen sleep and lock while agents work." },
 	{
 		key: "allowClosedDisplaySleep",
 		label: "Allow system sleep when display is closed",
@@ -199,11 +200,12 @@ export function renderSettings(m: SettingsMessage) {
 		savedNtfy[key] = settings[key] ?? "";
 		if (document.activeElement !== input) input.value = savedNtfy[key];
 	}
+	boxes.allowDisplaySleep.disabled = !settings.preventSleep;
 	boxes.allowClosedDisplaySleep.disabled = !settings.preventSleep;
 	statusLine.textContent = !status
 		? ""
 		: status.awake
-			? `Keeping the Mac awake${status.lidSleepBlocked ? ", even with the display closed" : ""}.`
+			? `Keeping the Mac${status.displaySleepBlocked ? " and its display" : ""} awake${status.lidSleepBlocked ? ", even with the display closed" : ""}.`
 			: settings.preventSleep
 				? "Will keep the Mac awake while agents work."
 				: "";
