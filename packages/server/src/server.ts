@@ -265,7 +265,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			server.publish(GLOBAL_TOPIC, remoteMsg());
 		},
 		/** Sends a message to every connected client, whatever session it shows. */
-		publish<M extends { type: string }>(msg: M) {
+		publish<Message extends { type: string }>(msg: Message) {
 			server.publish(GLOBAL_TOPIC, JSON.stringify(msg));
 		},
 		stop() {

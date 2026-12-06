@@ -217,21 +217,21 @@ test("a resumed session replays the saved transcript and continues after it", as
 	const first = fakeSession();
 	await first.chat("builder", "hello");
 	first.title = "Greeting";
-	const saved = { title: first.title, lastTask: "the task", events: first.history() };
+	const transcript = { title: first.title, lastTask: "the task", events: first.history() };
 	await first.close();
 	// Round-trip through JSON like the file does.
-	const restore = JSON.parse(JSON.stringify(saved)) as typeof saved;
+	const restore = JSON.parse(JSON.stringify(transcript)) as typeof transcript;
 
 	const second = fakeSession(restore);
-	expect(second.history()).toEqual(saved.events);
+	expect(second.history()).toEqual(transcript.events);
 	expect(second.snapshot().title).toBe("Greeting");
 	expect(second.snapshot().lastTask).toBe("the task");
-	const oldTurns = saved.events.flatMap((e) => (e.type === "turn-start" ? [e.turn] : []));
+	const oldTurns = transcript.events.flatMap((e) => (e.type === "turn-start" ? [e.turn] : []));
 	expect(oldTurns.length).toBeGreaterThan(0);
 	await second.chat("builder", "again");
 	const newStart = second.history().filter((e) => e.type === "turn-start").at(-1) as Extract<SessionEvent, { type: "turn-start" }>;
 	expect(newStart.turn).toBeGreaterThan(Math.max(...oldTurns));
-	expect(second.history().slice(0, saved.events.length)).toEqual(saved.events);
+	expect(second.history().slice(0, transcript.events.length)).toEqual(transcript.events);
 	await second.close();
 });
 
@@ -367,12 +367,12 @@ test("parseCli: implementer flags, saved value on resume, flags win", () => {
 });
 
 test("implementerFrom: a folder's saved implementer keeps the fields no flag gives", () => {
-	const saved = { model: "opus", effort: "low" } as const;
+	const folderSaved = { model: "opus", effort: "low" } as const;
 	const cfg = parseCli(["--implementer-effort", "high"], noLoad);
-	expect(implementerFrom(saved, cfg.implementer, cfg.flags)).toEqual({ model: "opus", effort: "high" });
+	expect(implementerFrom(folderSaved, cfg.implementer, cfg.flags)).toEqual({ model: "opus", effort: "high" });
 	const both = parseCli(["--implementer-model", "haiku", "--implementer-effort", "max"], noLoad);
-	expect(implementerFrom(saved, both.implementer, both.flags)).toEqual({ model: "haiku", effort: "max" });
+	expect(implementerFrom(folderSaved, both.implementer, both.flags)).toEqual({ model: "haiku", effort: "max" });
 	const none = parseCli([], noLoad);
-	expect(implementerFrom(saved, none.implementer, none.flags)).toEqual(saved);
+	expect(implementerFrom(folderSaved, none.implementer, none.flags)).toEqual(folderSaved);
 	expect(implementerFrom(undefined, none.implementer, none.flags)).toEqual({ model: "sonnet", effort: "medium" });
 });

@@ -934,9 +934,9 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		} else {
 			// Commands that take an argument leave a space after the name, ready for it.
 			matches = /^\/\S*$/.test(v)
-				? COMMANDS.filter((cmd) => cmd.name.startsWith(v) && cmd.name !== v && (!cmd.dev || store.sourceCheckout)).map((cmd) => {
-						const status = cmd.status?.();
-						return { name: cmd.name, hint: status ? `${cmd.hint} (${status})` : cmd.hint, value: cmd.arg ? `${cmd.name} ` : cmd.name };
+				? COMMANDS.filter((entry) => entry.name.startsWith(v) && entry.name !== v && (!entry.dev || store.sourceCheckout)).map((entry) => {
+						const status = entry.status?.();
+						return { name: entry.name, hint: status ? `${entry.hint} (${status})` : entry.hint, value: entry.arg ? `${entry.name} ` : entry.name };
 					})
 				: [];
 		}

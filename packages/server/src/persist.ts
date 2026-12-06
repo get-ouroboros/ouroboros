@@ -159,11 +159,11 @@ export class SessionStore {
 		if (implementer) this.data.implementer = { ...implementer };
 		for (const [role, next] of Object.entries(roles)) {
 			if (!next) continue;
-			const cur = (this.data.roles[role] ??= { spec: next.spec, effort: next.effort });
-			if (cur.spec === next.spec && cur.effort === next.effort) continue;
-			if (cur.spec.split(":")[0] !== next.spec.split(":")[0]) cur.sessionId = undefined;
-			cur.spec = next.spec;
-			cur.effort = next.effort;
+			const saved = (this.data.roles[role] ??= { spec: next.spec, effort: next.effort });
+			if (saved.spec === next.spec && saved.effort === next.effort) continue;
+			if (saved.spec.split(":")[0] !== next.spec.split(":")[0]) saved.sessionId = undefined;
+			saved.spec = next.spec;
+			saved.effort = next.effort;
 			changed = true;
 		}
 		if (changed) this.save();

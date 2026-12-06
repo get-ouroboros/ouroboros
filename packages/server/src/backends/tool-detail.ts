@@ -101,7 +101,7 @@ function jsonString(v: string, depth = 0): string | undefined {
 /** An object's readable text when it is a wrapper around one (text fields, content blocks, a single key). */
 function readableObject(o: Record<string, unknown>, depth: number): string | undefined {
 	const keys = Object.keys(o);
-	const k = TEXT_KEYS.find((k) => typeof o[k] === "string" && (o[k] as string).trim());
+	const k = TEXT_KEYS.find((key) => typeof o[key] === "string" && (o[key] as string).trim());
 	// Only unwrap when the text field is the substance, not one field among many.
 	if (k && keys.every((x) => TEXT_KEYS.includes(x) || ["type", "status", "success", "isError", "exitCode"].includes(x))) {
 		const inner = o[k] as string;
