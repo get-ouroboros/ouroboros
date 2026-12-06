@@ -278,8 +278,13 @@ export interface BackendOptions {
 	askQuestion?: (questions: Question[]) => Promise<QuestionAnswer[] | undefined>;
 	/** Backend session to continue (Claude: SDK resume; agy: ACP session/resume or session/load). */
 	resumeSessionId?: string;
+	/** The resumed session's cumulative cost in USD as of its last result. Cost reports are cumulative over a resumed
+	 *  session, so this is the baseline a turn's cost is measured from; without it the first resumed turn's cost is unknown. */
+	resumeCostUsd?: number;
 	/** Called when the backend's session id changes (undefined after reset), so it can be persisted. */
 	onSessionId?: (id: string | undefined) => void;
+	/** Called when the session's cumulative cost changes, so it can be persisted for resumeCostUsd. */
+	onSessionCost?: (usd: number) => void;
 	/** Warnings meant for the terminal, e.g. a session that could not be resumed. */
 	onNotice?: (text: string) => void;
 	/** Called when the agent files feedback about the harness. Giving it turns the feedback tool on (Claude only);

@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Session, SessionEvent, SessionState } from "./session.ts";
+import { parseModelSpec } from "./backends/index.ts";
 import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseImplementer, type Role } from "@get-ouroboros/ouroboros-protocol/types";
 
 export interface SavedRole {
@@ -13,6 +14,8 @@ export interface SavedRole {
 	effort?: Effort;
 	/** Backend session id (Claude SDK session or ACP session). */
 	sessionId?: string;
+	/** The session's cumulative cost in USD as of its last result: the baseline for the first turn after a resume. */
+	costUsd?: number;
 }
 
 export interface SavedSession {
@@ -143,6 +146,15 @@ export class SessionStore {
 		const cur = this.data.roles[role];
 		if (!cur || cur.sessionId === sessionId) return;
 		cur.sessionId = sessionId;
+		delete cur.costUsd; // the cost belongs to the old session
+		this.save();
+	}
+
+	/** The role's session's cumulative cost; ignored while it has no session. */
+	setSessionCost(role: Role, usd: number) {
+		const cur = this.data.roles[role];
+		if (!cur?.sessionId || cur.costUsd === usd) return;
+		cur.costUsd = usd;
 		this.save();
 	}
 
@@ -161,7 +173,10 @@ export class SessionStore {
 			if (!next) continue;
 			const saved = (this.data.roles[role] ??= { spec: next.spec, effort: next.effort });
 			if (saved.spec === next.spec && saved.effort === next.effort) continue;
-			if (saved.spec.split(":")[0] !== next.spec.split(":")[0]) saved.sessionId = undefined;
+			if (parseModelSpec(saved.spec).kind !== parseModelSpec(next.spec).kind) {
+				saved.sessionId = undefined;
+				delete saved.costUsd;
+			}
 			saved.spec = next.spec;
 			saved.effort = next.effort;
 			changed = true;

@@ -17,6 +17,7 @@ import {
 	newSessionId,
 	parseModelSpec,
 	type SavedHistory,
+	type SavedRole,
 	Session,
 	SessionManager,
 	SessionStore,
@@ -84,8 +85,12 @@ if (cfg.remote) {
 }
 const { cwd, task } = cfg;
 
-// Backend sessions to continue, per role. A resumed role whose backend kind or cwd changed starts fresh.
-const resumeIds: Partial<Record<Role, string>> = {};
+/** Backend sessions to continue, per role, with each one's cumulative cost when saved. */
+type Resume = Partial<Record<Role, { sessionId: string; costUsd?: number }>>;
+const resumeOf = (role: SavedRole): Resume[Role] => (role.sessionId ? { sessionId: role.sessionId, ...(role.costUsd !== undefined && { costUsd: role.costUsd }) } : undefined);
+
+// A resumed role whose backend kind or cwd changed starts fresh.
+const resumeIds: Resume = {};
 if (cfg.resume) {
 	for (const role of ROLES) {
 		const saved = cfg.resume.roles[role];
@@ -93,7 +98,7 @@ if (cfg.resume) {
 		if (cfg.resume.cwd !== cfg.sessionCwd) printWarning(`--cwd differs from the saved session's; the ${role} starts a new conversation.`);
 		else if (parseModelSpec(saved.spec).kind !== parseModelSpec(cfg[role as "builder"].spec).kind)
 			printWarning(`the ${role} now uses a different backend; it starts a new conversation.`);
-		else resumeIds[role] = saved.sessionId;
+		else resumeIds[role] = resumeOf(saved);
 	}
 }
 
@@ -136,7 +141,7 @@ const historyOf = (s: Session): SavedHistory => ({ title: s.title, lastTask: s.l
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resume` are the
  * backend sessions to continue per role (the CLI's --resume, or a fork's copied conversations), `restore` the saved transcript. `opts` are its models and loop settings (default: its directory's saved preferences, with the launch's flags winning).
  */
-function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Partial<Record<Role, string>> = {}, restore?: SavedHistory, opts: SessionSettings = settingsFrom(workspacePrefs.get(dir), cfg.flags)) {
+function buildSession(id: string, peers: () => string | undefined, dir = cwd, resume: Resume = {}, restore?: SavedHistory, opts: SessionSettings = settingsFrom(workspacePrefs.get(dir), cfg.flags)) {
 	const store = new SessionStore({
 		id,
 		cwd: dir,
@@ -146,20 +151,22 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		implementer: opts.implementer,
 		yolo: cfg.yolo,
 		loopEnabled: settings.get().loopEnabled,
-		roles: { builder: { ...opts.builder, sessionId: resume.builder }, simplifier: { ...opts.simplifier, sessionId: resume.simplifier } },
+		roles: { builder: { ...opts.builder, ...resume.builder }, simplifier: { ...opts.simplifier, ...resume.simplifier } },
 	});
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
 			if (side) return createBackend(kind, { ...o, cwd: dir, readOnly: true, side, onNotice }, ACP_BACKENDS);
 			// Only the first backend made for a role continues the saved session.
-			const resumeSessionId = resume[o.role];
+			const r = resume[o.role];
 			delete resume[o.role];
 			return createBackend(kind, {
 				...o,
 				cwd: dir,
 				yolo: cfg.yolo,
 				readOnly: o.role !== "builder",
-				resumeSessionId,
+				resumeSessionId: r?.sessionId,
+				resumeCostUsd: r?.costUsd,
+				onSessionCost: (usd) => safeSave(() => store.setSessionCost(o.role, usd)),
 				onSessionId: (sid) => safeSave(() => {
 					store.setSessionId(o.role, sid);
 					saveWorkspaceFile();
@@ -216,7 +223,9 @@ process.on("exit", () => wakeLock.dispose());
 const sessions = new SessionManager(
 	(id, peers, dir, fork) => {
 		if (!fork) return buildSession(id, peers, dir);
-		const session = buildSession(id, peers, dir, fork.resume, fork.restore, settingsFrom(fork));
+		const resume: Resume = {};
+		for (const [role, sessionId] of Object.entries(fork.resume)) if (sessionId) resume[role] = { sessionId };
+		const session = buildSession(id, peers, dir, resume, fork.restore, settingsFrom(fork));
 		// A fork resumes its own copied conversations from the start, so no new backend session id will trigger a
 		// save: write its session and copied transcript now, or --resume would not find them.
 		const store = stores.get(id)!;
@@ -258,12 +267,12 @@ for (const saved of cfg.resumeMore) {
 	try {
 		const dir = resolveWorkspace(cwd, saved.cwd).cwd;
 		const opts = settingsFrom(saved);
-		const ids: Partial<Record<Role, string>> = {};
+		const ids: Resume = {};
 		for (const role of ROLES) {
-			const sid = saved.roles[role]?.sessionId;
-			if (!sid) continue;
+			const r = saved.roles[role];
+			if (!r?.sessionId) continue;
 			if (saved.cwd !== dir) printWarning(`session ${saved.id}'s directory moved; its ${role} starts a new conversation.`);
-			else ids[role] = sid;
+			else ids[role] = resumeOf(r);
 		}
 		sessions.add(saved.id, (id, peers) => buildSession(id, peers, dir, ids, loadHistory(saved.id), opts));
 	} catch (e) {

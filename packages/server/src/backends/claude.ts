@@ -170,7 +170,10 @@ export class ClaudeBackend implements Backend {
 	private sessionId: string | undefined;
 	private window?: number; // context window the SDK reported for the current model
 	private contextUsed?: number; // last context count emitted
-	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
+	/** The session's cumulative cost as of its last result (the SDK reports cost cumulatively over a resumed session), so a
+	 *  turn's cost is the difference. Undefined for a resumed session whose total at resume is unknown: its first result
+	 *  can't be split into this turn and earlier ones. */
+	private sessionCost: number | undefined = 0;
 	private running: { abort: AbortController; waits: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask">; onCancel: () => void } | undefined;
 	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(). */
 	private nextPromptId?: UUID;
@@ -195,6 +198,7 @@ export class ClaudeBackend implements Backend {
 		const onQuestion = opts.onOutstandingQuestion;
 		if (onQuestion) this.questions = questionTools((q) => onQuestion({ ...q, role: this.role }));
 		this.sessionId = opts.resumeSessionId;
+		this.sessionCost = opts.resumeSessionId ? opts.resumeCostUsd : 0;
 	}
 
 	async listModels(): Promise<ModelInfo[]> {
@@ -231,6 +235,7 @@ export class ClaudeBackend implements Backend {
 			q.close();
 		}
 		// The idle query's session has no cost; report this backend's own running total instead.
+		// Unknown after a resume without a saved total: omit it rather than show a wrong figure until the first result.
 		return { windows: [], sessionCostUsd: this.sessionCost };
 	}
 
@@ -263,6 +268,7 @@ export class ClaudeBackend implements Backend {
 		let ended = false;
 		let partial = "";
 		const startSession = this.sessionId;
+		const startCost = this.sessionCost;
 		// The checkpoint's uuid goes on the first attempt's prompt only: a retry may land in the same session.
 		let promptId = this.nextPromptId;
 		this.nextPromptId = undefined;
@@ -291,9 +297,16 @@ export class ClaudeBackend implements Backend {
 				this.fallbacks = this.fallbacks.slice(this.fallbacks.indexOf(to) + 1);
 				this.window = undefined;
 				// The failed attempt may have recorded the prompt in a new session; retry from where the turn began.
-				if (this.sessionId !== startSession) {
+				const reverted = this.sessionId !== startSession;
+				if (reverted) {
 					this.sessionId = startSession;
 					this.opts.onSessionId?.(startSession);
+				}
+				// Its results counted against that session: the turn's session keeps the total it had (saved again after
+				// onSessionId, which drops the saved cost with the session id).
+				if (reverted || this.sessionCost !== startCost) {
+					this.sessionCost = startCost;
+					if (startSession && startCost !== undefined) this.opts.onSessionCost?.(startCost);
 				}
 				if (!ended) onEvent({ type: "notice", text: `${from} unavailable, falling back to ${to}` });
 			},
@@ -316,7 +329,7 @@ export class ClaudeBackend implements Backend {
 		const q = this.startQuery(input.messages(), options);
 		const run = { abort, waits, cancelled: false, input, q, onCancel };
 		this.running = run;
-		let costUsd = 0;
+		let costUsd: number | undefined = 0; // undefined: the cost of this turn is unknown (see sessionCost)
 
 		const tools = new Map<string, ToolInfo>();
 		const messages = new Set<string>(); // SendMessage tool ids, shown as agent-message events rather than tool rows
@@ -364,6 +377,8 @@ export class ClaudeBackend implements Backend {
 				const consumed = msg as { user_message_uuid?: string; user_message_uuids?: string[] };
 				input.consumed([...(consumed.user_message_uuids ?? []), ...(consumed.user_message_uuid ? [consumed.user_message_uuid] : [])]);
 				if (msg.session_id && msg.session_id !== this.sessionId) {
+					// A session other than the one resumed: its starting total is unknown.
+					if (this.sessionId !== undefined) this.sessionCost = undefined;
 					this.sessionId = msg.session_id;
 					this.opts.onSessionId?.(msg.session_id);
 				}
@@ -472,8 +487,16 @@ export class ClaudeBackend implements Backend {
 					if (notice) onEvent({ type: "notice", text: notice });
 				} else if (msg.type === "result") {
 					if (run.cancelled) break;
-					costUsd += msg.total_cost_usd >= this.sessionCost ? msg.total_cost_usd - this.sessionCost : msg.total_cost_usd;
-					this.sessionCost = msg.total_cost_usd;
+					// A crashed or failed run's result may carry a zeroed total, not the session's: it says nothing about cost.
+					const zeroed = msg.total_cost_usd === 0 && (msg.is_error || msg.subtype !== "success");
+					if (!zeroed) {
+						const delta = this.sessionCost === undefined ? undefined : msg.total_cost_usd >= this.sessionCost ? msg.total_cost_usd - this.sessionCost : msg.total_cost_usd;
+						costUsd = delta === undefined || costUsd === undefined ? undefined : costUsd + delta;
+						if (msg.total_cost_usd !== this.sessionCost) {
+							this.sessionCost = msg.total_cost_usd;
+							this.opts.onSessionCost?.(msg.total_cost_usd);
+						}
+					}
 					const window = contextWindow(this.model, msg.modelUsage);
 					const fresh = this.contextUsed !== undefined ? await contextCategories(q) : undefined;
 					if (fresh) categories = fresh;
@@ -575,6 +598,7 @@ export class ClaudeBackend implements Backend {
 		const { sessionId } = await forkSession(cp.s, { dir: this.opts.cwd, upToMessageId: messages[i - 1]!.uuid });
 		this.sessionId = sessionId;
 		this.opts.onSessionId?.(sessionId);
+		this.sessionCost = undefined; // the fork's total is that of an earlier point in the conversation
 		this.contextUsed = undefined;
 	}
 
