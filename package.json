@@ -19,7 +19,10 @@
     "publish:packages": "bun scripts/publish-packages.ts",
     "postinstall": "rm -f node_modules/antigravity-acp/bin/agy",
     "lint": "oxlint",
-    "lint:fix": "oxlint --fix"
+    "lint:fix": "oxlint --fix",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs"
   },
   "keywords": [],
   "author": "",
@@ -35,7 +38,8 @@
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "oxlint": "^1.96.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitepress": "^1.6.4"
   },
   "bin": {
     "ouroboros": "src/index.ts"
