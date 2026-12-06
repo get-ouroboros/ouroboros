@@ -69,5 +69,9 @@
 	.sidebar.ready, .sidebar.ready.collapsed { transition: none; }
 	.dot.busy { animation: none; }
 }
+/* Ctrl+N number of a session: shown only while Ctrl is held (.keys on the sidebar), in place of the task count */
+.key { display: none; flex: none; margin-left: auto; min-width: 16px; padding: 0 5px; border-radius: 4px; font: 11px/16px var(--mono); text-align: center; color: var(--muted); border: 1px solid var(--line); background: color-mix(in srgb, currentColor 8%, transparent); }
+.keys .key { display: inline-block; }
+.keys .tasks:has(~ .key) { display: none; }
 /* running background tasks of a session */
 .tasks { flex: none; margin-left: auto; min-width: 16px; padding: 0 5px; border-radius: 999px; font-size: 11px; line-height: 16px; text-align: center; color: var(--clay); border: 1px solid color-mix(in srgb, var(--clay) 45%, transparent); }

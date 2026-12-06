@@ -12,9 +12,12 @@ import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
 import { groupSessions, openFolderDialog } from "./workspaces.ts";
 import { dirChoices, openTarget } from "./openDir.ts";
+import { sessionKeyPick } from "./sessionKeys.ts";
 
 let list: HTMLUListElement;
 let nav: HTMLElement;
+/** The ids of the sessions in display order (across groups), as last rendered: Ctrl+1..9 pick from it. */
+let displayedIds: string[] = [];
 let versionLabel: HTMLElement;
 /** "Update available" button under the version; opens Settings, where the update can be installed. */
 const updatePill = el("button", s.updatePill, "Update available");
@@ -142,10 +145,57 @@ function setShown(show: boolean) {
 	syncToggle();
 }
 
+/** Ctrl+1..9 switches to the Nth listed session; holding Ctrl alone for a moment shows the numbers. */
+function initSessionHotkeys() {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const hide = () => {
+		clearTimeout(timer);
+		timer = undefined;
+		nav.classList.remove(s.keys!);
+	};
+	document.addEventListener(
+		"keydown",
+		(ev) => {
+			if (ev.isComposing || document.querySelector("dialog[open]")) return;
+			if (ev.key === "Control" && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
+				if (!ev.repeat && timer === undefined && !nav.classList.contains(s.keys!)) {
+					timer = setTimeout(() => {
+						timer = undefined;
+						nav.classList.add(s.keys!);
+					}, 200);
+				}
+				return;
+			}
+			const pick = sessionKeyPick(ev, displayedIds, sessionId ?? onShow?.session.id);
+			if (!pick) return hide();
+			ev.preventDefault();
+			ev.stopPropagation();
+			if (pick.switch) {
+				// As a click on the session does: show the new session's subagents, even if the last one's were folded.
+				agents.hidden = false;
+				switchSession(pick.id);
+			}
+			// The badges stay while Ctrl is held.
+		},
+		true,
+	);
+	document.addEventListener("keyup", (ev) => {
+		if (ev.key === "Control") hide();
+	});
+	window.addEventListener("blur", hide);
+	// A Ctrl+click (the context menu on the Mac) can swallow the Control keyup.
+	document.addEventListener("pointerdown", hide, true);
+	document.addEventListener("contextmenu", hide, true);
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) hide();
+	});
+}
+
 export function initSidebar(opts: { onOpenUpdate: () => void }) {
 	updatePill.addEventListener("click", opts.onOpenUpdate);
 	nav = $("sessions");
 	nav.className = s.sidebar;
+	initSessionHotkeys();
 	if (collapsedPref.get() === "collapsed") nav.classList.add(s.collapsed!);
 	folderButton = el("button", s.new, "Open folder…");
 	folderButton.type = "button";
@@ -198,7 +248,7 @@ export function setRoleAgents(role: Role, content: HTMLElement | null) {
 }
 
 /** One session's entry. */
-function sessionItem(x: SessionSummary, current: string | undefined): HTMLLIElement {
+function sessionItem(x: SessionSummary, current: string | undefined, index: number): HTMLLIElement {
 	const li = el("li", s.item);
 	const row = li.appendChild(el("div", s.row));
 	const name = x.title ?? x.lastTask?.trim().split("\n", 1)[0] ?? "New session";
@@ -217,6 +267,12 @@ function sessionItem(x: SessionSummary, current: string | undefined): HTMLLIElem
 		pick.append(n);
 	}
 	if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
+	if (index < 9) {
+		const key = el("kbd", s.key, String(index + 1));
+		key.setAttribute("aria-hidden", "true");
+		pick.append(key);
+		pick.setAttribute("aria-keyshortcuts", `Control+${index + 1}`);
+	}
 	// Re-clicking the current session folds or unfolds its subagent list.
 	pick.addEventListener("click", () => {
 		agents.hidden = x.id === current ? !agents.hidden : false;
@@ -289,7 +345,10 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	const fallback = at < 0 ? undefined : (ordered[at + 1] ?? ordered[at - 1])?.id;
 	const shown = next.find((x) => x.id === current);
 	onShow = shown && { session: shown, fallback };
-	const item = (x: SessionSummary) => sessionItem(x, current);
+	displayedIds = ordered.map((x) => x.id);
+	let index = 0;
+	// Called in display order, so `index` is the session's place in `ordered`.
+	const item = (x: SessionSummary) => sessionItem(x, current, index++);
 	closeMenu();
 	// Each folder (or, without a root, the server's one directory) gets a heading with a "+" to start a session there.
 	list.replaceChildren(
