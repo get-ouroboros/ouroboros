@@ -1483,7 +1483,7 @@ export function setBusyLabel(busy: HTMLElement, text: string, instant = false) {
 		const cur = box.querySelector<HTMLElement>(`.${s.progressLabel}:not(.${s.leaving})`)!;
 		if (cur.textContent === text) return;
 		t.last = performance.now();
-		if (instant || busy.hidden || reducedMotion.matches) {
+		if (instant || busy.hidden || document.hidden || reducedMotion.matches) {
 			for (const x of box.querySelectorAll(`.${s.leaving}`)) x.remove();
 			cur.textContent = text;
 			return;
@@ -1494,7 +1494,7 @@ export function setBusyLabel(busy: HTMLElement, text: string, instant = false) {
 		box.append(next);
 	};
 	const wait = t.last + LABEL_HOLD_MS - performance.now();
-	if (!instant && !busy.hidden && wait > 0) t.timer = setTimeout(swap, wait);
+	if (!instant && !busy.hidden && !document.hidden && wait > 0) t.timer = setTimeout(swap, wait);
 	else swap();
 }
 
@@ -1593,7 +1593,7 @@ function handoff(to: Role) {
 	delete lastSnake[from];
 	const svg = snakeSvg(to);
 	const dest = svg && centre(svg);
-	if (!src || !dest || reducedMotion.matches || performance.now() - src.at > HANDOFF_WINDOW_MS) return;
+	if (!src || !dest || document.hidden || reducedMotion.matches || performance.now() - src.at > HANDOFF_WINDOW_MS) return;
 	slither(src, svg, dest, accentOf(from), accentOf(to));
 }
 

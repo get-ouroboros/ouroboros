@@ -355,10 +355,13 @@ export function closeBtw(role: Role) {
 	d.host.input.focus();
 }
 
-/** Adds an entry to the log, fading it in (the class comes off afterwards so moving it never replays the animation). */
+/** Adds an entry to the log, fading it in (the class comes off afterwards so moving it never replays the animation);
+ * not in a hidden tab, where the fade would wait and play on return. */
 function append(d: Drawer, node: HTMLElement) {
-	node.classList.add(t.enter);
-	node.addEventListener("animationend", () => node.classList.remove(t.enter), { once: true });
+	if (!document.hidden) {
+		node.classList.add(t.enter);
+		node.addEventListener("animationend", () => node.classList.remove(t.enter), { once: true });
+	}
 	d.log.append(node);
 	// Its first notification (now that it has a size) pins the log if it should follow.
 	d.grown.observe(node);

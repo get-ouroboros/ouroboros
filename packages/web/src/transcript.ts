@@ -47,9 +47,10 @@ export function setReplaying(on: boolean) {
 	replaying = on;
 }
 
-/** Fade/slide a new transcript item in (once; moving it later must not replay the animation). */
+/** Fade/slide a new transcript item in (once; moving it later must not replay the animation). Not in a hidden
+ * tab, where the animation would wait and play on return for an item that is no longer new. */
 function enter<T extends Element>(node: T, cls = css.enter): T {
-	if (replaying) return node;
+	if (replaying || document.hidden) return node;
 	node.classList.add(cls);
 	node.addEventListener("animationend", () => node.classList.remove(cls), { once: true });
 	return node;

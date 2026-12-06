@@ -58,7 +58,7 @@ function showTitle(title?: string, animate = false) {
 	document.title = title ? `${title} \u00b7 ${APP_NAME}` : APP_NAME;
 	heading.title = text;
 	clearTimeout(typing);
-	if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+	if (!animate || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) {
 		heading.textContent = text;
 		return;
 	}
@@ -71,6 +71,12 @@ function showTitle(title?: string, animate = false) {
 	};
 	step();
 }
+// Timers crawl in a hidden tab: finish typing the heading when it is left, so coming back doesn't type a stale title.
+document.addEventListener("visibilitychange", () => {
+	if (!document.hidden) return;
+	clearTimeout(typing);
+	heading.textContent = currentTitle ?? APP_NAME;
+});
 /** Titles the page after the task (the first message sent to the primary role) while there is no generated title. */
 function setTaskTitle(text: string, mid: string | undefined, animate: boolean) {
 	taskTitle.add(text, mid);
