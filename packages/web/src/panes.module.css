@@ -73,3 +73,7 @@
 	box-shadow: 0 2px 10px rgb(0 0 0 / 0.12); z-index: 2;
 }
 .toBottom:hover { color: var(--text); }
+
+/* research mode badge next to the primary pane's name */
+.researchBadge { flex: none; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 11px; line-height: 1.5; white-space: nowrap; cursor: default; }
+.researchBadge[hidden] { display: none; }

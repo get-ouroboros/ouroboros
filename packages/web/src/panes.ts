@@ -38,6 +38,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/question", hint: "Ask a question as a plain message, without starting a loop (same as /q)", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
+	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
 	{ name: "/implementer", hint: "Show or set the implementer subagents' model and effort; /implementer <model> [effort]", arg: true, complete: implementerChoices },
@@ -57,6 +58,11 @@ function loopStatus(): string | undefined {
 	const rounds = store.state?.rounds;
 	if (!hasLoop() || rounds == null) return undefined;
 	return `now ${loopMode() ? "on" : "off"}, ${rounds} round${rounds === 1 ? "" : "s"}`;
+}
+/** "/research"'s current setting. */
+function researchStatus(): string | undefined {
+	const on = store.state?.research;
+	return on === undefined ? undefined : `now ${on ? "on" : "off"}`;
 }
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
 const loopPref = pref("loopMode", "on", ["on", "off"]);
@@ -142,6 +148,7 @@ export interface Pane {
 	handOver: HTMLButtonElement;
 	/** Plan usage and its trajectory, in the pane header. */
 	usage: HTMLElement;
+	research: HTMLElement;
 	/** Progress indicator above the composer, shown while the agent works. */
 	busy: HTMLElement;
 	/** "Press Ctrl+C again to stop", shown after a first Ctrl+C. */
@@ -185,7 +192,7 @@ export function focusPrimaryPane(): boolean {
 /** The panes on show, in order. */
 const shownPanes = () => paneRoles().flatMap((r) => (panes[r] ? [panes[r]] : []));
 /** Loop as it applies: off when the session doesn't have the feature, whatever the preference says. */
-const loopOn = () => loopMode() && hasLoop();
+const loopOn = () => loopMode() && hasLoop() && !store.state?.research;
 /** Loop on/off from the launch's settings, else (a server without settings) this browser's pref. */
 const loopMode = () => store.settings?.loopEnabled ?? loopPref.get() === "on";
 
@@ -196,6 +203,7 @@ const paneHtml = () => `
 	<div class="${s.head}">
 		<span class="${s.roleDot}" aria-hidden="true"></span>
 		<h2 data-q="name"></h2>
+		<span class="${s.researchBadge}" data-q="research" hidden title="The builder only reads and answers; send /research to go back to building">Research · read-only</span>
 		<span data-q="usage" hidden></span>
 		<span class="${ui.spacer}"></span>
 		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
@@ -328,6 +336,7 @@ function createPane(role: Role) {
 			continueTurn: q("continueTurn"),
 			handOver: q("handOver"),
 			usage: q("usage"),
+			research: q("research"),
 			busy: q("busy"),
 			stopHint: q("stopHint"),
 			context: q("context"),
@@ -412,8 +421,9 @@ function createPane(role: Role) {
 				if (!isOnline()) return;
 				p.input.value = "";
 				const prompt = newCmd[2]?.trim();
-				// The prompt goes as a loop task when the Loop switch is on, as a message typed here would.
-				const loop = loopOn();
+				// The prompt goes as a loop task when the Loop switch is on, as a message typed here would; research mode
+				// is this session's (a fork inherits it, and the server then runs the prompt as a plain chat).
+				const loop = loopMode() && hasLoop();
 				return newCmd[1] === "new" ? newSessionHere(prompt, loop) : send({ type: "forkSession", ...(prompt && { prompt, loop }) });
 			}
 			// "/open <folder>": a new session in a folder relative to this one's, inside the workspace root.
@@ -452,11 +462,39 @@ function createPane(role: Role) {
 				return flash(`Loops finish with: ${FINISH_LABELS[finish]}.`);
 			}
 			if (text === "/review" && role === primaryRole()) {
+				if (store.state?.research) return flash("Research mode is on: send /research to turn it off first.");
 				if (!hasLoop()) return flash("This session has no loop.");
 				if (!isOnline()) return;
 				if (store.state?.busy) return flash("Wait for the current turn to finish.");
 				p.input.value = "";
 				return send({ type: "loop" });
+			}
+			// "/research": toggle research mode; "/research <question>" turns it on and asks.
+			const researchCmd = /^\/research(?:\s+([\s\S]*))?$/.exec(text);
+			if (researchCmd) {
+				if (role !== primaryRole()) return flash(`/research works in the ${primaryRole()}'s composer only.`);
+				const on = store.state?.research;
+				if (on === undefined) return flash("This model's backend has no research mode.");
+				if (!isOnline()) return;
+				if (store.state?.roles[role]?.turn != null || store.state?.loop) return flash("Wait for the current turn to finish.");
+				const question = researchCmd[1]?.trim() ?? "";
+				if (!question) {
+					p.input.value = "";
+					return send({ type: "setResearch", on: !on });
+				}
+				if (p.send.disabled) return;
+				p.input.value = "";
+				let att: Taken;
+				try {
+					att = await p.attachments.take();
+				} catch (e) {
+					p.input.value ||= text;
+					return flash(e instanceof Error ? e.message : String(e));
+				}
+				// One message, so the server turns research on before the question runs, or refuses both: never a
+				// question on a builder that can change files. Always flagged, in case another tab turned research off.
+				pinLog(p);
+				return send({ type: "chat", role, text: question, ...att, research: true });
 			}
 			// "/model implementer": show the builder's implementer model; "/model implementer <model>": set it.
 			const implModel = /^\/model\s+implementer(?:\s+(\S+))?$/i.exec(text);
@@ -1005,8 +1043,19 @@ export function renderPanes() {
 	if (!b || b !== controlsPane || !state) return;
 	const online = isOnline();
 	const loop = loopOn();
+	const research = state.research === true;
 	b.loopToggle.setAttribute("aria-pressed", String(loop));
 	b.loopSwitch.checked = loop;
+	// Loops don't apply in research mode: its messages are plain chat.
+	const researchTitle = "Loops are off in research mode";
+	for (const ctl of [b.loopToggle, b.loopSwitch, b.rounds, b.finish]) {
+		ctl.disabled = research;
+		if (research) ctl.title = researchTitle;
+		else ctl.removeAttribute("title");
+	}
+	if (!research) b.loopToggle.title = "When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder.";
+	b.finish.title = research ? researchTitle : "How a finished loop delivers its changes";
+	b.research.hidden = !research;
 	// Controls of features the session doesn't have are hidden.
 	const noLoop = !hasLoop();
 	b.loopToggle.parentElement!.hidden = b.finish.hidden = noLoop;
