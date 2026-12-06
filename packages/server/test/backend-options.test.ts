@@ -41,7 +41,7 @@ test("the builder plans, may ask questions, and delegates to Sonnet implementers
 test("the implementer subagent follows the options and setImplementer for the next query", () => {
 	const probe = new Probe({ ...base, implementer: { model: "claude-sonnet-5-5", effort: "high" } });
 	expect(probe.options().agents?.implementer).toMatchObject({ model: "claude-sonnet-5-5", effort: "high" });
-	probe.setImplementer({ model: "inherit", effort: "low" });
+	probe.setImplementer?.({ model: "inherit", effort: "low" });
 	expect(probe.options().agents?.implementer).toMatchObject({ model: "inherit", effort: "low" });
 	expect(new Probe({ ...base, readOnly: true }).options().agents?.implementer).toBeUndefined();
 });
@@ -304,4 +304,10 @@ test("reviewers and readOnlyBash change nothing on a builder", () => {
 	expect(o.agents?.implementer).toBeDefined();
 	expect(hookMatchers(o)).not.toContain("Bash");
 	expect(appendOf(o)).toBe(appendOf(new Probe(base).options()));
+});
+
+test("setImplementer exists on a builder only, not on a read-only backend or a side chat", () => {
+	expect(typeof new Probe(base).setImplementer).toBe("function");
+	expect(new Probe({ ...base, readOnly: true }).setImplementer).toBeUndefined();
+	expect(new Probe({ ...base, side: true }).setImplementer).toBeUndefined();
 });

@@ -179,6 +179,12 @@ export function taskNoteFor({ taskNote, readOnly, side }: Pick<ClaudeBackendOpti
 export class ClaudeBackend implements Backend {
 	readonly kind = "claude" as const;
 	readonly role: Role;
+	/**
+	 * Changes the implementer subagent's model and effort for the next query. Absent on a read-only backend
+	 * (`readOnly` or `side`), which gets no implementer subagents: the Session offers the Implementers picker and
+	 * `/implementer` only when the primary backend has it.
+	 */
+	readonly setImplementer?: (settings: ImplementerSettings) => void;
 	private model: string;
 	private effort: Effort | undefined;
 	/** Models to fall back to, in order, while the current one is unavailable; cleared by an explicit setModel. */
@@ -211,6 +217,7 @@ export class ClaudeBackend implements Backend {
 		this.model = opts.model;
 		this.fallbacks = [...(opts.fallbackModels ?? [])];
 		this.implementer = { ...(opts.implementer ?? DEFAULTS.implementer) };
+		if (!opts.readOnly && !opts.side) this.setImplementer = (settings) => void (this.implementer = { ...settings });
 		this.effort = opts.effort;
 		const onQuestion = opts.onOutstandingQuestion;
 		if (onQuestion) this.questions = questionTools((q) => onQuestion({ ...q, role: this.role }));
@@ -268,10 +275,6 @@ export class ClaudeBackend implements Backend {
 
 	getEffort(): Effort | undefined {
 		return this.effort;
-	}
-
-	setImplementer(settings: ImplementerSettings): void {
-		this.implementer = { ...settings };
 	}
 
 	async setEffort(effort: Effort): Promise<void> {
