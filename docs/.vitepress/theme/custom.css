@@ -1,0 +1,27 @@
+:root {
+	--vp-c-brand-1: #b85a36;
+	--vp-c-brand-2: #a44e2d;
+	--vp-c-brand-3: #a44e2d;
+	--vp-c-brand-soft: rgba(184, 90, 54, 0.12);
+	--vp-c-bg: #faf9f5;
+	--vp-c-bg-alt: #f0eee6;
+	--vp-c-bg-soft: #f0eee6;
+	--vp-font-serif: ui-serif, "New York", "Iowan Old Style", Charter, Georgia, serif;
+	--ob-blue: #4f7fae;
+}
+.dark {
+	--vp-c-brand-1: #d97757;
+	--vp-c-brand-2: #e08a6d;
+	--vp-c-brand-3: #e08a6d;
+	--vp-c-brand-soft: rgba(217, 119, 87, 0.16);
+	--vp-c-bg: #262624;
+	--vp-c-bg-alt: #1f1e1d;
+	--vp-c-bg-soft: #2e2d2b;
+	--ob-blue: #7fa9d3;
+}
+.vp-doc h1,
+.vp-doc h2 {
+	font-family: var(--vp-font-serif);
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
