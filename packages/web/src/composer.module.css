@@ -127,10 +127,15 @@
 .loopSwitch { width: 16px; height: 16px; }
 .rounds { width: 3.6em; border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 2px 2px 2px 7px; font-variant-numeric: tabular-nums; }
 .finish { border: 0; border-radius: 6px; padding: 4px 6px; background: transparent; font-size: 13px; color: var(--text-soft); min-width: 0; max-width: 10em; cursor: pointer; }
+/* customizable select (global.css): its label is a <selectedcontent> in a button, which ellipsizes on one line instead of wrapping; the caret keeps its room */
+@supports (appearance: base-select) {
+	.bar .finish > button { all: unset; display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.finish::picker-icon { flex: none; }
+}
 .finish:hover:not(:disabled) { background: var(--sunken); color: var(--text); }
 .finish:disabled { opacity: 0.45; cursor: default; }
 
-:global(body.offline) .bar button { pointer-events: none; opacity: 0.45; }
+:global(body.offline) .bar button:not(.finish > button) { pointer-events: none; opacity: 0.45; }
 
 /* image attachments: thumbnails above the text, a paperclip in the bar, a drop target over the card */
 .bar .attach { color: var(--muted); }
