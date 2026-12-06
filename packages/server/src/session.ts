@@ -90,6 +90,9 @@ const ATOMIC_COMMITS =
 	"this session; never stage or revert changes you didn't make, since other sessions may share the directory. " +
 	"Follow any commit conventions of the repository or user.";
 
+/** Sent by Session.continueTurn to an agent whose chat turn was interrupted. */
+export const CONTINUE_TURN_NOTE = "Your previous turn was interrupted before it finished. Continue from where you left off.";
+
 /** The builder's last turn of a finished loop, by finish mode. */
 export const FINISH_PROMPTS: Record<Finish, string> = {
 	multi:
@@ -158,8 +161,10 @@ export interface SessionOptions {
 	historyLimit?: number;
 	/** Writes a short title for the task (see title.ts). Without it the session has no generated title. */
 	generateTitle?: (text: string, cwd: string) => Promise<string | undefined>;
-	/** Transcript of a resumed session: becomes history() so the page shows it as before the restart. */
-	restore?: { events: SessionEvent[]; title?: string; lastTask?: string };
+	/** Transcript of a resumed session: becomes history() so the page shows it as before the restart. resumed: the
+	 *  roles whose backend continues the saved conversation (omitted: all); the others start fresh, so their
+	 *  interrupted turns can't be continued. */
+	restore?: { events: SessionEvent[]; title?: string; lastTask?: string; resumed?: readonly Role[] };
 	/** Old role id -> current role id, for transcripts saved before a role was renamed: restore's events are moved
 	 *  to the new id. loadSaved takes the same map for the saved session's roles. */
 	roleAliases?: Record<string, Role>;
@@ -218,6 +223,8 @@ export class Session {
 	private sendNowPending: Record<string, boolean> = {};
 	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes. */
 	private interrupted?: { task?: string; resume: LoopResume };
+	/** Roles whose last chat turn was stopped (or cut off by a restart), for continueTurn. Cleared when their conversation changes. */
+	private continuable: Partial<Record<Role, boolean>> = {};
 	private historyLimit: number;
 	/** Absolute paths of image files an agent read this session: the only files the server serves as previews. */
 	private readImages = new Set<string>();
@@ -300,6 +307,8 @@ export class Session {
 		this.titleRequested = !!r.title;
 		this.lastTask = r.lastTask;
 		const open = new Map<number, Role>();
+		// Per role: whether its last turn can be continued (still open, or ended with canContinue).
+		const lastEnd = new Map<Role, boolean>();
 		const pending = new Map<string, "permission" | "question">();
 		const aliases = this.o.roleAliases ?? {};
 		for (const raw of r.events) {
@@ -310,9 +319,13 @@ export class Session {
 			this.log.push(e);
 			if (e.type === "turn-start") {
 				open.set(e.turn, e.role);
+				lastEnd.set(e.role, true);
 				this.turnSeq = Math.max(this.turnSeq, e.turn);
 				if (e.role in this.lastTurn) this.lastTurn[e.role] = e.turn;
-			} else if (e.type === "turn-end") open.delete(e.turn);
+			} else if (e.type === "turn-end") {
+				open.delete(e.turn);
+				lastEnd.set(e.role, !!e.canContinue);
+			}
 			else if (e.type === "permission") {
 				pending.set(e.id, "permission");
 				this.permSeq = Math.max(this.permSeq, idNumber(e.id));
@@ -330,7 +343,9 @@ export class Session {
 		}
 		for (const [id, kind] of pending)
 			this.log.push(kind === "permission" ? { type: "permission-resolved", id, allow: false } : { type: "question-resolved", id });
-		for (const [turn, role] of open) this.log.push({ type: "turn-end", role, turn, stopReason: "cancelled" });
+		const resumed = (role: Role) => this.panes.includes(role) && (!r.resumed || r.resumed.includes(role));
+		for (const [turn, role] of open) this.log.push({ type: "turn-end", role, turn, stopReason: "cancelled", ...(resumed(role) && { canContinue: true }) });
+		for (const [role, ok] of lastEnd) if (ok && resumed(role)) this.continuable[role] = true;
 		if (this.log.length > this.historyLimit) this.log.splice(0, this.log.length - this.historyLimit);
 	}
 
@@ -405,7 +420,7 @@ export class Session {
 			};
 		};
 		const roles: Partial<Record<Role, RoleState>> = {};
-		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role] };
+		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role], ...(this.continuable[role] && { canContinue: true }) };
 		return {
 			cwd: this.o.cwd,
 			yolo: !!this.o.yolo,
@@ -502,19 +517,24 @@ export class Session {
 		if (role === SIMPLIFIER) this.handingOver = false;
 		const turn = ++this.turnSeq;
 		this.running[role] = turn;
+		this.continuable[role] = false;
 		this.lastTurn[role] = turn;
 		this.emit({ type: "turn-start", role, turn });
 		this.emitState();
 		return turn;
 	}
 
-	private endTurn(role: Role, result: TurnResult) {
+	/** continuable: whether a cancelled turn can be picked up with continueTurn; a loop step's can't (the loop has
+	 *  Continue loop, and a handed-over review was not cut short). */
+	private endTurn(role: Role, result: TurnResult, continuable = !this.loopCtl) {
 		const turn = this.running[role];
 		if (turn === undefined) return;
 		this.running[role] = undefined;
+		const canContinue = result.stopReason === "cancelled" && continuable;
+		if (canContinue) this.continuable[role] = true;
 		for (const [id, t] of this.bgTasks) if (t.role === role) this.bgTasks.delete(id);
 		if (role === this.primary && result.text.trim()) this.lastBuilderText = result.text;
-		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd });
+		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd, ...(canContinue && { canContinue }) });
 		this.emitState();
 		if (this.usageTimer) void this.refreshUsage(role);
 	}
@@ -715,6 +735,7 @@ export class Session {
 		this.steerQueue[role] = [];
 		this.afterQueue[role] = [];
 		this.interrupted = undefined;
+		this.continuable[role] = false;
 		delete this.peersSeen[role];
 		if (role === this.primary) this.lastBuilderText = undefined;
 		// Live clients only: the log no longer holds the message, so a replay needs no marker.
@@ -846,7 +867,8 @@ export class Session {
 		const prompt = this.finish === "custom" && task ? `${FINISH_PROMPTS.custom}\n\nOriginal task:\n${task}` : FINISH_PROMPTS[this.finish];
 		this.beginTurn(b);
 		try {
-			this.endTurn(b, await this.withSteers(b).send(prompt, (e) => this.onAgentEvent(b, e)));
+			// The loop has ended, so there is no Continue loop for this turn: a stopped one gets Continue.
+			this.endTurn(b, await this.withSteers(b).send(prompt, (e) => this.onAgentEvent(b, e)), true);
 		} catch (e) {
 			this.endTurn(b, { text: "", stopReason: "error" });
 			this.emit({ type: "error", role: b, message: errorText(e) });
@@ -905,6 +927,15 @@ export class Session {
 		if (!it) throw new Error("There is no stopped loop to continue.");
 		this.emit({ type: "info", role: this.primary, text: "Continuing the stopped loop." });
 		await this.runLoop({ task: it.task, resume: it.resume });
+	}
+
+	/** Pick up a chat turn that was stopped (or cut off by a server restart): the agent gets a note and carries on. */
+	async continueTurn(role: Role): Promise<void> {
+		this.assertPane(role);
+		this.assertIdle(role);
+		if (!this.continuable[role]) throw new Error("There is no interrupted turn to continue.");
+		this.emit({ type: "info", role, text: "Continuing the interrupted turn." });
+		await this.chatTurn(role, CONTINUE_TURN_NOTE);
 	}
 
 	private async runLoop(o: { task?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume }): Promise<void> {
@@ -1025,6 +1056,7 @@ export class Session {
 			const effort = kind !== "claude" || role === SIMPLIFIER ? undefined : cfg.effort ?? DEFAULTS.builder.effort;
 			this.backends[role] = this.make(role, kind, model, effort, false);
 			this.interrupted = undefined;
+			this.continuable[role] = false;
 			if (role === this.primary) this.lastBuilderText = undefined;
 			await old.close().catch(() => {});
 			text = `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.`;
@@ -1077,6 +1109,7 @@ export class Session {
 	async reset(): Promise<void> {
 		for (const r of this.panes) this.assertIdle(r);
 		this.interrupted = undefined;
+		this.continuable = {};
 		for (const r of this.panes) {
 			await this.btwClose(r);
 			await this.backends[r]!.reset();

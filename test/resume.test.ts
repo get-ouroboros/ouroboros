@@ -247,7 +247,7 @@ test("restoring closes turns, permission prompts and questions left open by a cr
 	expect(s.history().slice(4)).toEqual([
 		{ type: "permission-resolved", id: "p3", allow: false },
 		{ type: "question-resolved", id: "q2" },
-		{ type: "turn-end", role: "builder", turn: 7, stopReason: "cancelled" },
+		{ type: "turn-end", role: "builder", turn: 7, stopReason: "cancelled", canContinue: true },
 	]);
 	expect(s.snapshot().busy).toBe(false);
 	await s.close();

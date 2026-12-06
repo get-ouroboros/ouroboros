@@ -181,7 +181,8 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		implementer: opts.implementer,
 		yolo: cfg.yolo,
 		generateTitle,
-		restore,
+		// Taken before create() uses up resume: a role whose conversation isn't resumed can't continue a turn.
+		restore: restore && { ...restore, resumed: Object.keys(resume) as Role[] },
 		peers,
 	});
 	const savedHistory = () => historyOf(session);

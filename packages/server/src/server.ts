@@ -348,6 +348,8 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<{ id: st
 			return session.stopTask(m.role, String(m.taskId ?? ""), typeof m.message === "string" ? m.message : undefined);
 		case "continueLoop":
 			return session.continueLoop();
+		case "continueTurn":
+			return session.continueTurn(m.role);
 		case "setModel":
 			return session.setModel(m.role, String(m.spec ?? ""));
 		case "setEffort":

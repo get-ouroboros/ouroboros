@@ -429,6 +429,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "handOver" }
 	/** Continue the last stopped loop from the step it was interrupted at. */
 	| { type: "continueLoop" }
+	/** Continue the role's interrupted chat turn (see RoleState.canContinue). */
+	| { type: "continueTurn"; role: Role }
 	| { type: "setModel"; role: Role; spec: string }
 	| { type: "setEffort"; role: Role; effort: Effort }
 	| { type: "setRounds"; rounds: number }

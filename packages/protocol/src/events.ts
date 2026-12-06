@@ -23,6 +23,8 @@ export interface RoleState {
 	turn?: number;
 	/** Plan usage limits of the role's backend, when known (see startUsagePolling). */
 	usage?: Usage;
+	/** The role's last chat turn was stopped or cut off by a server restart and can be picked up (continueTurn). Absent otherwise. */
+	canContinue?: boolean;
 }
 
 export interface SessionState {
@@ -77,7 +79,9 @@ export type SessionEvent =
 	| { type: "steer-cancelled"; role: Role; id: string }
 	| { type: "turn-start"; role: Role; turn: number }
 	| { type: "agent"; role: Role; turn: number; event: AgentEvent }
-	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number }
+	/** canContinue: the turn was stopped outside a loop step (or cut off by a restart) and can be picked up with
+	 *  continueTurn; saved with the transcript so a restored session offers it again. */
+	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number; canContinue?: boolean }
 	/** role: set when the phase heads one pane only (the opening build, the finish turn); otherwise it shows in every pane. */
 	| { type: "phase"; text: string; role?: Role }
 	| { type: "loop-end"; rounds: number; stopped: string; costUsd?: number }

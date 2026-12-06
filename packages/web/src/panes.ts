@@ -134,6 +134,8 @@ export interface Pane {
 	pickerPop: HTMLElement;
 	custom: HTMLInputElement;
 	continueLoop: HTMLButtonElement;
+	/** Picks up this agent's interrupted chat turn (RoleState.canContinue). */
+	continueTurn: HTMLButtonElement;
 	/** Simplifier only: stop the review now and pass what it wrote so far to the builder. */
 	handOver: HTMLButtonElement;
 	/** Plan usage and its trajectory, in the pane header. */
@@ -187,6 +189,7 @@ const paneHtml = () => `
 		<span data-q="usage" hidden></span>
 		<span class="${ui.spacer}"></span>
 		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
+		<button class="${ui.ghost}" data-q="continueTurn" hidden title="Pick up the interrupted turn where it left off">Continue</button>
 		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
 	</div>
 	<div class="${s.logWrap}">
@@ -312,6 +315,7 @@ function createPane(role: Role) {
 			pickerPop: q("pickerPop"),
 			custom: q("custom"),
 			continueLoop: q("continueLoop"),
+			continueTurn: q("continueTurn"),
 			handOver: q("handOver"),
 			usage: q("usage"),
 			busy: q("busy"),
@@ -350,6 +354,7 @@ function createPane(role: Role) {
 		stopTurn.append(icon("stop"));
 		stopTurn.addEventListener("click", () => send({ type: "stop" }));
 		p.handOver.addEventListener("click", () => send({ type: "handOver" }));
+		p.continueTurn.addEventListener("click", () => send({ type: "continueTurn", role: p.role }));
 		// A floating button back to the bottom, shown once the user is more than a screenful above it.
 		const toBottom = q<HTMLButtonElement>("toBottom");
 		toBottom.append(icon({ d: "M8 3v9.5M3.5 8.5L8 13l4.5-4.5" }));
@@ -999,6 +1004,12 @@ export function renderPanes() {
 	for (const p of shownPanes()) {
 		p.handOver.hidden = p === b || noLoop || !state.canHandOver;
 		p.handOver.disabled = !online;
+	}
+	// Continue: the agent's chat turn was stopped or cut off. The primary shows just Continue loop when both apply.
+	for (const p of shownPanes()) {
+		const r = state.roles[p.role];
+		p.continueTurn.hidden = !r?.canContinue || (p === b && !b.continueLoop.hidden);
+		p.continueTurn.disabled = !online || r?.turn != null || inLoop;
 	}
 	// Note where a finishing agent's snake was, so the next agent's can slither over from it.
 	for (const p of shownPanes()) if (!p.busy.hidden && state.roles[p.role]?.turn == null) noteSnake(p.role);

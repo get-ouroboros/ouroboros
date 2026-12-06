@@ -174,6 +174,6 @@ test("roleAliases moves restored events saved under an old role id", () => {
 	expect(session.history()).toEqual([
 		{ type: "user", role: "root", text: "hi", source: "chat" },
 		{ type: "turn-start", role: "root", turn: 3 },
-		{ type: "turn-end", role: "root", turn: 3, stopReason: "cancelled" },
+		{ type: "turn-end", role: "root", turn: 3, stopReason: "cancelled", canContinue: true },
 	]);
 });
