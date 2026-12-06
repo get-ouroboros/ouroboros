@@ -198,8 +198,9 @@ export class ClaudeBackend implements Backend {
 	 *  can't be split into this turn and earlier ones. */
 	private sessionCost: number | undefined = 0;
 	private running: { abort: AbortController; waits: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask">; onCancel: () => void } | undefined;
-	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(). */
-	private nextPromptId?: UUID;
+	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(), and the session it was taken in (null:
+	 *  none yet). Dropped once the session changes otherwise (reset, rewind), so it never lands in another one. */
+	private nextPrompt?: { session: string | null; id: UUID };
 	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
 	private feedbackCallers = new FeedbackCallers(); // which subagent, if any, made each feedback call
 	/** The submit_question tool, when onOutstandingQuestion is given. */
@@ -290,8 +291,8 @@ export class ClaudeBackend implements Backend {
 		const startSession = this.sessionId;
 		const startCost = this.sessionCost;
 		// The checkpoint's uuid goes on the first attempt's prompt only: a retry may land in the same session.
-		let promptId = this.nextPromptId;
-		this.nextPromptId = undefined;
+		let promptId = this.nextPrompt?.session === (this.sessionId ?? null) ? this.nextPrompt.id : undefined;
+		this.nextPrompt = undefined;
 		const work = runWithFallback(
 			this.model,
 			this.fallbacks,
@@ -614,8 +615,11 @@ export class ClaudeBackend implements Backend {
 
 	/** The session as it is now and the uuid the next prompt will carry (the CLI keeps it as the entry's uuid). */
 	checkpoint(): string {
-		this.nextPromptId = crypto.randomUUID();
-		return JSON.stringify({ s: this.sessionId ?? null, u: this.nextPromptId });
+		// Until a prompt carries the uuid, a checkpoint taken at the same point of the same conversation reuses it, so
+		// every checkpoint taken there stays valid (another role's checkpoint at a loop's start, then a chat's, say).
+		const s = this.sessionId ?? null;
+		if (this.nextPrompt?.session !== s) this.nextPrompt = { session: s, id: crypto.randomUUID() };
+		return JSON.stringify({ s, u: this.nextPrompt.id });
 	}
 
 	async fork(): Promise<string | undefined> {
@@ -627,6 +631,8 @@ export class ClaudeBackend implements Backend {
 	 *  is left untouched, so earlier checkpoints stay valid. A prompt that opened its session just resets. */
 	async rewind(checkpoint: string): Promise<void> {
 		const cp = JSON.parse(checkpoint) as { s: string | null; u: string };
+		// Nothing was sent since the checkpoint: the conversation is still there.
+		if (cp.u === this.nextPrompt?.id && cp.s === (this.sessionId ?? null)) return;
 		if (!cp.s) return this.reset();
 		const messages = await getSessionMessages(cp.s, { dir: this.opts.cwd, includeSystemMessages: true });
 		const i = messages.findIndex((m) => m.uuid === cp.u);
@@ -634,6 +640,7 @@ export class ClaudeBackend implements Backend {
 		if (i === 0) return this.reset();
 		const { sessionId } = await forkSession(cp.s, { dir: this.opts.cwd, upToMessageId: messages[i - 1]!.uuid });
 		this.sessionId = sessionId;
+		this.nextPrompt = undefined;
 		this.opts.onSessionId?.(sessionId);
 		this.sessionCost = undefined; // the fork's total is that of an earlier point in the conversation
 		this.contextUsed = undefined;
@@ -641,6 +648,7 @@ export class ClaudeBackend implements Backend {
 
 	async reset(): Promise<void> {
 		this.sessionId = undefined;
+		this.nextPrompt = undefined;
 		this.opts.onSessionId?.(undefined);
 		this.sessionCost = 0;
 		this.contextUsed = undefined;
