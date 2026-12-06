@@ -1280,7 +1280,10 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
-			else if (a.type === "context") a.parentId ? subagentContext(e.role, a.parentId, a) : setContext(e.role, a);
+			else if (a.type === "context") {
+				if (a.parentId) subagentContext(e.role, a.parentId, a);
+				else setContext(e.role, a);
+			}
 			// A subagent's task (backgrounded, or messaged again) is not in the task strip: the subagent is listed in the
 			// sidebar (made if need be, and moved to the latest turn's list), where its window has the stop controls; its
 			// end settles the block. Other tasks go to the strip, as does one not yet placed (see taskSubagent), until it is.
