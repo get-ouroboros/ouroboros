@@ -16,7 +16,8 @@ import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes
 import { initSettings, openSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
-import { handleTerminalMessage, initTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
+import { setCommandRunner } from "./markdown.ts";
+import { handleTerminalMessage, initTerminal, runInTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
 import { renderUpdate } from "./update.ts";
 import { badgeLabel } from "./updateText.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
@@ -193,6 +194,7 @@ trackKeyboard();
 initSidebar({ onOpenUpdate: openSettings });
 initSettings();
 initTerminal();
+setCommandRunner((cmd) => void runInTerminal(cmd));
 renderState();
 
 if (token) {

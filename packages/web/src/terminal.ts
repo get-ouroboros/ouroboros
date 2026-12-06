@@ -185,10 +185,38 @@ function ensureTerm(): Promise<void> {
 	return loading;
 }
 
+// Input sent right after a termOpen would reach a fresh shell before its prompt, or be pasted before the replayed
+// scrollback has told xterm that the shell wants bracketed paste. `attached` settles once the reply has been drawn
+// and, for a fresh shell, once it has started up: it turns bracketed paste on or its output goes quiet.
+let attached: Promise<void> = Promise.resolve();
+let settleAttach: (() => void) | undefined;
+let awaitingOutput = false;
+let quietTimer: ReturnType<typeof setTimeout> | undefined;
+const ATTACH_TIMEOUT = 2000;
+const STARTUP_QUIET = 200;
+
+function attachDone() {
+	clearTimeout(quietTimer);
+	awaitingOutput = false;
+	settleAttach?.();
+	settleAttach = undefined;
+}
+
+/** Starts a new `attached` wait, for a termOpen or termRestart about to be sent; it replaces (settles) any earlier one. */
+function waitAttach() {
+	attachDone();
+	attached = new Promise((resolve) => {
+		settleAttach = resolve;
+		// Only this attach's wait: a later attach starts its own.
+		setTimeout(() => settleAttach === resolve && attachDone(), ATTACH_TIMEOUT);
+	});
+}
+
 /** Asks the server to attach this client to the shell (starting one if needed), sized to the fitted panel. */
 function attach() {
 	if (!term || !fit || !isOpen || !isOnline()) return;
 	fit.fit();
+	waitAttach();
 	send({ type: "termOpen", cols: term.cols, rows: term.rows });
 }
 
@@ -199,6 +227,7 @@ async function setOpen(open: boolean, focus = true) {
 	toggle.setAttribute("aria-expanded", String(open));
 	openPref.set(open ? "open" : "closed");
 	if (!open) {
+		attachDone();
 		echo.clear();
 		renderOverlay();
 		if (isOnline()) send({ type: "termDetach" });
@@ -219,6 +248,21 @@ async function setOpen(open: boolean, focus = true) {
 	updateIndicator();
 	attach();
 	if (focus) term!.focus();
+}
+
+/** Pastes a command into the terminal (opening the panel first, and waiting for the shell) and presses Enter. */
+export async function runInTerminal(command: string) {
+	if (!isOpen) await setOpen(true);
+	else await ensureTerm().catch(() => {});
+	// A reconnect while waiting attaches again, settling this wait and starting another: wait for that one too.
+	for (let wait = attached; ; wait = attached) {
+		await wait;
+		if (wait === attached) break;
+	}
+	if (!isOpen || !term) return;
+	term.paste(command);
+	typed("\r");
+	term.focus();
 }
 
 const isToggleKey = (ev: KeyboardEvent) => ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && (ev.key === "`" || ev.code === "Backquote");
@@ -286,6 +330,7 @@ export function initTerminal() {
 	restart.append(icon("loop"));
 	restart.addEventListener("click", () => {
 		if (!term || !isOnline()) return;
+		waitAttach();
 		send({ type: "termRestart", cols: term.cols, rows: term.rows });
 		term.focus();
 	});
@@ -349,12 +394,15 @@ export function terminalConnected() {
 
 /** The socket dropped: typed input is queued from now on, and predictions show regardless of latency. */
 export function terminalDisconnected() {
+	// No reply is coming; a Run waiting for one goes ahead, its input queued.
+	attachDone();
 	renderOverlay();
 }
 
 /** Routes a termData / termExit message to the terminal. */
 export function handleTerminalMessage(m: TerminalMessage) {
 	if (m.type === "termExit") {
+		attachDone();
 		// The shell ended: close the panel like VS Code does; the next open starts a fresh shell.
 		if (isOpen) void setOpen(false, panel.contains(document.activeElement));
 		return;
@@ -364,10 +412,17 @@ export function handleTerminalMessage(m: TerminalMessage) {
 		term.reset();
 		echo.reset();
 		renderOverlay();
-		term.write(m.data);
+		// An empty reset is a fresh shell (or a restart): wait for it to start up.
+		term.write(m.data, () => (m.data ? attachDone() : (awaitingOutput = !!settleAttach)));
 		return;
 	}
 	// xterm parses writes asynchronously: confirm and reposition the overlay once the cursor has moved.
 	const commit = echo.receive(m.data, performance.now());
-	term.write(m.data, () => renderOverlay(commit()));
+	term.write(m.data, () => {
+		renderOverlay(commit());
+		if (!awaitingOutput) return;
+		clearTimeout(quietTimer);
+		if (term?.modes.bracketedPasteMode) attachDone();
+		else quietTimer = setTimeout(attachDone, STARTUP_QUIET);
+	});
 }

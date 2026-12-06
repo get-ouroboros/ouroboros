@@ -105,7 +105,8 @@ function render(b: HTMLElement, st: StreamState, now: number) {
 
 function fadeTail(root: HTMLElement, runs: { len: number; opacity: number }[]) {
 	const nodes: Text[] = [];
-	const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	// Not a code block's Run button label, which the tail of a just-closed fence would otherwise fade and split.
+	const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (n) => (n.parentElement?.closest("button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
 	while (walk.nextNode()) nodes.push(walk.currentNode as Text);
 	let ni = nodes.length - 1;
 	for (const run of runs) {

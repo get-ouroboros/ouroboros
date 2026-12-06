@@ -12,6 +12,9 @@ class Elem {
 	className = "";
 	style: Record<string, string> = {};
 	attrs: Record<string, string> = {};
+	type = "";
+	title = "";
+	listeners: Record<string, () => void> = {};
 	constructor(public tagName: string) {}
 	set textContent(v: string) {
 		this.children = [new Text(v)];
@@ -32,11 +35,15 @@ class Elem {
 	setAttribute(k: string, v: string) {
 		this.attrs[k] = v;
 	}
+	addEventListener(ev: string, fn: () => void) {
+		this.listeners[ev] = fn;
+	}
 	get classList() {
 		return { add: (c: string) => (this.className = `${this.className} ${c}`.trim()) };
 	}
 	get out(): string {
 		const tag = this.tagName.toLowerCase();
+		if (tag === "svg" || tag === "path") return "";
 		return `<${tag}>${this.children.map((c) => c.out).join("")}</${tag}>`;
 	}
 }
@@ -49,9 +56,10 @@ g.HTMLUListElement ??= UList;
 g.HTMLAnchorElement ??= Anchor;
 g.document = Object.assign((g.document as object | undefined) ?? { title: "Ouroboros" }, {
 	createElement: (tag: string) => (tag === "ol" ? new OList("OL") : tag === "ul" ? new UList("UL") : tag === "a" ? new Anchor("A") : new Elem(tag.toUpperCase())),
+	createElementNS: (_ns: string, tag: string) => new Elem(tag),
 	createTextNode: (s: string) => new Text(s),
 });
-const { renderRich } = await import("../src/markdown.ts");
+const { renderRich, setCommandRunner, shellCommand } = await import("../src/markdown.ts");
 
 const render = (md: string) => {
 	const root = new Elem("DIV");
@@ -121,5 +129,70 @@ describe("lists", () => {
 	});
 	test("an unindented fence after a list closes it", () => {
 		expect(render("- a\n```\ncode\n```\n- b")).toBe("<ul><li>a</li></ul><pre>code</pre><ul><li>b</li></ul>");
+	});
+});
+
+const renderTree = (md: string) => {
+	const root = new Elem("DIV");
+	renderRich(root as unknown as HTMLElement, md);
+	return root;
+};
+
+describe("shell code blocks", () => {
+	const runs: string[] = [];
+
+	test("shellCommand takes the prompt lines of a console block, else everything", () => {
+		expect(shellCommand("$ ls\nfile.txt\n$ pwd\n/tmp\n")).toBe("ls\npwd");
+		expect(shellCommand("% echo hi\nhi")).toBe("echo hi");
+		expect(shellCommand("echo a\necho b\n\n")).toBe("echo a\necho b");
+		expect(shellCommand("cost: $5\n  $ not a prompt")).toBe("cost: $5\n  $ not a prompt");
+		expect(shellCommand("\n\n")).toBe("");
+	});
+
+	test("shellCommand runs a script whole when a `$ ` line is inside it, not at its start", () => {
+		const script = "cat <<'EOF' > README.md\nExample:\n$ rm -rf dist\nEOF";
+		expect(shellCommand(script)).toBe(script);
+		expect(shellCommand("# list files\n$ ls\nfile.txt")).toBe("ls");
+	});
+
+	test("shellCommand keeps a prompt line's continuations", () => {
+		expect(shellCommand("$ curl -s \\\n  https://example.com\nok")).toBe("curl -s \\\n  https://example.com");
+		expect(shellCommand("$ echo a \\\n> b\na b\n$ pwd")).toBe("echo a \\\nb\npwd");
+		expect(shellCommand("$ echo '\\\\'\n\\\n$ pwd")).toBe("echo '\\\\'\npwd");
+	});
+
+	test("a closed shell fence gets a Run button that calls the runner", () => {
+		runs.length = 0;
+		setCommandRunner((c) => runs.push(c));
+		try {
+			const root = renderTree("```bash\n$ ls\nout\n```");
+			const wrap = root.children[0] as Elem;
+			expect(wrap.tagName).toBe("DIV");
+			expect(wrap.out).toBe("<div><pre>$ ls\nout</pre><button>Run</button></div>");
+			const btn = wrap.children[1] as Elem;
+			expect(btn.type).toBe("button");
+			expect(btn.title).toBe("Run in terminal");
+			expect(btn.attrs["aria-label"]).toBe("Run in terminal");
+			btn.listeners.click!();
+			expect(runs).toEqual(["ls"]);
+			expect(render("```Zsh title\necho hi\n```")).toContain("<button>");
+		} finally {
+			setCommandRunner(undefined);
+		}
+	});
+
+	test("unclosed, non-shell, empty and runner-less fences stay a bare pre", () => {
+		setCommandRunner(() => {});
+		try {
+			expect(render("```bash\necho hi")).toBe("<pre>echo hi</pre>");
+			expect(render("```ts\nlet x\n```")).toBe("<pre>let x</pre>");
+			expect(render("```bash\n\n```")).toBe("<pre></pre>");
+			const root = new Elem("DIV");
+			renderRich(root as unknown as HTMLElement, "> ```bash\n> echo hi\n> ```", { runnable: false });
+			expect(root.out).toBe("<div><blockquote><pre>echo hi</pre></blockquote></div>");
+		} finally {
+			setCommandRunner(undefined);
+		}
+		expect(render("```bash\necho hi\n```")).toBe("<pre>echo hi</pre>");
 	});
 });
