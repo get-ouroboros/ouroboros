@@ -1016,8 +1016,8 @@ function userMessage(e: UserEvent): HTMLElement {
 	const mid = e.source === "chat" ? e.mid : undefined;
 	if (images) wrap.append(images);
 	if (refs?.length) wrap.append(fileChips(refs));
-	if (e.text) {
 	let foot: HTMLElement | undefined;
+	if (e.text) {
 		const bubble = userBubble(e.text);
 		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
 		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit, mid), resend);
