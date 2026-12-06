@@ -163,8 +163,14 @@ export class SessionManager {
 	 *  (or session `id` is closed). Waits are served in the order they began: a busy peer whose agent started waiting
 	 *  after this session did is not waited for (it waits for this session in turn), so sessions waiting on each other
 	 *  go one at a time and never deadlock. */
-	waitForPeers(id: string, timeoutMs: number, signal: AbortSignal): Promise<PeerWaitResult> {
+	waitForPeers(id: string, timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void): Promise<PeerWaitResult> {
 		const none = { finished: [], busy: [], waiting: [] };
+		// A progress report only: a throwing listener must not stall this wait's bookkeeping or other sessions' rechecks.
+		const tell = (labels: string[]) => {
+			try {
+				onPending?.(labels);
+			} catch {}
+		};
 		if (signal.aborted) return Promise.resolve({ ended: "aborted", ...none });
 		const cwd = this.entries.get(id)?.session.cwd;
 		if (cwd === undefined) return Promise.resolve({ ended: "idle", ...none });
@@ -198,14 +204,24 @@ export class SessionManager {
 				if (--w.count === 0) this.waiting.delete(id);
 				this.recheckWaits();
 			};
+			const sent = start.blocking.map(label);
+			let sentKey = sent.join("\n");
 			const check = () => {
-				if (!this.entries.has(id)) done("aborted");
-				else if (!peers().blocking.length) done("idle");
+				if (over) return;
+				if (!this.entries.has(id)) return done("aborted");
+				const { blocking } = peers();
+				if (!blocking.length) return done("idle");
+				const labels = blocking.map(label);
+				const key = labels.join("\n");
+				if (key === sentKey) return;
+				sentKey = key;
+				tell(labels);
 			};
 			const onAbort = () => done("aborted");
 			const timer = setTimeout(() => done("timeout"), timeoutMs);
 			signal.addEventListener("abort", onAbort);
 			this.rechecks.add(check);
+			tell(sent);
 			// This session now counts as waiting, which may be what an earlier wait was held up by.
 			this.recheckWaits();
 		});

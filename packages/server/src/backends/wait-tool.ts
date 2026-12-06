@@ -2,6 +2,7 @@
 
 import { createSdkMcpServer, tool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { toolUseIdOf } from "./tool-callers.ts";
 import type { PeerWaitResult } from "@get-ouroboros/ouroboros-protocol/types";
 
 export const WAIT_SERVER = "sessions";
@@ -44,18 +45,21 @@ export function waitResultText(r: PeerWaitResult, minutes: number): string {
 	return parts.filter(Boolean).join(" ");
 }
 
-type Wait = (timeoutMs: number, signal: AbortSignal) => Promise<PeerWaitResult>;
+type Wait = (timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void) => Promise<PeerWaitResult>;
+/** Told which sessions the call with this tool_use id is waiting on (see BackendOptions.waitForPeers). */
+type OnPending = (toolUseId: string, pending: string[]) => void;
 
 /** The tool definition. `signal` ends every wait it runs (the backend aborts it when the turn stops or ends); the
  *  call's own signal, when the SDK gives one, ends that call's wait. */
-export function waitTool(wait: Wait, signal?: AbortSignal) {
+export function waitTool(wait: Wait, signal?: AbortSignal, onPending?: OnPending) {
 	return tool("wait_for_sessions", DESCRIPTION, shape, async (args, extra) => {
 		const minutes = clampMinutes(args.timeout_minutes);
 		const own = (extra as { signal?: unknown } | null | undefined)?.signal;
 		const signals = [signal, own instanceof AbortSignal ? own : undefined].filter((s): s is AbortSignal => !!s);
 		const combined = signals.length ? AbortSignal.any(signals) : new AbortController().signal;
+		const id = toolUseIdOf(extra);
 		try {
-			return { content: [{ type: "text", text: waitResultText(await wait(minutes * 60_000, combined), minutes) }] };
+			return { content: [{ type: "text", text: waitResultText(await wait(minutes * 60_000, combined, id && onPending ? (p) => onPending(id, p) : undefined), minutes) }] };
 		} catch (e) {
 			return { content: [{ type: "text", text: `Could not wait for sessions: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
 		}
@@ -64,8 +68,8 @@ export function waitTool(wait: Wait, signal?: AbortSignal) {
 
 /** An in-process MCP server holding the wait tool, never deferred behind tool search. Build one per query. Its call
  *  timeout is just above the longest wait, so the tool's own timeout always answers first. */
-export const waitServer = (wait: Wait, signal?: AbortSignal) =>
-	createSdkMcpServer({ name: WAIT_SERVER, version: "1.0.0", alwaysLoad: true, timeout: MAX_WAIT_MINUTES * 60_000 + 30_000, tools: [waitTool(wait, signal)] });
+export const waitServer = (wait: Wait, signal?: AbortSignal, onPending?: OnPending) =>
+	createSdkMcpServer({ name: WAIT_SERVER, version: "1.0.0", alwaysLoad: true, timeout: MAX_WAIT_MINUTES * 60_000 + 30_000, tools: [waitTool(wait, signal, onPending)] });
 
 /** The PreToolUse hook for WAIT_TOOL (register with that matcher): approves the session agent's calls and denies a
  *  subagent's, since a subagent's wait would mark the whole session as waiting while its other agents keep working. */

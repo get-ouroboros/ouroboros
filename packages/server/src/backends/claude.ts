@@ -21,7 +21,7 @@ import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook, waitServer } from "./wait-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
-import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Kept here for importers of this module; the policy lives in read-only.ts, shared by every backend. */
 export { isReadOnlyCommand };
@@ -345,13 +345,28 @@ export class ClaudeBackend implements Backend {
 		input.push(taskNoteFor(this.opts) + prompt, undefined, images, undefined, promptId);
 		// Ends this query's wait_for_sessions calls the moment the turn is stopped or ends, without the abort's grace.
 		const waits = new AbortController();
-		const options = this.buildOptions(abort, AbortSignal.any([abort.signal, waits.signal]));
+		const tools = new Map<string, ToolInfo>();
+		// wait_for_sessions calls whose pending sessions came before their tool_use block: the first list and the latest.
+		const pendingWaits = new Map<string, { first: string; latest: string }>();
+		const onWaitPending = (id: string, pending: string[]) => {
+			// Aborted when the turn is stopped or ends: a late update has no row to go to.
+			if (waits.signal.aborted) return;
+			const summary = oneLineSummary(pending.join(", "));
+			const tool = tools.get(id);
+			if (!tool) {
+				pendingWaits.set(id, { first: pendingWaits.get(id)?.first ?? summary, latest: summary });
+				return;
+			}
+			// The first list stays as the call's summary, so its finished row names the sessions it waited on.
+			if (!tool.summary) tools.set(id, { ...tool, summary });
+			onEvent({ type: "tool", id, ...tool, summary, status: "started" });
+		};
+		const options = this.buildOptions(abort, AbortSignal.any([abort.signal, waits.signal]), onWaitPending);
 		const q = this.startQuery(input.messages(), options);
 		const run = { abort, waits, cancelled: false, input, q, onCancel };
 		this.running = run;
 		let costUsd: number | undefined = 0; // undefined: the cost of this turn is unknown (see sessionCost)
 
-		const tools = new Map<string, ToolInfo>();
 		const messages = new Set<string>(); // SendMessage tool ids, shown as agent-message events rather than tool rows
 		const handbacks = new Map<string, string>(); // Agent tool id -> its subagent's SubagentHandback message
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
@@ -445,7 +460,9 @@ export class ClaudeBackend implements Backend {
 								onEvent({ type: "agent-message", id: block.id, ...sent, parentId: msg.parent_tool_use_id ?? undefined });
 								continue;
 							}
-							const summary = summarize(block.name, args, this.opts.cwd);
+							const early = block.name === WAIT_TOOL ? pendingWaits.get(block.id) : undefined;
+							pendingWaits.delete(block.id);
+							const summary = early?.first || summarize(block.name, args, this.opts.cwd);
 							const description = toolDescription(args, summary);
 							const subagentType = subagentKind(block.name, args);
 							const launch = subagentType ? subagentLaunch(options.agents, subagentType, args, this.model, this.effort) : undefined;
@@ -456,7 +473,7 @@ export class ClaudeBackend implements Backend {
 								handbacks.set(msg.parent_tool_use_id, args.message);
 								if (msg.agent_id) agentReports.set(msg.agent_id, args.message);
 							}
-							onEvent({ type: "tool", id: block.id, ...tool, ...launch, status: "started", input: callInput(block.name, args) });
+							onEvent({ type: "tool", id: block.id, ...tool, ...launch, ...(early && { summary: early.latest }), status: "started", input: callInput(block.name, args) });
 						} else if (block.type === "text" && !top) {
 							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
 							if (block.text.trim()) onEvent({ type: "text", text: block.text, parentId: msg.parent_tool_use_id ?? undefined });
@@ -646,7 +663,7 @@ export class ClaudeBackend implements Backend {
 	}
 
 	/** `waits`: ends the query's wait_for_sessions calls (default: the abort's signal). */
-	protected buildOptions(abort: AbortController, waits: AbortSignal = abort.signal): Options {
+	protected buildOptions(abort: AbortController, waits: AbortSignal = abort.signal, onWaitPending?: (toolUseId: string, pending: string[]) => void): Options {
 		const { yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		// A /btw side chat is read-only whatever the factory passed.
 		const readOnly = this.opts.readOnly || !!this.opts.side;
@@ -685,7 +702,7 @@ export class ClaudeBackend implements Backend {
 			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents)), listFeedback) };
 		}
 		if (this.questions) options.mcpServers = { ...options.mcpServers, [QUESTION_SERVER]: this.questions.server() };
-		if (waitForPeers) options.mcpServers = { ...options.mcpServers, [WAIT_SERVER]: waitServer(waitForPeers, waits) };
+		if (waitForPeers) options.mcpServers = { ...options.mcpServers, [WAIT_SERVER]: waitServer(waitForPeers, waits, onWaitPending) };
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
@@ -878,7 +895,7 @@ function toolName(name: string, input: Record<string, unknown>): string {
 	if (name === FEEDBACK_TOOL) return "Feedback";
 	if (name === FEEDBACK_LIST_TOOL) return "List feedback";
 	if (name === QUESTION_TOOL) return "Question";
-	if (name === WAIT_TOOL) return "Wait for sessions";
+	if (name === WAIT_TOOL) return WAIT_TOOL_NAME;
 	return name;
 }
 
@@ -932,6 +949,11 @@ function summarize(name: string, input: Record<string, unknown>, cwd?: string): 
 		if (scope) s = `${s} in ${scope}`;
 	}
 	if (!s) s = Object.values(input).map(str).find(Boolean) ?? "";
+	return oneLineSummary(s);
+}
+
+/** `s` on one line (whitespace collapsed), cut to 100 characters. */
+function oneLineSummary(s: string): string {
 	s = s.replace(/\s+/g, " ").trim();
 	return s.length > 100 ? `${s.slice(0, 99)}…` : s;
 }

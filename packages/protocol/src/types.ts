@@ -45,6 +45,9 @@ export const MAX_FILES = 10;
 /** A byte count as "512 B", "3.4 KB" or "1.2 MB". */
 export const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
+/** The display name of Claude's wait_for_sessions tool calls; their summary lists the sessions still pending. */
+export const WAIT_TOOL_NAME = "Wait for sessions";
+
 /** Read-file tools across backends (Claude's `Read`, ACP's `read_file`). */
 export const isReadTool = (name?: string) => !!name && /^read(_?file)?$/i.test(name);
 
@@ -297,8 +300,10 @@ export interface BackendOptions {
 	 *  tool on (Claude only). */
 	onOutstandingQuestion?: (q: OutstandingQuestion) => void;
 	/** Waits until the other sessions working in this session's directory (or one overlapping it) are idle, at most
-	 *  `timeoutMs`, or until `signal` aborts. Giving it turns the wait_for_sessions tool on (Claude builder only). */
-	waitForPeers?: (timeoutMs: number, signal: AbortSignal) => Promise<PeerWaitResult>;
+	 *  `timeoutMs`, or until `signal` aborts. Giving it turns the wait_for_sessions tool on (Claude builder only).
+	 *  `onPending` is called with the labels of the busy peers being waited on when the wait starts (only if there are
+	 *  any) and again whenever that list changes while the wait is pending; never with an empty list. */
+	waitForPeers?: (timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void) => Promise<PeerWaitResult>;
 }
 
 /** How a BackendOptions.waitForPeers wait ended. Peers are one-line labels: a title or task, with the directory when

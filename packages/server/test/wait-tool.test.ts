@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import type { PeerWaitResult } from "@get-ouroboros/ouroboros-protocol/types";
+import type { Options, Query, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentEvent, PeerWaitResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { ClaudeBackend, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+import { Scripted, result as okResult } from "./scripted-query.ts";
 import { WAIT_NOTE, WAIT_TOOL, waitHook, waitResultText, waitTool } from "../src/backends/wait-tool.ts";
 
 class Probe extends ClaudeBackend {
@@ -83,4 +84,126 @@ test("the handler clamps the timeout, forwards aborts and reports errors", async
 	const r = await call(async () => { throw new Error("boom"); }, {});
 	expect(r.isError).toBe(true);
 	expect(r.content[0]!.text).toContain("boom");
+});
+
+const reportingWait = async (_ms: number, _s: AbortSignal, onPending?: (p: string[]) => void) => (onPending?.(["x", "y"]), result({}));
+
+const runReporting = (extra: object, onPending?: (id: string, p: string[]) => void) =>
+	waitTool(reportingWait, undefined, onPending).handler({} as { timeout_minutes: number | undefined }, extra as never);
+
+test("the handler passes the tool use id from extra._meta to onPending", async () => {
+	const seen: [string, string[]][] = [];
+	await runReporting({ _meta: { "claudecode/toolUseId": "toolu_1" } }, (id, p) => seen.push([id, p]));
+	expect(seen).toEqual([["toolu_1", ["x", "y"]]]);
+	await runReporting({}, (id, p) => seen.push([id, p])); // no id: no callback
+	await runReporting({ _meta: { "claudecode/toolUseId": "toolu_2" } }); // no onPending: fine
+	expect(seen).toHaveLength(1);
+});
+
+// ClaudeBackend wiring: the sessions a wait is held up by show on its tool row.
+class Waiter extends Scripted {
+	options!: Options;
+	protected override startQuery(prompt: AsyncIterable<SDKUserMessage>, options: Options): Query {
+		this.options = options;
+		return super.startQuery(prompt, options);
+	}
+}
+const toolUse = (id: string, name: string, input: object = {}) => ({ type: "assistant", parent_tool_use_id: null, message: { id: `m-${id}`, model: "claude-opus-5-5", usage: {}, content: [{ type: "tool_use", id, name, input }] } });
+const toolResult = (id: string, text = "ok") => ({ type: "user", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: text }] } });
+
+/** A builder whose wait_for_sessions blocks until `release()`; `pending` is the onPending the wait was given. */
+const waitRig = () => {
+	const events: AgentEvent[] = [];
+	const rig = {
+		events,
+		pending: undefined as ((p: string[]) => void) | undefined,
+		release: () => {},
+		b: undefined as unknown as Waiter,
+		turn: undefined as Promise<unknown> | undefined,
+		rows: () => events.filter((e): e is Extract<AgentEvent, { type: "tool" }> => e.type === "tool" && e.id === "w1").map((e) => [e.status, e.summary]),
+		// The CLI calls the tool through the in-process server, with the tool_use id in extra._meta.
+		call: () => {
+			type Tools = Record<string, { handler: (a: unknown, e: unknown) => Promise<unknown> }>;
+			const tools = (rig.b.options.mcpServers!.sessions as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;
+			return tools.wait_for_sessions!.handler({}, { _meta: { "claudecode/toolUseId": "w1" } });
+		},
+	};
+	rig.b = new Waiter({
+		waitForPeers: (_ms, _s, onPending) => {
+			rig.pending = onPending;
+			return new Promise((r) => (rig.release = () => r(result({}))));
+		},
+	});
+	rig.turn = undefined;
+	return rig;
+};
+const tick = () => Bun.sleep(10);
+
+test("a wait reports its pending sessions on its tool row as they change, and its finished row keeps the first list", async () => {
+	const r = waitRig();
+	r.turn = r.b.send("go", (e) => r.events.push(e));
+	await r.b.ready;
+	r.b.q!.push(toolUse("w1", WAIT_TOOL));
+	await tick();
+	const waiting = r.call();
+	r.pending!(["A", "B"]);
+	expect(r.rows()).toEqual([["started", ""], ["started", "A, B"]]);
+	r.pending!(["B"]);
+	expect(r.rows().at(-1)).toEqual(["started", "B"]);
+	r.release();
+	await waiting;
+	r.b.q!.push(toolResult("w1"), okResult);
+	await r.turn;
+	expect(r.rows().at(-1)).toEqual(["completed", "A, B"]);
+	expect(r.events.find((e) => e.type === "tool" && e.id === "w1")).toMatchObject({ name: "Wait for sessions" });
+});
+
+test("pending sessions reported before the tool_use block arrives show on its first row, and the first list on its last", async () => {
+	const r = waitRig();
+	r.turn = r.b.send("go", (e) => r.events.push(e));
+	await r.b.ready;
+	const waiting = r.call();
+	r.pending!(["A", "B"]);
+	r.pending!(["B"]);
+	expect(r.rows()).toEqual([]);
+	r.b.q!.push(toolUse("w1", WAIT_TOOL));
+	await tick();
+	expect(r.rows()).toEqual([["started", "B"]]);
+	r.release();
+	await waiting;
+	r.b.q!.push(toolResult("w1"), okResult);
+	await r.turn;
+	expect(r.rows().at(-1)).toEqual(["completed", "A, B"]);
+});
+
+test("pending sessions reported after the turn ended or was stopped are dropped", async () => {
+	const ended = waitRig();
+	ended.turn = ended.b.send("go", (e) => ended.events.push(e));
+	await ended.b.ready;
+	ended.b.q!.push(toolUse("w1", WAIT_TOOL));
+	await tick();
+	const waiting = ended.call();
+	ended.b.q!.push(toolResult("w1"), okResult);
+	await ended.turn;
+	const before = ended.events.length;
+	ended.pending!(["A"]);
+	expect(ended.events).toHaveLength(before);
+	ended.release();
+	await waiting;
+
+	const stopped = waitRig();
+	stopped.turn = stopped.b.send("go", (e) => stopped.events.push(e)).catch(() => {});
+	await stopped.b.ready;
+	stopped.b.q!.push(toolUse("w1", WAIT_TOOL));
+	await tick();
+	const waiting2 = stopped.call();
+	await stopped.b.interrupt();
+	await tick();
+	const n = stopped.events.length;
+	stopped.pending!(["A"]);
+	expect(stopped.events).toHaveLength(n);
+	stopped.release();
+	await waiting2;
+	stopped.b.q!.push(okResult);
+	await stopped.turn;
 });

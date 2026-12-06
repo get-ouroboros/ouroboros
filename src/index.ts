@@ -176,7 +176,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd: dir }),
 				listFeedback: () => feedback.list(),
 				// Runs only at tool-call time, long after `sessions` is initialized.
-				...(o.role === "builder" && { waitForPeers: (ms, signal) => sessions.waitForPeers(id, ms, signal) }),
+				...(o.role === "builder" && { waitForPeers: (ms, signal, onPending) => sessions.waitForPeers(id, ms, signal, onPending) }),
 			}, ACP_BACKENDS);
 		},
 		parseSpec: parseModelSpec,
