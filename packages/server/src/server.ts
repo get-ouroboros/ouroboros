@@ -1,5 +1,6 @@
 // HTTP + WebSocket server for the web UI, bound to 127.0.0.1; optionally also reached through a local HTTPS reverse proxy.
 
+import { readFileSync } from "node:fs";
 import { compiled } from "./compiled.ts";
 import type { FeedbackStore } from "./feedback.ts";
 import { publishNtfy } from "./ntfy.ts";
@@ -104,7 +105,22 @@ function checkRemoteHost(hostname: string) {
 	return h;
 }
 
+/** The text of the built index.html, or undefined when it is missing or unreadable. */
+function readIndex(path: string): string | undefined {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return undefined;
+	}
+}
+
 export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
+	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
+	// disk per request, so a rebuild under a running server serves a newer page than this process understands; remembering the
+	// page we started with lets us tell each new socket (see `outdated` in `open`).
+	const indexPath = !compiled && webDir ? `${webDir}/index.html` : undefined;
+	// Unset when the UI was not built yet at startup: the first build a page then sees is the one this process serves.
+	let startupIndex = indexPath ? readIndex(indexPath) : undefined;
 	if (!isLocalHost(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	// This process's id, sent with the version so a page can tell a restart that kept the version.
 	const boot = crypto.randomUUID();
@@ -222,6 +238,13 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				if (!connected) {
 					connected = true;
 					onFirstConnect?.();
+				}
+				// Async so it never delays the sends above; a read failure just means no notice.
+				if (indexPath) {
+					void Bun.file(indexPath).text().then((now) => {
+						if (startupIndex === undefined) startupIndex = now;
+						else if (now !== startupIndex && ws.readyState === 1) ws.send(JSON.stringify({ type: "outdated" }));
+					}, () => {});
 				}
 			},
 			close(ws) {

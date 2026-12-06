@@ -106,6 +106,46 @@ function ws(path: string, h: Record<string, string>) {
 	return fetch(`${base}${path}`, { headers: upgradeHeaders(h) });
 }
 
+test("a socket is told the page is outdated only once index.html changed since the server started", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-web-"));
+	await Bun.write(`${dir}/index.html`, "<script src=\"/assets/a.js\"></script>");
+	const srv = startServer({ session, port: 0, token: "secret", webDir: dir });
+	try {
+		const first = await connect(srv);
+		await first.waitFor((m) => m.type === "sessions");
+		await Bun.sleep(100);
+		expect(first.msgs.some((m) => m.type === "outdated")).toBe(false);
+		first.sock.close();
+		await Bun.write(`${dir}/index.html`, "<script src=\"/assets/b.js\"></script>");
+		const second = await connect(srv);
+		expect(await second.waitFor((m) => m.type === "outdated")).toBeDefined();
+		second.sock.close();
+	} finally {
+		srv.stop();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a server started before the web UI was built adopts the first build and flags only a later rebuild", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-web-"));
+	const srv = startServer({ session, port: 0, token: "secret", webDir: dir });
+	try {
+		await Bun.write(`${dir}/index.html`, "<script src=\"/assets/a.js\"></script>");
+		const first = await connect(srv);
+		await first.waitFor((m) => m.type === "sessions");
+		await Bun.sleep(100);
+		expect(first.msgs.some((m) => m.type === "outdated")).toBe(false);
+		first.sock.close();
+		await Bun.write(`${dir}/index.html`, "<script src=\"/assets/b.js\"></script>");
+		const second = await connect(srv);
+		expect(await second.waitFor((m) => m.type === "outdated")).toBeDefined();
+		second.sock.close();
+	} finally {
+		srv.stop();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("the version message carries a boot id that is the same per server and new per server process", async () => {
 	const a = startServer({ session, port: 0, token: "secret", version: "1.0.0" });
 	const b = startServer({ session, port: 0, token: "secret", version: "1.0.0" });
