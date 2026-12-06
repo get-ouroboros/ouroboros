@@ -1083,6 +1083,8 @@ export class Session {
 			delete this.peersSeen[r];
 			if (r === this.primary) {
 				this.lastBuilderText = undefined;
+				// The sidebar names a session by its title, else its last task: clear both or the old task shows.
+				this.lastTask = undefined;
 				this.title = undefined;
 				this.titleRequested = false;
 				this.titleSeq++;

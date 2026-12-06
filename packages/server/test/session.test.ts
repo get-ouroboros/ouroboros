@@ -509,6 +509,15 @@ test("titles the session once from the first builder message, and clears it on /
 	expect(session.snapshot().title).toBeUndefined();
 });
 
+test("/clear drops the last loop task, so the sidebar doesn't fall back to it", async () => {
+	const { session } = setup(undefined, async () => undefined);
+	await session.startLoop("make it");
+	expect(session.summary()).toMatchObject({ lastTask: "make it" });
+	await session.startLoop("/clear");
+	expect(session.summary().title).toBeUndefined();
+	expect(session.summary().lastTask).toBeUndefined();
+});
+
 test("btw answers on its own read-only backend without touching the main session", async () => {
 	const { session, created, builder, events } = setup();
 	builder.replies = ["hang"];
