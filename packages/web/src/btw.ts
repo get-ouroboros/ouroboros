@@ -6,6 +6,7 @@ import s from "./btw.module.css";
 import { flash, send } from "./connection.ts";
 import { el, icon, spinner, ui } from "./dom.ts";
 import { renderRich } from "./markdown.ts";
+import { storageKey } from "./store.ts";
 import t from "./transcript.module.css";
 
 /** What the side chat needs from its pane: an element to open near and one to refocus on close. */
@@ -28,6 +29,8 @@ interface Drawer {
 const MINUS = { d: "M3.5 8h9" };
 /** How much of the title bar stays on screen horizontally. */
 const GRAB = 120;
+/** The window's last size and position, shared by every pane's side chat. */
+const RECT_KEY = storageKey("ouroboros.btwRect");
 
 interface Rect {
 	left: number;
@@ -36,9 +39,30 @@ interface Rect {
 	height: number;
 }
 
+function loadRect(): Rect | undefined {
+	try {
+		const v = JSON.parse(localStorage.getItem(RECT_KEY) ?? "null");
+		if (v && ["left", "top", "width", "height"].every((k) => Number.isFinite(v[k]))) return v;
+	} catch {
+		// Unreadable: fall back to the default placement.
+	}
+	return undefined;
+}
+
 /** The window's layout box, read from its styles rather than getBoundingClientRect so the open animation's translateY doesn't leak in. */
 function box(root: HTMLElement): Rect {
 	return { left: Number.parseFloat(root.style.left) || 0, top: Number.parseFloat(root.style.top) || 0, width: root.offsetWidth, height: root.offsetHeight };
+}
+
+/** Remembers the window's size and position; skipped while minimized or closed. */
+function saveRect(root: HTMLElement) {
+	if (!root.isConnected || root.classList.contains(s.minimized)) return;
+	const r = box(root);
+	try {
+		localStorage.setItem(RECT_KEY, JSON.stringify({ ...r, left: Math.round(r.left), top: Math.round(r.top) }));
+	} catch {
+		// Storage full or unavailable: the placement just isn't remembered.
+	}
 }
 
 /** Keeps the window's title bar on screen. */
@@ -53,27 +77,34 @@ function clamp(root: HTMLElement) {
 function makeDraggable(root: HTMLElement, handle: HTMLElement) {
 	let dx = 0;
 	let dy = 0;
+	/** Whether the pointer moved since pointerdown: a bare click (or the first of a double-click) saves nothing. */
+	let moved = false;
 	handle.addEventListener("pointerdown", (ev) => {
 		if (ev.button !== 0 || (ev.target as HTMLElement).closest("button")) return;
 		ev.preventDefault();
 		const r = box(root);
 		dx = ev.clientX - r.left;
 		dy = ev.clientY - r.top;
+		moved = false;
 		handle.setPointerCapture(ev.pointerId);
 		root.classList.add(s.dragging);
 	});
 	handle.addEventListener("pointermove", (e) => {
 		if (!handle.hasPointerCapture(e.pointerId)) return;
+		moved = true;
 		root.style.left = `${e.clientX - dx}px`;
 		root.style.top = `${e.clientY - dy}px`;
 		clamp(root);
 	});
-	handle.addEventListener("lostpointercapture", () => root.classList.remove(s.dragging));
+	handle.addEventListener("lostpointercapture", () => {
+		root.classList.remove(s.dragging);
+		if (moved) saveRect(root);
+	});
 }
 
 /** Drag the bottom-left corner to resize, keeping the right edge in place. */
 function makeResizable(root: HTMLElement, grip: HTMLElement) {
-	let drag: { id: number; right: number; w0: number; h0: number; x0: number; y0: number; minW: number; minH: number; maxW: number; maxH: number } | undefined;
+	let drag: { id: number; right: number; w0: number; h0: number; x0: number; y0: number; minW: number; minH: number; maxW: number; maxH: number; moved?: boolean } | undefined;
 	grip.addEventListener("pointerdown", (ev) => {
 		if (ev.button !== 0 || drag) return;
 		ev.preventDefault();
@@ -99,6 +130,7 @@ function makeResizable(root: HTMLElement, grip: HTMLElement) {
 	});
 	grip.addEventListener("pointermove", (e) => {
 		if (e.pointerId !== drag?.id) return;
+		drag.moved = true;
 		const w = Math.max(drag.minW, Math.min(drag.maxW, drag.w0 + drag.x0 - e.clientX));
 		const h = Math.max(drag.minH, Math.min(drag.maxH, drag.h0 + e.clientY - drag.y0));
 		root.style.width = `${w}px`;
@@ -107,8 +139,10 @@ function makeResizable(root: HTMLElement, grip: HTMLElement) {
 	});
 	grip.addEventListener("lostpointercapture", (e) => {
 		if (e.pointerId !== drag?.id) return;
+		const { moved } = drag;
 		drag = undefined;
 		root.classList.remove(s.resizing);
+		if (moved) saveRect(root);
 	});
 }
 
@@ -185,17 +219,37 @@ function open(role: Role, host: BtwHost): Drawer {
 	grip.title = "Drag to resize";
 	grip.setAttribute("aria-hidden", "true");
 	root.append(head, log, working, form, grip);
-	// Float over the pane's log, near its top-right corner, until the user moves it.
-	const anchor = host.log.getBoundingClientRect();
-	const width = Math.min(448, Math.max(280, anchor.width * 0.42));
-	root.style.width = `${width}px`;
-	root.style.height = `${Math.min(560, Math.max(260, anchor.height - 16))}px`;
-	root.style.left = `${Math.max(8, anchor.right - width - 12)}px`;
-	root.style.top = `${Math.max(8, anchor.top + 8)}px`;
+	// Reopen where the user last left it; otherwise float over the pane's log, near its top-right corner.
+	const saved = loadRect();
+	if (saved) {
+		root.style.width = `${saved.width}px`;
+		root.style.height = `${saved.height}px`;
+		root.style.left = `${saved.left}px`;
+		root.style.top = `${saved.top}px`;
+	} else {
+		const anchor = host.log.getBoundingClientRect();
+		const width = Math.min(448, Math.max(280, anchor.width * 0.42));
+		root.style.width = `${width}px`;
+		root.style.height = `${Math.min(560, Math.max(260, anchor.height - 16))}px`;
+		root.style.left = `${Math.max(8, anchor.right - width - 12)}px`;
+		root.style.top = `${Math.max(8, anchor.top + 8)}px`;
+	}
 	document.body.append(root);
 	clamp(root);
 	makeDraggable(root, head);
 	makeResizable(root, grip);
+	// Catches the native bottom-right resize, which fires no pointer events; debounced so a drag saves once it settles.
+	// The first notification only reports the size on mount, which the user didn't choose.
+	let saveTimer: ReturnType<typeof setTimeout> | undefined;
+	let mounted = false;
+	new ResizeObserver(() => {
+		if (!mounted) {
+			mounted = true;
+			return;
+		}
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(() => saveRect(root), 250);
+	}).observe(root);
 	const d: Drawer = { host, root, log, working, input, busy: false };
 	drawers[role] = d;
 	return d;
