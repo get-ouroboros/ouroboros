@@ -16,6 +16,7 @@ import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, c
 import { parseClaudeUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
 import { isReadOnlyCommand, readOnlyCommandPolicy } from "./read-only.ts";
+import { type ReadOnlySandbox, readOnlySandbox, sandboxAvailable } from "./sandbox.ts";
 import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
@@ -73,6 +74,10 @@ const REVIEWER: AgentDefinition = {
 		"Never edit files. Stay within your slice.",
 	tools: READ_ONLY_TOOLS_WITH_BASH,
 };
+// Added to the reviewer's prompt when Bash runs in the read-only sandbox (see SIMPLIFIER_SANDBOX).
+const REVIEWER_SANDBOX =
+	" Bash runs in a read-only sandbox, so you may run the relevant test or type-check to confirm a suspected bug " +
+	"before you report it.";
 
 // Put in front of each prompt to the builder. Without it, a request like "when sending a message to a
 // subagent, show it in the main agent UI" reads as an instruction about the agent's own behavior: the agent acts it
@@ -103,6 +108,13 @@ const SIMPLIFIER_BASH =
 	"links to, `ls` and `find` (without -exec or -delete) to look around, and `rg` (without --pre) to search; you " +
 	"may chain several with `&&`, but pipes, redirects and double quotes are not allowed: put patterns in single " +
 	"quotes, e.g. `find . -name '*.ts'` or `rg 'a|b'`. ";
+// Used instead of SIMPLIFIER_BASH when Bash runs in the OS sandbox (see readOnlySandbox).
+const SIMPLIFIER_SANDBOX =
+	"Bash runs in a read-only sandbox: you may run any command to inspect the code or to confirm a finding, such as " +
+	"the tests, the type-check or the linter. Writes to the working directory fail (a temp dir is writable for " +
+	"scratch files) and the network is blocked, except that the read-only `gh` commands (`gh pr view`, `gh api` as a " +
+	"GET and the like) still work. Don't try to work around the sandbox, and " +
+	"don't write files. ";
 const SIMPLIFIER_END = "Always print your full review in the chat reply; never save it to a file.";
 
 // The /btw side chat forks the builder's conversation, whose history reads as a stream of tasks; this keeps it
@@ -161,6 +173,15 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * capability.
 	 */
 	readOnlyBash?: boolean;
+	/**
+	 * Whether a read-only backend's Bash runs in the OS sandbox (macOS Seatbelt, Linux bubblewrap): then it may run any
+	 * command, the kernel blocks writes to the working directory and the network is blocked (only the read-only gh
+	 * commands, which run outside the sandbox, reach GitHub). Undefined
+	 * uses the sandbox when this machine can run it. False never does: Bash stays limited to the allowlist. True
+	 * forces it on whatever the machine (the query fails if it can't run). Ignored for the builder and when
+	 * `readOnlyBash` is false.
+	 */
+	readOnlySandbox?: boolean;
 	/**
 	 * The note put in front of each prompt (see TASK_NOTE): a string replaces it, false drops it. Undefined keeps the
 	 * default: the note for the builder, a side-question note for a /btw side chat, none for the read-only simplifier.
@@ -688,7 +709,10 @@ export class ClaudeBackend implements Backend {
 		// The simplifier (not a /btw side chat, also read-only) may split its review among reviewer subagents.
 		const reviewers = readOnly && !this.opts.side && this.opts.reviewers !== false;
 		const bash = readOnly && this.opts.readOnlyBash !== false;
-		const role = this.opts.side ? SIDE_APPEND : readOnly ? `${SIMPLIFIER_ROLE}${bash ? SIMPLIFIER_BASH : ""}${SIMPLIFIER_END}` : BUILDER_APPEND;
+		const sandboxed = bash && (this.opts.readOnlySandbox ?? sandboxAvailable());
+		const sandbox = sandboxed ? readOnlySandbox(cwd) : undefined;
+		const bashNote = sandboxed ? SIMPLIFIER_SANDBOX : bash ? SIMPLIFIER_BASH : "";
+		const role = this.opts.side ? SIDE_APPEND : readOnly ? `${SIMPLIFIER_ROLE}${bashNote}${SIMPLIFIER_END}` : BUILDER_APPEND;
 		const waitForPeers = readOnly ? undefined : this.opts.waitForPeers;
 		const suggestNote = this.opts.side ? SUGGEST_NOTES.side : readOnly ? SUGGEST_NOTES.simplifier : SUGGEST_NOTES.builder;
 		const append = [
@@ -717,7 +741,8 @@ export class ClaudeBackend implements Backend {
 		if (!readOnly) options.agents = { implementer: implementerAgent(this.implementer) };
 		else {
 			options.tools = [...(bash ? READ_ONLY_TOOLS_WITH_BASH : READ_ONLY_TOOLS), ...(reviewers ? ["Agent"] : [])];
-			if (reviewers) options.agents = { reviewer: bash ? REVIEWER : { ...REVIEWER, tools: READ_ONLY_TOOLS } };
+			if (reviewers) options.agents = { reviewer: !bash ? { ...REVIEWER, tools: READ_ONLY_TOOLS } : sandboxed ? { ...REVIEWER, prompt: REVIEWER.prompt + REVIEWER_SANDBOX } : REVIEWER };
+			if (sandbox) options.sandbox = sandbox.options;
 			// A side chat never delegates, whatever its forked history did.
 			if (this.opts.side) options.disallowedTools = ["Agent", "Task"];
 		}
@@ -731,7 +756,7 @@ export class ClaudeBackend implements Backend {
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
-		if (bash) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBashGate(cwd)] });
+		if (bash) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBashGate(cwd, sandbox)] });
 		// The Agent tool also offers built-in and user-defined agents, which may edit files; allow only the reviewer.
 		if (reviewers) preToolUse.push({ matcher: "^(Agent|Task)$", hooks: [reviewerOnly] });
 		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
@@ -777,17 +802,21 @@ export class ClaudeBackend implements Backend {
 	}
 }
 
-/** Lets read-only agents run the commands isReadOnlyCommand allows without a prompt and denies every other Bash command. */
+/**
+ * Lets read-only agents run the commands isReadOnlyCommand allows without a prompt and denies every other Bash command,
+ * or, when Bash is sandboxed, leaves the decision to the sandbox's check (see ReadOnlySandbox.denyReason).
+ */
 const readOnlyBashGate =
-	(cwd: string): HookCallback =>
+	(cwd: string, sandbox?: ReadOnlySandbox): HookCallback =>
 	async (h) => {
-		const command = String((h as { tool_input?: { command?: unknown } }).tool_input?.command ?? "");
-		return {
-			hookSpecificOutput: isReadOnlyCommand(command, cwd)
-				? { hookEventName: "PreToolUse", permissionDecision: "allow" }
-				: deny(`Read-only agents may run only ${readOnlyCommandPolicy(cwd)}. Use Read, Grep and Glob for everything else.`),
-		};
-};
+		const input = (h as { tool_input?: { command?: unknown; dangerouslyDisableSandbox?: unknown } }).tool_input;
+		const reason = sandbox
+			? sandbox.denyReason(input)
+			: isReadOnlyCommand(String(input?.command ?? ""), cwd)
+				? undefined
+				: `Read-only agents may run only ${readOnlyCommandPolicy(cwd)}. Use Read, Grep and Glob for everything else.`;
+		return { hookSpecificOutput: reason ? deny(reason) : { hookEventName: "PreToolUse", permissionDecision: "allow" } };
+	};
 
 /** Denies Agent calls for any subagent type but the read-only reviewer. */
 export const reviewerOnly: HookCallback = async (h) => {

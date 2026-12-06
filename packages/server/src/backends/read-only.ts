@@ -90,7 +90,7 @@ function isReadOnlyGit(w: Word[], cwd: string): boolean {
 // GitHub CLI commands that only read, so a reviewer can see the PR or review a task links to. `gh api` sends a GET
 // unless given a method or fields, so its flags are allowlisted rather than denylisted (short flags can be bundled,
 // e.g. `-if x` is `-i -f x`).
-const GH_READ = ["pr view", "pr diff", "pr checks", "pr list", "issue view", "issue list", "run view", "run list", "api"];
+export const GH_READ = ["pr view", "pr diff", "pr checks", "pr list", "issue view", "issue list", "run view", "run list", "api"];
 const GH_API_FLAG = /^(?:-[iqH]|--(?:include|paginate|slurp|silent|verbose)|--(?:jq|cache|hostname|header)(?:=.*)?)$/;
 
 function isReadOnlyGh(args: string[]): boolean {

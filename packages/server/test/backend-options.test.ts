@@ -306,14 +306,14 @@ test("reviewerOnly lets reviewer subagents through and denies every other type",
 const hookMatchers = (o: Options) => (o.hooks?.PreToolUse ?? []).map((m) => m.matcher);
 
 test("reviewers: false drops the reviewer agent, the Agent tool, its hook and its note, but keeps the Bash gate", () => {
-	const o = new Probe({ ...base, readOnly: true, reviewers: false }).options();
+	const o = new Probe({ ...base, readOnly: true, reviewers: false, readOnlySandbox: false }).options();
 	expect(o.agents).toBeUndefined();
 	expect(o.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
 	expect(o.hooks?.PreToolUse?.some((m) => m.hooks.includes(reviewerOnly))).toBeFalsy();
 	expect(hookMatchers(o)).toContain("Bash");
 	expect(appendOf(o)).not.toContain("`reviewer` subagents");
 	expect(appendOf(o)).toContain("Use Bash only");
-	const d = new Probe({ ...base, readOnly: true }).options();
+	const d = new Probe({ ...base, readOnly: true, readOnlySandbox: false }).options();
 	expect(d.tools).toContain("Agent");
 	expect(d.agents?.reviewer).toBeDefined();
 	expect(appendOf(d)).toContain("`reviewer` subagents");
@@ -385,4 +385,108 @@ test("the system prompt append joins the role, question, wait, suggest and feedb
 	const plain = appendOf(new Probe(base).options());
 	expect(appendOf(o).startsWith(plain)).toBe(true);
 	expect(appendOf(o).slice(plain.length)).toBe(["", QUESTION_NOTE, WAIT_NOTE, SUGGEST_NOTES.builder, `${FEEDBACK_NOTE} ${FEEDBACK_LIST_NOTE}`].join("\n\n"));
+});
+
+// Runs the Bash gate of a probe's options on a command, returning its decision.
+const bashDecision = async (o: Options, command: string, extra: Record<string, unknown> = {}) => {
+	const gate = o.hooks?.PreToolUse?.find((m) => m.matcher === "Bash")?.hooks[0];
+	if (!gate) throw new Error("no Bash gate");
+	const out = (await gate({ tool_input: { command, ...extra } } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput?: { permissionDecision?: string } };
+	return out.hookSpecificOutput?.permissionDecision;
+};
+
+test("readOnlySandbox: true sandboxes a read-only backend's Bash and lets the gate allow any command", async () => {
+	const prev = process.env.CLAUDE_CONFIG_DIR;
+	const cfg = mkdtempSync(join(tmpdir(), "no-settings-"));
+	process.env.CLAUDE_CONFIG_DIR = cfg;
+	try {
+		for (const opts of [{ readOnly: true }, { side: true }]) {
+			const o = new Probe({ ...base, ...opts, readOnlySandbox: true }).options();
+			expect(o.sandbox).toMatchObject({
+				enabled: true,
+				failIfUnavailable: true,
+				autoAllowBashIfSandboxed: true,
+				allowUnsandboxedCommands: false,
+				filesystem: { denyWrite: [base.cwd] },
+				network: { allowedDomains: [], strictAllowlist: true },
+				excludedCommands: expect.arrayContaining(["gh pr view:*", "gh api:*"]),
+			});
+			expect(await bashDecision(o, "bun test")).toBe("allow");
+			expect(await bashDecision(o, "tsc --noEmit && echo hi > /tmp/x")).toBe("allow");
+			expect(await bashDecision(o, "ls", { dangerouslyDisableSandbox: true })).toBe("deny");
+		}
+		const s = new Probe({ ...base, readOnly: true, readOnlySandbox: true }).options();
+		expect(appendOf(s)).toContain("read-only sandbox");
+		expect(appendOf(s)).not.toContain("Use Bash only");
+		expect(s.agents?.reviewer?.prompt).toContain("read-only sandbox");
+	} finally {
+		if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+		else process.env.CLAUDE_CONFIG_DIR = prev;
+		rmSync(cfg, { recursive: true, force: true });
+	}
+});
+
+test("readOnlySandbox: false keeps the allowlist, and a builder or a Bash-less backend never gets a sandbox", async () => {
+	const o = new Probe({ ...base, readOnly: true, readOnlySandbox: false }).options();
+	expect(o.sandbox).toBeUndefined();
+	expect(await bashDecision(o, "bun test")).toBe("deny");
+	expect(await bashDecision(o, "git diff")).toBe("allow");
+	expect(appendOf(o)).toContain("Use Bash only");
+	expect(o.agents?.reviewer?.prompt).not.toContain("sandbox");
+	expect(new Probe({ ...base, readOnlySandbox: true }).options().sandbox).toBeUndefined();
+	expect(new Probe({ ...base, readOnly: true, readOnlySandbox: true, readOnlyBash: false }).options().sandbox).toBeUndefined();
+});
+
+test("a sandboxed gate denies commands that settings let run outside the sandbox, unless they pass the allowlist", async () => {
+	const cfg = mkdtempSync(join(tmpdir(), "cfg-"));
+	const prev = process.env.CLAUDE_CONFIG_DIR;
+	process.env.CLAUDE_CONFIG_DIR = cfg;
+	try {
+		writeFileSync(join(cfg, "settings.json"), JSON.stringify({ sandbox: { excludedCommands: ["docker:*", "git push *"] } }));
+		const o = new Probe({ ...base, readOnly: true, readOnlySandbox: true }).options();
+		expect(await bashDecision(o, "ls")).toBe("allow");
+		expect(await bashDecision(o, "bun test")).toBe("allow");
+		for (const c of ["docker run x", "bash -c 'docker ps'", "FOO=1 docker ps", "/usr/bin/docker ps", "bun test && git push origin"])
+			expect(await bashDecision(o, c)).toBe("deny");
+		expect(await bashDecision(o, "dockerfile-lint")).toBe("allow");
+		// gh runs outside the sandbox (our own excludedCommands), so it must pass the allowlist, however it is quoted.
+		expect(await bashDecision(o, "gh pr view 1")).toBe("allow");
+		expect(await bashDecision(o, "gh api repos/o/r --jq .name")).toBe("allow");
+		for (const c of ["gh pr merge 1", "gh pr view 1 && gh pr merge 1", "gh api -X POST x", "g''h api -X POST x", '"gh" api -X POST x', "g\\h api -X POST x", "g\\\nh api -X POST x", "gh issue create"])
+			expect(await bashDecision(o, c)).toBe("deny");
+		// A file named after an excluded program can't run it.
+		expect(await bashDecision(o, "bun test src/gh.test.ts")).toBe("allow");
+		expect(await bashDecision(o, "tsc src/docker.ts")).toBe("allow");
+	} finally {
+		if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+		else process.env.CLAUDE_CONFIG_DIR = prev;
+		rmSync(cfg, { recursive: true, force: true });
+	}
+});
+
+test("the sandboxed gate reads the project settings too, takes globs as prefixes and a bare wildcard as every command", async () => {
+	const cfg = mkdtempSync(join(tmpdir(), "cfg-"));
+	const cwd = mkdtempSync(join(tmpdir(), "proj-"));
+	const prev = process.env.CLAUDE_CONFIG_DIR;
+	process.env.CLAUDE_CONFIG_DIR = cfg;
+	const settings = (file: string, excludedCommands: string[]) => writeFileSync(join(cwd, ".claude", file), JSON.stringify({ sandbox: { excludedCommands } }));
+	try {
+		writeFileSync(join(cfg, "settings.json"), "{ not json");
+		mkdirSync(join(cwd, ".claude"));
+		settings("settings.json", ["python*"]);
+		settings("settings.local.json", ["make:*"]);
+		const o = () => new Probe({ ...base, cwd, readOnly: true, readOnlySandbox: true }).options();
+		for (const c of ["python3 -c 'print(1)'", "python ./x.py", "make build"]) expect(await bashDecision(o(), c)).toBe("deny");
+		for (const c of ["bun test", "ls", "cat makefile.txt"]) expect(await bashDecision(o(), c)).toBe("allow");
+		for (const all of ["*", "*:*"]) {
+			settings("settings.local.json", [all]);
+			expect(await bashDecision(o(), "bun test")).toBe("deny");
+			expect(await bashDecision(o(), "git diff")).toBe("allow");
+		}
+	} finally {
+		if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+		else process.env.CLAUDE_CONFIG_DIR = prev;
+		rmSync(cfg, { recursive: true, force: true });
+		rmSync(cwd, { recursive: true, force: true });
+	}
 });
