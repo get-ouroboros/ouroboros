@@ -61,16 +61,21 @@ jobs:
           [[ "$GITHUB_REF_TYPE" == "tag" ]] || tag="dev-${GITHUB_SHA::7}"
           name="ouroboros-${tag}-darwin-arm64.tar.gz"
           tar -czf "$name" -C dist ouroboros
+          shasum -a 256 "$name" > "$name.sha256"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: ouroboros-darwin-arm64
-          path: ${{ steps.pkg.outputs.name }}
+          path: |
+            ${{ steps.pkg.outputs.name }}
+            ${{ steps.pkg.outputs.name }}.sha256
 
       - name: Publish GitHub release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ steps.pkg.outputs.name }}
+          files: |
+            ${{ steps.pkg.outputs.name }}
+            ${{ steps.pkg.outputs.name }}.sha256
