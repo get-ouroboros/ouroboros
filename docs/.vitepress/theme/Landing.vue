@@ -108,7 +108,7 @@ const features = [
 
 				<div class="actions">
 					<a class="btn primary" :href="withBase('/guide/getting-started')">Get started</a>
-					<a class="btn" href="https://github.com/zolbooo/ouroboros">GitHub</a>
+					<a class="btn" href="https://github.com/get-ouroboros/ouroboros">GitHub</a>
 				</div>
 			</div>
 
@@ -177,7 +177,7 @@ const features = [
 			<h2>Read the guide, or grab a release.</h2>
 			<div class="actions">
 				<a class="btn primary" :href="withBase('/guide/getting-started')">Documentation</a>
-				<a class="btn" href="https://github.com/zolbooo/ouroboros/releases">Releases</a>
+				<a class="btn" href="https://github.com/get-ouroboros/ouroboros/releases">Releases</a>
 			</div>
 		</section>
 	</div>

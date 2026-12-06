@@ -16,7 +16,7 @@ Install the prebuilt executable with the installer:
 curl -fsSL https://zolbooo.github.io/ouroboros/install.sh | sh
 ```
 
-It supports macOS on Apple Silicon only and installs `ouroboros` to `~/.local/bin`. Set `OUROBOROS_VERSION` to pin a tag such as `v0.17.0`, and `OUROBOROS_INSTALL_DIR` to install somewhere else. The prebuilt binaries are attached to the [GitHub Releases](https://github.com/zolbooo/ouroboros/releases).
+It supports macOS on Apple Silicon only and installs `ouroboros` to `~/.local/bin`. Set `OUROBOROS_VERSION` to pin a tag such as `v0.17.0`, and `OUROBOROS_INSTALL_DIR` to install somewhere else. The prebuilt binaries are attached to the [GitHub Releases](https://github.com/get-ouroboros/ouroboros/releases).
 
 ## Running from source
 

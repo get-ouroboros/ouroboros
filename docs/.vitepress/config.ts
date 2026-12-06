@@ -12,7 +12,7 @@ export default defineConfig({
 		nav: [
 			{ text: "Guide", link: "/guide/getting-started", activeMatch: "/guide/" },
 			{ text: "Reference", link: "/reference/packages", activeMatch: "/reference/" },
-			{ text: "Releases", link: "https://github.com/zolbooo/ouroboros/releases" },
+			{ text: "Releases", link: "https://github.com/get-ouroboros/ouroboros/releases" },
 		],
 		sidebar: {
 			"/guide/": [
@@ -58,9 +58,9 @@ export default defineConfig({
 			],
 		},
 		search: { provider: "local" },
-		socialLinks: [{ icon: "github", link: "https://github.com/zolbooo/ouroboros" }],
+		socialLinks: [{ icon: "github", link: "https://github.com/get-ouroboros/ouroboros" }],
 		editLink: {
-			pattern: "https://github.com/zolbooo/ouroboros/edit/main/docs/:path",
+			pattern: "https://github.com/get-ouroboros/ouroboros/edit/main/docs/:path",
 			text: "Edit this page on GitHub",
 		},
 		footer: { message: "Released under the Apache License 2.0.", copyright: "Ouroboros" },

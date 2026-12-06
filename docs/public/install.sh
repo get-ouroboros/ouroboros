@@ -4,7 +4,7 @@
 # Env: OUROBOROS_VERSION (e.g. 0.17.0), OUROBOROS_INSTALL_DIR (default ~/.local/bin)
 set -eu
 
-REPO="zolbooo/ouroboros"
+REPO="get-ouroboros/ouroboros"
 DOCS="https://zolbooo.github.io/ouroboros"
 
 say() { printf '%s\n' "$*"; }

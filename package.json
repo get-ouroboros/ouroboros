@@ -3,7 +3,7 @@
   "version": "0.1.1",
   "private": true,
   "description": "Coding-agent harness with a local web UI and a builder/simplifier loop",
-  "repository": "github:zolbooo/ouroboros",
+  "repository": "github:get-ouroboros/ouroboros",
   "workspaces": [
     "packages/*"
   ],

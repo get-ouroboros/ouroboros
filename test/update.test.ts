@@ -31,7 +31,7 @@ test("compareVersions orders x.y.z and sorts prereleases below the release", () 
 const digest = "a".repeat(64);
 const releaseJson = (over: object = {}) => ({
 	tag_name: "v0.21.0",
-	html_url: "https://github.com/zolbooo/ouroboros/releases/tag/v0.21.0",
+	html_url: "https://github.com/get-ouroboros/ouroboros/releases/tag/v0.21.0",
 	assets: [
 		{ name: "ouroboros-v0.21.0-darwin-arm64.tar.gz", browser_download_url: "https://example.test/a.tgz", size: 12, digest: `sha256:${digest}` },
 		{ name: "ouroboros-v0.21.0-darwin-arm64.tar.gz.sha256", browser_download_url: "https://example.test/a.sha", size: 1 },
@@ -141,7 +141,7 @@ test("Updater.check reports the release and shares concurrent checks", async () 
 	let calls = 0;
 	const fetchFn = (async (url: string, init: RequestInit) => {
 		calls++;
-		expect(url).toBe("https://api.github.com/repos/zolbooo/ouroboros/releases/latest");
+		expect(url).toBe("https://api.github.com/repos/get-ouroboros/ouroboros/releases/latest");
 		expect((init.headers as Record<string, string>)["User-Agent"]).toBe("ouroboros/0.20.0");
 		return Response.json(releaseJson());
 	}) as unknown as typeof fetch;

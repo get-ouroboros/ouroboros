@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import type { UpdateStatus } from "@get-ouroboros/ouroboros-server";
 import pkg from "../package.json" with { type: "json" };
 
-/** "zolbooo/ouroboros", from package.json's `repository` ("github:zolbooo/ouroboros"). */
+/** "get-ouroboros/ouroboros", from package.json's `repository` ("github:get-ouroboros/ouroboros"). */
 export const REPO = String(pkg.repository).replace(/^github:/, "");
 
 const STALL_TIMEOUT_MS = 60_000;

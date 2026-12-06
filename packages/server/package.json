@@ -6,12 +6,12 @@
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zolbooo/ouroboros.git",
+    "url": "git+https://github.com/get-ouroboros/ouroboros.git",
     "directory": "packages/server"
   },
-  "homepage": "https://github.com/zolbooo/ouroboros#readme",
+  "homepage": "https://github.com/get-ouroboros/ouroboros#readme",
   "bugs": {
-    "url": "https://github.com/zolbooo/ouroboros/issues"
+    "url": "https://github.com/get-ouroboros/ouroboros/issues"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
