@@ -20,7 +20,7 @@ import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
-import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
@@ -383,7 +383,7 @@ export class ClaudeBackend implements Backend {
 								onEvent({ type: "agent-message", id: block.id, ...sent, parentId: msg.parent_tool_use_id ?? undefined });
 								continue;
 							}
-							const summary = summarize(block.name, args);
+							const summary = summarize(block.name, args, this.opts.cwd);
 							const description = toolDescription(args, summary);
 							const subagentType = subagentKind(block.name, args);
 							const launch = subagentType ? subagentLaunch(options.agents, subagentType, args, this.model, this.effort) : undefined;
@@ -872,7 +872,11 @@ export function permissionRequest(name: string, input: Record<string, unknown>, 
 	};
 }
 
-function summarize(name: string, input: Record<string, unknown>): string {
+/** Tools whose summary (their file path) is shown relative to the working directory when the file lies inside it. */
+const FILE_SUMMARY_TOOLS = new Set(["Read", "Edit", "MultiEdit", "Write", "NotebookEdit"]);
+
+/** A tool call's input in one line; a file tool's path is relative to cwd when the file lies inside it. */
+function summarize(name: string, input: Record<string, unknown>, cwd?: string): string {
 	const key: Record<string, string> = {
 		Read: "file_path",
 		Edit: "file_path",
@@ -892,6 +896,7 @@ function summarize(name: string, input: Record<string, unknown>): string {
 		[QUESTION_TOOL]: "question",
 	};
 	let s = key[name] ? str(input[key[name]]) : "";
+	if (FILE_SUMMARY_TOOLS.has(name) && s) s = relativePath(s, cwd);
 	if (name === "Grep" && s) {
 		const scope = [input.glob, input.type, input.path].map(str).filter(Boolean).join(" ");
 		if (scope) s = `${s} in ${scope}`;
