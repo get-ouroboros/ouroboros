@@ -111,6 +111,21 @@ test("toolSummary shows the path for read tool calls", () => {
 	expect(toolSummary({ toolCallId: "1", kind: "execute", title: "Run ls", locations: [{ path: "/a" }] })).toBe("Run ls");
 });
 
+test("toolSummary shows read and edited files relative to cwd when inside it", () => {
+	expect(toolSummary({ toolCallId: "1", kind: "read", title: "Read file", locations: [{ path: "/ws/src/b.ts" }] }, "/ws")).toBe("src/b.ts");
+	expect(toolSummary({ toolCallId: "1", kind: "edit", title: "edit", locations: [{ path: "/ws/src/b.ts" }] }, "/ws/")).toBe("src/b.ts");
+	expect(toolSummary({ toolCallId: "1", kind: "read", title: "Read file", locations: [{ path: "/wsx/b.ts" }] }, "/ws")).toBe("/wsx/b.ts");
+	expect(toolSummary({ toolCallId: "1", kind: "delete", title: "delete", locations: [{ path: "/ws/b.ts" }] }, "/ws")).toBe("/ws/b.ts");
+});
+
+test("a path that arrives in an update without the kind is still shown relative to cwd", async () => {
+	const b = make();
+	const events: AgentEvent[] = [];
+	await b.send(`LATEPATH ${import.meta.dir}/src/a.ts`, (e) => events.push(e));
+	const summaries = events.filter((e) => e.type === "tool" && e.id === "e1").map((e) => (e as { summary: string }).summary);
+	expect(summaries.at(-1)).toBe("src/a.ts");
+});
+
 test("resumeSessionId: loads the session when the agent supports session/load", async () => {
 	process.env.MOCK_ACP_LOAD = "1";
 	try {

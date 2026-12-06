@@ -128,6 +128,13 @@ const conn = agent({ name: "mock" })
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "asked" } });
 			return { stopReason: "end_turn" };
 		}
+		if (text.startsWith("LATEPATH ")) {
+			// An edit whose path arrives in a later update that leaves out the kind.
+			await update({ sessionUpdate: "tool_call", toolCallId: "e1", title: "edit", kind: "edit", status: "pending" });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "e1", title: "edit", locations: [{ path: text.slice(9) }], status: "in_progress" });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "e1", status: "completed" });
+			return { stopReason: "end_turn" };
+		}
 		if (text.includes("TOOLS")) {
 			const calls = [
 				{ toolCallId: "a", title: "read_file", kind: "read" as const, locations: [{ path: "/x/a.ts" }] },
