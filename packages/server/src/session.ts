@@ -206,6 +206,10 @@ export class Session {
 	private permSeq = 0;
 	private questions = new Map<string, { role: Role; questions: Question[]; resolve: (answers: QuestionAnswer[] | undefined) => void }>();
 	private questionSeq = 0;
+	private outstandingSeq = 0;
+	/** "Outstanding questions" blocks not yet answered or dismissed, by event id. Kept apart from the log, so a block
+	 *  trimmed from it (historyLimit) can still be resolved from a tab that shows it. */
+	private openOutstanding = new Map<string, Role>();
 	private modelCache: Partial<Record<BackendKind, ModelInfo[]>> = {};
 	private listeners = new Set<(e: SessionEvent) => void>();
 	private log: SessionEvent[] = [];
@@ -333,6 +337,13 @@ export class Session {
 				pending.set(e.id, "question");
 				this.questionSeq = Math.max(this.questionSeq, idNumber(e.id));
 			} else if (e.type === "permission-resolved" || e.type === "question-resolved") pending.delete(e.id);
+			else if (e.type === "outstanding-questions" && e.id) {
+				this.openOutstanding.set(e.id, e.role);
+				this.outstandingSeq = Math.max(this.outstandingSeq, idNumber(e.id));
+			} else if (e.type === "outstanding-resolved") {
+				this.openOutstanding.delete(e.id);
+				this.outstandingSeq = Math.max(this.outstandingSeq, idNumber(e.id));
+			}
 			else if (e.type === "user" && e.source === "steer") this.steerSeq = Math.max(this.steerSeq, idNumber(e.id));
 			else if (e.type === "user" && e.source === "chat" && e.mid) this.msgSeq = Math.max(this.msgSeq, idNumber(e.mid));
 			else if (e.type === "agent" && e.event.type === "tool") {
@@ -691,7 +702,19 @@ export class Session {
 		if (this.busy || !this.outstanding.length) return;
 		const byPane = new Map<Role, OutstandingQuestion[]>();
 		for (const q of this.outstanding.splice(0)) byPane.set(q.role, [...(byPane.get(q.role) ?? []), q]);
-		for (const [role, questions] of byPane) this.emit({ type: "outstanding-questions", role, questions });
+		for (const [role, questions] of byPane) {
+			const id = `o${++this.outstandingSeq}`;
+			this.openOutstanding.set(id, role);
+			this.emit({ type: "outstanding-questions", role, questions, id });
+		}
+	}
+
+	/** Mark an "Outstanding questions" block answered or dismissed. A no-op when it is unknown, belongs to another pane
+	 *  or is already resolved, so a second tab's click does nothing. */
+	resolveOutstanding(role: Role, id: string, answered: boolean): void {
+		if (this.openOutstanding.get(id) !== role) return;
+		this.openOutstanding.delete(id);
+		this.emit({ type: "outstanding-resolved", role, id, answered });
 	}
 
 	/** Deliver the role's /after messages: as a turn of their own, or, when the user stopped the work, as queued
@@ -729,8 +752,14 @@ export class Session {
 		if (i < 0) throw new Error("That message can no longer be edited.");
 		// Later events of other panes stay; role-less ones (loop phases, notes for every pane) go, except the
 		// resolutions of other panes' prompts.
-		const keep = (e: SessionEvent) => ("role" in e && e.role !== undefined ? e.role !== role : e.type === "permission-resolved" || e.type === "question-resolved");
-		this.log = [...this.log.slice(0, i), ...this.log.slice(i + 1).filter(keep)];
+		// The resolutions of this pane's outstanding-questions blocks above the message stay too: one sent after the
+		// message (answering one, say) still belongs to its block.
+		const before = this.log.slice(0, i);
+		const kept = new Set(before.flatMap((e) => (e.type === "outstanding-questions" && e.id ? [e.id] : [])));
+		const keep = (e: SessionEvent) =>
+			e.type === "outstanding-resolved" && e.role === role ? kept.has(e.id) : "role" in e && e.role !== undefined ? e.role !== role : e.type === "permission-resolved" || e.type === "question-resolved";
+		for (const e of this.log.slice(i + 1)) if (e.type === "outstanding-questions" && e.role === role && e.id) this.openOutstanding.delete(e.id);
+		this.log = [...before, ...this.log.slice(i + 1).filter(keep)];
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));
 		this.steerQueue[role] = [];
 		this.afterQueue[role] = [];
@@ -1125,6 +1154,7 @@ export class Session {
 				this.titleSeq++;
 			}
 			this.log = this.log.filter((e) => !("role" in e) || e.role !== r);
+			for (const [id, role] of this.openOutstanding) if (role === r) this.openOutstanding.delete(id);
 			this.detailed = this.detailed.filter((e) => this.log.includes(e));
 			this.emit({ type: "cleared", role: r });
 			this.emit({ type: "info", role: r, text: "Started a fresh conversation." });

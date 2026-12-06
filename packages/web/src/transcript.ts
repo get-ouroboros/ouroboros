@@ -948,8 +948,9 @@ function forwardButton(role: Role, reply: string): HTMLElement {
 }
 
 /** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. */
-function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElement {
+function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string): HTMLElement {
 	const box = el("form", css.outstanding);
+	if (id) box.id = `outstanding-${id}`;
 	box.append(el("div", css.outstandingTitle, `Outstanding question${qs.length === 1 ? "" : "s"} (${qs.length})`));
 	const list = box.appendChild(el("ol", css.outstandingList));
 	const answers = qs.map((q) => {
@@ -979,6 +980,14 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElemen
 	const actions = box.appendChild(el("div", css.permActions));
 	const submit = actions.appendChild(el("button", ui.primary, "Send answers"));
 	submit.type = "submit";
+	const dismiss = actions.appendChild(el("button", ui.ghost, "Dismiss"));
+	dismiss.type = "button";
+	dismiss.title = "Close these questions without answering";
+	dismiss.onclick = () => {
+		// An older block has no id to resolve on the server: collapse it here only.
+		if (!id) return resolveOutstandingBlock(box, false);
+		if (send({ type: "resolveOutstanding", role, id, answered: false })) for (const b of box.querySelectorAll("button")) b.disabled = true;
+	};
 	box.onsubmit = (ev) => {
 		ev.preventDefault();
 		const parts = qs.flatMap((q, i) => {
@@ -990,9 +999,18 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[]): HTMLElemen
 		if (!sendMessage(role, text)) return flash("Can't send right now.");
 		for (const a of answers) a.disabled = true;
 		for (const b of box.querySelectorAll("button")) b.disabled = true;
-		actions.replaceChildren(el("span", css.allowed, "Answered"));
+		if (id) send({ type: "resolveOutstanding", role, id, answered: true });
+		else resolveOutstandingBlock(box, true);
 	};
 	return box;
+}
+
+/** Show an "Outstanding questions" block as answered or dismissed; a dismissed one drops its question list. */
+function resolveOutstandingBlock(box: HTMLElement, ok: boolean) {
+	box.classList.add(css.resolved);
+	for (const f of box.querySelectorAll<HTMLTextAreaElement | HTMLButtonElement>("textarea, button")) f.disabled = true;
+	if (!ok) box.querySelector(`.${css.outstandingList}`)?.remove();
+	box.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", ok ? css.allowed : css.denied, ok ? "Answered" : "Dismissed"));
 }
 
 /** Chips naming the files attached to a user message (the full path in the tooltip). */
@@ -1353,8 +1371,13 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		}
 		case "outstanding-questions":
-			append(e.role, outstandingQuestions(e.role, e.questions));
+			append(e.role, outstandingQuestions(e.role, e.questions, e.id));
 			break;
+		case "outstanding-resolved": {
+			const box = document.getElementById(`outstanding-${e.id}`);
+			if (box) resolveOutstandingBlock(box, e.answered);
+			break;
+		}
 		case "permission":
 			append(e.role, permissionCard(e));
 			break;

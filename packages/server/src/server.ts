@@ -388,6 +388,9 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<{ id: st
 			} catch (e) {
 				return reply({ type: "remoteEnabled", error: (e as Error).message });
 			}
+		case "resolveOutstanding":
+			if (typeof m.id !== "string" || typeof m.answered !== "boolean") throw new Error("Bad request.");
+			return session.resolveOutstanding(m.role, m.id, m.answered);
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		// The terminal cases stay synchronous, so a termKill or termRestart and the termOpen or termInput right after it run in order.

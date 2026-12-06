@@ -475,6 +475,9 @@ export type ClientMessage = { id?: string } & (
 	/** Dismiss a feedback entry (dismissed: true) or restore it (false); every client then gets the updated
 	 *  { type: "feedback" } list. */
 	| { type: "dismissFeedback"; feedbackId: string; dismissed: boolean }
+	/** Mark the role's outstanding-questions block (by its event id) answered or dismissed; the session then emits
+	 *  outstanding-resolved. A block already resolved is left as is. */
+	| { type: "resolveOutstanding"; role: Role; id: string; answered: boolean }
 	/** Attach this client to the terminal of the session's working directory (a shell in its cwd, shared by all sessions in that directory), starting the shell if none runs, sized
 	 *  cols x rows. Replies { type: "termData", reset: true } with the scrollback so far; this client then gets the
 	 *  shell's output live until termDetach or disconnect. */

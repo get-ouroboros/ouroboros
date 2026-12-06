@@ -30,13 +30,24 @@ test("submit_question queues the question with its subagent and tells the agent 
 	expect(got.length).toBe(3);
 });
 
-function setup() {
+/** A builder that can rewind (for edit): a checkpoint is how many prompts it had. */
+class RewindBackend extends FakeBackend {
+	checkpoint() {
+		return String(this.prompts.length);
+	}
+	async rewind(cp: string) {
+		this.prompts.splice(Number(cp));
+	}
+}
+
+/** events: a restored transcript. */
+function setup(o: { events?: SessionEvent[]; historyLimit?: number } = {}) {
 	const created: FakeBackend[] = [];
 	const session = new Session({
-		create: (kind, o) => {
-			const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
-			created.push(b);
-			return b;
+		create: (kind, b) => {
+			const fake = new (b.role === "builder" ? RewindBackend : FakeBackend)(kind, b.role, b.model, b.effort, [], b);
+			created.push(fake);
+			return fake;
 		},
 		parseSpec: (spec) => {
 			const [kind, model] = spec.split(":") as [BackendKind, string];
@@ -46,6 +57,8 @@ function setup() {
 		builder: { spec: "claude:opus" },
 		simplifier: { spec: "agy:gemini" },
 		rounds: 1,
+		...(o.events && { restore: { events: o.events } }),
+		...(o.historyLimit && { historyLimit: o.historyLimit }),
 	});
 	const events: SessionEvent[] = [];
 	session.subscribe((e) => events.push(e));
@@ -65,7 +78,7 @@ test("questions asked in a plain turn are emitted when the turn ends, then clear
 	}, "again"];
 	await session.chat("builder", "go");
 	const out = events.filter((e) => e.type === "outstanding-questions");
-	expect(out).toEqual([{ type: "outstanding-questions", role: "builder", questions: [{ question: "Which db?", role: "builder" }] }]);
+	expect(out).toEqual([{ type: "outstanding-questions", role: "builder", questions: [{ question: "Which db?", role: "builder" }], id: "o1" }]);
 	expect(session.history()).toContainEqual(out[0]!);
 	await session.chat("builder", "more");
 	expect(events.filter((e) => e.type === "outstanding-questions").length).toBe(1);
@@ -83,7 +96,66 @@ test("questions asked during a loop wait for the whole loop to end", async () =>
 	const out = events.filter((e) => e.type === "outstanding-questions");
 	expect(events.findIndex((e) => e.type === "outstanding-questions")).toBeGreaterThan(events.findIndex((e) => e.type === "loop-end"));
 	expect(out).toEqual([
-		{ type: "outstanding-questions", role: "builder", questions: [{ question: "Q1", role: "builder" }] },
-		{ type: "outstanding-questions", role: "simplifier", questions: [{ question: "Q2", role: "simplifier", subagent: "Explore" }] },
+		{ type: "outstanding-questions", role: "builder", questions: [{ question: "Q1", role: "builder" }], id: "o1" },
+		{ type: "outstanding-questions", role: "simplifier", questions: [{ question: "Q2", role: "simplifier", subagent: "Explore" }], id: "o2" },
 	]);
+});
+
+test("resolveOutstanding emits outstanding-resolved once and ignores unknown ids or the wrong pane", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = [async () => (ask(builder, "Which db?"), { text: "ok", stopReason: "end_turn" })];
+	await session.chat("builder", "go");
+	const resolved = () => events.filter((e) => e.type === "outstanding-resolved");
+	session.resolveOutstanding("builder", "o99", false);
+	session.resolveOutstanding("simplifier", "o1", false);
+	expect(resolved()).toEqual([]);
+	session.resolveOutstanding("builder", "o1", false);
+	session.resolveOutstanding("builder", "o1", true);
+	expect(resolved()).toEqual([{ type: "outstanding-resolved", role: "builder", id: "o1", answered: false }]);
+	expect(session.history()).toContainEqual(resolved()[0]!);
+});
+
+const outIds = (events: SessionEvent[]) => events.flatMap((e) => (e.type === "outstanding-questions" ? [e.id] : []));
+
+test("a restored session continues ids past its outstanding blocks and resolutions, and can resolve an open one", async () => {
+	const { session, builder, events } = setup({
+		events: [
+			{ type: "outstanding-questions", role: "builder", questions: [{ question: "Old?", role: "builder" }], id: "o2" },
+			// Its block was trimmed from the log; only the resolution is left.
+			{ type: "outstanding-resolved", role: "builder", id: "o5", answered: true },
+		],
+	});
+	builder.replies = [async () => (ask(builder, "New?"), { text: "ok", stopReason: "end_turn" })];
+	await session.chat("builder", "go");
+	expect(outIds(events)).toEqual(["o6"]);
+	session.resolveOutstanding("builder", "o6", false);
+	session.resolveOutstanding("builder", "o2", true);
+	expect(events.filter((e) => e.type === "outstanding-resolved").map((e) => (e as { id: string }).id)).toEqual(["o6", "o2"]);
+});
+
+test("editing a later message keeps the resolution of a block above it and drops blocks below it", async () => {
+	const { session, builder } = setup();
+	builder.replies = [async () => (ask(builder, "Q1"), { text: "ok", stopReason: "end_turn" }), async () => (ask(builder, "Q2"), { text: "ok", stopReason: "end_turn" }), "ok", "ok"];
+	await session.chat("builder", "go");
+	await session.chat("builder", "my answer"); // asks Q2: block o2 after the message
+	session.resolveOutstanding("builder", "o1", true); // resolved after the message, as Send answers does
+	const msg = session.history().find((e) => e.type === "user" && e.text === "my answer");
+	if (msg?.type !== "user" || msg.source !== "chat" || !msg.mid) throw new Error("not editable");
+	await session.edit("builder", msg.mid, "edited");
+	const h = session.history();
+	expect(outIds(h)).toEqual(["o1"]);
+	expect(h).toContainEqual({ type: "outstanding-resolved", role: "builder", id: "o1", answered: true });
+	// The dropped block can no longer be resolved.
+	session.resolveOutstanding("builder", "o2", false);
+	expect(session.history().some((e) => e.type === "outstanding-resolved" && e.id === "o2")).toBe(false);
+});
+
+test("a block trimmed from the history can still be resolved from a tab showing it", async () => {
+	const { session, builder, events } = setup({ historyLimit: 5 });
+	builder.replies = [async () => (ask(builder, "Q1"), { text: "ok", stopReason: "end_turn" }), "a", "b", "c"];
+	await session.chat("builder", "go");
+	for (const t of ["one", "two", "three"]) await session.chat("builder", t);
+	expect(outIds(session.history())).toEqual([]);
+	session.resolveOutstanding("builder", "o1", false);
+	expect(events).toContainEqual({ type: "outstanding-resolved", role: "builder", id: "o1", answered: false });
 });

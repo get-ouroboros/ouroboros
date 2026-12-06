@@ -260,6 +260,22 @@ test("dismissFeedback dismisses and restores an entry for every client; bad ones
 	}
 });
 
+test("resolveOutstanding resolves a block for every client; a malformed one is rejected", async () => {
+	// The session's own builder: `builder` may by now be a /btw chat's backend (made for the builder role too).
+	const main = (session as unknown as { backends: Record<string, FakeBackend> }).backends.builder!;
+	main.replies = [async () => (main.opts!.onOutstandingQuestion!({ question: "Tabs?", role: "builder" }), { text: "ok", stopReason: "end_turn" })];
+	const a = await connect();
+	const b = await connect();
+	await session.chat("builder", "go");
+	const block = await b.waitFor((m) => m.type === "outstanding-questions" && m.questions[0]?.question === "Tabs?");
+	a.sock.send(JSON.stringify({ type: "resolveOutstanding", role: "builder", id: block.id, answered: "no" }));
+	expect((await a.waitFor((m) => m.type === "rejected")).message).toMatch(/Bad request/);
+	a.sock.send(JSON.stringify({ type: "resolveOutstanding", role: "builder", id: block.id, answered: false }));
+	expect(await b.waitFor((m) => m.type === "outstanding-resolved")).toEqual({ type: "outstanding-resolved", role: "builder", id: block.id, answered: false });
+	a.sock.close();
+	b.sock.close();
+});
+
 const loopOff = (m: any) => m.type === "settings" && m.settings.loopEnabled === false;
 
 test("Loop on/off from one client reaches every client and is not written to the settings file", async () => {

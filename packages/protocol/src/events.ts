@@ -86,8 +86,11 @@ export type SessionEvent =
 	| { type: "phase"; text: string; role?: Role }
 	| { type: "loop-end"; rounds: number; stopped: string; costUsd?: number }
 	/** Questions the role's agents queued with submit_question, shown once the loop (or the turn, with no loop)
-	 *  finished; one event per pane. */
-	| { type: "outstanding-questions"; role: Role; questions: OutstandingQuestion[] }
+	 *  finished; one event per pane. id: set on events emitted since blocks could be resolved (older history lacks
+	 *  it), matched by outstanding-resolved. */
+	| { type: "outstanding-questions"; role: Role; questions: OutstandingQuestion[]; id?: string }
+	/** The user answered (answered: true) or dismissed the outstanding-questions block with this id. */
+	| { type: "outstanding-resolved"; role: Role; id: string; answered: boolean }
 	| { type: "permission"; id: string; role: Role; tool: string; summary: string; detail?: string; agent?: PermissionAgent }
 	| { type: "permission-resolved"; id: string; allow: boolean }
 	| { type: "question"; id: string; role: Role; questions: Question[] }

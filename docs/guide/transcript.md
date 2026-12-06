@@ -13,5 +13,7 @@ Tool calls show their full input and their result (long values truncated); when 
 
 When Claude asks you something (its `AskUserQuestion` tool), the question card is the only trace of that call in the transcript: there is no separate tool row. Once you submit, the card collapses to a read-only list of the questions and your answers follow as a chat message, one line per question (the question's header, then the chosen options, with your own text in place of "Other"); a dismissed card is marked Dismissed. This also shows on reload and in other tabs. If the questions were never shown as a card (for example with `--yolo`), they appear read-only where the call was made.
 
+Questions agents queue with `submit_question` (so they keep working) appear as an "Outstanding questions" block once the turn or loop ends. **Send answers** sends your replies to the agent and marks the block Answered; **Dismiss** closes it without answering and collapses the list. Both states are saved with the session, so a reload or another tab shows the block resolved.
+
 Assistant text streams in smoothly: incoming text is buffered and revealed a few words per frame with a soft fade-in, catching up quickly when far behind. New transcript items ease in. Both are turned off with the system's reduced-motion setting, and history shown on reload appears at once.
 
