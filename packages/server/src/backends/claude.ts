@@ -15,7 +15,7 @@ import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@get-ouroboros/ouroboros-protocol/context";
 import { parseClaudeUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
-import { GH_READ, GIT_READ, isReadOnlyCommand } from "./read-only.ts";
+import { isReadOnlyCommand, readOnlyCommandPolicy } from "./read-only.ts";
 import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
@@ -97,9 +97,11 @@ const SIMPLIFIER_ROLE =
 	"edit files: your output is findings for another agent to act on. ";
 // Left out of the role prompt when `readOnlyBash` is false (the agent has no Bash then).
 const SIMPLIFIER_BASH =
-	"Use Bash only for read-only git commands such as `git diff` and `git log` to see what changed, and read-only " +
-	"`gh` commands such as `gh pr view` and `gh api` (GET only) to read a pull request or review the task links to; " +
-	"you may chain several with `&&`, but pipes, redirects and quotes are not allowed. ";
+	"Use Bash only for read-only git commands such as `git diff`, `git log` and `git grep` to see what changed, " +
+	"read-only `gh` commands such as `gh pr view` and `gh api` (GET only) to read a pull request or review the task " +
+	"links to, `ls` and `find` (without -exec or -delete) to look around, and `rg` (without --pre) to search; you " +
+	"may chain several with `&&`, but pipes, redirects and double quotes are not allowed: put patterns in single " +
+	"quotes, e.g. `find . -name '*.ts'` or `rg 'a|b'`. ";
 const SIMPLIFIER_END = "Always print your full review in the chat reply; never save it to a file.";
 
 // The /btw side chat forks the builder's conversation, whose history reads as a stream of tasks; this keeps it
@@ -153,8 +155,9 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	reviewers?: boolean;
 	/**
 	 * Whether a read-only backend (`readOnly` or `side`; ignored otherwise) gets Bash, gated to read-only git and gh
-	 * commands. Undefined or true keeps the default. False leaves Bash out of the tools (the reviewer agent's too),
-	 * drops the gate and the Bash sentences of the role prompt. Dropping them never adds capability.
+	 * commands, `ls`, `find` and `rg`. Undefined or true keeps the default. False leaves Bash out of the tools (the
+	 * reviewer agent's too), drops the gate and the Bash sentences of the role prompt. Dropping them never adds
+	 * capability.
 	 */
 	readOnlyBash?: boolean;
 	/**
@@ -759,7 +762,7 @@ export class ClaudeBackend implements Backend {
 	}
 }
 
-/** Lets read-only agents run read-only git and gh commands without a prompt and denies every other Bash command. */
+/** Lets read-only agents run the commands isReadOnlyCommand allows without a prompt and denies every other Bash command. */
 const readOnlyBashGate =
 	(cwd: string): HookCallback =>
 	async (h) => {
@@ -767,9 +770,7 @@ const readOnlyBashGate =
 		return {
 			hookSpecificOutput: isReadOnlyCommand(command, cwd)
 				? { hookEventName: "PreToolUse", permissionDecision: "allow" }
-				: deny(
-						`Read-only agents may run only read-only git commands (${GIT_READ.join(", ")}; \`git -C <dir>\` only for a directory inside the working directory, ${cwd}) and GitHub CLI commands (gh ${GH_READ.join(", gh ")}; \`gh api\` only as a GET, without -X, -f, -F or --input), optionally chained with &&, || or ;, without pipes, redirects, quotes, backslashes or braces. Use Read, Grep and Glob for everything else.`,
-					),
+				: deny(`Read-only agents may run only ${readOnlyCommandPolicy(cwd)}. Use Read, Grep and Glob for everything else.`),
 		};
 };
 

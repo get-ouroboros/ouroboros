@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { FeedbackInput, FeedbackReport } from "@get-ouroboros/ouroboros-protocol/types";
 import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+import { readOnlyCommandPolicy } from "../src/backends/read-only.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
@@ -221,10 +222,10 @@ test("compileEntrySource embeds web files with paths relative to the out file", 
 	}
 });
 
-test("read-only agents may run only read-only git or gh commands, alone or chained", () => {
+test("read-only agents may run only read-only git, gh, ls, find or rg commands, alone or chained", () => {
 	for (const c of ["git diff", "git diff HEAD~1 -- src", "git --no-pager log --oneline -5", "git status --short", "git show abc:file.ts"])
 		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
-	for (const c of ["rm -rf x", "git commit -m x", "git diff > f", "git diff && rm x", "git diff &&", "git diff & rm x", "git diff | sh", "git status && git diff --output=f", "git status || rm x", "git status &&& git diff", "git diff --output=f", "git log $(rm x)", "git grep -O x", "git diff; ls", "git diff\nrm -rf x", "git diff --ext-diff", 'git diff "--output=f"', "git diff --out''put=f", "git diff \\--output=f", "git diff --{output=f,stat}"])
+	for (const c of ["rm -rf x", "git commit -m x", "git diff > f", "git diff && rm x", "git diff &&", "git diff & rm x", "git diff | sh", "git status && git diff --output=f", "git status || rm x", "git status &&& git diff", "git diff --output=f", "git log $(rm x)", "git grep -O x", "git diff; rm x", "git diff\nrm -rf x", "git diff --ext-diff", 'git diff "--output=f"', "git diff --out''put=f", "git diff \\--output=f", "git diff --{output=f,stat}"])
 		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
 	for (const c of ["git status --short && git diff -- packages/protocol packages/server/src/session.ts", "git status&&git diff", "git log -3 ; git diff || gh pr view 12"])
 		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
@@ -232,6 +233,39 @@ test("read-only agents may run only read-only git or gh commands, alone or chain
 		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
 	for (const c of ["gh api -X POST repos/o/r/issues", "gh api repos/o/r/issues -f title=x", "gh api -if x repos/o/r", "gh api --input f repos/o/r", "gh api --method=DELETE repos/o/r", "gh pr merge 1", "gh pr view 1 --web", "gh pr view 1 -cw", "gh pr view 1; rm x", "gh api graphql -F query=x"])
 		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
+	for (const c of ["ls", "ls -la", "ls -la packages/server/src", "ls /tmp ~ src/*.ts *", "git status && ls -R packages", "ls -1 docs; git log -3", "ls 'my dir'"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
+	for (const c of ["lsof", "lsblk", "ls > f", "ls | sh", "ls && rm x", "ls; rm -rf x", "ls $(rm x)", "ls `rm x`", "ls 'x", "ls\nrm -rf x", "ls {a,b}", "ls -la &", "sudo ls", "'ls x && rm' y"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
+	// git grep: -O and --open-files-in-pager (any prefix of it, any bundle with O) run a program.
+	for (const c of ["git grep -n foo", "git grep -n 'foo bar' -- '*.ts'", "git grep -e x -- src/*.ts", "git -C . grep -il foo", "git grep --or -e a -e b"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
+	for (const c of ["git grep -O foo", "git grep -Osh foo", "git grep -lOsh foo", "git grep --open-files-in-pager=sh x", "git grep --open=sh x", "git grep --op x", "git grep --textc x", "git blame --textco f", "git grep foo *", "git grep foo -*"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
+	// -O only names an order file for diff; --text is not --textconv.
+	for (const c of ["git diff -Oorder", "git diff --text", "git diff --no-ext-diff", "git log --oneline"]) expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
+	// find: no primary that runs a program or writes a file, and no unquoted glob that could expand into one.
+	for (const c of ["find .", "find src -name '*.ts' -type f", "find . -maxdepth 2 -newer package.json", "find src/* -type d", "find ~ -name x"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
+	for (const c of ["find . -delete", "find . -exec rm x +", "find . -execdir ls", "find . -ok rm", "find . -okdir rm", "find . -fprint f", "find . -fprint0 f", "find . -fprintf f x", "find . -fls f", "find . '-delete'", "find . -de''lete", "find . *", "find . -name *.ts", "find . -*", "find . ?", "find . [a]"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
+	// Single quotes are read literally: quoted text is checked as the program sees it.
+	for (const c of ["gh api repos/o/r/pulls --jq '.[] | .title'", "git log --format='%h %s' -3"]) expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
+	for (const c of ["'git' commit -m x", "git '--output'=f diff", "gh api repos/o/r '-XPOST'", "git diff --out'put=f'", "git diff '--o'*"]) expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
+	// Chaining operators split commands only outside single quotes.
+	for (const c of ["git grep 'return false;'", "git grep 'a && b'", "git grep 'a || b' && git status", "gh api repos/o/r/pulls --jq '.[] | select(.a && .b)'", "rg 'x;y' ; ls"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
+	for (const c of ["git diff;", "; git diff", "git diff ;; git log", "git diff || || git log", "git grep 'a' ;rm x", "git grep 'a;' && rm x", "git grep 'a' | sh", "ls |||ls", "ls &&&ls"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
+	// rg: no flag that runs a program, no unquoted glob that could expand into one.
+	for (const c of ["rg foo", "rg -n --hidden 'a|b' src", "rg -g '*.ts' -t ts foo", "rg --files src/*", "rg --pre-glob '*.pdf' x", "rg --no-search-zip x", "rg -e '-x' src"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(true);
+	for (const c of ["rg --pre cat x", "rg --pre=cat x", "rg --hostname-bin=sh x", "rg --hostname-bin sh x", "rg -z x", "rg --search-zip x", "rg -iz x", "rg x *", "rg x -*", "rg x | sh", "rgx foo"])
+		expect(isReadOnlyCommand(c, import.meta.dir)).toBe(false);
+	expect(readOnlyCommandPolicy("/w")).toContain("git grep");
+	expect(readOnlyCommandPolicy("/w")).toContain("--pre");
+	expect(readOnlyCommandPolicy("/w")).toContain("-delete");
+	expect(readOnlyCommandPolicy("/w")).toContain("/w");
 	const o = new Probe({ ...base, role: "simplifier", readOnly: true }).options();
 	expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(true);
 	expect(new Probe(base).options().hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBeFalsy();

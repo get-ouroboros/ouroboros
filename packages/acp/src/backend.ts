@@ -1,7 +1,7 @@
 // Agent Client Protocol client driving Google Antigravity through agy's built-in ACP server (`agy acp`, agy 1.5.5+),
 // or any ACP agent given by $OUROBOROS_ACP_CMD.
 
-import { isReadOnlyCommand } from "@get-ouroboros/ouroboros-server/backends/read-only";
+import { isReadOnlyCommand, readOnlyCommandPolicy } from "@get-ouroboros/ouroboros-server/backends/read-only";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-server/backends/tool-detail";
 import { homedir } from "node:os";
 import {
@@ -74,8 +74,8 @@ interface Turn {
 const MAX_DENIAL_FOLLOWUPS = 3;
 
 /** The follow-up prompt after read-only refusals: agy stops on a refusal, Claude gets the reason and goes on. */
-function deniedPrompt(denied: string[]): string {
-	return `Ouroboros refused ${denied.map((d) => `\`${d}\``).join(", ")}: as a read-only reviewer you may only read and search files and run read-only git and gh commands (such as git status, git diff, git log, git show); you may not edit files or run other commands. Do not retry or work around this. Continue with what you can do and finish your answer in the chat.`;
+function deniedPrompt(denied: string[], cwd: string): string {
+	return `Ouroboros refused ${denied.map((d) => `\`${d}\``).join(", ")}: as a read-only reviewer you may only read and search files and run ${readOnlyCommandPolicy(cwd)}; you may not edit files or run other commands. Do not retry or work around this. Continue with what you can do and finish your answer in the chat.`;
 }
 
 /** Plan mode pushes agy to put its answer in a plan document; the reader of a read-only agent is the chat. */
@@ -246,7 +246,7 @@ export class AcpBackend implements Backend {
 				}, acpTimings.watchdogMs);
 			let res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
 			for (let n = 0; n < MAX_DENIAL_FOLLOWUPS && turn.denied.length && res.stopReason === "end_turn" && !turn.cancelled && !turn.ended; n++) {
-				const text = deniedPrompt(turn.denied.splice(0));
+				const text = deniedPrompt(turn.denied.splice(0), this.opts.cwd);
 				turn.lastActivity = Date.now();
 				// The reply to the follow-up is a new message, even when no tool call came in between.
 				turn.afterTool = true;
