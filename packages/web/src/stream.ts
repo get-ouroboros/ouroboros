@@ -4,15 +4,18 @@
 import { renderRich } from "./markdown.ts";
 
 /** How long a freshly revealed run of characters takes to fade in. */
-const FADE_MS = 560;
-/** The reveal catches up with the buffer in about this long, however far behind it is. */
-const CATCH_UP_MS = 3200;
-/** Slowest reveal, in characters per second, so short replies still read as typing. */
-const MIN_RATE = 10;
+const FADE_MS = 900;
+/** Time constant of the catch-up: when behind, the reveal shows backlog / CATCH_UP_MS of the backlog per ms, so
+ * against a fast stream it settles about this far behind the buffer. */
+const CATCH_UP_MS = 2000;
+/** Base typing speed in characters per second, used when the reveal has caught up with the buffer. */
+const MIN_RATE = 90;
 
 interface StreamState {
 	text: string;
 	shown: number;
+	/** Fractional characters earned but not yet revealed; word snapping borrows from it. */
+	budget: number;
 	/** Recently revealed runs, oldest first: [length, time revealed]. */
 	fresh: [number, number][];
 	/** Shown as trimmed plain text (thinking traces) rather than rendered markdown. */
@@ -46,9 +49,12 @@ export function onStreamFrame(fn: () => void) {
  * The block's first call fixes plain and intercept for the rest of its stream. */
 export function streamText(block: HTMLElement, text: string, instant = false, plain = false, intercept?: Intercept) {
 	let st = streams.get(block);
-	if (!st) streams.set(block, (st = { text: "", shown: 0, fresh: [], plain, intercept }));
+	if (!st) streams.set(block, (st = { text: "", shown: 0, budget: 0, fresh: [], plain, intercept }));
 	st.text += text;
-	if (instant || reduceMotion.matches) st.shown = st.text.length;
+	if (instant || reduceMotion.matches) {
+		st.shown = st.text.length;
+		st.budget = 0;
+	}
 	active.add(block);
 	if (!frame) {
 		lastTime = performance.now();
@@ -57,22 +63,27 @@ export function streamText(block: HTMLElement, text: string, instant = false, pl
 }
 
 function tick(now: number) {
-	const dt = Math.min(64, now - lastTime);
+	const dt = Math.max(0, Math.min(64, now - lastTime));
 	lastTime = now;
 	for (const b of active) {
 		const st = streams.get(b)!;
 		const text = st.text;
 		const backlog = text.length - st.shown;
 		if (backlog > 0) {
-			let n = Math.max(1, Math.ceil(Math.max(backlog * (dt / CATCH_UP_MS), (MIN_RATE * dt) / 1000)));
-			// End on a word boundary when one is close, so words appear whole.
-			const end = Math.min(text.length, st.shown + n);
-			const space = text.slice(end, end + 12).search(/\s/);
-			if (space >= 0 && end < text.length) n += space;
-			const start = st.shown;
-			st.shown = Math.min(text.length, start + n);
-			if (!reduceMotion.matches) st.fresh.push([st.shown - start, now]);
+			st.budget += Math.max((backlog * dt) / CATCH_UP_MS, (MIN_RATE * dt) / 1000);
+			if (st.budget >= 1) {
+				let n = Math.floor(st.budget);
+				// End on a word boundary when one is close, so words appear whole.
+				const end = Math.min(text.length, st.shown + n);
+				const space = text.slice(end, end + 12).search(/\s/);
+				if (space >= 0 && end < text.length) n += space;
+				const start = st.shown;
+				st.shown = Math.min(text.length, start + n);
+				st.budget -= st.shown - start;
+				if (!reduceMotion.matches) st.fresh.push([st.shown - start, now]);
+			}
 		}
+		if (st.shown === text.length) st.budget = 0;
 		while (st.fresh.length && now - st.fresh[0]![1] >= FADE_MS) st.fresh.shift();
 		render(b, st, now);
 		if (st.shown === text.length && !st.fresh.length) active.delete(b);

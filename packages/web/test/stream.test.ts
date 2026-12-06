@@ -147,6 +147,15 @@ function frame(t: number) {
 function frames(n: number) {
 	for (let i = 0; i < n; i++) frame(now + 16);
 }
+/** Step frames of `step` ms until the queue empties; returns the time `textContent` first equals `full` (-1 if never). */
+function revealTime(b: Elem, full: string, step: number) {
+	let at = -1;
+	for (let i = 0; i < 100000 && rafQueue.length; i++) {
+		frame(now + step);
+		if (at < 0 && b.textContent === full) at = now;
+	}
+	return at;
+}
 /** Run 64ms frames until the reveal and fades are over; returns how many it took. */
 function flush() {
 	let n = 0;
@@ -191,15 +200,16 @@ describe("plain mode reveal", () => {
 
 	test("fade opacity rises with age and stays below 1 while fresh", () => {
 		const b = div();
-		stream(b, "abc def", false, true);
+		stream(b, "abc def ghi jkl mno pqr stu vwx yz abc def ghi jkl mno pqr stu vwx yz abc def ghi jkl mno pqr stu vwx yz", false, true);
 		frame(16);
 		const first = Number(spans(b)[0]!.style.opacity);
-		frame(16 + 280); // half of FADE_MS old; "abc" still the oldest run kept
-		const mid = spans(b).map((s) => Number(s.style.opacity));
-		expect(mid.every((o) => o > first && o < 1)).toBe(true);
+		frames(28); // 448ms later, about half of FADE_MS; the "abc" run is still the oldest one kept
+		const mid = Number(spans(b)[0]!.style.opacity);
+		expect(spans(b)[0]!.textContent).toBe("abc");
+		expect(mid > first && mid < 1).toBe(true);
 	});
 
-	test("the reveal finishes in about CATCH_UP_MS and later frames add nothing", () => {
+	test("the whole text is shown once the reveal and fades are over, and the stream keeps it", () => {
 		const b = div();
 		const text = "lorem ipsum dolor sit amet ".repeat(8).trim();
 		stream(b, text, false, true);
@@ -207,13 +217,41 @@ describe("plain mode reveal", () => {
 		expect(b.textContent).toBe(text);
 		expect(streamedText(b as unknown as HTMLElement)).toBe(text);
 	});
+
+	for (const step of [16, 8]) {
+		test(`a short reply is typed at about MIN_RATE (90 chars/s) with ${step}ms frames`, () => {
+			const b = div();
+			const text = "the quick brown fox jumps over the lazy dog ok"; // 46 chars
+			stream(b, text, false, true);
+			const at = revealTime(b, text, step);
+			const expected = (text.length / 90) * 1000;
+			expect(at).toBeGreaterThan(expected * 0.8);
+			expect(at).toBeLessThan(expected * 1.2);
+		});
+	}
+
+	test("a long burst is limited by CATCH_UP_MS, slower than a word a frame, and frame-rate independent", () => {
+		const text = "lorem ipsum dolor sit amet ".repeat(75).trim(); // ~2000 chars
+		const times = [16, 8].map((step) => {
+			rafQueue = [];
+			now = 0;
+			const b = div();
+			stream(b, text, false, true);
+			return revealTime(b, text, step);
+		});
+		const [t16, t8] = times as [number, number];
+		// A word per 16ms frame (~6 chars) would take ~5s; the proportional catch-up is slower, but bounded.
+		expect(t16).toBeGreaterThan(5500);
+		expect(t16).toBeLessThan(9000);
+		expect(Math.abs(t16 - t8)).toBeLessThan(t16 * 0.1);
+	});
 });
 
 describe("plain mode trimming", () => {
 	test("leading and trailing whitespace is never shown, however far the reveal is", () => {
 		const b = div();
 		stream(b, "\n\n  hi there  \n\n", false, true);
-		for (let i = 0; i < 40 && rafQueue.length; i++) {
+		for (let i = 0; i < 80 && rafQueue.length; i++) {
 			frame(now + 16);
 			expect(b.textContent).toBe(b.textContent.trim());
 			expect("hi there".startsWith(b.textContent)).toBe(true);
@@ -232,12 +270,15 @@ describe("plain mode trimming", () => {
 
 	test("trailing whitespace is taken off the newest run first", () => {
 		const b = div();
-		// Frame 1 shows "ab" (word extended). Frame 2 adds the single space after it, which is trimmed away,
-		// so the whole fade must stay on "ab" and nothing may be wrapped beyond the text that exists.
-		stream(b, "ab cd", false, true);
+		// Frame 1 shows "ab" (word extended). The spaces after it come a few frames later (the word borrowed
+		// its credit) and is trimmed away, so the whole fade must stay on "ab" and nothing may be wrapped
+		// beyond the text that exists.
+		stream(b, "ab   cd", false, true);
 		frame(16);
 		expect(b.out).toBe("<div><span o=0.100>ab</span></div>");
 		frame(32);
+		expect(b.textContent).toBe("ab"); // still in debt: nothing new yet
+		frame(48);
 		expect(b.textContent).toBe("ab");
 		expect(spans(b).map((s) => s.textContent)).toEqual(["ab"]);
 		// The first run is older, so it is a little more opaque than at birth.
@@ -246,7 +287,7 @@ describe("plain mode trimming", () => {
 
 	test("crossing a whitespace gap, the faded tail is always shown text and never empty", () => {
 		const b = div();
-		// 60 x's then 6 spaces then "tail": early frames reveal 2-3 characters each, so the whitespace
+		// 60 x's then 6 spaces then "tail": each frame reveals about 5 characters, so the whitespace
 		// gap is crossed by several runs and every frame has some trailing whitespace to take off.
 		const text = `${"x".repeat(60)}${" ".repeat(6)}tail`;
 		stream(b, text, false, true);
@@ -272,12 +313,13 @@ describe("plain mode trimming", () => {
 		const b = div();
 		stream(b, "abc   def", false, true);
 		frame(16); // "abc"
-		frame(32); // one space
-		frame(48); // another space
+		frame(32); // nothing: the word borrowed ahead
+		frame(48); // one space
+		frame(64); // another space
 		expect(b.textContent).toBe("abc");
 		expect(spans(b).map((s) => s.textContent)).toEqual(["abc"]);
-		// Both whitespace runs were deducted, leaving only the "abc" run (opacity by its age, 32ms).
-		expect(Number(spans(b)[0]!.style.opacity)).toBeCloseTo(0.1 + 0.9 * (1 - (1 - 32 / 560) ** 2), 2);
+		// Both whitespace runs were deducted, leaving only the "abc" run (opacity by its age, 48ms).
+		expect(Number(spans(b)[0]!.style.opacity)).toBeCloseTo(0.1 + 0.9 * (1 - (1 - 48 / 900) ** 2), 2);
 	});
 });
 
