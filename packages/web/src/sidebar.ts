@@ -317,6 +317,11 @@ async function closeSession(session: SessionSummary) {
 	if (fallback) switchSession(fallback);
 }
 
+/** Close the drawer on narrow screens (a new session is on its way); the wide-screen sidebar stays as it is. */
+export function closeDrawer() {
+	if (narrow.matches && isShown()) setShown(false);
+}
+
 /** Close the session on show (the composer's /exit). */
 export async function closeCurrentSession(): Promise<void> {
 	if (onShow) await closeSession(onShow.session);

@@ -172,6 +172,14 @@ export const primaryPane = (): Pane | undefined => {
 	const r = primaryRole();
 	return r ? panes[r] : undefined;
 };
+/** Put the cursor in the primary pane's composer, picking its tab first (narrow screens show one pane). False before it exists. */
+export function focusPrimaryPane(): boolean {
+	const p = primaryPane();
+	if (!p) return false;
+	selectTab(p.role);
+	p.input.focus();
+	return true;
+}
 /** The panes on show, in order. */
 const shownPanes = () => paneRoles().flatMap((r) => (panes[r] ? [panes[r]] : []));
 /** Loop as it applies: off when the session doesn't have the feature, whatever the preference says. */

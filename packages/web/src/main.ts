@@ -12,9 +12,9 @@ import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
-import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
+import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { initSettings, openSettings, renderSettings } from "./settings.ts";
-import { initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
+import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
 import { setCommandRunner } from "./markdown.ts";
 import { handleTerminalMessage, initTerminal, runInTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
@@ -81,7 +81,7 @@ let pendingReplay: ServerMessage[] | undefined;
 /** The server version and process id first seen by this page load. */
 let seenVersion: string | undefined;
 let seenBoot: string | undefined;
-/** Whether the primary composer got focus after its pane was first made. */
+/** Whether the primary composer got focus after its pane was first made, or after this page started a session. */
 let focused = false;
 
 function replay(events: ServerMessage[]) {
@@ -108,10 +108,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			pendingReplay = undefined;
 			if (events) replay(events);
 			renderState(!events);
-			if (!focused && primaryPane()) {
-				focused = true;
-				primaryPane()!.input.focus();
-			}
+			if (!focused) focused = focusPrimaryPane();
 			placeComposerButtons(primaryPane()?.send, primaryPane()?.input);
 			notifyState(m.state);
 			break;
@@ -176,6 +173,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			// The reply to /rc or /restart; its promise (extend.ts request) consumes it.
 			break;
 		case "sessionCreated":
+			// The reply to this page's new session (Ctrl+N, a folder's +, /new, /fork): type into it once its state arrives.
+			focused = false;
+			closeDrawer();
 			switchSession(m.id);
 			// A fork whose agents couldn't all continue the conversation.
 			if (m.note) flash(m.note);
