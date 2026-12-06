@@ -95,6 +95,21 @@ const SIMPLIFIER_APPEND =
 	"you may chain several with `&&`, but pipes, redirects and quotes are not allowed. " +
 	"Always print your full review in the chat reply; never save it to a file.";
 
+// The /btw side chat forks the builder's conversation, whose history reads as a stream of tasks; this keeps it
+// answering questions instead of carrying them out or delegating them.
+const SIDE_APPEND =
+	"You are answering a side question (/btw) the user asked alongside the main conversation, which another agent " +
+	"carries on. Answer it directly and concisely in the chat, from the conversation so far and by reading the code " +
+	"if needed. Don't carry out tasks, neither this question nor ones from earlier in the conversation: don't edit " +
+	"files, don't change anything, don't delegate or spawn subagents. If the user asks for a change, explain how it " +
+	"could be done; they'll ask the main agent for it.";
+
+// Put in front of each side prompt (see TASK_NOTE): the forked history is full of tasks, and without this the
+// question can be taken for one more.
+const SIDE_NOTE =
+	"<system-reminder>\nThe message below is a side question to answer in the chat, not a task to act on or " +
+	"delegate. Don't edit files or spawn subagents.\n</system-reminder>\n\n";
+
 const REVIEWERS_NOTE =
 	"After reading enough of the codebase to see the change's shape, always spawn at least one read-only `reviewer` " +
 	"subagent with the Agent tool for the correctness check: one covering the whole change for a small change, or, " +
@@ -123,7 +138,7 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	side?: boolean;
 	/**
 	 * The note put in front of each prompt (see TASK_NOTE): a string replaces it, false drops it. Undefined keeps the
-	 * default: the note for the builder, none for the read-only simplifier.
+	 * default: the note for the builder, a side-question note for a /btw side chat, none for the read-only simplifier.
 	 */
 	taskNote?: string | false;
 	/**
@@ -134,8 +149,9 @@ export interface ClaudeBackendOptions extends BackendOptions {
 }
 
 /** The note put in front of each prompt for these options; "" for none. */
-export function taskNoteFor({ taskNote, readOnly }: Pick<ClaudeBackendOptions, "taskNote" | "readOnly">): string {
+export function taskNoteFor({ taskNote, readOnly, side }: Pick<ClaudeBackendOptions, "taskNote" | "readOnly" | "side">): string {
 	if (taskNote !== undefined) return taskNote || "";
+	if (side) return SIDE_NOTE;
 	return readOnly ? "" : TASK_NOTE;
 }
 
@@ -571,11 +587,13 @@ export class ClaudeBackend implements Backend {
 	}
 
 	protected buildOptions(abort: AbortController): Options {
-		const { readOnly, yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
+		const { yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
+		// A /btw side chat is read-only whatever the factory passed.
+		const readOnly = this.opts.readOnly || !!this.opts.side;
 		let agents: Options["agents"]; // this query's agent definitions, after configure
 		// The simplifier (not a /btw side chat, also read-only) may split its review among reviewer subagents.
 		const reviewers = readOnly && !this.opts.side;
-		const role = readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
+		const role = this.opts.side ? SIDE_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
 		const base = reviewers ? `${role} ${REVIEWERS_NOTE}` : role;
 		const append = this.questions ? `${base}\n\n${QUESTION_NOTE}` : base;
 		const options: Options = {
@@ -596,6 +614,8 @@ export class ClaudeBackend implements Backend {
 		else {
 			options.tools = [...READ_ONLY_TOOLS, ...(reviewers ? ["Agent"] : [])];
 			if (reviewers) options.agents = { reviewer: REVIEWER };
+			// A side chat never delegates, whatever its forked history did.
+			if (this.opts.side) options.disallowedTools = ["Agent", "Task"];
 		}
 		if (onFeedback) {
 			// A fresh server per query: an SDK server instance is bound to the query that connects it.

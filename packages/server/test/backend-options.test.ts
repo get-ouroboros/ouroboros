@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { FeedbackInput, FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
-import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
@@ -77,6 +77,27 @@ test("the read-only simplifier may spawn read-only reviewer subagents; a side ch
 	expect(side.agents).toBeUndefined();
 	expect(side.hooks?.PreToolUse?.some((m) => m.matcher === "^(Agent|Task)$")).toBeFalsy();
 	expect(appendOf(side)).not.toContain("`reviewer` subagents");
+});
+
+test("a side chat gets the side-question prompt and note, and may not delegate", () => {
+	const side = new Probe({ ...base, readOnly: true, side: true }).options();
+	expect(appendOf(side)).toContain("side question (/btw)");
+	expect(appendOf(side)).toContain("don't delegate or spawn subagents");
+	expect(appendOf(side)).not.toContain("You are a reviewer");
+	expect(side.disallowedTools).toEqual(expect.arrayContaining(["Agent", "Task"]));
+	expect(new Probe({ ...base, readOnly: true }).options().disallowedTools).toBeUndefined();
+	// side implies read-only even if the factory left readOnly off
+	const loose = new Probe({ ...base, readOnly: false, side: true }).options();
+	expect(loose.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
+	expect(loose.agents).toBeUndefined();
+	expect(loose.disallowedTools).toEqual(["Agent", "Task"]);
+	expect(loose.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(true);
+	const note = taskNoteFor({ readOnly: true, side: true });
+	expect(note).toContain("side question");
+	expect(taskNoteFor({ readOnly: true, side: true, taskNote: "mine" })).toBe("mine");
+	expect(taskNoteFor({ readOnly: true, side: true, taskNote: false })).toBe("");
+	expect(taskNoteFor({ readOnly: true })).toBe("");
+	expect(taskNoteFor({ readOnly: false })).toContain("is a task");
 });
 
 test("listFeedback adds list_feedback to the harness server, pre-allows it (read-only too) and extends the note", () => {
