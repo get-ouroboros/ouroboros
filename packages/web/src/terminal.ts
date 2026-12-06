@@ -4,10 +4,11 @@
 import type { TerminalMessage } from "@zolbooo/ouroboros-protocol";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
-import { flash, isOnline, send } from "./connection.ts";
+import { flash, isOnline, send, sessionId } from "./connection.ts";
 import { $, el, icon, ui } from "./dom.ts";
 import { primaryPane } from "./panes.ts";
 import { pref, storageKey } from "./store.ts";
+import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
 import s from "./terminal.module.css";
 
 const openPref = pref("ouroboros.terminal", "closed", ["open", "closed"]);
@@ -27,6 +28,14 @@ let fit: FitAddon | undefined;
 let loading: Promise<void> | undefined;
 let isOpen = false;
 let height = DEFAULT_HEIGHT;
+
+// Predictive local echo (see localEcho.ts): typed printable characters are shown dimmed in an overlay at the cursor
+// (never written into xterm's buffer) until the shell's echo confirms them, so a slow connection shows that the input
+// is buffered.
+const echo = new LocalEcho();
+let overlay: HTMLElement;
+let latencyLabel: HTMLElement;
+let screen: HTMLElement | null = null;
 
 /** The visual viewport: on iOS an on-screen keyboard shrinks it (and the body, keyboard.ts) but not innerHeight. */
 const maxHeight = () => Math.max(MIN_HEIGHT, Math.floor((visualViewport?.height ?? innerHeight) * MAX_SHARE));
@@ -80,6 +89,60 @@ function theme(): { fontFamily: string; theme: NonNullable<ConstructorParameters
 	};
 }
 
+/** Redraws the overlay's characters and puts it at the cursor; hidden when empty, scrolled away or in a full-screen app. */
+function renderOverlay(rebuild = true) {
+	if (!overlay) return;
+	const { pending } = echo.view(isOnline());
+	if (rebuild) overlay.replaceChildren(...[...pending].map((ch) => el("span", null, ch)));
+	updateIndicator();
+	if (!pending || !term) {
+		overlay.hidden = true;
+		return;
+	}
+	screen ??= host.querySelector<HTMLElement>(".xterm-screen");
+	const b = term.buffer.active;
+	const row = b.baseY + b.cursorY - b.viewportY;
+	if (!screen || b.type !== "normal" || row < 0 || row >= term.rows || !screen.clientWidth) {
+		overlay.hidden = true;
+		return;
+	}
+	const cellW = screen.clientWidth / term.cols;
+	const cellH = screen.clientHeight / term.rows;
+	const hr = host.getBoundingClientRect();
+	const sr = screen.getBoundingClientRect();
+	const x = b.cursorX * cellW;
+	overlay.hidden = false;
+	overlay.style.left = `${sr.left - hr.left + x}px`;
+	overlay.style.top = `${sr.top - hr.top + row * cellH}px`;
+	overlay.style.maxWidth = `${Math.max(0, screen.clientWidth - x)}px`;
+	overlay.style.setProperty("--cell-w", `${cellW}px`);
+	overlay.style.setProperty("--cell-h", `${cellH}px`);
+}
+
+/** The header label: the smoothed latency while predictions are on, or the offline notice. */
+function updateIndicator() {
+	if (!latencyLabel) return;
+	const offline = isOpen && !isOnline();
+	const latency = isOpen && !offline ? echo.view(true).latency : undefined;
+	latencyLabel.hidden = !offline && latency === undefined;
+	latencyLabel.classList.toggle(s.offline!, offline);
+	latencyLabel.textContent = offline ? "Offline · input queued" : `${latency} ms`;
+}
+
+/** Handles typed input: predicts it, then sends it (or queues it while the connection is down). */
+function typed(data: string) {
+	const { send: out } = echo.input(data, {
+		online: isOnline(),
+		normalBuffer: term?.buffer.active.type === "normal",
+		open: isOpen,
+		session: sessionId,
+		now: performance.now(),
+	});
+	if (out !== undefined) send({ type: "termInput", data: out });
+	renderOverlay();
+	setTimeout(() => echo.expire(performance.now()) && renderOverlay(), PREDICTION_TTL + 50);
+}
+
 function sendSize() {
 	if (term && isOnline()) send({ type: "termResize", cols: term.cols, rows: term.rows });
 }
@@ -96,12 +159,16 @@ function ensureTerm(): Promise<void> {
 		// Ctrl+` toggles the panel (see initTerminal); keep it from reaching the shell as a NUL byte.
 		x.attachCustomKeyEventHandler((ev) => !isToggleKey(ev));
 		x.onData((data) => {
-			if (isOnline()) send({ type: "termInput", data });
+			typed(data);
 		});
+		x.onRender(() => renderOverlay(false));
+		x.onScroll(() => renderOverlay(false));
+		x.onCursorMove(() => renderOverlay(false));
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		x.onResize(() => {
 			clearTimeout(timer);
 			timer = setTimeout(sendSize, 100);
+			renderOverlay(false);
 		});
 		term = x;
 		fit = f;
@@ -132,6 +199,8 @@ async function setOpen(open: boolean, focus = true) {
 	toggle.setAttribute("aria-expanded", String(open));
 	openPref.set(open ? "open" : "closed");
 	if (!open) {
+		echo.clear();
+		renderOverlay();
 		if (isOnline()) send({ type: "termDetach" });
 		// Focus left with the hidden panel; hand it back to the composer.
 		if (focus) primaryPane()?.input.focus();
@@ -147,6 +216,7 @@ async function setOpen(open: boolean, focus = true) {
 	}
 	// Closed again while the modules loaded.
 	if (!isOpen) return;
+	updateIndicator();
 	attach();
 	if (focus) term!.focus();
 }
@@ -225,9 +295,16 @@ export function initTerminal() {
 	close.setAttribute("aria-label", "Hide the terminal");
 	close.append(icon("cross"));
 	close.addEventListener("click", () => void setOpen(false));
-	head.append(el("span", s.label, "Terminal"), cwdLabel, restart, close);
+	latencyLabel = el("span", s.latency);
+	latencyLabel.hidden = true;
+	latencyLabel.title = "Round-trip latency; typed input is shown dimmed until the shell echoes it";
+	head.append(el("span", s.label, "Terminal"), cwdLabel, latencyLabel, restart, close);
 
 	host = el("div", s.host);
+	overlay = el("div", s.predicted);
+	overlay.hidden = true;
+	overlay.setAttribute("aria-hidden", "true");
+	host.append(overlay);
 	panel.append(handle, head, host);
 	document.body.append(panel);
 
@@ -261,9 +338,18 @@ export function syncTerminalCwd(cwd: string) {
 	cwdLabel.title = cwd;
 }
 
-/** The socket (re)connected: attach again, which replays the scrollback. */
+/** The socket (re)connected: attach again, which replays the scrollback, then send what was typed while offline. */
 export function terminalConnected() {
 	attach();
+	// Offline input goes to the session it was typed in, or nowhere.
+	const queued = echo.reconnect(sessionId, isOpen);
+	if (queued) send({ type: "termInput", data: queued });
+	renderOverlay();
+}
+
+/** The socket dropped: typed input is queued from now on, and predictions show regardless of latency. */
+export function terminalDisconnected() {
+	renderOverlay();
 }
 
 /** Routes a termData / termExit message to the terminal. */
@@ -274,6 +360,14 @@ export function handleTerminalMessage(m: TerminalMessage) {
 		return;
 	}
 	if (!term) return;
-	if (m.reset) term.reset();
-	term.write(m.data);
+	if (m.reset) {
+		term.reset();
+		echo.reset();
+		renderOverlay();
+		term.write(m.data);
+		return;
+	}
+	// xterm parses writes asynchronously: confirm and reposition the overlay once the cursor has moved.
+	const commit = echo.receive(m.data, performance.now());
+	term.write(m.data, () => renderOverlay(commit()));
 }

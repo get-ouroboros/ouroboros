@@ -16,7 +16,7 @@ import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes
 import { initSettings, renderSettings } from "./settings.ts";
 import { initSidebar, renderSessions, setVersion } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
-import { handleTerminalMessage, initTerminal, syncTerminalCwd, terminalConnected } from "./terminal.ts";
+import { handleTerminalMessage, initTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
 /** `animateTitle` is false for the state that follows a session's history, so its title appears without typing. */
@@ -190,6 +190,7 @@ if (token) {
 		},
 		close: () => {
 			renderState();
+			terminalDisconnected();
 			notifyConnection(false);
 		},
 	});

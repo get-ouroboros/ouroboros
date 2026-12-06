@@ -11,8 +11,14 @@
 .head { display: flex; align-items: center; gap: 8px; flex: none; padding: 4px 8px 4px 16px; min-width: 0; }
 .label { font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); flex: none; }
 .cwd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.latency { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.latency.offline { color: var(--danger); }
 .action { flex: none; display: grid; place-items: center; padding: 4px; border-radius: 6px; color: var(--muted); }
 /* the header button, like the Sessions one */
 .toggle { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 4px 10px; }
 .toggle[aria-expanded="true"] { color: var(--text); background: var(--raised); }
-.host { flex: 1; min-height: 0; min-width: 0; padding: 0 0 6px 16px; overflow: hidden; }
+.host { position: relative; flex: 1; min-height: 0; min-width: 0; padding: 0 0 6px 16px; overflow: hidden; }
+/* Predicted (not yet echoed) input, over the xterm screen at the cursor: terminal foreground at half strength. */
+.predicted { position: absolute; z-index: 2; display: flex; overflow: hidden; white-space: pre; pointer-events: none; font-family: var(--mono); font-size: 13px; line-height: var(--cell-h); color: color-mix(in srgb, var(--text) 50%, transparent); }
+.predicted[hidden] { display: none; }
+.predicted span { flex: none; width: var(--cell-w); height: var(--cell-h); background: var(--sunken); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
