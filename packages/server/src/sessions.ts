@@ -4,7 +4,7 @@
 import { newSessionId } from "./persist.ts";
 import type { Session, SessionFork } from "./session.ts";
 import { sep } from "node:path";
-import type { DirListing, SessionSummary } from "@zolbooo/ouroboros-protocol/types";
+import type { DirListing, PeerWaitResult, SessionSummary } from "@zolbooo/ouroboros-protocol/types";
 import { listDirs, resolveWorkspace } from "./workspace.ts";
 
 export interface ManagedSession {
@@ -23,6 +23,11 @@ export class SessionManager {
 	private entries = new Map<string, ManagedSession & { unsub: () => void }>();
 	private listeners = new Set<(e: ManagerEvent) => void>();
 	private seenFolders = new Set<string>();
+	/** Ids whose agent is inside waitForPeers -> the place in line (from waitSeq) its waits share, and how many are pending. */
+	private waiting = new Map<string, { ticket: number; count: number }>();
+	private waitSeq = 0;
+	/** The pending waits' re-check callbacks. */
+	private rechecks = new Set<() => void>();
 
 	/** `build` makes the sessions created by create(); without it only add() works. `root` is the workspace root:
 	 *  with it, create() and dirs() can open directories inside it. `folders` are the folders a resumed workspace
@@ -142,7 +147,7 @@ export class SessionManager {
 		if (!peers.length) return undefined;
 		const same = peers.every((e) => e.session.cwd === cwd);
 		const lines = peers.map(
-			({ session: s }) => `- ${oneLine(s.title ?? s.lastTask ?? "Untitled session")} (${s.busy ? "busy" : "idle"}${s.cwd === cwd ? "" : `, in ${s.cwd}`})`,
+			(e) => `- ${peerLabel(e.session, cwd, e.session.busy ? (this.waiting.has(e.id) ? "waiting" : "busy") : "idle")}`,
 		);
 		// Tagged as context so the listed tasks aren't read as part of (or instead of) the user's request that follows.
 		return (
@@ -154,18 +159,84 @@ export class SessionManager {
 		);
 	}
 
+	/** Waits until no session in a directory overlapping `id`'s is busy, at most `timeoutMs`, or until `signal` aborts
+	 *  (or session `id` is closed). Waits are served in the order they began: a busy peer whose agent started waiting
+	 *  after this session did is not waited for (it waits for this session in turn), so sessions waiting on each other
+	 *  go one at a time and never deadlock. */
+	waitForPeers(id: string, timeoutMs: number, signal: AbortSignal): Promise<PeerWaitResult> {
+		const none = { finished: [], busy: [], waiting: [] };
+		if (signal.aborted) return Promise.resolve({ ended: "aborted", ...none });
+		const cwd = this.entries.get(id)?.session.cwd;
+		if (cwd === undefined) return Promise.resolve({ ended: "idle", ...none });
+		// A session already waiting (a parallel call) keeps its place in line.
+		const ticket = this.waiting.get(id)?.ticket ?? this.waitSeq + 1;
+		const label = ({ session }: ManagedSession) => peerLabel(session, cwd);
+		const peers = () => {
+			const busy = this.all().filter((e) => e.id !== id && e.session.busy && overlaps(e.session.cwd, cwd));
+			const later = (e: ManagedSession) => (this.waiting.get(e.id)?.ticket ?? 0) > ticket;
+			return { blocking: busy.filter((e) => !later(e)), waiting: busy.filter(later) };
+		};
+		const start = peers();
+		if (!start.blocking.length) return Promise.resolve({ ended: "idle", ...none, waiting: start.waiting.map(label) });
+		const waitedOn = new Map(start.blocking.map((e) => [e.id, label(e)]));
+		return new Promise((resolve) => {
+			const entry = this.waiting.get(id);
+			if (entry) entry.count++;
+			else this.waiting.set(id, { ticket: (this.waitSeq = ticket), count: 1 });
+			let over = false;
+			const done = (ended: PeerWaitResult["ended"]) => {
+				if (over) return;
+				over = true;
+				clearTimeout(timer);
+				signal.removeEventListener("abort", onAbort);
+				this.rechecks.delete(check);
+				const now = peers();
+				const still = new Set([...now.blocking, ...now.waiting].map((e) => e.id));
+				const finished = [...waitedOn].filter(([peer]) => !still.has(peer)).map(([, l]) => l);
+				resolve({ ended, finished, busy: now.blocking.map(label), waiting: now.waiting.map(label) });
+				const w = this.waiting.get(id)!;
+				if (--w.count === 0) this.waiting.delete(id);
+				this.recheckWaits();
+			};
+			const check = () => {
+				if (!this.entries.has(id)) done("aborted");
+				else if (!peers().blocking.length) done("idle");
+			};
+			const onAbort = () => done("aborted");
+			const timer = setTimeout(() => done("timeout"), timeoutMs);
+			signal.addEventListener("abort", onAbort);
+			this.rechecks.add(check);
+			// This session now counts as waiting, which may be what an earlier wait was held up by.
+			this.recheckWaits();
+		});
+	}
+
+	/** Re-checks every pending waitForPeers, after a session or the set of waiting sessions changed. */
+	private recheckWaits() {
+		for (const fn of this.rechecks) fn();
+	}
+
 	private keyOf(id: string, s: Session) {
 		return JSON.stringify({ id, ...s.summary() });
 	}
 
 	private emit(e: ManagerEvent) {
 		for (const fn of this.listeners) fn(e);
+		// A new session starts idle, so only changes and removals can end a wait.
+		if (e.type !== "added") this.recheckWaits();
 	}
 }
 
 /** Whether one directory is, is inside, or contains the other. */
 const overlaps = (a: string, b: string) => inside(a, b) || inside(b, a);
 const inside = (x: string, y: string) => x === y || x.startsWith(y.endsWith(sep) ? y : y + sep);
+
+/** A peer in a note or wait result: its title or task, and where it is when that differs from `cwd`. */
+const peerLabel = (s: Session, cwd: string, status?: string) => {
+	const where = s.cwd === cwd ? "" : `in ${s.cwd}`;
+	const extra = [status, where].filter(Boolean).join(", ");
+	return `${oneLine(s.title ?? s.lastTask ?? "Untitled session")}${extra && ` (${extra})`}`;
+};
 
 const oneLine = (text: string) => {
 	const line = text.trim().split("\n", 1)[0]!.trim();

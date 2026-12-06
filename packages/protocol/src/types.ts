@@ -290,6 +290,20 @@ export interface BackendOptions {
 	onOutstandingQuestion?: (q: OutstandingQuestion) => void;
 }
 
+/** How a SessionManager.waitForPeers wait ended. Peers are one-line labels: a title or task, with the directory when
+ *  it differs from the waiting session's. */
+export interface PeerWaitResult {
+	/** Why it ended: every peer is idle (or waiting behind this one), the timeout ran out, or the signal aborted. */
+	ended: "idle" | "timeout" | "aborted";
+	/** Peers that were busy when the wait began and have since gone idle or closed. */
+	finished: string[];
+	/** Peers still busy when it ended (empty when ended is "idle"). */
+	busy: string[];
+	/** Busy peers whose agent started waiting after this one did: not waited for, since they wait for this session in
+	 *  turn (waits are served in the order they began, so sessions waiting on each other never deadlock). */
+	waiting: string[];
+}
+
 export interface Backend {
 	readonly kind: BackendKind;
 	readonly role: Role;
