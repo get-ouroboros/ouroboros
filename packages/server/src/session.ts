@@ -669,13 +669,13 @@ export class Session {
 		}
 	}
 
-	/** Runs a reset when text is one: /clear resets the role it is sent from, /clear-all every pane (/new opens a new
+	/** Runs a reset when text is one: /clear resets the role it is sent from, /clear-all (or /ca) every pane (/new opens a new
 	 *  session in the web client instead). Undefined when text is not a reset command or has attachments. */
 	private resetIfCommand(role: Role, text: string | undefined, attached: boolean): Promise<void> | undefined {
 		if (attached) return undefined;
 		const t = text?.trim();
 		if (t === "/clear") return this.reset(role);
-		if (t === "/clear-all") return this.reset();
+		if (t === "/clear-all" || t === "/ca") return this.reset();
 		return undefined;
 	}
 

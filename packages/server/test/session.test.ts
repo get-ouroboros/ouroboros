@@ -295,6 +295,14 @@ test("/clear-all resets both agents and clears their history", async () => {
 	expect(session.history().some((e) => "role" in e && e.type === "user")).toBe(false);
 });
 
+test("/ca is an alias for /clear-all", async () => {
+	const { session, builder, simplifier } = setup();
+	await session.chat("builder", "hi");
+	await session.chat("builder", "/ca");
+	expect([builder.resets, simplifier.resets]).toEqual([1, 1]);
+	expect(session.history().some((e) => "role" in e && e.type === "user")).toBe(false);
+});
+
 test("/clear works while the other agent is busy; /clear-all is refused", async () => {
 	const { session, builder, simplifier } = setup();
 	await session.chat("builder", "hi");

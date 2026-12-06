@@ -29,7 +29,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset this agent" },
-	{ name: "/clear-all", hint: "Reset every agent" },
+	{ name: "/clear-all", aliases: ["/ca"], hint: "Reset every agent" },
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh) },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
