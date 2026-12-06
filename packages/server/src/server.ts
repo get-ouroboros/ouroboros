@@ -266,7 +266,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				// Every direct reply echoes the request id, unless it carries an `id` of its own.
 				const reply = (msg: unknown) => send(withId(msg, reqId));
-				handle(sessions, ws, terminals, settings, clickUrl, feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				handle(handleCtx, ws, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -307,6 +307,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
+	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -401,8 +402,22 @@ const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e in
 const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
 	m.prompt ? (m.loop ? s.startLoop(m.prompt) : s.chat(s.primary, m.prompt)) : undefined;
 
+/** What the message handler needs from the server: set up once per server. */
+interface HandleContext {
+	sessions: SessionManager;
+	terminals: TerminalManager;
+	settings: SettingsStore | undefined;
+	clickUrl: () => string | undefined;
+	feedback: FeedbackStore | undefined;
+	workspacePrefs: WorkspacePrefsStore | undefined;
+	onMessage: ServerOptions<never>["onMessage"];
+	onEnableRemote: (() => Promise<string>) | undefined;
+	requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined;
+}
+
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
-async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<WsData>, terminals: TerminalManager, settings: SettingsStore | undefined, clickUrl: () => string | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+	const { sessions, terminals, settings, clickUrl, feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	if (m.type === "active") {
