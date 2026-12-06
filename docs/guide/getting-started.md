@@ -6,7 +6,7 @@ A small coding-agent harness with a local web UI. Its main feature is the builde
 
 - [Bun](https://bun.sh), only to run from source (the prebuilt executable bundles it)
 - For Claude models (the Claude Agent SDK): a Claude Code login, or `ANTHROPIC_API_KEY` set
-- For Antigravity models: `agy` installed and signed in
+- For Antigravity models: `agy` 1.5.5 or newer installed and signed in (`agy update` upgrades it)
 
 ## Installing
 

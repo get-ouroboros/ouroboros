@@ -1,7 +1,11 @@
 // Minimal ACP agent over stdio for tests. Prompts containing SLOW wait for session/cancel,
 // QUIET do the same without replying first (like agy before it has started the conversation),
 // FAIL return a JSON-RPC error, DIE make the process exit mid-turn,
-// HANG/HANGCHILD reply then never finish (HANGCHILD waits on a child process), ignoring cancel.
+// HANG/HANGCHILD reply then never finish (HANGCHILD waits on a child process), ignoring cancel,
+// SILENT never replies at all and ignores cancel (a stuck agy),
+// PERM <kind> <command or path> asks session/request_permission and reports the outcome,
+// INTERACT asks a single-choice question as an interaction_ permission request,
+// ELICIT asks questions with elicitation/create and reports the reply (SAY ELICIT writes text first).
 
 import {
 	agent,
@@ -15,6 +19,7 @@ import {
 interface MockSession {
 	model: string;
 	mode: string;
+	thought: string;
 	cancel?: () => void;
 }
 
@@ -32,8 +37,18 @@ function configOptions(s: MockSession): SessionConfigOption[] {
 			options: [
 				{ value: "fake-small", name: "Fake Small" },
 				{ value: "fake-large", name: "Fake Large" },
-			],
-		},
+					{ value: "gemini-4-neon", name: "Gemini 4 Neon" },
+					{ value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+				],
+			},
+			{
+				id: "thought_level",
+				name: "Thought level",
+				category: "thought_level",
+				type: "select",
+				currentValue: s.thought,
+				options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+			},
 		{
 			id: "mode",
 			name: "Mode",
@@ -43,10 +58,25 @@ function configOptions(s: MockSession): SessionConfigOption[] {
 			options: [
 				{ value: "default", name: "Default" },
 				{ value: "plan", name: "Plan" },
+				{ value: "auto", name: "Auto" },
 			],
 		},
 	];
 }
+
+// agy reports models with the effort in the id, while its model option lists base names.
+const models = {
+	availableModels: [
+		{ modelId: "fake-small", name: "Fake Small" },
+		{ modelId: "fake-large", name: "Fake Large" },
+		...["low", "medium", "high"].map((e) => ({ modelId: `gemini-4-neon-${e}`, name: `Gemini 4 Neon (${e})` })),
+	],
+	currentModelId: "fake-small",
+};
+
+const newSession = (): MockSession => ({ model: "fake-small", mode: "default", thought: "high" });
+
+const choice = (...titles: string[]) => titles.map((title, i) => ({ const: String(i + 1), title }));
 
 function session(id: string): MockSession {
 	const s = sessions.get(id);
@@ -65,30 +95,42 @@ const toClient = new WritableStream<Uint8Array>({
 const conn = agent({ name: "mock" })
 	// MOCK_ACP_LOAD=1 advertises session/load: any "saved-*" id loads (replaying a message), others fail.
 	// MOCK_ACP_IMAGE=1 advertises image prompts; images sent are echoed back as image chunks.
+	// MOCK_ACP_RESUME=1 advertises session/resume: any "mock-*" or "saved-*" id resumes.
 	.onRequest(methods.agent.initialize, () => ({
 		protocolVersion: 1,
-		agentCapabilities: { loadSession: !!process.env.MOCK_ACP_LOAD, promptCapabilities: { image: !!process.env.MOCK_ACP_IMAGE } },
+		agentCapabilities: {
+			loadSession: !!process.env.MOCK_ACP_LOAD,
+			promptCapabilities: { image: !!process.env.MOCK_ACP_IMAGE },
+			sessionCapabilities: process.env.MOCK_ACP_RESUME ? { resume: {} } : undefined,
+		},
 	}))
+	.onRequest(methods.agent.session.resume, ({ params }) => {
+		if (!/^(mock|saved)-/.test(params.sessionId)) throw RequestError.resourceNotFound(params.sessionId);
+		const s = newSession();
+		sessions.set(params.sessionId, s);
+		return { configOptions: configOptions(s), models };
+	})
 	.onRequest(methods.agent.session.load, async ({ params, client }) => {
 		if (!params.sessionId.startsWith("saved-")) throw RequestError.resourceNotFound(params.sessionId);
-		const s: MockSession = { model: "fake-small", mode: "default" };
+		const s = newSession();
 		sessions.set(params.sessionId, s);
 		await client.notify(methods.client.session.update, {
 			sessionId: params.sessionId,
 			update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "replayed" } },
 		});
-		return { configOptions: configOptions(s) };
+		return { configOptions: configOptions(s), models };
 	})
 	.onRequest(methods.agent.session.new, () => {
 		const sessionId = `mock-${nextId++}`;
-		const s: MockSession = { model: "fake-small", mode: "default" };
+		const s = newSession();
 		sessions.set(sessionId, s);
-		return { sessionId, configOptions: configOptions(s) };
+		return { sessionId, configOptions: configOptions(s), models };
 	})
 	.onRequest(methods.agent.session.setConfigOption, ({ params }) => {
 		const s = session(params.sessionId);
 		if (params.configId === "model") s.model = String(params.value);
 		else if (params.configId === "mode") s.mode = String(params.value);
+		else if (params.configId === "thought_level") s.thought = String(params.value);
 		else throw RequestError.invalidParams(undefined, `unknown configId: ${params.configId}`);
 		return { configOptions: configOptions(s) };
 	})
@@ -121,11 +163,54 @@ const conn = agent({ name: "mock" })
 			await new Promise<void>((resolve) => (s.cancel = resolve));
 			return { stopReason: "cancelled" };
 		}
-		if (text.includes("ASK")) {
-			// agy's ask_question: shown as a tool call; agy runs headless, so the turn just ends.
-			const rawInput = { questions: [{ question: "Which color?", options: ["red", "blue"], is_multi_select: false }], toolSummary: "Color choice" };
-			await update({ sessionUpdate: "tool_call", toolCallId: "q1", title: "Which color?", kind: "other", status: "completed", rawInput });
-			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "asked" } });
+		if (text.includes("SILENT")) await new Promise<never>(() => {});
+		if (text.startsWith("PERM ")) {
+			const [, kind, ...rest] = text.split(/\s+/);
+			const arg = rest.join(" ").replace(/Write your complete.*$/s, "").trim();
+			const rawInput = kind === "execute" ? { CommandLine: arg } : { Path: arg };
+			const res = await client.request(methods.client.session.requestPermission, {
+				sessionId,
+				toolCall: { toolCallId: "p1", title: arg, kind: kind as "execute", rawInput },
+				options: [
+					{ optionId: "allow", name: "Allow", kind: "allow_once" },
+					{ optionId: "allow-always", name: "Allow always", kind: "allow_always" },
+					{ optionId: "reject", name: "Reject", kind: "reject_once" },
+				],
+			});
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `perm: ${JSON.stringify(res.outcome)}` } });
+			return { stopReason: "end_turn" };
+		}
+		if (text.includes("INTERACT")) {
+			const res = await client.request(methods.client.session.requestPermission, {
+				sessionId,
+				toolCall: { toolCallId: "interaction_1", title: "Which color?", kind: "other" },
+				options: [
+					{ optionId: "o1", name: "red", kind: "allow_once" },
+					{ optionId: "o2", name: "blue", kind: "allow_once" },
+				],
+			});
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `interact: ${JSON.stringify(res.outcome)}` } });
+			return { stopReason: "end_turn" };
+		}
+		if (text.includes("ELICIT")) {
+			if (text.includes("SAY")) await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "let me ask" } });
+			// Keys come out of numeric order, like agy sorts them lexically (q1, q10, q2).
+			const res = await client.request(methods.client.elicitation.create, {
+				sessionId,
+				mode: "form",
+				message: "The agent has 3 questions.",
+				requestedSchema: {
+					type: "object",
+					properties: {
+						q1: { type: "string", title: "Favourite colour?", oneOf: choice("red", "green", "blue") },
+						q1_other: { type: "string", title: "Other" },
+						q10: { type: "string", title: "Tenth?", oneOf: choice("yes", "no") },
+						q2: { type: "array", title: "Fruits?", items: { anyOf: choice("apple", "banana") } },
+						q2_other: { type: "string", title: "Other" },
+					},
+				},
+			} as never);
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `elicit: ${JSON.stringify(res)}` } });
 			return { stopReason: "end_turn" };
 		}
 		if (text.startsWith("LATEPATH ")) {
@@ -158,7 +243,7 @@ const conn = agent({ name: "mock" })
 		await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `echo: ${text}` } });
 		await update({
 			sessionUpdate: "agent_message_chunk",
-			content: { type: "text", text: ` [model=${s.model} mode=${s.mode} session=${sessionId}]` },
+			content: { type: "text", text: ` [model=${s.model} thought=${s.thought} mode=${s.mode} session=${sessionId}]` },
 		});
 		return { stopReason: "end_turn" };
 	})

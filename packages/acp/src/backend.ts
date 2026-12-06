@@ -1,10 +1,9 @@
-// Agent Client Protocol client driving Google Antigravity (via the antigravity-acp server,
-// or any ACP agent given by $OUROBOROS_ACP_CMD).
+// Agent Client Protocol client driving Google Antigravity through agy's built-in ACP server (`agy acp`, agy 1.5.5+),
+// or any ACP agent given by $OUROBOROS_ACP_CMD.
 
-import { answerInput } from "@zolbooo/ouroboros-server/backends/claude";
+import { isReadOnlyCommand } from "@zolbooo/ouroboros-server/backends/read-only";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@zolbooo/ouroboros-server/backends/tool-detail";
-import { compiled } from "@zolbooo/ouroboros-server/compiled";
-import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
 import {
 	client,
 	methods,
@@ -13,6 +12,8 @@ import {
 	RequestError,
 	type ClientConnection,
 	type ContentBlock,
+	type CreateElicitationRequest,
+	type CreateElicitationResponse,
 	type RequestPermissionRequest,
 	type RequestPermissionResponse,
 	type SessionConfigOption,
@@ -30,11 +31,11 @@ import { parseAgyUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
 const MODEL_WAIT_MS = 5000;
 
 /** Timings for stuck agy turns (tests lower these). */
-export const acpTimings = { killGraceMs: 5000, idleFinishMs: 180_000, watchdogMs: 15_000, queueNoticeMs: 2000 };
+export const acpTimings = { killGraceMs: 5000, idleFinishMs: 180_000, watchdogMs: 15_000, inactivityMs: 15 * 60_000, toolInactivityMs: 60 * 60_000 };
 
 const IDLE_NOTICE = "agy went quiet for 3 minutes after replying; ending its turn with that reply";
-const QUEUE_NOTICE = "Waiting for another agy conversation to start (agy starts one at a time)";
-const RESTART_NOTICE = "The previous agy turn could not be stopped, so agy was restarted; this conversation starts fresh.";
+const RESTART_NOTICE = "The previous agy turn could not be stopped, so agy was restarted and the conversation was resumed.";
+const OLD_AGY = "Ouroboros needs agy 1.5.5 or newer (run `agy update`).";
 
 interface Turn {
 	onEvent: (e: AgentEvent) => void;
@@ -44,6 +45,8 @@ interface Turn {
 	cancelled: boolean;
 	/** Resolves send() early with this result (interrupt, idle finish). */
 	end: (result: TurnResult) => void;
+	/** Rejects send() early with this error (inactivity). */
+	fail: (error: Error) => void;
 	/** send() has returned; later events are dropped. */
 	ended: boolean;
 	/** The turn's work promise has settled. */
@@ -58,18 +61,27 @@ interface Turn {
 	batch: { id: string; kind?: string }[];
 	/** Plan documents agy wrote outside the project during this turn (plan mode does that). */
 	planFiles: Set<string>;
-	/** Questions agy asked with ask_question during this turn and the user's pending answers. agy runs headless
-	 *  and cannot wait for them, so they go back to it as the next prompt once the turn ends. */
-	questions: { questions: Question[]; answers: Promise<QuestionAnswer[] | undefined> }[];
+	/** Requests agy sent to us (permission, elicitation) that are still unanswered; agy is waiting on the user then. */
+	openRequests: number;
+	/** Resolve the open requests as cancelled (interrupt, inactivity). */
+	cancelWaiters: Set<() => void>;
+	/** Calls a read-only agent was refused since its last prompt. agy ends its turn at once on a refusal, so the
+	 *  turn continues with a prompt that explains the refusal. */
+	denied: string[];
+}
+
+/** How many times one turn is continued after read-only refusals. */
+const MAX_DENIAL_FOLLOWUPS = 3;
+
+/** The follow-up prompt after read-only refusals: agy stops on a refusal, Claude gets the reason and goes on. */
+function deniedPrompt(denied: string[]): string {
+	return `Ouroboros refused ${denied.map((d) => `\`${d}\``).join(", ")}: as a read-only reviewer you may only read and search files and run read-only git and gh commands (such as git status, git diff, git log, git show); you may not edit files or run other commands. Do not retry or work around this. Continue with what you can do and finish your answer in the chat.`;
 }
 
 /** Plan mode pushes agy to put its answer in a plan document; the reader of a read-only agent is the chat. */
 const CHAT_ONLY = `Write your complete answer in your chat reply. Do not create a plan document, implementation plan, walkthrough or any other file, and do not ask for approval of a plan: nobody reads those files, only your chat reply is seen.`;
 
 const PLAN_FILE = /[\\/]antigravity-cli[\\/]brain[\\/].*\.md$/;
-
-/** Tail of the queue of agy turns that start a new agy conversation, across all AcpBackend instances. */
-let agyStarts: Promise<void> = Promise.resolve();
 
 export class AcpBackend implements Backend {
 	readonly kind = "agy" as const;
@@ -86,12 +98,10 @@ export class AcpBackend implements Backend {
 	/** The turn whose session/prompt is in flight; session updates belong to it. */
 	private live?: Turn;
 	private restartNote?: string;
+	/** Models from session/new (or load/resume): full ids, with the effort suffix. */
+	private availableModels?: { modelId: string; name: string }[];
 	/** Tail of this backend's own turns: a new turn waits for the previous one to really settle. */
 	private turns: Promise<void> = Promise.resolve();
-	/** The ACP session known to be bound to an agy conversation (resumed, or agy has streamed output for it). */
-	private boundSession?: string;
-	/** Releases this backend's place in the agyStarts queue once its conversation is bound. */
-	private releaseStart?: () => void;
 	/** Session to load/resume on the first ensureSession(), from --resume. */
 	private resumeId?: string;
 	private canResume = false;
@@ -137,6 +147,7 @@ export class AcpBackend implements Backend {
 
 	async listModels(): Promise<ModelInfo[]> {
 		await this.ensureSession();
+		if (this.availableModels?.length) return this.availableModels.map((m) => ({ id: m.modelId, name: m.name }));
 		const opt = await this.modelOption();
 		return opt ? choices(opt).map((o) => ({ id: o.value, name: o.name })) : agyModels();
 	}
@@ -146,37 +157,9 @@ export class AcpBackend implements Backend {
 		return this.canImage;
 	}
 
-	/** Cancels a wait for answers to agy's questions (interrupt). */
-	private stopWaiting?: () => void;
-
 	async send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult> {
-		let text = "";
-		for (;;) {
-			const { result, turn } = await this.sendOnce(prompt, onEvent, images);
-			text += (text && result.text ? "\n\n" : "") + result.text;
-			if (!turn.questions.length || turn.cancelled || result.stopReason === "cancelled") return { ...result, text };
-			// agy asked the user something: wait for the answers and hand them back as the next prompt.
-			const stop = Promise.withResolvers<"stopped">();
-			this.stopWaiting = () => stop.resolve("stopped");
-			const answered: string[] = [];
-			try {
-				for (const q of turn.questions) {
-					const answers = await Promise.race([q.answers, stop.promise]);
-					if (answers === "stopped") return { ...result, text, stopReason: "cancelled" };
-					if (answers) answered.push(answersPrompt(q.questions, answers));
-				}
-			} finally {
-				this.stopWaiting = undefined;
-			}
-			if (!answered.length) return { ...result, text };
-			prompt = answered.join("\n\n");
-			images = undefined;
-		}
-	}
-
-	private async sendOnce(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<{ result: TurnResult; turn: Turn }> {
-		// The turn exists from the start, so interrupt() works while it waits for the queue, the
-		// connection or the session (agy can take a while to start).
+		// The turn exists from the start, so interrupt() works while it waits for the connection or the
+		// session (agy can take a while to start).
 		const ended = Promise.withResolvers<TurnResult>();
 		// Events that arrive after send() returned belong to no turn the caller still tracks.
 		const emit = (e: AgentEvent) => void (turn.ended || onEvent(e));
@@ -190,6 +173,11 @@ export class AcpBackend implements Backend {
 				turn.ended = true;
 				ended.resolve(result);
 			},
+			fail: (error) => {
+				if (turn.ended) return;
+				turn.ended = true;
+				ended.reject(error);
+			},
 			ended: false,
 			settled: false,
 			lastActivity: Date.now(),
@@ -197,30 +185,16 @@ export class AcpBackend implements Backend {
 			tools: new Map(),
 			batch: [],
 			planFiles: new Set(),
-			questions: [],
+			openRequests: 0,
+			cancelWaiters: new Set(),
+			denied: [],
 		};
 		this.turn = turn;
-		// antigravity-acp binds a session's first turn to the agy conversation file that appears while it runs, so
-		// two such turns at once (even in separate servers) get each other's output. Once bound, a turn passes
-		// --conversation to agy and reads only that file, so turns of bound sessions run in parallel; only
-		// unbound ones queue, and only until agy has started their conversation.
 		const own = this.turns;
 		const work = (async () => {
 			try {
 				await own;
-				if (!turn.cancelled && (this.sessionId === undefined || this.boundSession !== this.sessionId)) {
-					const start = Promise.withResolvers<void>();
-					const prevStart = agyStarts;
-					agyStarts = start.promise;
-					this.releaseStart = start.resolve;
-					const noticeTimer = setTimeout(() => emit({ type: "notice", text: QUEUE_NOTICE }), acpTimings.queueNoticeMs);
-					try {
-						await prevStart;
-					} finally {
-						clearTimeout(noticeTimer);
-					}
-				}
-				// Checked after the queue: a stuck previous turn restarts agy only once it is killed.
+				// A stuck previous turn restarts agy only once it is killed.
 				if (this.restartNote) {
 					emit({ type: "notice", text: this.restartNote });
 					this.restartNote = undefined;
@@ -235,8 +209,6 @@ export class AcpBackend implements Backend {
 					}
 				}
 			} finally {
-				this.releaseStart?.();
-				this.releaseStart = undefined;
 				turn.settled = true;
 				turn.ended = true;
 				if (this.turn === turn) this.turn = undefined;
@@ -248,7 +220,7 @@ export class AcpBackend implements Backend {
 			() => {},
 			() => {},
 		);
-		return { result: await Promise.race([work, ended.promise]), turn };
+		return Promise.race([work, ended.promise]);
 	}
 
 	private async runTurn(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
@@ -268,8 +240,18 @@ export class AcpBackend implements Backend {
 			turn.prompting = sessionId;
 			turn.lastActivity = Date.now();
 			this.live = turn;
-			if (this.opts.readOnly) watchdog = setInterval(() => this.checkIdle(turn), acpTimings.watchdogMs);
-			const res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
+			watchdog = setInterval(() => {
+					if (this.opts.readOnly) this.checkIdle(turn);
+					this.checkInactive(turn);
+				}, acpTimings.watchdogMs);
+			let res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
+			for (let n = 0; n < MAX_DENIAL_FOLLOWUPS && turn.denied.length && res.stopReason === "end_turn" && !turn.cancelled && !turn.ended; n++) {
+				const text = deniedPrompt(turn.denied.splice(0));
+				turn.lastActivity = Date.now();
+				// The reply to the follow-up is a new message, even when no tool call came in between.
+				turn.afterTool = true;
+				res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] });
+			}
 			if (!turn.ended) {
 				this.flushToolSummary(turn);
 				await this.surfacePlanFiles(turn);
@@ -288,14 +270,10 @@ export class AcpBackend implements Backend {
 	}
 
 	async interrupt(): Promise<void> {
-		const wait = this.stopWaiting;
-		if (wait) {
-			this.stopWaiting = undefined;
-			wait();
-		}
 		const turn = this.turn;
 		if (!turn || turn.cancelled) return;
 		turn.cancelled = true;
+		for (const cancel of turn.cancelWaiters) cancel();
 		this.flushToolSummary(turn);
 		turn.end({ text: turn.text, stopReason: "cancelled" });
 		// Before the prompt is sent, runTurn sees the flag and returns; once sent, ask the agent to cancel.
@@ -305,7 +283,8 @@ export class AcpBackend implements Backend {
 
 	/** Idle finish for read-only turns: agy replied, then went silent without ending its turn. */
 	private checkIdle(turn: Turn): void {
-		if (turn.cancelled || turn.ended || !turn.prompting) return;
+		// An open request means agy is waiting on the user, not stuck.
+		if (turn.cancelled || turn.ended || !turn.prompting || turn.openRequests > 0) return;
 		if (!turn.text.trim() || turn.last !== "text") return;
 		for (const t of turn.tools.values()) if (!t.done) return;
 		if (Date.now() - turn.lastActivity < acpTimings.idleFinishMs) return;
@@ -315,6 +294,31 @@ export class AcpBackend implements Backend {
 		void this.surfacePlanFiles(turn).finally(() => {
 			turn.end({ text: turn.text, stopReason: "end_turn" });
 			this.forceStop(turn);
+		});
+	}
+
+	/** Inactivity watchdog for every turn: agy sent nothing (and waits on no one) for too long, so it is stuck.
+	 *  End the turn, kill agy and resume the conversation in a fresh process on the next send. */
+	private checkInactive(turn: Turn): void {
+		if (turn.cancelled || turn.ended || !turn.prompting || turn.openRequests > 0) return;
+		let toolRunning = false;
+		for (const t of turn.tools.values()) if (!t.done) toolRunning = true;
+		const limit = toolRunning ? acpTimings.toolInactivityMs : acpTimings.inactivityMs;
+		if (Date.now() - turn.lastActivity < limit) return;
+		turn.onEvent({ type: "notice", text: `agy sent nothing for ${Math.round(limit / 60_000)} minutes; ending its turn and restarting agy (the conversation continues)` });
+		turn.cancelled = true;
+		for (const cancel of turn.cancelWaiters) cancel();
+		this.flushToolSummary(turn);
+		const proc = this.proc;
+		// The next send resumes this conversation in a fresh agy (reset() clears this).
+		if (this.sessionId) this.resumeId = this.sessionId;
+		// End the turn first: once agy is killed, the failed prompt would settle the turn as cancelled.
+		void this.surfacePlanFiles(turn).finally(() => {
+			if (turn.text) turn.end({ text: turn.text, stopReason: "end_turn" });
+			else turn.fail(new Error("agy stopped responding and was restarted; send the message again"));
+			if (!proc || this.proc !== proc) return;
+			this.dropConnection();
+			void killTree(proc.pid, true);
 		});
 	}
 
@@ -334,10 +338,15 @@ export class AcpBackend implements Backend {
 			await killTree(proc.pid, false);
 			await Bun.sleep(acpTimings.killGraceMs);
 			if (turn.settled || this.proc !== proc) return;
-			await killTree(proc.pid, true);
+			// Settle our state before awaiting the kill, which could otherwise tear down a newer connection. A session
+			// reset() meanwhile is not resumed.
+			const keepSession = this.sessionId === sessionId;
 			this.dropConnection();
-			this.resumeId = undefined;
-			this.restartNote = RESTART_NOTICE;
+			if (keepSession) {
+				this.resumeId = sessionId;
+				this.restartNote = RESTART_NOTICE;
+			}
+			await killTree(proc.pid, true);
 		})();
 	}
 
@@ -345,8 +354,10 @@ export class AcpBackend implements Backend {
 		this.session = undefined;
 		this.sessionId = undefined;
 		this.resumeId = undefined;
+		this.restartNote = undefined;
 		this.opts.onSessionId?.(undefined);
 		this.options = [];
+		this.availableModels = undefined;
 	}
 
 	async close(): Promise<void> {
@@ -367,22 +378,20 @@ export class AcpBackend implements Backend {
 	}
 
 	private async start(): Promise<ClientConnection> {
-		const env = { ...process.env };
-		if (!env.AGY_BIN) {
-			const agy = Bun.which("agy");
-			if (agy) env.AGY_BIN = agy;
+		const custom = process.env.OUROBOROS_ACP_CMD?.trim();
+		const cmd = custom ? custom.split(/\s+/) : [process.env.AGY_BIN || Bun.which("agy") || "agy", "acp"];
+		let proc: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
+		try {
+			proc = Bun.spawn(cmd, {
+				cwd: this.opts.cwd,
+				env: process.env,
+				stdin: "pipe",
+				stdout: "pipe",
+				stderr: process.env.OUROBOROS_DEBUG ? "inherit" : "ignore",
+			});
+		} catch (e) {
+			throw new Error(`Could not start ${cmd.join(" ")} (${errorText(e)}). ${OLD_AGY}`, { cause: e });
 		}
-		// The compiled executable has no bun or node_modules: it re-executes itself as the ACP server.
-		if (compiled && !process.env.OUROBOROS_ACP_CMD) env.OUROBOROS_ACP_SERVER = "1";
-		const cmd = process.env.OUROBOROS_ACP_CMD?.trim().split(/\s+/) ??
-			(compiled ? [process.execPath] : ["bun", fileURLToPath(import.meta.resolve("antigravity-acp/index.ts"))]);
-		const proc = Bun.spawn(cmd, {
-			cwd: this.opts.cwd,
-			env,
-			stdin: "pipe",
-			stdout: "pipe",
-			stderr: process.env.OUROBOROS_DEBUG ? "inherit" : "ignore",
-		});
 		this.proc = proc;
 		const toChild = new WritableStream<Uint8Array>({
 			write(chunk) {
@@ -396,16 +405,24 @@ export class AcpBackend implements Backend {
 		const conn = client({ name: "ouroboros" })
 			.onNotification(methods.client.session.update, ({ params }) => this.onUpdate(params))
 			.onRequest(methods.client.session.requestPermission, ({ params }) => this.onPermission(params))
+			.onRequest(methods.client.elicitation.create, ({ params }) => this.onElicitation(params))
 			.connect(ndJsonStream(toChild, proc.stdout));
 		proc.exited.then(() => {
 			conn.close();
 			if (this.proc === proc) this.dropConnection();
 		});
-		const init = await conn.agent.request(methods.agent.initialize, {
-			protocolVersion: PROTOCOL_VERSION,
-			clientCapabilities: {},
-			clientInfo: { name: "ouroboros", version: "1.0.0" },
-		});
+		let init;
+		try {
+			init = await conn.agent.request(methods.agent.initialize, {
+				protocolVersion: PROTOCOL_VERSION,
+				clientCapabilities: this.opts.askQuestion ? { elicitation: { form: {} } } : {},
+				clientInfo: { name: "ouroboros", version: "1.0.0" },
+			});
+		} catch (e) {
+			if (custom) throw e;
+			const code = conn.signal.aborted ? await Promise.race([proc.exited, Bun.sleep(500)]) : undefined;
+			throw new Error(`${typeof code === "number" ? `agy acp exited with code ${code}` : errorText(e)}. ${OLD_AGY}`, { cause: e });
+		}
 		this.canResume = !!init.agentCapabilities?.sessionCapabilities?.resume;
 		this.canImage = !!init.agentCapabilities?.promptCapabilities?.image;
 		this.canLoad = !!init.agentCapabilities?.loadSession;
@@ -426,8 +443,9 @@ export class AcpBackend implements Backend {
 			const resumed = await this.resumeSession(conn);
 			const res = resumed ?? (await conn.agent.request(methods.agent.session.new, { cwd: this.opts.cwd, mcpServers: [] }));
 			this.sessionId = res.sessionId;
-			if (resumed) this.boundSession = res.sessionId;
 			this.options = res.configOptions ?? [];
+			// session/new reports its models outside the SDK's stable types.
+			this.availableModels = (res as { models?: { availableModels?: { modelId: string; name: string }[] | null } | null }).models?.availableModels ?? undefined;
 			this.opts.onSessionId?.(res.sessionId);
 			await this.applyConfig(res.sessionId);
 			return res.sessionId;
@@ -439,16 +457,17 @@ export class AcpBackend implements Backend {
 
 	/** Resume (or load) the --resume session once, if the agent supports it. Undefined: start a new session. */
 	private async resumeSession(conn: ClientConnection) {
-		const sessionId = this.resumeId;
+		const saved = this.resumeId;
 		this.resumeId = undefined;
-		if (!sessionId) return;
+		if (!saved) return;
+		const sessionId = await nativeSessionId(saved);
 		const req = { sessionId, cwd: this.opts.cwd, mcpServers: [] };
 		try {
 			// sessionId is set only afterwards, so the history session/load replays is not shown as a new turn.
 			const method = this.canResume ? methods.agent.session.resume : this.canLoad ? methods.agent.session.load : undefined;
 			if (method) {
-				const res = (await conn.agent.request(method, req)) as { configOptions?: SessionConfigOption[] | null } | null;
-				return { sessionId, configOptions: res?.configOptions };
+				const res = (await conn.agent.request(method, req)) as { configOptions?: SessionConfigOption[] | null; models?: { availableModels?: { modelId: string; name: string }[] | null } | null } | null;
+				return { sessionId, configOptions: res?.configOptions, models: res?.models };
 			}
 			this.opts.onNotice?.(`agy cannot resume sessions; the ${this.role} starts a new conversation.`);
 		} catch (e) {
@@ -456,10 +475,28 @@ export class AcpBackend implements Backend {
 		}
 	}
 
-	/** Bring the session's model (and plan mode when read-only) in line with ours. No-op when they match. */
+	/** Bring the session's model, thought level and mode in line with ours. No-op when they match. */
 	private async applyConfig(sessionId: string): Promise<void> {
-		await this.setOption(sessionId, await this.modelOption(), this.model, true);
-		if (this.opts.readOnly) await this.setOption(sessionId, this.findOption("mode"), "plan", false);
+		const opt = await this.modelOption();
+		if (opt?.type === "select") {
+			const values = choices(opt).map((o) => o.value);
+			if (values.includes(this.model)) {
+				await this.setOption(sessionId, opt, this.model, true);
+			} else {
+				// agy lists base models and keeps the effort in a separate thought_level option; our ids carry both.
+				const parsed = parseAgyEffort(this.model);
+				if (!parsed || !values.includes(parsed.base)) {
+					const ids = this.availableModels?.length ? this.availableModels.map((m) => m.modelId) : values;
+					throw new Error(`unknown agy model "${this.model}" (available: ${ids.join(", ")})`);
+				}
+				await this.setOption(sessionId, opt, parsed.base, true);
+				// Required: an effort agy does not offer must fail (and setModel roll back), not run at the old level.
+				await this.setOption(sessionId, this.findOption("thought_level"), parsed.effort, true);
+			}
+		}
+		const mode = this.findOption("mode");
+		if (this.opts.readOnly) await this.setOption(sessionId, mode, "plan", false);
+		else await this.setOption(sessionId, mode, "auto", false);
 	}
 
 	private async setOption(sessionId: string, opt: SessionConfigOption | undefined, value: string, required: boolean) {
@@ -474,7 +511,7 @@ export class AcpBackend implements Backend {
 		if (this.sessionId === sessionId) this.options = res.configOptions;
 	}
 
-	private findOption(key: "model" | "mode"): SessionConfigOption | undefined {
+	private findOption(key: "model" | "mode" | "thought_level"): SessionConfigOption | undefined {
 		return this.options.find((o) => o.category === key) ?? this.options.find((o) => o.id === key);
 	}
 
@@ -500,14 +537,10 @@ export class AcpBackend implements Backend {
 			this.optionsChanged();
 			return;
 		}
-		// Besides those two, antigravity-acp streams nothing until it has bound the session to agy's conversation file.
-		if (u.sessionUpdate === "available_commands_update") return;
-		this.boundSession = sessionId;
-		this.releaseStart?.();
-		this.releaseStart = undefined;
 		const turn = this.live;
 		if (!turn) return;
 		turn.lastActivity = Date.now();
+		if (u.sessionUpdate === "available_commands_update") return;
 		turn.last = u.sessionUpdate === "agent_message_chunk" && u.content.type === "text" ? "text" : "other";
 		switch (u.sessionUpdate) {
 			case "agent_message_chunk":
@@ -545,8 +578,6 @@ export class AcpBackend implements Backend {
 			turn.tools.set(id, tool);
 			turn.batch.push({ id, kind: u.kind ?? undefined });
 			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: toolInput(u.rawInput) });
-			const questions = agyQuestions(u);
-			if (questions && this.opts.askQuestion) turn.questions.push({ questions, answers: this.opts.askQuestion(questions) });
 		} else {
 			if (u.kind) tool.kind = u.kind;
 			// agy refines a call's title as it learns more (e.g. once the path is known): show the latest one.
@@ -592,16 +623,148 @@ export class AcpBackend implements Backend {
 		}
 	}
 
-	private async onPermission(p: RequestPermissionRequest): Promise<RequestPermissionResponse> {
-		const allow =
-			this.opts.yolo ||
-			((await this.opts.askPermission?.({ tool: toolName(p.toolCall), summary: toolSummary(p.toolCall) })) ?? false);
-		const kind = allow ? "allow" : "reject";
-		const option =
-			p.options.find((o) => o.kind === `${kind}_once`) ?? p.options.find((o) => o.kind.startsWith(kind));
-		if (!option || this.turn?.cancelled) return { outcome: { outcome: "cancelled" } };
-		return { outcome: { outcome: "selected", optionId: option.optionId } };
+	/** Runs a request agy made to us while it waits: the watchdog stands down for its duration, and an interrupt
+	 *  or inactivity trip resolves it with `cancelled` at once. */
+	private async asking<T>(turn: Turn | undefined, cancelled: T, run: () => Promise<T>): Promise<T> {
+		if (!turn) return run();
+		if (turn.cancelled) return cancelled;
+		const stop = Promise.withResolvers<T>();
+		const cancel = () => stop.resolve(cancelled);
+		turn.cancelWaiters.add(cancel);
+		turn.openRequests++;
+		try {
+			return await Promise.race([run(), stop.promise]);
+		} finally {
+			turn.cancelWaiters.delete(cancel);
+			turn.openRequests--;
+			turn.lastActivity = Date.now();
+		}
 	}
+
+	private onPermission(p: RequestPermissionRequest): Promise<RequestPermissionResponse> {
+		const cancelled: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
+		return this.asking(this.live ?? this.turn, cancelled, async () => {
+			const tc = p.toolCall;
+			if (tc.toolCallId.startsWith("interaction_")) return this.permissionQuestion(p, cancelled);
+			const turn = this.live ?? this.turn;
+			if (turn?.cancelled) return cancelled;
+			const pick = (allow: boolean): RequestPermissionResponse => {
+				const kind = allow ? "allow" : "reject";
+				const option = p.options.find((o) => o.kind === `${kind}_once`) ?? p.options.find((o) => o.kind.startsWith(kind));
+				return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : cancelled;
+			};
+			const input = tc.rawInput && typeof tc.rawInput === "object" ? (tc.rawInput as Record<string, unknown>) : {};
+			const command = str(input.CommandLine) || str(input.command);
+			// Read-only holds even with --yolo, as for Claude: only an allowlist runs, everything else is refused.
+			if (this.opts.readOnly) {
+				const refuse = (what: string) => {
+					turn?.denied.push(what);
+					return pick(false);
+				};
+				switch (tc.kind) {
+					case "read":
+					case "search":
+					case "think":
+					case "fetch":
+						return pick(true);
+					case "execute":
+						return command && isReadOnlyCommand(command, this.opts.cwd) ? pick(true) : refuse(command || toolSummary(tc, this.opts.cwd));
+					default:
+						// Edits, deletes, moves, mode switches and unknown kinds.
+						return refuse(`${toolName(tc)} ${toolSummary(tc, this.opts.cwd)}`);
+				}
+			}
+			if (this.opts.yolo) return pick(true);
+			if (!this.opts.askPermission) return pick(false);
+			const detail = command || (tc.rawInput ? (typeof tc.rawInput === "string" ? tc.rawInput : JSON.stringify(tc.rawInput, null, 2)) : undefined);
+			const allow = await this.opts.askPermission({ tool: toolName(tc), summary: toolSummary(tc, this.opts.cwd), detail });
+			return pick(allow);
+		});
+	}
+
+	/** agy asks a single-choice question as a permission request: the title is the question, the options the choices. */
+	private async permissionQuestion(p: RequestPermissionRequest, cancelled: RequestPermissionResponse): Promise<RequestPermissionResponse> {
+		if (!this.opts.askQuestion) return cancelled;
+		// No OTHER_OPTION: a permission reply can only name one of agy's options, so free text would be lost.
+		const options = p.options.map((o) => ({ label: o.name, description: "" }));
+		const answers = await this.opts.askQuestion([{ question: p.toolCall.title || "Choose an option.", header: "Question", multiSelect: false, options }]);
+		const label = answers?.[0]?.selected[0];
+		const option = p.options.find((o) => o.name === label);
+		return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : cancelled;
+	}
+
+	private onElicitation(p: CreateElicitationRequest): Promise<CreateElicitationResponse> {
+		const askQuestion = this.opts.askQuestion;
+		const form = p.mode === "form" ? parseForm((p as { requestedSchema?: unknown }).requestedSchema) : undefined;
+		if (!askQuestion || !form) return Promise.resolve({ action: "decline" });
+		return this.asking<CreateElicitationResponse>(this.live ?? this.turn, { action: "cancel" }, async () => {
+			const answers = await askQuestion(form.questions);
+			return answers ? { action: "accept", content: formContent(form.fields, answers) } : { action: "cancel" };
+		});
+	}
+}
+
+interface FormField {
+	key: string;
+	multi: boolean;
+	/** Option label -> const. */
+	consts: Map<string, string>;
+	hasOther: boolean;
+}
+
+/** An elicitation form of agy's ask_question tool (properties q1, q1_other, q2, ...) as questions. */
+function parseForm(schema: unknown): { questions: Question[]; fields: FormField[] } | undefined {
+	const props = (schema as { properties?: Record<string, Record<string, unknown>> } | undefined)?.properties;
+	if (!props || typeof props !== "object") return undefined;
+	const keys = Object.keys(props).filter((k) => /^q\d+$/.test(k)).toSorted((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+	const questions: Question[] = [];
+	const fields: FormField[] = [];
+	for (const key of keys) {
+		const f = props[key]!;
+		const multi = f.type === "array";
+		const items = f.items as Record<string, unknown> | undefined;
+		const raw = multi ? (items?.anyOf ?? items?.oneOf) : (f.oneOf ?? f.anyOf);
+		if (!Array.isArray(raw)) return undefined;
+		const consts = new Map<string, string>();
+		const options: Question["options"] = [];
+		for (const o of raw as { const?: unknown; title?: unknown }[]) {
+			if (o?.const === undefined) continue;
+			const label = typeof o.title === "string" && o.title ? o.title : String(o.const);
+			consts.set(label, String(o.const));
+			options.push({ label, description: "" });
+		}
+		const hasOther = `${key}_other` in props;
+		if (hasOther) options.push({ label: OTHER_OPTION, description: "" });
+		if (!options.length) return undefined;
+		questions.push({ question: str(f.title) || key, header: `Question ${key.slice(1)}`, multiSelect: multi, options });
+		fields.push({ key, multi, consts, hasOther });
+	}
+	return questions.length ? { questions, fields } : undefined;
+}
+
+/** The elicitation reply content for the user's answers. */
+function formContent(fields: FormField[], answers: QuestionAnswer[]): Record<string, string | string[]> {
+	const content: Record<string, string | string[]> = {};
+	fields.forEach((f, i) => {
+		const a = answers[i];
+		if (!a) return;
+		const picked = a.selected.flatMap((l) => (f.consts.has(l) ? [f.consts.get(l)!] : []));
+		if (picked.length) content[f.key] = f.multi ? picked : picked[0]!;
+		const other = a.other?.trim();
+		if (other && f.hasOther) content[`${f.key}_other`] = other;
+	});
+	return content;
+}
+
+/** Sessions saved before agy had its own ACP server are ids of the old shim; ~/.agy-acp/sessions.json maps them to
+ *  agy conversation ids, which native sessions use as their ids. */
+async function nativeSessionId(id: string): Promise<string> {
+	try {
+		const file = await Bun.file(`${process.env.HOME || homedir()}/.agy-acp/sessions.json`).json();
+		const conversationId = (file as { sessions?: Record<string, { conversationId?: unknown }> })?.sessions?.[id]?.conversationId;
+		if (typeof conversationId === "string" && conversationId) return conversationId;
+	} catch {}
+	return id;
 }
 
 /** Every descendant of pid, parents before children; none if pgrep is unavailable. */
@@ -635,34 +798,7 @@ function choices(opt: SessionConfigOption): SessionConfigSelectOption[] {
 	return opt.type === "select" ? opt.options.flatMap((o) => ("group" in o ? o.options : [o])) : [];
 }
 
-/** The questions of agy's ask_question tool call (each with OTHER_OPTION appended), or undefined for other calls.
- *  agy sends them as rawInput { questions: [{ question, options: string[], is_multi_select }] }. */
-export function agyQuestions(u: ToolCallUpdate): Question[] | undefined {
-	const input = agyToolJson(u.rawInput) ?? (u.rawInput && typeof u.rawInput === "object" ? (u.rawInput as Record<string, unknown>) : undefined);
-	const raw = input?.questions ?? input?.Questions;
-	const named = /ask_?question/i.test(`${u.title ?? ""} ${(u as { name?: string }).name ?? ""}`);
-	if (!Array.isArray(raw) || (!named && u.kind !== "other" && u.kind != null)) return undefined;
-	const out: Question[] = [];
-	for (const q of raw as Record<string, unknown>[]) {
-		const question = str(q?.question ?? q?.Question).trim();
-		if (!question) continue;
-		const opts = Array.isArray(q.options ?? q.Options) ? ((q.options ?? q.Options) as unknown[]) : [];
-		const options = opts
-			.map((o) => (typeof o === "string" ? { label: o, description: "" } : { label: str((o as Record<string, unknown>)?.label), description: str((o as Record<string, unknown>)?.description) }))
-			.filter((o) => o.label);
-		options.push({ label: OTHER_OPTION, description: "" });
-		out.push({ question, header: str(q.header), multiSelect: q.is_multi_select === true || q.multiSelect === true, options });
-	}
-	return out.length ? out : undefined;
-}
-
 const str = (v: unknown) => (typeof v === "string" ? v : "");
-
-/** The user's answers to agy's questions as a follow-up prompt. */
-export function answersPrompt(questions: Question[], answers: QuestionAnswer[]): string {
-	const filled = answerInput({}, questions, answers).answers as Record<string, string>;
-	return ["The user answered your questions:", ...Object.entries(filled).map(([q, a]) => `- ${q}\n  Answer: ${a}`)].join("\n");
-}
 
 function toolName(u: ToolCallUpdate): string {
 	if (u.kind && u.kind !== "other") return u.kind[0]!.toUpperCase() + u.kind.slice(1);

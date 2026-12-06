@@ -16,7 +16,7 @@ export interface CompileEntryOptions {
 	platform?: string;
 	arch?: string;
 	/** Modules embedded as subprocess servers, by env var: re-executed with `VAR=1`, the executable imports that
-	 *  module instead of `entry`. E.g. `ACP_SERVERS` from @zolbooo/ouroboros-acp. Default: none. */
+	 *  module instead of `entry`. Default: none. */
 	servers?: Record<string, string>;
 }
 

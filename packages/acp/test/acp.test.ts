@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { AcpBackend, acpTimings, agyQuestions, batchSummary, toolSummary } from "../src/backend.ts";
+import { AcpBackend, acpTimings, batchSummary, toolSummary } from "../src/backend.ts";
 import { createBackend } from "@zolbooo/ouroboros-server";
 import { ACP_BACKENDS } from "../src/index.ts";
-import { type AgentEvent, type BackendOptions, parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type BackendOptions, type Question, type QuestionAnswer, parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
 
 process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
 
@@ -15,7 +15,7 @@ function make(opts: Partial<BackendOptions> = {}): AcpBackend {
 
 const defaultTimings = { ...acpTimings };
 beforeEach(() => {
-	Object.assign(acpTimings, { idleFinishMs: 300, watchdogMs: 50, killGraceMs: 200, queueNoticeMs: 100 });
+	Object.assign(acpTimings, { idleFinishMs: 300, watchdogMs: 50, killGraceMs: 200, inactivityMs: 60_000, toolInactivityMs: 60_000 });
 });
 
 afterEach(async () => {
@@ -28,22 +28,22 @@ test("streams events and returns the turn text", async () => {
 	const events: AgentEvent[] = [];
 	const res = await b.send("hello", (e) => events.push(e));
 	expect(res.stopReason).toBe("end_turn");
-	expect(res.text).toBe("echo: hello [model=fake-large mode=default session=mock-1]");
+	expect(res.text).toBe("echo: hello [model=fake-large thought=high mode=auto session=mock-1]");
 	expect(events).toEqual([
 		{ type: "thinking", text: "pondering" },
 		{ type: "tool", id: "t1", name: "Read", summary: "Read notes.txt", status: "started" },
 		{ type: "tool", id: "t1", name: "Read", summary: "Read notes.txt", status: "completed" },
 		{ type: "text", text: "echo: hello" },
-		{ type: "text", text: " [model=fake-large mode=default session=mock-1]" },
+		{ type: "text", text: " [model=fake-large thought=high mode=auto session=mock-1]" },
 	]);
 });
 
 test("readOnly applies plan mode; setModel switches model", async () => {
 	const b = make({ readOnly: true });
-	expect((await b.send("a", () => {})).text).toContain("model=fake-large mode=plan");
+	expect((await b.send("a", () => {})).text).toContain("model=fake-large thought=high mode=plan");
 	await b.setModel("fake-small");
 	expect(b.getModel()).toBe("fake-small");
-	expect((await b.send("b", () => {})).text).toContain("model=fake-small mode=plan");
+	expect((await b.send("b", () => {})).text).toContain("model=fake-small thought=high mode=plan");
 	await expect(b.setModel("nope")).rejects.toThrow(/unknown agy model "nope"/);
 	expect(b.getModel()).toBe("fake-small");
 });
@@ -54,7 +54,7 @@ test("reset starts a new session with the same config", async () => {
 	await b.reset();
 	const text = (await b.send("b", () => {})).text;
 	expect(text).toContain("session=mock-2");
-	expect(text).toContain("model=fake-large mode=plan");
+	expect(text).toContain("model=fake-large thought=high mode=plan");
 });
 
 test("interrupt resolves the turn as cancelled", async () => {
@@ -66,10 +66,13 @@ test("interrupt resolves the turn as cancelled", async () => {
 	expect(await turn).toEqual({ text: "working", stopReason: "cancelled" });
 });
 
-test("listModels reads the model config option", async () => {
+test("listModels reports the models the session lists, with their effort suffix", async () => {
 	expect(await make().listModels()).toEqual([
 		{ id: "fake-small", name: "Fake Small" },
 		{ id: "fake-large", name: "Fake Large" },
+		{ id: "gemini-4-neon-low", name: "Gemini 4 Neon (low)" },
+		{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (medium)" },
+		{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)" },
 	]);
 });
 
@@ -132,7 +135,7 @@ test("resumeSessionId: loads the session when the agent supports session/load", 
 		const ids: (string | undefined)[] = [];
 		const b = make({ resumeSessionId: "saved-7", onSessionId: (id) => ids.push(id) });
 		const res = await b.send("hi", () => {});
-		expect(res.text).toBe("echo: hi [model=fake-large mode=default session=saved-7]");
+		expect(res.text).toBe("echo: hi [model=fake-large thought=high mode=auto session=saved-7]");
 		expect(ids).toEqual(["saved-7"]);
 		await b.reset();
 		expect((await b.send("again", () => {})).text).toContain("session=mock-1");
@@ -247,62 +250,6 @@ test("interrupting a turn stuck on a child kills the child and keeps the convers
 	expect(res.text).toContain("session=mock-1");
 });
 
-test("a first turn waits while another agy conversation is starting, and says so", async () => {
-	const a = make();
-	const b = make();
-	const ta = a.send("QUIET", () => {});
-	await Bun.sleep(50);
-	const events: AgentEvent[] = [];
-	const tb = b.send("hello", (e) => events.push(e));
-	await Bun.sleep(250);
-	expect(notices(events)).toEqual([expect.stringContaining("Waiting for another agy conversation")]);
-	await a.interrupt();
-	await ta;
-	expect((await tb).text).toContain("echo: hello");
-});
-
-test("agy turns run in parallel once their conversations have started", async () => {
-	const a = make();
-	const b = make();
-	const started = Promise.withResolvers<void>();
-	const ta = a.send("SLOW", (e) => e.type === "text" && started.resolve());
-	await started.promise;
-	const events: AgentEvent[] = [];
-	const res = await b.send("hello", (e) => events.push(e));
-	expect(res.text).toContain("echo: hello");
-	expect(notices(events)).toEqual([]);
-	await a.interrupt();
-	await ta;
-});
-
-test("agy's ask_question reaches askQuestion and the answers go back as the next prompt", async () => {
-	const asked: unknown[] = [];
-	const b = make({ askQuestion: async (qs) => (asked.push(qs), [{ selected: ["blue"] }]) });
-	const r = await b.send("ASK me", () => {});
-	expect(asked).toEqual([[{ question: "Which color?", header: "", multiSelect: false, options: [{ label: "red", description: "" }, { label: "blue", description: "" }, { label: "Other", description: "" }] }]]);
-	expect(r.stopReason).toBe("end_turn");
-	expect(r.text).toContain("asked");
-	expect(r.text).toContain("Answer: blue");
-});
-
-test("a dismissed agy question ends the turn without a follow-up", async () => {
-	const b = make({ askQuestion: async () => undefined });
-	const r = await b.send("ASK me", () => {});
-	expect(r.text).toBe("asked");
-});
-
-test("interrupt while waiting for answers cancels the turn", async () => {
-	const b = make({ askQuestion: () => new Promise(() => {}) });
-	const p = b.send("ASK me", () => {});
-	await Bun.sleep(300);
-	await b.interrupt();
-	expect((await p).stopReason).toBe("cancelled");
-});
-
-test("agyQuestions ignores ordinary tool calls", () => {
-	expect(agyQuestions({ toolCallId: "x", title: "Read a", kind: "read", rawInput: { path: "a" } })).toBeUndefined();
-});
-
 test("agy backend from createBackend is an AcpBackend that answers sync getters without connecting", async () => {
 	const b = createBackend("agy", { role: "simplifier", cwd: import.meta.dir, model: "gemini-4-neon-medium", readOnly: true }, ACP_BACKENDS);
 	expect(b).toBeInstanceOf(AcpBackend);
@@ -339,4 +286,198 @@ test("interrupt returns at once, without waiting for the agent to acknowledge", 
 	const after = await b.send("again", () => {});
 	expect(after.text).toContain("echo: again");
 	expect(after.text).toContain("session=mock-1");
+});
+
+test("a model id with an effort sets the base model and the thought level", async () => {
+	const b = make({ model: "gemini-4-neon-medium" });
+	expect((await b.send("a", () => {})).text).toContain("model=gemini-4-neon thought=medium");
+	await b.setEffort("low");
+	expect((await b.send("b", () => {})).text).toContain("model=gemini-4-neon thought=low");
+	await b.setModel("fake-large");
+	expect((await b.send("c", () => {})).text).toContain("model=fake-large");
+	await expect(b.setModel("gemini-9-low")).rejects.toThrow(/unknown agy model "gemini-9-low" \(available: fake-small, fake-large, gemini-4-neon-low/);
+});
+
+test("a builder runs in auto mode, a read-only agent in plan mode", async () => {
+	expect((await make().send("a", () => {})).text).toContain("mode=auto");
+	expect((await make({ readOnly: true }).send("a", () => {})).text).toContain("mode=plan");
+});
+
+const outcome = async (b: AcpBackend, prompt: string) => JSON.parse((await b.send(prompt, () => {})).text.replace(/^[a-z]+: /, "")) as { outcome: string; optionId?: string };
+const ALLOW = { outcome: "selected", optionId: "allow" };
+const REJECT = { outcome: "selected", optionId: "reject" };
+
+test("yolo allows every permission request", async () => {
+	expect(await outcome(make({ yolo: true }), "PERM execute rm x")).toEqual(ALLOW);
+});
+
+test("a read-only agent may read and run read-only commands, nothing else", async () => {
+	const asked: unknown[] = [];
+	const b = make({ readOnly: true, askPermission: async (r) => (asked.push(r), true) });
+	expect(await outcome(b, "PERM execute git status --short")).toEqual(ALLOW);
+	expect(await outcome(b, "PERM read /x/a.txt")).toEqual(ALLOW);
+	// agy ends its turn on a refusal; the turn goes on with a prompt that explains it.
+	const refused = async (prompt: string, what: string) => {
+		const text = (await b.send(prompt, () => {})).text;
+		expect(text.startsWith(`perm: ${JSON.stringify(REJECT)}`)).toBe(true);
+		expect(text).toContain(`echo: Ouroboros refused \`${what}\`: as a read-only reviewer`);
+	};
+	await refused("PERM execute rm x", "rm x");
+	await refused("PERM edit /x/a.txt", "Edit /x/a.txt");
+	await refused("PERM switch_mode auto", "Switch_mode auto");
+	await refused("PERM other x", "x x");
+	expect(asked).toEqual([]);
+});
+
+test("a read-only agent refuses writes even with yolo, and the reply to the refusal is its own paragraph", async () => {
+	const b = make({ readOnly: true, yolo: true });
+	expect(await outcome(b, "PERM execute git status")).toEqual(ALLOW);
+	const text = (await b.send("PERM execute rm x", () => {})).text;
+	expect(text).toStartWith(`perm: ${JSON.stringify(REJECT)}\n\necho: Ouroboros refused \`rm x\``);
+});
+
+test("a builder's permission requests go to askPermission", async () => {
+	const asked: unknown[] = [];
+	let answer = true;
+	const b = make({ askPermission: async (r) => (asked.push(r), answer) });
+	expect(await outcome(b, "PERM execute rm x")).toEqual(ALLOW);
+	answer = false;
+	expect(await outcome(b, "PERM execute rm x")).toEqual(REJECT);
+	expect(asked[0]).toEqual({ tool: "Execute", summary: "rm x", detail: "rm x" });
+	expect(await outcome(make(), "PERM execute rm x")).toEqual(REJECT);
+});
+
+test("an interaction_ permission request is a question; the picked option is the answer", async () => {
+	const asked: Question[][] = [];
+	let answer: QuestionAnswer[] | undefined = [{ selected: ["blue"] }];
+	const b = make({ askQuestion: async (qs) => (asked.push(qs), answer) });
+	expect(await outcome(b, "INTERACT")).toEqual({ outcome: "selected", optionId: "o2" });
+	expect(asked[0]).toEqual([{ question: "Which color?", header: "Question", multiSelect: false, options: [{ label: "red", description: "" }, { label: "blue", description: "" }] }]);
+	answer = [{ selected: ["green"] }];
+	expect(await outcome(b, "INTERACT")).toEqual({ outcome: "cancelled" });
+	answer = undefined;
+	expect(await outcome(b, "INTERACT")).toEqual({ outcome: "cancelled" });
+	expect(await outcome(make(), "INTERACT")).toEqual({ outcome: "cancelled" });
+});
+
+const elicit = async (answer: QuestionAnswer[] | undefined) => {
+	const b = make({ askQuestion: async () => answer });
+	return JSON.parse((await b.send("ELICIT", () => {})).text.replace(/^elicit: /, ""));
+};
+
+test("elicitation questions reach askQuestion in numeric order and the answers map back", async () => {
+	const asked: Question[][] = [];
+	const b = make({ askQuestion: async (qs) => (asked.push(qs), [{ selected: ["blue"] }, { selected: ["apple", "banana"] }, { selected: ["no"] }]) });
+	const res = JSON.parse((await b.send("ELICIT", () => {})).text.replace(/^elicit: /, ""));
+	expect(asked[0]!.map((q) => [q.question, q.header, q.multiSelect, q.options.map((o) => o.label)])).toEqual([
+		["Favourite colour?", "Question 1", false, ["red", "green", "blue", "Other"]],
+		["Fruits?", "Question 2", true, ["apple", "banana", "Other"]],
+		["Tenth?", "Question 10", false, ["yes", "no"]],
+	]);
+	expect(res).toEqual({ action: "accept", content: { q1: "3", q2: ["1", "2"], q10: "2" } });
+});
+
+test("an elicitation Other answer goes to the _other field; Other without text is omitted", async () => {
+	expect((await elicit([{ selected: ["Other"], other: "teal" }, { selected: ["banana", "Other"], other: "kiwi" }, { selected: ["yes"] }])).content).toEqual({ q1_other: "teal", q2: ["2"], q2_other: "kiwi", q10: "1" });
+	expect((await elicit([{ selected: ["Other"] }, { selected: [] }, { selected: ["yes"] }])).content).toEqual({ q10: "1" });
+});
+
+test("a dismissed elicitation is cancelled, and one with no askQuestion is declined", async () => {
+	expect(await elicit(undefined)).toEqual({ action: "cancel" });
+	expect(JSON.parse((await make().send("ELICIT", () => {})).text.replace(/^elicit: /, ""))).toEqual({ action: "decline" });
+});
+
+test("interrupt while an elicitation waits for the user cancels the turn at once", async () => {
+	const b = make({ askQuestion: () => new Promise(() => {}) });
+	const p = b.send("ELICIT", () => {});
+	await Bun.sleep(300);
+	const t0 = Date.now();
+	await b.interrupt();
+	expect((await p).stopReason).toBe("cancelled");
+	expect(Date.now() - t0).toBeLessThan(100);
+});
+
+test("the inactivity watchdog stands down while agy waits for the user", async () => {
+	acpTimings.inactivityMs = 200;
+	const b = make({ askQuestion: async () => (await Bun.sleep(600), [{ selected: ["red"] }, { selected: [] }, { selected: ["yes"] }]) });
+	const res = await b.send("ELICIT", () => {});
+	expect(res.stopReason).toBe("end_turn");
+	expect(res.text).toContain('"action":"accept"');
+});
+
+test("a read-only turn waiting on the user is not idle-finished", async () => {
+	const b = make({ readOnly: true, askQuestion: async () => (await Bun.sleep(600), [{ selected: ["red"] }, { selected: [] }, { selected: ["yes"] }]) });
+	const events: AgentEvent[] = [];
+	const res = await b.send("SAY ELICIT", (e) => events.push(e));
+	expect(notices(events)).toEqual([]);
+	expect(res.text).toContain('"action":"accept"');
+});
+
+test("an effort the model does not offer is refused and the model stays as it was", async () => {
+	const b = make({ model: "gemini-4-neon-medium" });
+	await b.send("a", () => {});
+	await expect(b.setModel("gemini-4-neon-max")).rejects.toThrow();
+	expect((await b.send("b", () => {})).text).toContain("model=gemini-4-neon thought=medium");
+});
+
+test("the inactivity watchdog ends a silent turn, restarts agy and the next send resumes the session", async () => {
+	process.env.MOCK_ACP_RESUME = "1";
+	try {
+		acpTimings.inactivityMs = 300;
+		const b = make();
+		await b.send("a", () => {});
+		await b.reset();
+		expect((await b.send("b", () => {})).text).toContain("session=mock-2");
+		const events: AgentEvent[] = [];
+		await expect(b.send("SILENT", (e) => events.push(e))).rejects.toThrow(/stopped responding/);
+		expect(notices(events)).toEqual([expect.stringContaining("agy sent nothing for")]);
+		// A fresh agy numbers sessions from 1 again, so mock-2 shows the session was resumed.
+		const res = await b.send("again", () => {});
+		expect(res.text).toContain("echo: again");
+		expect(res.text).toContain("session=mock-2");
+	} finally {
+		delete process.env.MOCK_ACP_RESUME;
+	}
+});
+
+test("a turn that went silent after replying ends with the text so far", async () => {
+	acpTimings.inactivityMs = 300;
+	const b = make();
+	expect(await b.send("HANG", () => {})).toEqual({ text: "review", stopReason: "end_turn" });
+	expect((await b.send("again", () => {})).text).toContain("echo: again");
+});
+
+test("a restart after a stuck turn resumes the session", async () => {
+	process.env.MOCK_ACP_RESUME = "1";
+	try {
+		const b = make({ readOnly: true });
+		await b.send("a", () => {});
+		await b.reset();
+		await b.send("b", () => {});
+		expect((await b.send("HANG", () => {})).stopReason).toBe("end_turn");
+		const next: AgentEvent[] = [];
+		const res = await b.send("hello", (e) => next.push(e));
+		expect(notices(next)).toEqual([expect.stringContaining("conversation was resumed")]);
+		expect(res.text).toContain("session=mock-2");
+	} finally {
+		delete process.env.MOCK_ACP_RESUME;
+	}
+});
+
+test("a session saved by the old shim resumes its agy conversation", async () => {
+	const home = `${import.meta.dir}/.home-${process.pid}`;
+	await Bun.write(`${home}/.agy-acp/sessions.json`, JSON.stringify({ sessions: { "shim-1": { conversationId: "saved-9" } } }));
+	const prev = process.env.HOME;
+	process.env.HOME = home;
+	process.env.MOCK_ACP_RESUME = "1";
+	try {
+		const ids: (string | undefined)[] = [];
+		const b = make({ resumeSessionId: "shim-1", onSessionId: (id) => ids.push(id) });
+		expect((await b.send("hi", () => {})).text).toContain("session=saved-9");
+		expect(ids).toEqual(["saved-9"]);
+	} finally {
+		process.env.HOME = prev;
+		delete process.env.MOCK_ACP_RESUME;
+		await Bun.$`rm -rf ${home}`;
+	}
 });

@@ -17,8 +17,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "exports": {
-    ".": "./src/index.ts",
-    "./server": "./src/server.ts"
+    ".": "./src/index.ts"
   },
   "files": [
     "src"
@@ -29,7 +28,6 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.0",
     "@zolbooo/ouroboros-protocol": "workspace:*",
-    "@zolbooo/ouroboros-server": "workspace:*",
-    "antigravity-acp": "^1.2.0"
+    "@zolbooo/ouroboros-server": "workspace:*"
   }
 }
