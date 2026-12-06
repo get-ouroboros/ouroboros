@@ -1016,14 +1016,23 @@ function userMessage(e: UserEvent): HTMLElement {
 	if (images) wrap.append(images);
 	if (refs?.length) wrap.append(fileChips(refs));
 	if (e.text) {
+	let foot: HTMLElement | undefined;
 		const bubble = userBubble(e.text);
 		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
 		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit, mid), resend);
 		if (resend) actions.querySelector<HTMLButtonElement>("[data-resend]")!.disabled = resendLocked(e.role);
-		wrap.append(bubble, actions);
+		wrap.append(bubble);
+		foot = actions;
 	}
 	if (mid) wrap.dataset.mid = mid;
-	if (e.source !== "steer") return wrap;
+	if (e.source === "steer") steerStatus(wrap, e);
+	// Last, so a steer's status line sits right under the bubble (the actions only show on hover).
+	if (foot) wrap.append(foot);
+	return wrap;
+}
+
+/** A steer's id, its "To … via …" line for a subagent and, under the bubble, its status line. */
+function steerStatus(wrap: HTMLElement, e: Extract<UserEvent, { source: "steer" }>) {
 	wrap.id = `steer-${e.role}-${e.id}`;
 	if (e.to) {
 		// Shown in the subagent's window; the main agent passes it on, so say so.
@@ -1031,9 +1040,9 @@ function userMessage(e: UserEvent): HTMLElement {
 		const via = roleLabel(e.role);
 		wrap.insertBefore(el("div", css.steerMeta, `To ${e.to.name} via ${via}`), wrap.firstChild);
 	}
-	if (!e.queued && e.tracked) wrap.appendChild(el("div", css.steerMeta)).append(el("span", null, "Sending\u2026"));
+	if (!e.queued && e.tracked) wrap.appendChild(statusLine()).append(el("span", null, "Sending\u2026"));
 	if (e.queued) {
-		const meta = wrap.appendChild(el("div", css.steerMeta));
+		const meta = wrap.appendChild(statusLine());
 		wrap.classList.add(css.queued);
 		meta.append(el("span", null, e.after ? "Queued for after the loop or turn finishes" : "Queued for when this turn ends"));
 		if (!e.after) {
@@ -1054,7 +1063,13 @@ function userMessage(e: UserEvent): HTMLElement {
 			send({ type: "cancelSteer", role: e.role, id: e.id });
 		};
 	}
-	return wrap;
+}
+
+/** The status line under a steer's bubble, which steerDelivered and steerCancelled rewrite. */
+function statusLine(): HTMLElement {
+	const line = el("div", css.steerMeta);
+	line.dataset.steerStatus = "";
+	return line;
 }
 
 /** Put a steer where it happened: inside its turn, after the output so far (later output starts new blocks
@@ -1080,7 +1095,7 @@ function steerDelivered(role: Role, ids: string[], turn: number | undefined) {
 			if (!wrap.dataset.to || !panes[role].subagents.has(wrap.dataset.to)) placeSteer(role, turn, wrap);
 			wrap.classList.remove(css.queued);
 		}
-		wrap.querySelector(`:scope > .${css.steerMeta}:last-child`)?.replaceChildren(el("span", null, "Delivered"));
+		wrap.querySelector(":scope > [data-steer-status]")?.replaceChildren(el("span", null, "Delivered"));
 	}
 }
 
@@ -1088,7 +1103,7 @@ function steerCancelled(role: Role, id: string, label = "Cancelled") {
 	const wrap = document.getElementById(`steer-${role}-${id}`);
 	if (!wrap) return;
 	wrap.classList.add(css.cancelled);
-	wrap.querySelector(`:scope > .${css.steerMeta}:last-child`)?.replaceChildren(el("span", null, label));
+	wrap.querySelector(":scope > [data-steer-status]")?.replaceChildren(el("span", null, label));
 }
 
 function permissionCard(e: Extract<SessionEvent, { type: "permission" }>) {

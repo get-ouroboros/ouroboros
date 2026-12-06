@@ -145,6 +145,7 @@ details.tool > summary::before { margin-top: 0; }
 .userWrap:has(+ .userWrap) .user { border-bottom-right-radius: 5px; }
 .userWrap + .userWrap .user { border-top-right-radius: 5px; }
 .steerMeta { display: flex; align-items: center; gap: 10px; padding-right: 4px; color: var(--muted); font-size: 12px; }
+.steerMeta + .msgActions { margin-top: -2px; }
 .sendNow {
 	font-size: 12px; font-weight: 500; padding: 2px 10px; border-radius: 999px;
 	color: var(--accent); background: transparent; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
