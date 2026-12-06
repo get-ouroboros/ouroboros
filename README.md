@@ -15,7 +15,7 @@ macOS on Apple Silicon. To run from source, see [Getting started](https://get-ou
 ```sh
 ouroboros                       # start the server and print the page URL
 ouroboros "fix the flaky test"  # start the loop with a task
-ouroboros --remote              # also serve the page to your phone through Tailscale
+ouroboros rc                    # also serve the page to your phone through Tailscale
 ```
 
 ## Documentation
