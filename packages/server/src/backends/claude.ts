@@ -52,7 +52,8 @@ const implementerAgent = ({ model, effort }: ImplementerSettings): AgentDefiniti
 	effort,
 });
 
-const READ_ONLY_TOOLS = ["Read", "Grep", "Glob", "Bash"];
+const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
+const READ_ONLY_TOOLS_WITH_BASH = [...READ_ONLY_TOOLS, "Bash"];
 
 // The simplifier's subagent: reviews one slice of the codebase, first for correctness, then for simplifications. The
 // simplifier always spawns at least one for the correctness check. The session's PreToolUse hooks (the read-only
@@ -69,7 +70,7 @@ const REVIEWER: AgentDefinition = {
 		"change to make. Don't suggest simplifying code that pass 1 found wrong; the bug gets fixed first.\n\n" +
 		"Report in two sections, Correctness first, then Simplifications; write \"none\" for an empty section. " +
 		"Never edit files. Stay within your slice.",
-	tools: READ_ONLY_TOOLS,
+	tools: READ_ONLY_TOOLS_WITH_BASH,
 };
 
 // Put in front of each prompt to the builder. Without it, a request like "when sending a message to a
@@ -91,13 +92,15 @@ const BUILDER_APPEND =
 	"edits yourself. Before you finish, check what the implementers report against the code (read the diff), and " +
 	"fix or re-delegate whatever falls short.";
 
-const SIMPLIFIER_APPEND =
+const SIMPLIFIER_ROLE =
 	"You are a reviewer. Read the code, check it for correctness, then suggest concrete simplifications, but never " +
-	"edit files: your output is findings for another agent to act on. " +
+	"edit files: your output is findings for another agent to act on. ";
+// Left out of the role prompt when `readOnlyBash` is false (the agent has no Bash then).
+const SIMPLIFIER_BASH =
 	"Use Bash only for read-only git commands such as `git diff` and `git log` to see what changed, and read-only " +
 	"`gh` commands such as `gh pr view` and `gh api` (GET only) to read a pull request or review the task links to; " +
-	"you may chain several with `&&`, but pipes, redirects and quotes are not allowed. " +
-	"Always print your full review in the chat reply; never save it to a file.";
+	"you may chain several with `&&`, but pipes, redirects and quotes are not allowed. ";
+const SIMPLIFIER_END = "Always print your full review in the chat reply; never save it to a file.";
 
 // The /btw side chat forks the builder's conversation, whose history reads as a stream of tasks; this keeps it
 // answering questions instead of carrying them out or delegating them.
@@ -127,7 +130,9 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * Adjust the Claude Agent SDK options before each query starts. `idle` is true for the queries that never run a
 	 * turn (model listing and usage lookups) and false for every turn's query (after the default options are built).
 	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
-	 * default is to use them unchanged. A turn's options may already hold `mcpServers` (the feedback, question and wait tools) and
+	 * default is to use them unchanged. A read-only backend's options hold a `tools` list, the read-only Bash gate and
+	 * (for the simplifier) the reviewer agent and its hook; see {@link reviewers} and {@link readOnlyBash} to drop
+	 * them without replacing them. A turn's options may already hold `mcpServers` (the feedback, question and wait tools) and
 	 * `hooks.PreToolUse` (the feedback tool's hooks, which approve it and tell which subagent filed an entry, and
 	 * the AskUserQuestion hook): merge into them rather than replace them. The `agents` you return are the ones a
 	 * subagent's feedback entry takes its model from.
@@ -140,6 +145,18 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	configure?: (options: Options, ctx: { idle: boolean; side: boolean }) => Options;
 	/** This backend is a /btw side chat (the factory's `side` option); reported to `configure`. */
 	side?: boolean;
+	/**
+	 * Whether the read-only simplifier (not a side chat) may spawn read-only `reviewer` subagents. Undefined or true
+	 * keeps the default: the `reviewer` agent, the Agent tool, the hook that allows only that agent and the note
+	 * telling the simplifier to use it. False leaves all four out. Dropping them never adds capability.
+	 */
+	reviewers?: boolean;
+	/**
+	 * Whether a read-only backend (`readOnly` or `side`; ignored otherwise) gets Bash, gated to read-only git and gh
+	 * commands. Undefined or true keeps the default. False leaves Bash out of the tools (the reviewer agent's too),
+	 * drops the gate and the Bash sentences of the role prompt. Dropping them never adds capability.
+	 */
+	readOnlyBash?: boolean;
 	/**
 	 * The note put in front of each prompt (see TASK_NOTE): a string replaces it, false drops it. Undefined keeps the
 	 * default: the note for the builder, a side-question note for a /btw side chat, none for the read-only simplifier.
@@ -632,8 +649,9 @@ export class ClaudeBackend implements Backend {
 		const readOnly = this.opts.readOnly || !!this.opts.side;
 		let agents: Options["agents"]; // this query's agent definitions, after configure
 		// The simplifier (not a /btw side chat, also read-only) may split its review among reviewer subagents.
-		const reviewers = readOnly && !this.opts.side;
-		const role = this.opts.side ? SIDE_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
+		const reviewers = readOnly && !this.opts.side && this.opts.reviewers !== false;
+		const bash = readOnly && this.opts.readOnlyBash !== false;
+		const role = this.opts.side ? SIDE_APPEND : readOnly ? `${SIMPLIFIER_ROLE}${bash ? SIMPLIFIER_BASH : ""}${SIMPLIFIER_END}` : BUILDER_APPEND;
 		const base = reviewers ? `${role} ${REVIEWERS_NOTE}` : role;
 		const waitForPeers = readOnly ? undefined : this.opts.waitForPeers;
 		const withQuestions = this.questions ? `${base}\n\n${QUESTION_NOTE}` : base;
@@ -654,8 +672,8 @@ export class ClaudeBackend implements Backend {
 		};
 		if (!readOnly) options.agents = { implementer: implementerAgent(this.implementer) };
 		else {
-			options.tools = [...READ_ONLY_TOOLS, ...(reviewers ? ["Agent"] : [])];
-			if (reviewers) options.agents = { reviewer: REVIEWER };
+			options.tools = [...(bash ? READ_ONLY_TOOLS_WITH_BASH : READ_ONLY_TOOLS), ...(reviewers ? ["Agent"] : [])];
+			if (reviewers) options.agents = { reviewer: bash ? REVIEWER : { ...REVIEWER, tools: READ_ONLY_TOOLS } };
 			// A side chat never delegates, whatever its forked history did.
 			if (this.opts.side) options.disallowedTools = ["Agent", "Task"];
 		}
@@ -668,7 +686,7 @@ export class ClaudeBackend implements Backend {
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
-		if (readOnly) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBash(cwd)] });
+		if (bash) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBashGate(cwd)] });
 		// The Agent tool also offers built-in and user-defined agents, which may edit files; allow only the reviewer.
 		if (reviewers) preToolUse.push({ matcher: "^(Agent|Task)$", hooks: [reviewerOnly] });
 		// Notes which subagent, if any, makes each feedback call (see FeedbackCallers); it decides nothing.
@@ -714,7 +732,7 @@ export class ClaudeBackend implements Backend {
 }
 
 /** Lets read-only agents run read-only git and gh commands without a prompt and denies every other Bash command. */
-const readOnlyBash =
+const readOnlyBashGate =
 	(cwd: string): HookCallback =>
 	async (h) => {
 		const command = String((h as { tool_input?: { command?: unknown } }).tool_input?.command ?? "");

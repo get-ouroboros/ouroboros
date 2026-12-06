@@ -265,3 +265,43 @@ test("reviewerOnly lets reviewer subagents through and denies every other type",
 	for (const t of ["general-purpose", "Explore", "implementer", undefined])
 		expect((await callReviewerOnly(t)) as unknown).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
 });
+
+const hookMatchers = (o: Options) => (o.hooks?.PreToolUse ?? []).map((m) => m.matcher);
+
+test("reviewers: false drops the reviewer agent, the Agent tool, its hook and its note, but keeps the Bash gate", () => {
+	const o = new Probe({ ...base, readOnly: true, reviewers: false }).options();
+	expect(o.agents).toBeUndefined();
+	expect(o.tools).toEqual(["Read", "Grep", "Glob", "Bash"]);
+	expect(o.hooks?.PreToolUse?.some((m) => m.hooks.includes(reviewerOnly))).toBeFalsy();
+	expect(hookMatchers(o)).toContain("Bash");
+	expect(appendOf(o)).not.toContain("`reviewer` subagents");
+	expect(appendOf(o)).toContain("Use Bash only");
+	const d = new Probe({ ...base, readOnly: true }).options();
+	expect(d.tools).toContain("Agent");
+	expect(d.agents?.reviewer).toBeDefined();
+	expect(appendOf(d)).toContain("`reviewer` subagents");
+});
+
+test("readOnlyBash: false leaves Bash, its gate and its prompt out of read-only backends", () => {
+	for (const o of [new Probe({ ...base, readOnly: true, readOnlyBash: false }).options(), new Probe({ ...base, side: true, readOnlyBash: false }).options()]) {
+		expect(o.tools).not.toContain("Bash");
+		expect(o.tools).toContain("Read");
+		expect(hookMatchers(o)).not.toContain("Bash");
+	}
+	const s = new Probe({ ...base, readOnly: true, readOnlyBash: false }).options();
+	expect(s.agents?.reviewer?.tools).toEqual(["Read", "Grep", "Glob"]);
+	expect(s.tools).toContain("Agent");
+	expect(appendOf(s)).not.toContain("Bash");
+	expect(appendOf(s)).toContain("Always print your full review");
+	const side = new Probe({ ...base, side: true }).options();
+	expect(side.tools).toContain("Bash");
+	expect(hookMatchers(side)).toContain("Bash");
+});
+
+test("reviewers and readOnlyBash change nothing on a builder", () => {
+	const o = new Probe({ ...base, reviewers: false, readOnlyBash: false }).options();
+	expect(o.tools).toBeUndefined();
+	expect(o.agents?.implementer).toBeDefined();
+	expect(hookMatchers(o)).not.toContain("Bash");
+	expect(appendOf(o)).toBe(appendOf(new Probe(base).options()));
+});
