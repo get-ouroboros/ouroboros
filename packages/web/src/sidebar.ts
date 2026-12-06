@@ -10,11 +10,11 @@ import { version } from "../package.json";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
-import { groupSessions, openFolderDialog } from "./workspaces.ts";
+import { groupSessions, openFolderDialog, relativeTo } from "./workspaces.ts";
 import { dirChoices, openTarget } from "./openDir.ts";
 import { sessionKeys } from "./sessionKeys.ts";
 
-/** The session hotkeys here: Ctrl+1..9 on the Mac, Alt+1..9 on Windows, Ctrl+Alt+1..9 on Linux. */
+/** The session hotkeys here: Ctrl+1..9 and Ctrl+N on the Mac, Alt+1..9 and Alt+N on Windows, Ctrl+Alt+1..9 and Ctrl+Alt+N on Linux. */
 const KEYS = sessionKeys(navigator.platform);
 
 let list: HTMLUListElement;
@@ -148,7 +148,10 @@ function setShown(show: boolean) {
 	syncToggle();
 }
 
-/** Modifier+1..9 (see `KEYS`) switches to the Nth listed session; holding the modifier alone for a moment shows the numbers. */
+/**
+ * Modifier+1..9 (see `KEYS`) switches to the Nth listed session; holding the modifier alone for a moment shows the
+ * numbers. Modifier+N starts a session in the folder of the one on show (as /new does).
+ */
 function initSessionHotkeys() {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const hide = () => {
@@ -162,6 +165,16 @@ function initSessionHotkeys() {
 			if (ev.isComposing || document.querySelector("dialog[open]")) return;
 			const pick = KEYS.keyDown(ev, displayedIds, sessionId ?? onShow?.session.id);
 			if (pick === "hide") return hide();
+			if (pick === "new") {
+				hide();
+				// In the terminal the keys are the shell's (Ctrl+N is the next history line there).
+				if (document.activeElement?.closest(".xterm")) return;
+				ev.preventDefault();
+				ev.stopPropagation();
+				// A held key repeats: one session per press.
+				if (!ev.repeat) newSessionHere();
+				return;
+			}
 			if (pick === "keep") return;
 			if (pick === "reveal") {
 				if (timer === undefined && !nav.classList.contains(s.keys!)) {
@@ -368,6 +381,11 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 			add.type = "button";
 			add.title = g.label ? `New session in ${g.label}` : "New session";
 			add.setAttribute("aria-label", add.title);
+			// The hotkey starts a session in the folder of the one on show (else the root): this button's, when it is that folder.
+			if (root === undefined || relativeTo(g.cwd, shown?.cwd ?? root) === "") {
+				add.setAttribute("aria-keyshortcuts", KEYS.newShortcut);
+				add.title += ` (${KEYS.newShortcut.replace("Control", "Ctrl")})`;
+			}
 			add.append(icon("plus"));
 			add.addEventListener("click", () => newSession(g.cwd));
 			if (g.sessions.length) li.appendChild(el("ul", s.groupList)).append(...g.sessions.map(item));

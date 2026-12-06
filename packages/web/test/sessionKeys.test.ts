@@ -65,7 +65,7 @@ describe("keyDown: hotkeys", () => {
 
 	test("0, letters and extra modifiers are not hotkeys", () => {
 		expect(picks(MAC, press("0", "Digit0", ctrl))).toBe("hide");
-		expect(picks(MAC, press("n", "KeyN", ctrl))).toBe("hide");
+		expect(picks(MAC, press("m", "KeyM", ctrl))).toBe("hide");
 		expect(picks(MAC, press("1", "Digit1"))).toBe("hide");
 		expect(picks(MAC, press("1", "Digit1", { ...ctrl, metaKey: true }))).toBe("hide");
 		expect(picks(WIN, press("!", "Digit1", { ...alt, shiftKey: true }))).toBe("hide");
@@ -107,6 +107,34 @@ describe("keyDown: showing the numbers", () => {
 		expect(picks(WIN, press("Control", "ControlLeft", ctrl))).toBe("hide");
 		expect(picks(MAC, press("Control", "ControlLeft", { ...ctrl, shiftKey: true }))).toBe("hide");
 		expect(picks(MAC, press("c", "KeyC", ctrl))).toBe("hide");
+	});
+});
+
+describe("keyDown: new session", () => {
+	test("each platform's modifier with N", () => {
+		expect(picks(MAC, press("n", "KeyN", ctrl))).toBe("new");
+		expect(picks(WIN, press("n", "KeyN", alt))).toBe("new");
+		expect(picks(LINUX, press("n", "KeyN", ctrlAlt))).toBe("new");
+		expect(MAC.newShortcut).toBe("Control+N");
+		expect(WIN.newShortcut).toBe("Alt+N");
+		expect(LINUX.newShortcut).toBe("Control+Alt+N");
+	});
+
+	test("the letter follows the layout, and the physical key off Latin layouts", () => {
+		// Dvorak: the key labelled N sits where QWERTY has B; QWERTY's N key types B.
+		expect(picks(MAC, press("n", "KeyB", ctrl))).toBe("new");
+		expect(picks(MAC, press("b", "KeyN", ctrl))).toBe("hide");
+		// Cyrillic: the N key types "т".
+		expect(picks(MAC, press("т", "KeyN", ctrl))).toBe("new");
+	});
+
+	test("not with another platform's modifier, extra modifiers, or another key", () => {
+		expect(picks(MAC, press("n", "KeyN"))).toBe("hide");
+		expect(picks(WIN, press("n", "KeyN", ctrl))).toBe("hide");
+		expect(picks(LINUX, press("n", "KeyN", ctrl))).toBe("hide");
+		expect(picks(MAC, press("N", "KeyN", { ...ctrl, shiftKey: true }))).toBe("hide");
+		expect(picks(MAC, press("n", "KeyN", { ...ctrl, metaKey: true }))).toBe("hide");
+		expect(picks(MAC, press("m", "KeyM", ctrl))).toBe("hide");
 	});
 });
 

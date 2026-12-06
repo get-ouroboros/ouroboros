@@ -1,4 +1,5 @@
-// Session hotkeys: modifier+1..9 switches to the Nth listed session, and holding the modifier shows the numbers.
+// Session hotkeys: modifier+1..9 switches to the Nth listed session, holding the modifier shows the numbers, and
+// modifier+N starts a new session.
 // The modifier depends on the platform: Ctrl on the Mac, Alt on Windows, Ctrl+Alt elsewhere (Linux). Pure, so it
 // can be tested without a DOM.
 
@@ -6,10 +7,10 @@ type Keys = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey
 
 /**
  * What a keydown does: "reveal" (the modifier just completed: show the numbers soon), "keep" (the modifier repeating:
- * leave them as they are), "hide" (any other key), or a listed session's hotkey, with whether to switch to it (not when
- * it is the session on show).
+ * leave them as they are), "new" (modifier+N: start a session), "hide" (any other key), or a listed session's hotkey,
+ * with whether to switch to it (not when it is the session on show).
  */
-export type KeyDown = "reveal" | "keep" | "hide" | { id: string; switch: boolean };
+export type KeyDown = "reveal" | "keep" | "hide" | "new" | { id: string; switch: boolean };
 
 /** The session hotkeys on a platform (`navigator.platform`). */
 export function sessionKeys(platform: string) {
@@ -31,12 +32,20 @@ export function sessionKeys(platform: string) {
 		const digit = /^[1-9]$/.test(ev.key) ? ev.key : /^Digit([1-9])$/.exec(ev.code)?.[1];
 		return digit ? Number(digit) - 1 : undefined;
 	};
+	/**
+	 * Whether a keydown is the new-session hotkey: the modifier and N. The letter comes from `key` (so it follows the
+	 * layout: AZERTY, Dvorak), else, off Latin layouts (Cyrillic, Greek), from the physical key.
+	 */
+	const isNew = (ev: Keys) => holds(ev) && (ev.key.toLowerCase() === "n" || (!/^[a-z]$/i.test(ev.key) && ev.code === "KeyN"));
 	return {
 		/** The `aria-keyshortcuts` value for the session at a 0-based list position, e.g. "Control+Alt+1". */
 		shortcut: (at: number) => `${prefix}+${at + 1}`,
+		/** The `aria-keyshortcuts` value for starting a new session, e.g. "Control+N". */
+		newShortcut: `${prefix}+N`,
 		/** What a keydown does, given the listed session ids in order and the id of the one on show. */
 		keyDown(ev: Keys, ids: readonly string[], shown: string | undefined): KeyDown {
 			if (isMod(ev.key) && holds(ev)) return ev.repeat ? "keep" : "reveal";
+			if (isNew(ev)) return "new";
 			const at = index(ev);
 			const id = at === undefined ? undefined : ids[at];
 			return id === undefined ? "hide" : { id, switch: id !== shown };
