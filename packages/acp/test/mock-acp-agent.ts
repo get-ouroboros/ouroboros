@@ -143,6 +143,15 @@ const conn = agent({ name: "mock" })
 		for (const b of params.prompt) if (b.type === "image") await update({ sessionUpdate: "agent_message_chunk", content: b });
 		if (text.includes("DIE")) process.exit(3);
 		if (text.includes("FAIL")) throw RequestError.internalError(undefined, "agy failed: boom");
+		if (text.includes("APIERROR") || text.includes("PLAN ")) {
+			// "PLAN <path>": a tool call touches that plan document. APIERROR: like agy when a model call fails
+			// mid-turn, the error comes as reply text and the turn ends normally.
+			const plan = /PLAN (\S+)/.exec(text)?.[1];
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Reading the diff." } });
+			await update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Read notes.txt", kind: "read", status: "completed", locations: plan ? [{ path: plan }] : undefined });
+			if (text.includes("APIERROR")) await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n" } });
+			return { stopReason: "end_turn" };
+		}
 		if (text.includes("HANGCHILD")) {
 			// Replies, then waits on a child process, ignoring session/cancel.
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "review" } });

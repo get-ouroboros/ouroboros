@@ -252,11 +252,9 @@ export class AcpBackend implements Backend {
 				turn.afterTool = true;
 				res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] });
 			}
-			if (!turn.ended) {
-				this.flushToolSummary(turn);
-				await this.surfacePlanFiles(turn);
-			}
-			return { text: turn.text, stopReason: turn.cancelled ? "cancelled" : res.stopReason };
+			const reason = turn.ended ? "end_turn" : await this.settle(turn);
+			if (turn.cancelled) return stopped();
+			return { text: turn.text, stopReason: res.stopReason === "end_turn" ? reason : res.stopReason };
 		} catch (e) {
 			if (turn.cancelled) return stopped();
 			// A closed connection usually means the server died; report its exit code instead.
@@ -290,9 +288,8 @@ export class AcpBackend implements Backend {
 		if (Date.now() - turn.lastActivity < acpTimings.idleFinishMs) return;
 		turn.onEvent({ type: "notice", text: IDLE_NOTICE });
 		turn.cancelled = true;
-		this.flushToolSummary(turn);
-		void this.surfacePlanFiles(turn).finally(() => {
-			turn.end({ text: turn.text, stopReason: "end_turn" });
+		void this.settle(turn).then((stopReason) => {
+			turn.end({ text: turn.text, stopReason });
 			this.forceStop(turn);
 		});
 	}
@@ -308,13 +305,12 @@ export class AcpBackend implements Backend {
 		turn.onEvent({ type: "notice", text: `agy sent nothing for ${Math.round(limit / 60_000)} minutes; ending its turn and restarting agy (the conversation continues)` });
 		turn.cancelled = true;
 		for (const cancel of turn.cancelWaiters) cancel();
-		this.flushToolSummary(turn);
 		const proc = this.proc;
 		// The next send resumes this conversation in a fresh agy (reset() clears this).
 		if (this.sessionId) this.resumeId = this.sessionId;
 		// End the turn first: once agy is killed, the failed prompt would settle the turn as cancelled.
-		void this.surfacePlanFiles(turn).finally(() => {
-			if (turn.text) turn.end({ text: turn.text, stopReason: "end_turn" });
+		void this.settle(turn).then((stopReason) => {
+			if (turn.text) turn.end({ text: turn.text, stopReason });
 			else turn.fail(new Error("agy stopped responding and was restarted; send the message again"));
 			if (!proc || this.proc !== proc) return;
 			this.dropConnection();
@@ -612,6 +608,16 @@ export class AcpBackend implements Backend {
 		if (summary) turn.onEvent({ type: "tool-summary", summary, toolIds: batch.map((b) => b.id) });
 	}
 
+	/** Wraps up a turn agy ended (or that went quiet): "error" when its reply stops at a failed model call.
+	 *  Plan documents are surfaced only otherwise, so they neither stand in for the failed reply nor hide its
+	 *  error line. */
+	private async settle(turn: Turn): Promise<"end_turn" | "error"> {
+		this.flushToolSummary(turn);
+		if (endReason(turn) === "error") return "error";
+		await this.surfacePlanFiles(turn).catch(() => {});
+		return "end_turn";
+	}
+
 	/** If agy still put its answer in a plan document instead of the chat, show the document in the chat. */
 	private async surfacePlanFiles(turn: Turn): Promise<void> {
 		for (const path of turn.planFiles) {
@@ -863,6 +869,16 @@ async function agyUsage(model: string): Promise<Usage | undefined> {
 	} catch {
 		return undefined;
 	}
+}
+
+/** The line agy writes into its reply when a model call fails ("⚠ NOT_FOUND (code 404): Requested entity was not
+ *  found."); it then ends the turn as if the reply were complete. */
+const AGY_TURN_ERROR = /^⚠\uFE0F?\s*[A-Z][A-Z0-9_]* \(code \d+\): /;
+
+/** "error" when the reply stops at a failed model call, so a loop does not pass the error on as the reply. */
+function endReason(turn: Turn): "end_turn" | "error" {
+	const last = turn.text.trimEnd().split("\n").pop()?.trim() ?? "";
+	return AGY_TURN_ERROR.test(last) ? "error" : "end_turn";
 }
 
 /** agy's error when it could not load its model catalog in time. */

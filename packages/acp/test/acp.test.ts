@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { AcpBackend, acpTimings, batchSummary, toolSummary } from "../src/backend.ts";
 import { createBackend } from "@get-ouroboros/ouroboros-server";
 import { ACP_BACKENDS } from "../src/index.ts";
@@ -211,6 +214,34 @@ test("agy tool JSON: toolSummary is extracted and the rest rendered readably", a
 	expect(agyToolJson("ls -la")).toBeUndefined();
 	expect(agyToolJson("{not json")).toBeUndefined();
 	expect(agyToolJson({ foo: 1 })).toBeUndefined();
+});
+
+test("a turn whose reply ends at agy's model-call error ends as an error", async () => {
+	const b = make({ readOnly: true });
+	const res = await b.send("APIERROR", () => {});
+	expect(res).toEqual({ text: "Reading the diff.\n\n\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n", stopReason: "error" });
+	// The conversation is still usable, and a reply that goes on past such a line did not fail.
+	const next = await b.send("hello\n⚠ NOT_FOUND (code 404): x", () => {});
+	expect(next.text).toContain("\n⚠ NOT_FOUND (code 404): x\n");
+	expect(next.stopReason).toBe("end_turn");
+});
+
+test("a plan document neither replaces a failed reply nor hides its error", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "acp-plan-"));
+	const plan = join(dir, "antigravity-cli", "brain", "c1", "plan.md");
+	mkdirSync(dirname(plan), { recursive: true });
+	writeFileSync(plan, `# Review\n\n${"A long review that agy put in its plan document. ".repeat(5)}\nThe end.`);
+	try {
+		const b = make({ readOnly: true });
+		// Without a failure the document is shown in the chat.
+		const ok = await b.send(`PLAN ${plan}`, () => {});
+		expect(ok).toMatchObject({ stopReason: "end_turn", text: expect.stringContaining("The end.") });
+		const res = await b.send(`APIERROR PLAN ${plan}`, () => {});
+		expect(res.stopReason).toBe("error");
+		expect(res.text).not.toContain("The end.");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 const notices = (events: AgentEvent[]) => events.flatMap((e) => (e.type === "notice" ? [e.text] : []));

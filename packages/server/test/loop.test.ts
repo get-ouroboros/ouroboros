@@ -59,6 +59,15 @@ describe("runLoop", () => {
 		expect(phases.at(-1)).toBe("done: simplifier had no suggestions");
 	});
 
+	test("a failed review stops the loop instead of reaching the builder as findings", async () => {
+		const { log, phases, simplifier, base } = setup();
+		simplifier.replies = [{ text: "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n", stopReason: "error" }];
+		const summary = await runLoop({ ...base, task: "t", rounds: 3 });
+		expect(log).toEqual(["builder", "simplifier"]);
+		expect(summary).toMatchObject({ rounds: 1, stopped: "error" });
+		expect(phases.at(-1)).toBe("stopped: simplifier turn failed");
+	});
+
 	test("picks up a rounds change while running", async () => {
 		const { phases, builder, simplifier, base } = setup();
 		builder.replies = ["Built.", "Applied 1.", "Applied 2."];
