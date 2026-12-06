@@ -26,11 +26,25 @@ interface Drawer {
 }
 
 const MINUS = { d: "M3.5 8h9" };
+/** How much of the title bar stays on screen horizontally. */
+const GRAB = 120;
+
+interface Rect {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+}
+
+/** The window's layout box, read from its styles rather than getBoundingClientRect so the open animation's translateY doesn't leak in. */
+function box(root: HTMLElement): Rect {
+	return { left: Number.parseFloat(root.style.left) || 0, top: Number.parseFloat(root.style.top) || 0, width: root.offsetWidth, height: root.offsetHeight };
+}
 
 /** Keeps the window's title bar on screen. */
 function clamp(root: HTMLElement) {
-	const r = root.getBoundingClientRect();
-	const x = Math.min(Math.max(r.left, 8 - r.width + 120), innerWidth - 120);
+	const r = box(root);
+	const x = Math.min(Math.max(r.left, 8 - r.width + GRAB), innerWidth - GRAB);
 	const y = Math.min(Math.max(r.top, 8), innerHeight - 44);
 	root.style.left = `${x}px`;
 	root.style.top = `${y}px`;
@@ -42,7 +56,7 @@ function makeDraggable(root: HTMLElement, handle: HTMLElement) {
 	handle.addEventListener("pointerdown", (ev) => {
 		if (ev.button !== 0 || (ev.target as HTMLElement).closest("button")) return;
 		ev.preventDefault();
-		const r = root.getBoundingClientRect();
+		const r = box(root);
 		dx = ev.clientX - r.left;
 		dy = ev.clientY - r.top;
 		handle.setPointerCapture(ev.pointerId);
@@ -55,6 +69,47 @@ function makeDraggable(root: HTMLElement, handle: HTMLElement) {
 		clamp(root);
 	});
 	handle.addEventListener("lostpointercapture", () => root.classList.remove(s.dragging));
+}
+
+/** Drag the bottom-left corner to resize, keeping the right edge in place. */
+function makeResizable(root: HTMLElement, grip: HTMLElement) {
+	let drag: { id: number; right: number; w0: number; h0: number; x0: number; y0: number; minW: number; minH: number; maxW: number; maxH: number } | undefined;
+	grip.addEventListener("pointerdown", (ev) => {
+		if (ev.button !== 0 || drag) return;
+		ev.preventDefault();
+		const b = box(root);
+		const r = { ...b, right: b.left + b.width };
+		const css = getComputedStyle(root);
+		drag = {
+			id: ev.pointerId,
+			right: r.right,
+			w0: r.width,
+			h0: r.height,
+			x0: ev.clientX,
+			y0: ev.clientY,
+			// Shrinking moves the left edge right: stop where clamp() would, so the title bar stays reachable.
+			minW: Math.max(Number.parseFloat(css.minWidth) || 0, r.right - (innerWidth - GRAB)),
+			minH: Number.parseFloat(css.minHeight) || 0,
+			// Grow to 8px from the viewport's edges, without pulling in an edge that is already closer.
+			maxW: Math.min(innerWidth - 16, Math.max(r.width, r.right - 8)),
+			maxH: Math.min(innerHeight - 16, Math.max(r.height, innerHeight - 8 - r.top)),
+		};
+		grip.setPointerCapture(ev.pointerId);
+		root.classList.add(s.resizing);
+	});
+	grip.addEventListener("pointermove", (e) => {
+		if (e.pointerId !== drag?.id) return;
+		const w = Math.max(drag.minW, Math.min(drag.maxW, drag.w0 + drag.x0 - e.clientX));
+		const h = Math.max(drag.minH, Math.min(drag.maxH, drag.h0 + e.clientY - drag.y0));
+		root.style.width = `${w}px`;
+		root.style.height = `${h}px`;
+		root.style.left = `${drag.right - w}px`;
+	});
+	grip.addEventListener("lostpointercapture", (e) => {
+		if (e.pointerId !== drag?.id) return;
+		drag = undefined;
+		root.classList.remove(s.resizing);
+	});
 }
 
 function toggleMinimized(d: Drawer, force?: boolean) {
@@ -126,7 +181,10 @@ function open(role: Role, host: BtwHost): Drawer {
 		ev.preventDefault();
 		closeBtw(role);
 	});
-	root.append(head, log, working, form);
+	const grip = el("div", s.grip);
+	grip.title = "Drag to resize";
+	grip.setAttribute("aria-hidden", "true");
+	root.append(head, log, working, form, grip);
 	// Float over the pane's log, near its top-right corner, until the user moves it.
 	const anchor = host.log.getBoundingClientRect();
 	const width = Math.min(448, Math.max(280, anchor.width * 0.42));
@@ -137,6 +195,7 @@ function open(role: Role, host: BtwHost): Drawer {
 	document.body.append(root);
 	clamp(root);
 	makeDraggable(root, head);
+	makeResizable(root, grip);
 	const d: Drawer = { host, root, log, working, input, busy: false };
 	drawers[role] = d;
 	return d;
