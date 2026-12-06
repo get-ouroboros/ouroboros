@@ -34,7 +34,8 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
-	{ name: "/now", hint: "Send as a plain message, without starting a loop", arg: true },
+	{ name: "/q", hint: "Ask a question as a plain message, without starting a loop", arg: true },
+	{ name: "/question", hint: "Ask a question as a plain message, without starting a loop (same as /q)", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
@@ -577,15 +578,15 @@ function createPane(role: Role) {
 				return flash(e instanceof Error ? e.message : String(e));
 			}
 			// "/after message": waits for the loop (or the running turn) to end, then goes as a turn of its own.
-			// "/now message": a plain chat turn even when Loop is on; a steer while the role is working.
-			const cmd = /^\/(after|now)(?:\s+([\s\S]*))?$/.exec(text);
+			// "/q message" (or "/question"): a plain chat turn even when Loop is on; a steer while the role is working.
+			const cmd = /^\/(after|q|question)(?:\s+([\s\S]*))?$/.exec(text);
 			if (cmd) {
 				const body = cmd[2]?.trim() ?? "";
 				if (!body && !att.images && !att.files) {
 					p.input.value = text;
 					return flash(`Type a message after /${cmd[1]}.`);
 				}
-				if (cmd[1] === "now") return routeMessage(p, body, att, true);
+				if (cmd[1] !== "after") return routeMessage(p, body, att, true);
 				pinLog(p);
 				return send({ type: "after", role, text: body, ...att });
 			}
@@ -1649,7 +1650,7 @@ function pinLog(p: Pane) {
 	p.log.scrollTop = p.log.scrollHeight;
 }
 
-/** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else loop or chat. plain: a chat even when Loop would take it (/now). */
+/** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else loop or chat. plain: a chat even when Loop would take it (/q). */
 function routeMessage(p: Pane, text: string, extra: Taken = {}, plain = false) {
 	const role = p.role;
 	const auto = !plain && role === primaryRole(); // Loop only takes the primary role's messages
