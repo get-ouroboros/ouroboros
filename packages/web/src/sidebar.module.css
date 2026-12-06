@@ -10,6 +10,9 @@
 .sidebar.collapsed { width: 0; padding-inline: 0; border-right-color: transparent; visibility: hidden; }
 .sidebar.ready.collapsed { transition: width 0.24s var(--ease), padding 0.24s var(--ease), border-color 0.24s, visibility 0s 0.24s; }
 .version { order: 1; margin: 0; padding: 0 6px; font-size: 11px; color: var(--muted); }
+.sidebar > .updatePill { min-width: 0; white-space: nowrap; order: 1; align-self: flex-start; margin: 0 0 0 6px; padding: 1px 8px; font-size: 11px; font-weight: 500; border-radius: 999px; border: 1px solid var(--clay); color: var(--clay); background: transparent; cursor: pointer; }
+.updatePill:hover { background: var(--clay); color: var(--on-clay); }
+.updatePill[hidden] { display: none; }
 .new { text-align: left; background: var(--raised); }
 .list { list-style: none; margin: 0 0 auto; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .group { display: flex; flex-direction: column; min-width: 0; }

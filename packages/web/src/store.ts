@@ -3,6 +3,7 @@
 import { type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type Settings, type SessionSummary, type TerminalMessage } from "@zolbooo/ouroboros-protocol";
 import type { FeedbackMessage } from "./feedback.ts";
 import type { SettingsMessage } from "./settings.ts";
+import type { UpdateMessage } from "./update.ts";
 
 export { EFFORTS, ROLES } from "@zolbooo/ouroboros-protocol";
 export const KIND_LABEL: Record<string, string> = { claude: "Claude", agy: "Antigravity" };
@@ -22,6 +23,7 @@ export type ServerMessage =
 	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. */
 	| { type: "remote"; url?: string }
 	| SettingsMessage
+	| UpdateMessage
 	| FeedbackMessage
 	| TerminalMessage;
 

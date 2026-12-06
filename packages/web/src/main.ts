@@ -13,10 +13,12 @@ import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, obse
 import { notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
-import { initSettings, renderSettings } from "./settings.ts";
-import { initSidebar, renderSessions, setVersion } from "./sidebar.ts";
+import { initSettings, openSettings, renderSettings } from "./settings.ts";
+import { initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { primaryRole, type ServerMessage, store } from "./store.ts";
 import { handleTerminalMessage, initTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
+import { noteBusy, renderUpdate } from "./update.ts";
+import { badgeLabel } from "./updateText.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
 
 /** `animateTitle` is false for the state that follows a session's history, so its title appears without typing. */
@@ -75,6 +77,8 @@ function setTaskTitle(text: string, animate: boolean) {
 
 /** A session's history, held until the state that follows it says which panes there are. */
 let pendingReplay: ServerMessage[] | undefined;
+/** The server version first seen by this page load. */
+let seenVersion: string | undefined;
 /** Whether the primary composer got focus after its pane was first made. */
 let focused = false;
 
@@ -125,7 +129,15 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		}
 		case "version":
+			// After an upgrade the server restarts and the socket reconnects to the new version: reload so the page
+			// runs its UI (this page's old code could misread a newer protocol).
+			if (seenVersion && seenVersion !== m.version) location.reload();
+			seenVersion ??= m.version;
 			setVersion(m.version);
+			break;
+		case "update":
+			renderUpdate(m);
+			setUpdateBadge(badgeLabel(m.status));
 			break;
 		case "feedback":
 			renderFeedback(m);
@@ -140,6 +152,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "sessions":
 			syncDrafts(m.sessions.map((x) => x.id));
 			notifySessions(m.sessions);
+			noteBusy(m.sessions);
 			renderSessions(m.sessions, m.root, m.folders);
 			syncDiscuss();
 			break;
@@ -172,7 +185,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 createPanes(renderState);
 guardPageDrops();
 trackKeyboard();
-initSidebar();
+initSidebar({ onOpenUpdate: openSettings });
 initSettings();
 initTerminal();
 renderState();

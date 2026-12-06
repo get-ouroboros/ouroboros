@@ -1,0 +1,14 @@
+/* Updates section of the Settings dialog. */
+.section { padding: 10px 0 0; margin-top: 10px; border-top: 1px solid var(--line); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.name { font-weight: 500; }
+.status { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+.status.error { color: var(--danger); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.link { font-size: 12.5px; color: var(--clay); }
+.hint { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.bar { display: block; width: 100%; height: 6px; margin-top: 8px; appearance: none; border: 0; border-radius: 3px; background: var(--sunken); overflow: hidden; accent-color: var(--clay); }
+.bar::-webkit-progress-bar { background: var(--sunken); }
+.bar::-webkit-progress-value { background: var(--clay); transition: width 0.2s var(--ease); }
+.bar::-moz-progress-bar { background: var(--clay); }
+@media (prefers-reduced-motion: reduce) { .bar::-webkit-progress-value { transition: none; } }

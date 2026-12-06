@@ -16,6 +16,10 @@ import { dirChoices, openTarget } from "./openDir.ts";
 let list: HTMLUListElement;
 let nav: HTMLElement;
 let versionLabel: HTMLElement;
+/** "Update available" button under the version; opens Settings, where the update can be installed. */
+const updatePill = el("button", s.updatePill, "Update available");
+updatePill.type = "button";
+updatePill.hidden = true;
 let toggle: HTMLButtonElement;
 let folderButton: HTMLButtonElement;
 /** The launch directory, once a sessions message has brought it. */
@@ -138,7 +142,8 @@ function setShown(show: boolean) {
 	syncToggle();
 }
 
-export function initSidebar() {
+export function initSidebar(opts: { onOpenUpdate: () => void }) {
+	updatePill.addEventListener("click", opts.onOpenUpdate);
 	nav = $("sessions");
 	nav.className = s.sidebar;
 	if (collapsedPref.get() === "collapsed") nav.classList.add(s.collapsed!);
@@ -150,7 +155,7 @@ export function initSidebar() {
 		if (root !== undefined) openFolderDialog(root);
 	});
 	list = el("ul", s.list);
-	nav.append(folderButton, list, (versionLabel = el("p", s.version, `Ouroboros v${version}`)));
+	nav.append(folderButton, list, (versionLabel = el("p", s.version, `Ouroboros v${version}`)), updatePill);
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
@@ -309,4 +314,10 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 /** Shows the launcher's full version (with commit and "(dev)" marker) in place of the package version. */
 export function setVersion(full: string) {
 	versionLabel.textContent = `Ouroboros v${full}`;
+}
+
+/** Shows the update pill with this label, or hides it when there is none. */
+export function setUpdateBadge(label?: string) {
+	updatePill.hidden = !label;
+	if (label) updatePill.textContent = label;
 }

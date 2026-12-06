@@ -4,6 +4,7 @@ import type { GlobalSettings, Settings, WakeLockStatus } from "@zolbooo/ouroboro
 import { send } from "./connection.ts";
 import { $, el, ui } from "./dom.ts";
 import s from "./settings.module.css";
+import { refreshUpdate, updateSection } from "./update.ts";
 
 export interface SettingsMessage {
 	type: "settings";
@@ -24,6 +25,7 @@ const boxes = {} as Record<keyof GlobalSettings, HTMLInputElement>;
 let statusLine: HTMLParagraphElement;
 let noticeLine: HTMLParagraphElement;
 let button: HTMLButtonElement;
+let dialogEl: HTMLDialogElement;
 
 export function initSettings() {
 	button = el("button", `${ui.ghost} ${s.open}`, "Settings");
@@ -52,12 +54,21 @@ export function initSettings() {
 	statusLine = dialog.appendChild(el("p", s.status));
 	noticeLine = dialog.appendChild(el("p", s.notice));
 	noticeLine.setAttribute("role", "status");
+	dialog.append(updateSection());
 	const actions = dialog.appendChild(el("div", s.actions));
 	const close = actions.appendChild(el("button", null, "Done"));
 	close.type = "button";
 	close.addEventListener("click", () => dialog.close());
 	document.body.append(dialog);
-	button.addEventListener("click", () => dialog.showModal());
+	dialogEl = dialog;
+	button.addEventListener("click", () => openSettings());
+}
+
+/** Opens the dialog (the sidebar's "Update available" pill does). */
+export function openSettings() {
+	if (!dialogEl || dialogEl.open) return;
+	refreshUpdate();
+	dialogEl.showModal();
 }
 
 export function renderSettings(m: SettingsMessage) {
