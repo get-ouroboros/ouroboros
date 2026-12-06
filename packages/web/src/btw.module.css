@@ -22,10 +22,12 @@
 .grip { position: absolute; z-index: 1; left: 0; bottom: 0; width: 18px; height: 18px; cursor: nesw-resize; touch-action: none; }
 .grip::after { content: ""; position: absolute; left: 5px; bottom: 5px; width: 7px; height: 7px; border-left: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); border-bottom-left-radius: 3px; opacity: 0.45; transition: opacity 0.15s; }
 .grip:hover::after, .resizing .grip::after { opacity: 1; }
-/* hidden: collapsed to its title bar */
-.minimized { resize: none; height: auto !important; min-height: 0; width: 280px !important; }
-.minimized .head { border-bottom: 0; }
-.minimized .note, .minimized .log, .minimized .working, .minimized .form, .minimized .grip { display: none; }
+/* hidden: shrinks to its title bar; .minimized spans the animation, .collapsed marks the finished bar */
+.minimized { resize: none; min-height: 0; }
+.minimized .grip { display: none; }
+.collapsed .note, .collapsed .log, .collapsed .working, .collapsed .form { display: none; }
+.collapsed .head { border-bottom: 0; }
+.collapsed .title { flex: 1; }
 .unread .title::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
 @media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }
 .head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 16px; border-bottom: 1px solid var(--line); cursor: grab; user-select: none; touch-action: none; }

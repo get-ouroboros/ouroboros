@@ -3,6 +3,7 @@
 
 import type { BtwEvent, Role } from "@get-ouroboros/ouroboros-protocol";
 import s from "./btw.module.css";
+import { GRAB, type Rect, clampPos, foldTarget, rectPx } from "./btwRect.ts";
 import { flash, send } from "./connection.ts";
 import { el, icon, spinner, ui } from "./dom.ts";
 import { renderRich } from "./markdown.ts";
@@ -24,20 +25,22 @@ interface Drawer {
 	/** The answer being streamed into, and its text so far. */
 	answer?: { node: HTMLElement; text: string };
 	busy: boolean;
+	head: HTMLElement;
+	hide: HTMLButtonElement;
+	/** Whether the window is (or is animating toward being) collapsed to its title bar. */
+	minimized: boolean;
+	/** The full size to return to when expanding. */
+	restore?: { width: number; height: number };
+	/** The running collapse/expand animation. */
+	anim?: Animation;
 }
 
 const MINUS = { d: "M3.5 8h9" };
-/** How much of the title bar stays on screen horizontally. */
-const GRAB = 120;
+const EXPAND = { d: "M3.5 3.5h9v9h-9z" };
+/** Duration and curve of the collapse/expand animation (the curve is --ease). */
+const MIN_ANIM = { duration: 220, easing: "cubic-bezier(0.16, 1, 0.3, 1)" };
 /** The window's last size and position, shared by every pane's side chat. */
 const RECT_KEY = storageKey("ouroboros.btwRect");
-
-interface Rect {
-	left: number;
-	top: number;
-	width: number;
-	height: number;
-}
 
 function loadRect(): Rect | undefined {
 	try {
@@ -65,16 +68,19 @@ function saveRect(root: HTMLElement) {
 	}
 }
 
+function viewport() {
+	return { width: innerWidth, height: innerHeight };
+}
+
 /** Keeps the window's title bar on screen. */
 function clamp(root: HTMLElement) {
-	const r = box(root);
-	const x = Math.min(Math.max(r.left, 8 - r.width + GRAB), innerWidth - GRAB);
-	const y = Math.min(Math.max(r.top, 8), innerHeight - 44);
+	const { left: x, top: y } = clampPos(box(root), viewport());
 	root.style.left = `${x}px`;
 	root.style.top = `${y}px`;
 }
 
-function makeDraggable(root: HTMLElement, handle: HTMLElement) {
+/** `onStart` runs as a drag begins (on the first move, so a bare click or double-click doesn't trigger it). */
+function makeDraggable(root: HTMLElement, handle: HTMLElement, onStart: () => void) {
 	let dx = 0;
 	let dy = 0;
 	/** Whether the pointer moved since pointerdown: a bare click (or the first of a double-click) saves nothing. */
@@ -91,6 +97,7 @@ function makeDraggable(root: HTMLElement, handle: HTMLElement) {
 	});
 	handle.addEventListener("pointermove", (e) => {
 		if (!handle.hasPointerCapture(e.pointerId)) return;
+		if (!moved) onStart();
 		moved = true;
 		root.style.left = `${e.clientX - dx}px`;
 		root.style.top = `${e.clientY - dy}px`;
@@ -146,10 +153,54 @@ function makeResizable(root: HTMLElement, grip: HTMLElement) {
 	});
 }
 
+/** Syncs the hide button with the window's state: a minus to collapse, a square to expand. */
+function syncHide(d: Drawer) {
+	d.hide.title = d.minimized ? "Show" : "Hide";
+	d.hide.setAttribute("aria-label", d.minimized ? "Show side chat" : "Hide side chat");
+	d.hide.replaceChildren(icon(d.minimized ? EXPAND : MINUS));
+}
+
+/** Collapses the window to its title bar or expands it back, animating the size and keeping its right edge (and so the buttons) in place. */
 function toggleMinimized(d: Drawer, force?: boolean) {
-	if (d.root.classList.toggle(s.minimized, force)) return;
-	d.root.classList.remove(s.unread);
-	d.input.focus();
+	const minimized = force ?? !d.minimized;
+	if (minimized === d.minimized) return;
+	const root = d.root;
+	// Read the on-screen box before cancelling any running animation, so an interrupted toggle starts where it visibly is.
+	const css = getComputedStyle(root);
+	const from: Rect = { left: Number.parseFloat(css.left) || 0, top: Number.parseFloat(css.top) || 0, width: Number.parseFloat(css.width) || 0, height: Number.parseFloat(css.height) || 0 };
+	d.anim?.cancel();
+	d.minimized = minimized;
+	syncHide(d);
+	if (minimized) {
+		// The inline size is the full (or target) size even mid-expand.
+		d.restore = { width: Number.parseFloat(root.style.width) || from.width, height: Number.parseFloat(root.style.height) || from.height };
+		root.classList.add(s.minimized);
+	} else root.classList.remove(s.collapsed, s.unread);
+	const to = foldTarget(from, minimized, { restore: d.restore, barHeight: d.head.clientHeight + (root.offsetHeight - root.clientHeight), viewport: viewport() });
+	Object.assign(root.style, rectPx(to));
+	// preventScroll: the drawer clips its overflow, so scrolling the input into view would push the title bar out of it.
+	if (!minimized) d.input.focus({ preventScroll: true });
+	const finish = () => {
+		d.anim = undefined;
+		if (minimized) {
+			root.classList.add(s.collapsed);
+			root.style.height = "";
+		} else {
+			root.classList.remove(s.minimized);
+			saveRect(root);
+		}
+	};
+	if (matchMedia("(prefers-reduced-motion: reduce)").matches) return finish();
+	const anim = root.animate([rectPx(from), rectPx(to)], MIN_ANIM);
+	d.anim = anim;
+	anim.finished.then(
+		() => {
+			if (d.anim === anim) finish();
+		},
+		() => {
+			// Cancelled by a newer toggle, which finishes the job.
+		},
+	);
 }
 
 const drawers: Partial<Record<Role, Drawer>> = {};
@@ -172,9 +223,6 @@ function open(role: Role, host: BtwHost): Drawer {
 	close.addEventListener("click", () => closeBtw(role));
 	const hide = el("button", `${ui.ghost} ${ui.round}`);
 	hide.type = "button";
-	hide.title = "Hide";
-	hide.setAttribute("aria-label", "Hide side chat");
-	hide.append(icon(MINUS));
 	hide.addEventListener("click", () => toggleMinimized(d));
 	head.title = "Drag to move";
 	head.addEventListener("dblclick", (ev) => {
@@ -228,22 +276,17 @@ function open(role: Role, host: BtwHost): Drawer {
 	root.append(head, log, working, form, grip);
 	// Reopen where the user last left it; otherwise float over the pane's log, near its top-right corner.
 	const saved = loadRect();
-	if (saved) {
-		root.style.width = `${saved.width}px`;
-		root.style.height = `${saved.height}px`;
-		root.style.left = `${saved.left}px`;
-		root.style.top = `${saved.top}px`;
-	} else {
+	if (saved) Object.assign(root.style, rectPx(saved));
+	else {
 		const anchor = host.log.getBoundingClientRect();
 		const width = Math.min(448, Math.max(280, anchor.width * 0.42));
-		root.style.width = `${width}px`;
-		root.style.height = `${Math.min(560, Math.max(260, anchor.height - 16))}px`;
-		root.style.left = `${Math.max(8, anchor.right - width - 12)}px`;
-		root.style.top = `${Math.max(8, anchor.top + 8)}px`;
+		const height = Math.min(560, Math.max(260, anchor.height - 16));
+		Object.assign(root.style, rectPx({ left: Math.max(8, anchor.right - width - 12), top: Math.max(8, anchor.top + 8), width, height }));
 	}
 	document.body.append(root);
 	clamp(root);
-	makeDraggable(root, head);
+	// Dragging mid-animation would move a box the animation hides: jump to its end first.
+	makeDraggable(root, head, () => d.anim?.finish());
 	makeResizable(root, grip);
 	// Catches the native bottom-right resize, which fires no pointer events; debounced so a drag saves once it settles.
 	// The first notification only reports the size on mount, which the user didn't choose.
@@ -257,7 +300,8 @@ function open(role: Role, host: BtwHost): Drawer {
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(() => saveRect(root), 250);
 	}).observe(root);
-	const d: Drawer = { host, root, log, working, input, busy: false };
+	const d: Drawer = { host, root, log, working, input, busy: false, head, hide, minimized: false };
+	syncHide(d);
 	drawers[role] = d;
 	return d;
 }
@@ -297,7 +341,7 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 		return;
 	}
 	const d = open(e.role, host);
-	if (d.root.classList.contains(s.minimized)) d.root.classList.add(s.unread);
+	if (d.minimized) d.root.classList.add(s.unread);
 	switch (e.kind) {
 		case "user":
 			d.answer = undefined;
