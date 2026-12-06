@@ -22,6 +22,13 @@ jobs:
       - run: bun run lint
       - run: bun run test
 
+      - name: Record the clean commit (version:set dirties the tree)
+        run: echo "OUROBOROS_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Set package versions from the tag
+        if: github.ref_type == 'tag'
+        run: bun run version:set "${GITHUB_REF_NAME#v}"
+
       - name: Build and compile
         run: bun run compile # vite build + bun build --compile --minify --target=bun-darwin-arm64
 
@@ -34,6 +41,11 @@ jobs:
           cp dist/ouroboros "$tmp/"
           cd "$tmp"
           ./ouroboros --help
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            v="$(./ouroboros --version)"
+            # The executable must report the tag's version, built from a clean tree.
+            [[ "$v" == *"${GITHUB_REF_NAME#v}"* && "$v" != *"(dev)"* ]] || { echo "unexpected --version: $v"; exit 1; }
+          fi
           ./ouroboros --port 4391 > server.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
