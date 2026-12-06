@@ -14,6 +14,7 @@ import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { request } from "./extend.ts";
+import { confirmDialog } from "./confirm.ts";
 import tr from "./transcript.module.css";
 import type { StopControls } from "./tasks.ts";
 
@@ -23,12 +24,13 @@ type Complete = (role: Role, typed: string, raw: string, refresh: () => void) =>
 /** The finish modes a composer command can set (`finish`: the mode it sets, as the finish selector does). */
 type CommandFinish = Exclude<Finish, "custom">;
 /** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). status: the current setting, shown after the hint. */
-const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined }[] = [
+const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined; dev?: boolean }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset both agents" },
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh) },
+	{ name: "/restart", hint: "Rebuild and restart ouroboros, resuming every chat (dev mode)", dev: true },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 	{ name: "/now", hint: "Send as a plain message, without starting a loop", arg: true },
@@ -530,6 +532,19 @@ function createPane(role: Role) {
 				pinLog(p);
 				return enableRemoteControl(p.log, text);
 			}
+			if (text === "/restart" && store.sourceCheckout) {
+				if (!isOnline()) return;
+				if (store.busySessions || store.state?.busy) {
+					const ok = await confirmDialog({ title: "Restart ouroboros?", body: "Agents are working; restarting stops them.", confirmLabel: "Restart" });
+					// The connection may have dropped while the dialog was open.
+					if (!ok || !isOnline()) return;
+				}
+				p.input.value = "";
+				// The drafts module saved "/restart" on submit, before the dialog's await: clear it, or the reloaded page restores it.
+				p.input.dispatchEvent(new Event("input", { bubbles: true }));
+				pinLog(p);
+				return restartHarness(p.log, text);
+			}
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
 			if (btw) {
@@ -737,7 +752,7 @@ function initCtrlCStop() {
 /** A leading known command, e.g. "/btw" in "/btw why?": the part the composer highlights. */
 function commandPrefix(text: string): string {
 	const word = text.split(/\s/, 1)[0]!;
-	return COMMANDS.some((cmd) => cmd.name === word) ? word : "";
+	return COMMANDS.some((cmd) => cmd.name === word && (!cmd.dev || store.sourceCheckout)) ? word : "";
 }
 
 /** Paints the textarea's text in a mirror behind it, with a leading command highlighted. Catches every
@@ -919,7 +934,7 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		} else {
 			// Commands that take an argument leave a space after the name, ready for it.
 			matches = /^\/\S*$/.test(v)
-				? COMMANDS.filter((cmd) => cmd.name.startsWith(v) && cmd.name !== v).map((cmd) => {
+				? COMMANDS.filter((cmd) => cmd.name.startsWith(v) && cmd.name !== v && (!cmd.dev || store.sourceCheckout)).map((cmd) => {
 						const status = cmd.status?.();
 						return { name: cmd.name, hint: status ? `${cmd.hint} (${status})` : cmd.hint, value: cmd.arg ? `${cmd.name} ` : cmd.name };
 					})
@@ -1718,6 +1733,24 @@ function resendRow(label: string, field: HTMLSelectElement): HTMLLabelElement {
 export function resendLocked(role: Role): boolean {
 	const state = store.state;
 	return !isOnline() || !state?.roles[role] || state.roles[role].turn != null || !!state.loop;
+}
+
+/** /restart (dev mode): the server rebuilds the web UI and restarts; the socket then reconnects to the new process and the page reloads. */
+async function restartHarness(log: HTMLElement, command: string) {
+	const said = el("div", `${tr.userWrap} ${tr.msg}`);
+	said.append(el("div", tr.user, command));
+	const note = el("div", tr.notice, "Rebuilding the web UI and restarting…");
+	log.append(said, note);
+	let r: { error?: string };
+	try {
+		r = await request<Extract<ServerMessage, { type: "restarted" }>>({ type: "restart" } satisfies ClientMessage, { timeoutMs: 300_000 });
+	} catch (e) {
+		r = { error: e instanceof Error ? e.message : String(e) };
+	}
+	if (r.error) {
+		note.className = tr.error!;
+		note.textContent = `Restart failed: ${r.error}`;
+	}
 }
 
 /** /rc: asks the server to serve the page on the tailnet, then shows the Phone URL (or why not) in the log. */

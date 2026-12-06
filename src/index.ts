@@ -299,7 +299,7 @@ let proxy: TailnetProxy | undefined;
 let enabling: Promise<string> | undefined;
 process.on("exit", () => proxy?.stop());
 // Binary: the page can install a new release. Source checkout: it only reports new upstream commits.
-const updater = new Updater({ mode: isCompiled ? "binary" : "source", current: PACKAGE_VERSION, restart: (version) => restart(version) });
+const updater = new Updater({ mode: isCompiled ? "binary" : "source", current: PACKAGE_VERSION, restart: (version) => restart(`Restarting into v${version}…`) });
 const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUSE";
 const serve = (p: number) =>
 	startServer({
@@ -314,10 +314,14 @@ const serve = (p: number) =>
 		webDir,
 		workspacePrefs,
 		onEnableRemote: () => enableRemote(),
-		onMessage: async (msg) => {
+		onMessage: async (msg, ctx) => {
 			if (msg.type === "checkUpdate") await updater.check();
 			else if (msg.type === "installUpdate") await updater.install();
-			else return false;
+			else if (msg.type === "restart") {
+				const error = await devRestart();
+				ctx.reply({ type: "restarted", ...(error && { error }) });
+				if (!error) setTimeout(() => void restart("Restarting…").catch((e) => printError((e as Error).message)), 100);
+			} else return false;
 			return true;
 		},
 		onConnect: (send) => send({ type: "update", status: updater.get() }),
@@ -450,14 +454,39 @@ function onKey(data: string) {
 	}
 }
 
-/** Replaces this process with the installed new version, on the same URL: like quit(), but then starts the new
- *  executable and stays as a thin wrapper until it exits (Bun has no exec), passing its exit code on. */
-async function restart(version: string) {
+let rebuilding = false;
+/** /restart (source checkout only): rebuilds the web UI, which the server serves from disk. Resolves to why the
+ *  restart can't go ahead, or undefined when it can. On success it keeps `rebuilding` set, so no second /restart
+ *  rebuilds the UI under the restarting server before restart() sets `quitting`. */
+async function devRestart(): Promise<string | undefined> {
+	if (isCompiled) return "/restart is only available when running from source.";
+	if (quitting || rebuilding) return "ouroboros is already restarting or shutting down.";
+	rebuilding = true;
+	try {
+		printStatus("Rebuilding the web UI…");
+		const build = Bun.spawn([process.execPath, "run", "build"], { cwd: `${import.meta.dir}/..`, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+		const [out, err, code] = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text(), build.exited]);
+		// Ctrl+C during the build: quit() is already shutting down.
+		if (quitting) return "ouroboros is shutting down.";
+		if (code === 0) return undefined;
+		rebuilding = false;
+		const tail = `${out}\n${err}`.trim().split("\n").slice(-20).join("\n");
+		return `the build failed (exit ${code}):\n${tail}`;
+	} catch (e) {
+		rebuilding = false;
+		return `couldn't run the build: ${(e as Error).message}`;
+	}
+}
+
+/** Replaces this process with a new one on the same URL (the installed new version, or a fresh run of the source):
+ *  like quit(), but then starts it and stays as a thin wrapper until it exits (Bun has no exec), passing its exit
+ *  code on. `status` is the line printed first. */
+async function restart(status: string) {
 	if (quitting) throw new Error("ouroboros is shutting down.");
 	quitting = true;
 	updater.stop();
 	console.log();
-	printStatus(`Restarting into v${version}…`);
+	printStatus(status);
 	server.stop();
 	const oldProxy = proxy;
 	const hadRemote = !!oldProxy;

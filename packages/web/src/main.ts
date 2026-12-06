@@ -139,6 +139,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			setVersion(m.version);
 			break;
 		case "update":
+			store.sourceCheckout = m.status.mode === "source";
 			renderUpdate(m);
 			setUpdateBadge(badgeLabel(m.status));
 			break;
@@ -170,7 +171,8 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderRemote(m.url);
 			break;
 		case "remoteEnabled":
-			// The reply to /rc; its promise (extend.ts request) consumes it.
+		case "restarted":
+			// The reply to /rc or /restart; its promise (extend.ts request) consumes it.
 			break;
 		case "sessionCreated":
 			switchSession(m.id);

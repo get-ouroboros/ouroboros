@@ -471,6 +471,10 @@ export type ClientMessage = { id?: string } & (
 	/** Install the available update (UpdateStatus.available with installable) and restart into it: the agents are
 	 *  stopped and the new version resumes the workspace on the same URL, so pages reconnect on their own. */
 	| { type: "installUpdate" }
+	/** Dev mode (running from a source checkout) only: rebuilds the web UI, then restarts the process on the same URL,
+	 *  resuming the workspace (the agents are stopped). Replies { type: "restarted" } just before it restarts, or
+	 *  { type: "restarted", error } when it can't (compiled binary, build failure, already restarting). */
+	| { type: "restart" }
 );
 
 /** What the app knows about updates: broadcast as { type: "update", status } on connect and whenever it changes. */
