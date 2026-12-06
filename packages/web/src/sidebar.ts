@@ -12,11 +12,14 @@ import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
 import { groupSessions, openFolderDialog } from "./workspaces.ts";
 import { dirChoices, openTarget } from "./openDir.ts";
-import { sessionKeyPick } from "./sessionKeys.ts";
+import { sessionKeys } from "./sessionKeys.ts";
+
+/** The session hotkeys here: Ctrl+1..9 on the Mac, Alt+1..9 on Windows, Ctrl+Alt+1..9 on Linux. */
+const KEYS = sessionKeys(navigator.platform);
 
 let list: HTMLUListElement;
 let nav: HTMLElement;
-/** The ids of the sessions in display order (across groups), as last rendered: Ctrl+1..9 pick from it. */
+/** The ids of the sessions in display order (across groups), as last rendered: the hotkeys pick from it. */
 let displayedIds: string[] = [];
 let versionLabel: HTMLElement;
 /** "Update available" button under the version; opens Settings, where the update can be installed. */
@@ -145,7 +148,7 @@ function setShown(show: boolean) {
 	syncToggle();
 }
 
-/** Ctrl+1..9 switches to the Nth listed session; holding Ctrl alone for a moment shows the numbers. */
+/** Modifier+1..9 (see `KEYS`) switches to the Nth listed session; holding the modifier alone for a moment shows the numbers. */
 function initSessionHotkeys() {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const hide = () => {
@@ -157,8 +160,11 @@ function initSessionHotkeys() {
 		"keydown",
 		(ev) => {
 			if (ev.isComposing || document.querySelector("dialog[open]")) return;
-			if (ev.key === "Control" && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
-				if (!ev.repeat && timer === undefined && !nav.classList.contains(s.keys!)) {
+			const pick = KEYS.keyDown(ev, displayedIds, sessionId ?? onShow?.session.id);
+			if (pick === "hide") return hide();
+			if (pick === "keep") return;
+			if (pick === "reveal") {
+				if (timer === undefined && !nav.classList.contains(s.keys!)) {
 					timer = setTimeout(() => {
 						timer = undefined;
 						nav.classList.add(s.keys!);
@@ -166,8 +172,6 @@ function initSessionHotkeys() {
 				}
 				return;
 			}
-			const pick = sessionKeyPick(ev, displayedIds, sessionId ?? onShow?.session.id);
-			if (!pick) return hide();
 			ev.preventDefault();
 			ev.stopPropagation();
 			if (pick.switch) {
@@ -175,12 +179,15 @@ function initSessionHotkeys() {
 				agents.hidden = false;
 				switchSession(pick.id);
 			}
-			// The badges stay while Ctrl is held.
+			// The badges stay while the modifier is held.
 		},
 		true,
 	);
 	document.addEventListener("keyup", (ev) => {
-		if (ev.key === "Control") hide();
+		const up = KEYS.keyUp(ev.key, nav.classList.contains(s.keys!));
+		if (!up) return;
+		if (up.preventDefault) ev.preventDefault();
+		hide();
 	});
 	window.addEventListener("blur", hide);
 	// A Ctrl+click (the context menu on the Mac) can swallow the Control keyup.
@@ -271,7 +278,7 @@ function sessionItem(x: SessionSummary, current: string | undefined, index: numb
 		const key = el("kbd", s.key, String(index + 1));
 		key.setAttribute("aria-hidden", "true");
 		pick.append(key);
-		pick.setAttribute("aria-keyshortcuts", `Control+${index + 1}`);
+		pick.setAttribute("aria-keyshortcuts", KEYS.shortcut(index));
 	}
 	// Re-clicking the current session folds or unfolds its subagent list.
 	pick.addEventListener("click", () => {
