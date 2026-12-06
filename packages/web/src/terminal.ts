@@ -250,8 +250,8 @@ async function setOpen(open: boolean, focus = true) {
 	if (focus) term!.focus();
 }
 
-/** Pastes a command into the terminal (opening the panel first, and waiting for the shell) and presses Enter. */
-export async function runInTerminal(command: string) {
+/** Pastes a command into the terminal (opening the panel first, and waiting for the shell) and, if `submit`, presses Enter. */
+export async function runInTerminal(command: string, submit = true) {
 	if (!isOpen) await setOpen(true);
 	else await ensureTerm().catch(() => {});
 	// A reconnect while waiting attaches again, settling this wait and starting another: wait for that one too.
@@ -261,7 +261,7 @@ export async function runInTerminal(command: string) {
 	}
 	if (!isOpen || !term) return;
 	term.paste(command);
-	typed("\r");
+	if (submit) typed("\r");
 	term.focus();
 }
 

@@ -1,9 +1,9 @@
 // A small markdown subset (fences, headings, quotes, lists, tables, bold/italic/strike, inline code, color swatches, links), built from DOM nodes only.
 
-import { el, icon } from "./dom.ts";
+import { el, type IconName, icon } from "./dom.ts";
 import t from "./transcript.module.css";
 
-/** `runnable: false` leaves out the shell blocks' Run buttons, for text that isn't about this session's directory. */
+/** `runnable: false` leaves out the shell blocks' Run and Paste buttons, for text that isn't about this session's directory. */
 export function renderRich(target: HTMLElement, text: string, { runnable = true } = {}) {
 	target.classList.add(t.rich);
 	target.replaceChildren();
@@ -13,12 +13,15 @@ export function renderRich(target: HTMLElement, text: string, { runnable = true 
 const indentOf = (line: string) => line.length - line.trimStart().length;
 const FENCE = /^([ \t]*)(`{3,})([^\n`]*)$/;
 
-/** Fence languages whose code blocks get a Run button. */
+/** Fence languages whose code blocks get Run and Paste buttons. */
 const SHELL_LANGS = new Set(["sh", "bash", "zsh", "shell", "ksh", "fish", "console", "shell-session", "shellsession", "terminal", "pwsh", "powershell", "ps1"]);
 
-let runCommand: ((command: string) => void) | undefined;
-/** Sets what a code block's Run button does; without one, no button is shown. */
-export function setCommandRunner(run: ((command: string) => void) | undefined) {
+/** Puts a command in the terminal; `submit` presses Enter after it (Run), otherwise it waits there to be edited (Paste). */
+export type CommandRunner = (command: string, submit: boolean) => void;
+
+let runCommand: CommandRunner | undefined;
+/** Sets what a code block's Run and Paste buttons do; without one, no buttons are shown. */
+export function setCommandRunner(run: CommandRunner | undefined) {
 	runCommand = run;
 }
 
@@ -47,7 +50,7 @@ export function shellCommand(code: string): string {
 /** An open list level: the list, its current item and the marker's column. */
 type Level = { list: HTMLOListElement | HTMLUListElement; li: HTMLElement; indent: number };
 
-function blocks(target: HTMLElement, text: string, run: ((command: string) => void) | undefined) {
+function blocks(target: HTMLElement, text: string, run: CommandRunner | undefined) {
 	let para: HTMLElement | null = null; // paragraph or list item that a plain following line continues
 	const stack: Level[] = []; // open (possibly nested) lists, outermost first
 	// Where an indented block goes: into the deepest open item whose text it is indented under, else the top level.
@@ -77,13 +80,18 @@ function blocks(target: HTMLElement, text: string, run: ((command: string) => vo
 				continue;
 			}
 			const wrap = el("div", t.codeBlock);
-			const btn = el("button", t.runBtn);
-			btn.type = "button";
-			btn.title = "Run in terminal";
-			btn.setAttribute("aria-label", "Run in terminal");
-			btn.append(icon("play"), document.createTextNode("Run"));
-			btn.addEventListener("click", () => run(command));
-			wrap.append(pre, btn);
+			const actions = el("div", t.codeActions);
+			const button = (label: string, title: string, name: IconName, submit: boolean) => {
+				const btn = el("button", t.codeBtn);
+				btn.type = "button";
+				btn.title = title;
+				btn.setAttribute("aria-label", title);
+				btn.append(icon(name), document.createTextNode(label));
+				btn.addEventListener("click", () => run(command, submit));
+				return btn;
+			};
+			actions.append(button("Paste", "Paste into terminal", "prompt", false), button("Run", "Run in terminal", "play", true));
+			wrap.append(pre, actions);
 			container(indent.length).append(wrap);
 			continue;
 		}

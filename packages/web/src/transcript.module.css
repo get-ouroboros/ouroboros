@@ -49,10 +49,15 @@
 
 .codeBlock { position: relative; max-width: 100%; }
 .codeBlock > pre { margin: 0; }
-.runBtn {
+.codeActions {
 	position: absolute;
 	top: 6px;
 	right: 6px;
+	display: flex;
+	gap: 4px;
+	opacity: 0;
+}
+.codeBtn {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
@@ -63,11 +68,10 @@
 	border: 1px solid var(--line);
 	border-radius: 6px;
 	cursor: pointer;
-	opacity: 0;
 }
-.runBtn:hover { color: var(--text); }
-.codeBlock:hover .runBtn, .codeBlock:focus-within .runBtn { opacity: 1; }
-@media (hover: none) { .runBtn { opacity: 1; } }
+.codeBtn:hover { color: var(--text); }
+.codeBlock:hover .codeActions, .codeBlock:focus-within .codeActions { opacity: 1; }
+@media (hover: none) { .codeActions { opacity: 1; } }
 
 .thinking { color: var(--muted); font-size: 13.5px; }
 .thinking .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0 2px 14px; border-left: 1px solid var(--line); font-family: var(--serif); font-size: 14.5px; line-height: 1.55; }

@@ -216,7 +216,7 @@ if (navigator.maxTouchPoints > 0) {
 initSidebar({ onOpenUpdate: openSettings });
 initSettings();
 initTerminal();
-setCommandRunner((cmd) => void runInTerminal(cmd));
+setCommandRunner((cmd, submit) => void runInTerminal(cmd, submit));
 renderState();
 initNotify();
 

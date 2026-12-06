@@ -139,7 +139,7 @@ const renderTree = (md: string) => {
 };
 
 describe("shell code blocks", () => {
-	const runs: string[] = [];
+	const runs: [string, boolean][] = [];
 
 	test("shellCommand takes the prompt lines of a console block, else everything", () => {
 		expect(shellCommand("$ ls\nfile.txt\n$ pwd\n/tmp\n")).toBe("ls\npwd");
@@ -161,20 +161,27 @@ describe("shell code blocks", () => {
 		expect(shellCommand("$ echo '\\\\'\n\\\n$ pwd")).toBe("echo '\\\\'\npwd");
 	});
 
-	test("a closed shell fence gets a Run button that calls the runner", () => {
+	test("a closed shell fence gets Paste and Run buttons that call the runner", () => {
 		runs.length = 0;
-		setCommandRunner((c) => runs.push(c));
+		setCommandRunner((c, submit) => runs.push([c, submit]));
 		try {
 			const root = renderTree("```bash\n$ ls\nout\n```");
 			const wrap = root.children[0] as Elem;
 			expect(wrap.tagName).toBe("DIV");
-			expect(wrap.out).toBe("<div><pre>$ ls\nout</pre><button>Run</button></div>");
-			const btn = wrap.children[1] as Elem;
-			expect(btn.type).toBe("button");
-			expect(btn.title).toBe("Run in terminal");
-			expect(btn.attrs["aria-label"]).toBe("Run in terminal");
-			btn.listeners.click!();
-			expect(runs).toEqual(["ls"]);
+			expect(wrap.out).toBe("<div><pre>$ ls\nout</pre><div><button>Paste</button><button>Run</button></div></div>");
+			const [paste, run] = (wrap.children[1] as Elem).children as Elem[];
+			expect(paste!.type).toBe("button");
+			expect(paste!.title).toBe("Paste into terminal");
+			expect(paste!.attrs["aria-label"]).toBe("Paste into terminal");
+			expect(run!.type).toBe("button");
+			expect(run!.title).toBe("Run in terminal");
+			expect(run!.attrs["aria-label"]).toBe("Run in terminal");
+			paste!.listeners.click!();
+			run!.listeners.click!();
+			expect(runs).toEqual([
+				["ls", false],
+				["ls", true],
+			]);
 			expect(render("```Zsh title\necho hi\n```")).toContain("<button>");
 		} finally {
 			setCommandRunner(undefined);
