@@ -398,7 +398,12 @@ updater.subscribe((status) => {
 	if (a.installable) printStatus(`Update available: v${a.version} — open Settings in the page to install it.`);
 	else printStatus(status.mode === "source" ? `${a.version} has new commits: ${a.hint}` : `Update available: v${a.version}. ${a.hint ?? ""}`.trim());
 });
-updater.start();
+// Automatic checks follow the Settings toggle; "Check now" in the page works either way.
+const syncAutoCheck = (s: { checkUpdates: boolean }) => (s.checkUpdates ? updater.start() : updater.stop());
+syncAutoCheck(settings.get());
+settings.subscribe((s) => {
+	if (!quitting) syncAutoCheck(s);
+});
 const openBrowser = () => {
 	const cmd = process.platform === "darwin" ? ["open"] : ["xdg-open"];
 	try {

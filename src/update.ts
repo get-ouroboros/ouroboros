@@ -283,9 +283,10 @@ export class Updater {
 		for (const fn of this.listeners) fn(this.status);
 	}
 
-	/** First check shortly after startup, then every 6 hours (unless disabled by the environment). */
+	/** First check shortly after now, then every 6 hours (unless disabled by the environment). Does nothing while
+	 *  the automatic checks already run, so the Settings toggle can call it on every change. */
 	start() {
-		if (!autoCheckEnabled(this.opts.env)) return;
+		if (this.timers.length || !autoCheckEnabled(this.opts.env)) return;
 		const run = () => void this.check();
 		this.timers = [setTimeout(run, CHECK_DELAY_MS), setInterval(run, CHECK_INTERVAL_MS)];
 		for (const t of this.timers) t.unref();

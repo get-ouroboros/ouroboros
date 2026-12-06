@@ -533,6 +533,8 @@ export interface GlobalSettings {
 	preventSleep: boolean;
 	/** Let the Mac sleep when its display (lid) is closed, even while awake for a task. */
 	allowClosedDisplaySleep: boolean;
+	/** Check for a newer version at startup and every 6 hours ($OUROBOROS_NO_UPDATE_CHECK turns this off regardless). */
+	checkUpdates: boolean;
 }
 /** Settings of one launch (a running server): shared by its sessions, kept in memory, never written to settings.json. */
 export interface LaunchSettings {

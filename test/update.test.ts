@@ -296,3 +296,16 @@ test("Updater.install waits for a check in flight and installs what it found", a
 	await u.check();
 	expect(api).toBe(2);
 });
+
+test("Updater.start is idempotent and stop ends the automatic checks", () => {
+	const u = new Updater({ mode: "source", current: "0.20.0", restart: async () => {}, env: {} });
+	const timers = () => (u as unknown as { timers: unknown[] }).timers.length;
+	u.start();
+	u.start();
+	expect(timers()).toBe(2);
+	u.stop();
+	expect(timers()).toBe(0);
+	const off = new Updater({ mode: "source", current: "0.20.0", restart: async () => {}, env: { OUROBOROS_NO_UPDATE_CHECK: "1" } });
+	off.start();
+	expect((off as unknown as { timers: unknown[] }).timers.length).toBe(0);
+});

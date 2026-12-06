@@ -8,9 +8,9 @@ import { appHome, envPrefix } from "./persist.ts";
 
 export type { GlobalSettings, LaunchSettings, Settings };
 
-export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowClosedDisplaySleep: true, loopEnabled: true };
+export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true };
 
-const GLOBAL_KEYS = ["preventSleep", "allowClosedDisplaySleep"] as const satisfies readonly (keyof GlobalSettings)[];
+const GLOBAL_KEYS = ["preventSleep", "allowClosedDisplaySleep", "checkUpdates"] as const satisfies readonly (keyof GlobalSettings)[];
 const LAUNCH_KEYS = ["loopEnabled"] as const satisfies readonly (keyof LaunchSettings)[];
 
 /** Global settings file: $<APP>_SETTINGS_FILE, else <appHome>/settings.json (default app: OUROBOROS_SETTINGS_FILE,

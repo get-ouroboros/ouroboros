@@ -30,10 +30,10 @@ test("update saves known keys, ignores others, and survives a reload", () => {
 	const seen: unknown[] = [];
 	store.subscribe((s) => seen.push(s));
 	store.update({ allowClosedDisplaySleep: false, preventSleep: "yes", bogus: true });
-	expect(store.get()).toEqual({ preventSleep: true, allowClosedDisplaySleep: false, loopEnabled: true });
-	expect(seen).toEqual([{ preventSleep: true, allowClosedDisplaySleep: false, loopEnabled: true }]);
-	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: true, allowClosedDisplaySleep: false });
-	expect(new SettingsStore(path).get()).toEqual({ preventSleep: true, allowClosedDisplaySleep: false, loopEnabled: true });
+	expect(store.get()).toEqual({ preventSleep: true, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true });
+	expect(seen).toEqual([{ preventSleep: true, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true }]);
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: true, allowClosedDisplaySleep: false, checkUpdates: true });
+	expect(new SettingsStore(path).get()).toEqual({ preventSleep: true, allowClosedDisplaySleep: false, checkUpdates: true, loopEnabled: true });
 });
 
 test("appHome: $<APP>_HOME, else ~/.<app>; sessionsDir and settingsPath default under it", () => {
@@ -71,7 +71,7 @@ test("launch settings stay in memory and never touch the file", () => {
 	store.update({ loopEnabled: "yes" });
 	expect(store.get().loopEnabled).toBe(true);
 	store.update({ preventSleep: false });
-	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: false, allowClosedDisplaySleep: true });
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: false, allowClosedDisplaySleep: true, checkUpdates: true });
 	expect(new SettingsStore(path).get().loopEnabled).toBe(true);
 });
 
@@ -80,7 +80,8 @@ test("old keys in the file are ignored and dropped on the next save", () => {
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, JSON.stringify({ preventSleep: false, models: { builder: { spec: "claude:opus" } }, loop: { enabled: false, rounds: 3 }, loopEnabled: false }));
 	const store = new SettingsStore(path);
-	expect(store.get()).toEqual({ preventSleep: false, allowClosedDisplaySleep: true, loopEnabled: true });
-	store.update({ allowClosedDisplaySleep: false });
-	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: false, allowClosedDisplaySleep: false });
+	expect(store.get()).toEqual({ preventSleep: false, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true });
+	store.update({ allowClosedDisplaySleep: false, checkUpdates: false });
+	expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ preventSleep: false, allowClosedDisplaySleep: false, checkUpdates: false });
+	expect(new SettingsStore(path).get().checkUpdates).toBe(false);
 });
