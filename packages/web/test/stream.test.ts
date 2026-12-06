@@ -129,9 +129,10 @@ function installDocument() {
 installDocument();
 const mq = g.matchMedia("(prefers-reduced-motion: reduce)");
 const { streamText, streamedText } = await import("../src/stream.ts");
+type Intercept = import("../src/stream.ts").Intercept;
 
 const div = () => new Elem("DIV");
-const stream = (b: Elem, text: string, instant = false, plain = false) => streamText(b as unknown as HTMLElement, text, instant, plain);
+const stream = (b: Elem, text: string, instant = false, plain = false, intercept?: Intercept) => streamText(b as unknown as HTMLElement, text, instant, plain, intercept);
 
 let now = 0;
 let nowSpy: ReturnType<typeof spyOn>;
@@ -332,5 +333,43 @@ describe("markdown mode", () => {
 		stream(b, "**b**", true);
 		frame(16);
 		expect(b.out).toContain("<strong>b</strong>");
+	});
+
+	test("without an intercept, short replies and NO_SUGGESTIONS render as text", () => {
+		const short = div();
+		stream(short, "NO.", true);
+		const marker = div();
+		stream(marker, NO_SUGGESTIONS, true);
+		frame(16);
+		expect(short.textContent).toContain("NO.");
+		expect(marker.textContent).toContain(NO_SUGGESTIONS);
+	});
+
+	test("an intercept can hold the text back, then replace it with an element that ends the reveal", () => {
+		const note = new Elem("ASIDE");
+		note.textContent = "note";
+		const seen: string[] = [];
+		const intercept: Intercept = (text) => {
+			seen.push(text);
+			if (text === "ab") return note as unknown as HTMLElement;
+			return text === "a" ? "hold" : undefined;
+		};
+		const b = div();
+		stream(b, "a", false, false, intercept);
+		frame(16);
+		expect(b.children.length).toBe(0);
+		stream(b, "b");
+		frame(32);
+		expect(b.out).toBe("<div><aside>note</aside></div>");
+		expect(streamedText(b as unknown as HTMLElement)).toBe("ab");
+		expect(flush()).toBe(0); // the replacement finished the reveal: no frames left
+		expect(seen.at(-1)).toBe("ab");
+	});
+
+	test("an intercept is ignored in plain mode", () => {
+		const b = div();
+		stream(b, "a", true, true, () => "hold");
+		frame(16);
+		expect(b.textContent).toBe("a");
 	});
 });

@@ -1,10 +1,7 @@
 // Smooth reveal of streamed assistant text: deltas are buffered and shown a few characters per frame,
 // with the newest characters fading in. The markdown is re-rendered from the revealed prefix each frame.
 
-import { NO_SUGGESTIONS } from "@get-ouroboros/ouroboros-protocol";
-import { el, icon } from "./dom.ts";
 import { renderRich } from "./markdown.ts";
-import css from "./transcript.module.css";
 
 /** How long a freshly revealed run of characters takes to fade in. */
 const FADE_MS = 560;
@@ -20,7 +17,12 @@ interface StreamState {
 	fresh: [number, number][];
 	/** Shown as trimmed plain text (thinking traces) rather than rendered markdown. */
 	plain: boolean;
+	intercept?: Intercept;
 }
+
+/** Looks at a markdown block's whole text so far before each render: an element shows instead of the text
+ * (unanimated, and the reveal ends), "hold" shows nothing yet, and undefined renders the text as usual. */
+export type Intercept = (text: string) => HTMLElement | "hold" | undefined;
 
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const streams = new WeakMap<HTMLElement, StreamState>();
@@ -40,10 +42,11 @@ export function onStreamFrame(fn: () => void) {
 }
 
 /** Append text to a block. With instant (history replay, reduced motion) it is shown on the next frame, unanimated.
- * With plain, the block shows the text trimmed and unrendered (a thinking trace) instead of as markdown. */
-export function streamText(block: HTMLElement, text: string, instant = false, plain = false) {
+ * With plain, the block shows the text trimmed and unrendered (a thinking trace) instead of as markdown.
+ * The block's first call fixes plain and intercept for the rest of its stream. */
+export function streamText(block: HTMLElement, text: string, instant = false, plain = false, intercept?: Intercept) {
 	let st = streams.get(block);
-	if (!st) streams.set(block, (st = { text: "", shown: 0, fresh: [], plain }));
+	if (!st) streams.set(block, (st = { text: "", shown: 0, fresh: [], plain, intercept }));
 	st.text += text;
 	if (instant || reduceMotion.matches) st.shown = st.text.length;
 	active.add(block);
@@ -78,11 +81,6 @@ function tick(now: number) {
 	frame = active.size ? requestAnimationFrame(tick) : 0;
 }
 
-/** The reply with markdown emphasis and code markers stripped, to spot a bare NO_SUGGESTIONS. */
-function bareReply(text: string): string {
-	return text.replace(/[\s*`.]+/g, " ").trim();
-}
-
 /** Each recent run with an opacity by its age, newest first. */
 function fadeRuns(st: StreamState, now: number) {
 	return st.fresh
@@ -95,18 +93,14 @@ function fadeRuns(st: StreamState, now: number) {
 
 function render(b: HTMLElement, st: StreamState, now: number) {
 	if (st.plain) return renderPlain(b, st, now);
-	const bare = bareReply(st.text);
-	if (bare === NO_SUGGESTIONS) {
-		// Show the marker as a check and a plain description, unanimated.
+	const over = st.intercept?.(st.text);
+	if (over === "hold") return b.replaceChildren();
+	if (over) {
 		st.shown = st.text.length;
 		st.fresh.length = 0;
-		const note = el("div", css.noSuggestions);
-		note.append(icon("check"), el("span", null, "No suggestions — nothing worth changing."));
-		b.replaceChildren(note);
+		b.replaceChildren(over);
 		return;
 	}
-	// Hold back a reply that may still turn into the bare marker, so it never flashes raw.
-	if (bare && NO_SUGGESTIONS.startsWith(bare) && st.text.length < 40) return b.replaceChildren();
 	renderRich(b, st.text.slice(0, st.shown));
 	// Walk the rendered text backwards, giving each recent run an opacity by its age. Markdown markers
 	// make DOM offsets differ slightly from text offsets; near the tail that is harmless.

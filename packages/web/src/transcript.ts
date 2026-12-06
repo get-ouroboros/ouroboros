@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
+import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, spinner, ui } from "./dom.ts";
 import type { Taken } from "./attachments.ts";
@@ -14,13 +14,31 @@ import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, pruneTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
-import { onStreamFrame, streamedText, streamText } from "./stream.ts";
+import { type Intercept, onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
 
 /** The tool event, with the optional detail fields backends may report. */
 type ToolEvent = Extract<AgentEvent, { type: "tool" }>;
 type UserEvent = Extract<SessionEvent, { type: "user" }>;
+
+/** The reply with markdown emphasis and code markers stripped, to spot a bare NO_SUGGESTIONS. */
+function bareReply(text: string): string {
+	return text.replace(/[\s*`.]+/g, " ").trim();
+}
+
+/** A reply that is just the simplifier's NO_SUGGESTIONS marker shows as a check and a plain description;
+ * a short reply that may still turn into it is held back, so the marker never flashes raw. */
+const noSuggestions: Intercept = (text) => {
+	const bare = bareReply(text);
+	if (bare === NO_SUGGESTIONS) {
+		const note = el("div", css.noSuggestions);
+		note.append(icon("check"), el("span", null, "No suggestions — nothing worth changing."));
+		return note;
+	}
+	if (bare && NO_SUGGESTIONS.startsWith(bare) && text.length < 40) return "hold";
+	return undefined;
+};
 
 /** True while history is replayed: no reveal or entrance animations. */
 let replaying = false;
@@ -114,7 +132,7 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 		t.kind = kind;
 	}
 	// Thinking reveals like a reply, but as trimmed plain text rather than markdown.
-	streamText(t.block, text, replaying, kind === "thinking");
+	streamText(t.block, text, replaying, kind === "thinking", noSuggestions);
 	touched();
 }
 
@@ -575,7 +593,7 @@ function replyMessage(id: string, text: string): HTMLElement {
 	const node = el("div", `${css.msg} ${css.reply}`);
 	node.id = id;
 	// Revealed like the main agent's streamed replies (shown at once when replaying history).
-	streamText(node.appendChild(el("div", css.text)), text, replaying);
+	streamText(node.appendChild(el("div", css.text)), text, replaying, false, noSuggestions);
 	node.append(msgActions(() => text));
 	return enter(node);
 }
