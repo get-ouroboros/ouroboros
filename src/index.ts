@@ -31,7 +31,7 @@ import {
 } from "@get-ouroboros/ouroboros-server";
 import { webDir } from "@get-ouroboros/ouroboros-web";
 import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
-import { formatHelp, formatRemote, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
+import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
 import { Updater } from "./update.ts";
 import { isCompiled, PACKAGE_VERSION, VERSION } from "./version.ts";
@@ -332,7 +332,7 @@ const serve = (p: number) =>
 		// /restart rebuilds the web UI the server serves from disk, so only a source checkout has it.
 		...(!isCompiled && {
 			onRestart: async () => {
-				await devRestart();
+				await rebuildWeb();
 				return () => restart("Restarting…").catch((e) => printError((e as Error).message));
 			},
 		}),
@@ -366,9 +366,10 @@ try {
 serverAddress = { host: server.host, port: server.port, token: server.token };
 saveWorkspaceFile();
 
-// Whether the r/b/c key presses are handled (stdin is a terminal); the banner lists them only then.
+// Whether the r/b/c key presses (and R in a source checkout) are handled (stdin is a terminal); the banner lists them only then.
 const keys = process.stdin.isTTY === true;
-const printRunning = (remote?: { url: string; qr?: string }) => console.log(formatRunning(cwd, server.url, VERSION, keys, remote));
+const keyHints: Keys = keys && { reload: !isCompiled };
+const printRunning = (remote?: { url: string; qr?: string }) => console.log(formatRunning(cwd, server.url, VERSION, keyHints, remote));
 
 /** `ouroboros rc` at startup (given `ts`), or r / /rc later: serve the page on the tailnet and print the Phone URL — with
  *  the "running" lines at startup, alone later since those are already out. Resolves to that URL; rejects with why
@@ -392,7 +393,7 @@ function enableRemote(ts?: Tailnet): Promise<string> {
 		const url = server.remoteUrl!;
 		const remote = { url, qr: qrCode(url) };
 		if (atStartup) printRunning(remote);
-		else console.log(`\n${formatRemote(remote, keys)}`);
+		else console.log(`\n${formatRemote(remote, keyHints)}`);
 		return url;
 	})().finally(() => {
 		enabling = undefined;
@@ -448,7 +449,8 @@ async function copyUrl() {
 }
 if (cfg.open) openBrowser();
 
-// Key presses: r remote control, b open in browser, c copy the URL. Raw mode swallows Ctrl+C, so it quits here.
+// Key presses: r remote control, R reload (source checkout), b open in browser, c copy the URL. Raw mode swallows
+// Ctrl+C, so it quits here.
 if (keys) {
 	process.stdin.setRawMode(true);
 	process.stdin.setEncoding("utf8");
@@ -462,9 +464,12 @@ if (keys) {
 const ESCAPE_SEQUENCE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|O[@-~]|[^\x03\x04])/g;
 
 function onKey(data: string) {
-	for (const key of data.replace(ESCAPE_SEQUENCE, "").toLowerCase()) {
+	for (const raw of data.replace(ESCAPE_SEQUENCE, "")) {
+		const key = raw.toLowerCase();
 		if (key === "\x03" || key === "\x04") void quit();
 		else if (quitting) continue;
+		// Shift+R only: r stays remote control.
+		else if (raw === "R" && !isCompiled) void reload();
 		else if (key === "b") openBrowser();
 		else if (key === "c") void copyUrl();
 		else if (key === "r") {
@@ -477,23 +482,44 @@ function onKey(data: string) {
 	}
 }
 
-/** /restart (source checkout only): rebuilds the web UI, which the server serves from disk. Throws why the restart
- *  can't go ahead. The server lets only one /restart run at a time. */
-async function devRestart() {
-	if (quitting) throw new Error("ouroboros is shutting down.");
-	printStatus("Rebuilding the web UI…");
-	let out: string, err: string, code: number;
+/** R (source checkout only): rebuilds the web UI and restarts on the same URL, like the page's /restart. */
+async function reload() {
+	if (rebuilding) return printStatus("Already reloading…");
 	try {
-		const build = Bun.spawn([process.execPath, "run", "build"], { cwd: `${import.meta.dir}/..`, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-		[out, err, code] = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text(), build.exited]);
+		await rebuildWeb();
+		if (!quitting) await restart("Restarting…");
 	} catch (e) {
-		throw new Error(`couldn't run the build: ${(e as Error).message}`, { cause: e });
+		// Ctrl+C during the build: quit() is already shutting down.
+		if (!quitting) printError((e as Error).message);
 	}
-	// Ctrl+C during the build: quit() is already shutting down.
-	if (quitting) throw new Error("ouroboros is shutting down.");
-	if (code === 0) return;
-	const tail = `${out}\n${err}`.trim().split("\n").slice(-20).join("\n");
-	throw new Error(`the build failed (exit ${code}):\n${tail}`);
+}
+
+// The build shared by R and /restart so they never run two at once: set until it fails (so it can be retried); a
+// successful one keeps it set, since the process is about to restart.
+let rebuilding: Promise<void> | undefined;
+
+/** /restart and R (source checkout only): rebuilds the web UI, which the server serves from disk. Throws why the
+ *  restart can't go ahead. A call while a build is running waits for that one. */
+function rebuildWeb() {
+	return (rebuilding ??= (async () => {
+		if (quitting) throw new Error("ouroboros is shutting down.");
+		printStatus("Rebuilding the web UI…");
+		let out: string, err: string, code: number;
+		try {
+			const build = Bun.spawn([process.execPath, "run", "build"], { cwd: `${import.meta.dir}/..`, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+			[out, err, code] = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text(), build.exited]);
+		} catch (e) {
+			throw new Error(`couldn't run the build: ${(e as Error).message}`, { cause: e });
+		}
+		// Ctrl+C during the build: quit() is already shutting down.
+		if (quitting) throw new Error("ouroboros is shutting down.");
+		if (code === 0) return;
+		const tail = `${out}\n${err}`.trim().split("\n").slice(-20).join("\n");
+		throw new Error(`the build failed (exit ${code}):\n${tail}`);
+	})().catch((e) => {
+		rebuilding = undefined;
+		throw e;
+	}));
 }
 
 /** Replaces this process with a new one on the same URL (the installed new version, or a fresh run of the source):

@@ -334,8 +334,11 @@ export function qrCode(url: string): string | undefined {
 	return lines.map((l) => `\x1b[97;40m${l}\x1b[0m`).join("\n");
 }
 
+/** The key presses the terminal handles: none (stdin is not a terminal), or r/b/c, plus R (reload) in a source checkout. */
+export type Keys = false | { reload: boolean };
+
 /** The "running" lines printed once the server is up: the version, the working directory and the URL to open, plus the phone URL and its QR code with `ouroboros rc`. */
-export function formatRunning(cwd: string, url: string, version: string, keys: boolean, remote?: { url: string; qr?: string }): string {
+export function formatRunning(cwd: string, url: string, version: string, keys: Keys, remote?: { url: string; qr?: string }): string {
 	const style = styler(process.stdout);
 	const home = process.env.HOME;
 	const dir = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
@@ -350,7 +353,7 @@ export function formatRunning(cwd: string, url: string, version: string, keys: b
 
 /** The phone URL, its QR code and the key hint: the tail of the "running" lines, also printed alone when remote
  *  control is turned on after startup (r or /rc), so the version, directory and URL are not repeated. */
-export function formatRemote(remote: { url: string; qr?: string }, keys: boolean): string {
+export function formatRemote(remote: { url: string; qr?: string }, keys: Keys): string {
 	const style = styler(process.stdout);
 	return [
 		`  ${label("Phone")}${style("1;4;36", remote.url)}`,
@@ -363,8 +366,8 @@ export function formatRemote(remote: { url: string; qr?: string }, keys: boolean
 }
 
 const label = (text: string) => styler(process.stdout)("2", text.padEnd(10));
-const keyHint = (keys: boolean, remote: boolean) =>
-	`  ${styler(process.stdout)("2", keys ? `Press ${remote ? "" : "r for remote control, "}b to open in browser, c to copy the URL, Ctrl+C to quit.` : "Press Ctrl+C to quit.")}`;
+const keyHint = (keys: Keys, remote: boolean) =>
+	`  ${styler(process.stdout)("2", keys ? `Press ${remote ? "" : "r for remote control, "}${keys.reload ? "R to reload, " : ""}b to open in browser, c to copy the URL, Ctrl+C to quit.` : "Press Ctrl+C to quit.")}`;
 
 /** An SGR styler for a stream: plain text unless it is a terminal with colors on. */
 function styler(stream: NodeJS.WriteStream): (sgr: string, text: string) => string {
