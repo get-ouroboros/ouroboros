@@ -21,14 +21,23 @@ const newSession = (cwd = "/tmp") =>
 
 const sessions = new SessionManager();
 sessions.add("main", () => newSession());
-sessions.add("other", () => newSession());
+const otherDir = realpathSync(mkdtempSync(join(tmpdir(), "ouro-term-")));
+sessions.add("other", () => newSession(otherDir));
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "ouro-term-")));
 sessions.add("dir", () => newSession(dir));
 const server = startServer({ sessions, port: 0, host: randomLocalhost(), token: "secret", terminalShell: ["/bin/sh"] });
 afterAll(() => {
 	server.stop();
 	rmSync(dir, { recursive: true, force: true });
+	rmSync(otherDir, { recursive: true, force: true });
+	for (const d of extraDirs) rmSync(d, { recursive: true, force: true });
 });
+const extraDirs: string[] = [];
+const tmpDir = () => {
+	const d = realpathSync(mkdtempSync(join(tmpdir(), "ouro-term-")));
+	extraDirs.push(d);
+	return d;
+};
 
 async function connect(session = "main") {
 	const sock = new WebSocket(`ws://${server.host}:${server.port}/ws?token=secret&session=${session}`, { headers: { Origin: `http://${server.host}:${server.port}` } } as unknown as string[]);
@@ -179,15 +188,15 @@ test("a shell that exits on its own reports its exit code, and nothing after it"
 test("attaching to a running shell sends output still being batched once, to each client", () => {
 	const sent: string[] = [];
 	const terms = new TerminalManager({ data: (_id, d) => sent.push(d), exit: () => {} }, ["/bin/sh"]);
-	terms.open("s", dir, 80, 24);
+	terms.open(dir, 80, 24);
 	// Output that arrived but whose batch has not gone out yet.
 	const priv = terms as unknown as { shells: Map<string, unknown>; output: (id: string, sh: unknown, text: string) => void };
-	priv.output("s", priv.shells.get("s"), "batched-chunk");
-	const scrollback = terms.open("s", dir, 80, 24);
+	priv.output(dir, priv.shells.get(dir), "batched-chunk");
+	const scrollback = terms.open(dir, 80, 24);
 	// The attached clients got it now; the new one gets it in the scrollback, and no later batch repeats it.
 	expect(sent.join("")).toContain("batched-chunk");
 	expect(scrollback.split("batched-chunk").length).toBe(2);
-	priv.output("s", priv.shells.get("s"), "next");
+	priv.output(dir, priv.shells.get(dir), "next");
 	expect(sent.join("").split("batched-chunk").length).toBe(2);
 	terms.disposeAll();
 });
@@ -231,6 +240,71 @@ test("closing the session kills its shell", async () => {
 	const pid = await shellPid(a);
 	expect(alive(pid)).toBe(true);
 	await sessions.close("other");
+	for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(10);
+	expect(alive(pid)).toBe(false);
+	a.sock.close();
+});
+
+test("sessions in the same directory share one shell, its scrollback and its output", async () => {
+	const d = tmpDir();
+	sessions.add("share1", () => newSession(d));
+	sessions.add("share2", () => newSession(d));
+	const a = await connect("share1");
+	const b = await connect("share2");
+	a.send({ type: "termOpen", cols: 80, rows: 24 });
+	await a.waitFor((m) => m.reset);
+	a.send({ type: "termInput", data: "echo shared$((20+22)); echo pid=$$=\n" });
+	expect(await a.waitText("shared42")).toBe(true);
+	b.send({ type: "termOpen", cols: 80, rows: 24 });
+	expect((await b.waitFor((m) => m.reset)).data).toContain("shared42");
+	// Input through the second session's client is shown to the first one's.
+	b.send({ type: "termInput", data: "echo fromb$((1+2)); echo pid=$$=\n" });
+	expect(await a.waitText("fromb3")).toBe(true);
+	expect(await b.waitText("fromb3")).toBe(true);
+	for (let i = 0; i < 300 && !/pid=\d+=\r?\n.*pid=\d+=/s.test(a.text().replaceAll("\r", "")); i++) await Bun.sleep(10);
+	const pids = [...a.text().replaceAll("\r", "").matchAll(/pid=(\d+)=\n/g)].map((m) => m[1]);
+	expect(pids.length).toBeGreaterThanOrEqual(2);
+	expect(new Set(pids).size).toBe(1);
+	a.send({ type: "termKill" });
+	await a.waitFor((m) => m.type === "termExit");
+	await b.waitFor((m) => m.type === "termExit");
+	a.sock.close();
+	b.sock.close();
+	await sessions.close("share1");
+	await sessions.close("share2");
+});
+
+test("sessions in different directories get different shells", async () => {
+	sessions.add("apart1", () => newSession(tmpDir()));
+	sessions.add("apart2", () => newSession(tmpDir()));
+	const a = await connect("apart1");
+	const b = await connect("apart2");
+	const pa = await shellPid(a);
+	const pb = await shellPid(b);
+	expect(pa).not.toBe(pb);
+	a.send({ type: "termInput", data: "echo onlya\n" });
+	expect(await a.waitText("onlya")).toBe(true);
+	await Bun.sleep(100);
+	expect(b.text()).not.toContain("onlya");
+	for (const c of [a, b]) {
+		c.send({ type: "termKill" });
+		await c.waitFor((m) => m.type === "termExit");
+		c.sock.close();
+	}
+	await sessions.close("apart1");
+	await sessions.close("apart2");
+});
+
+test("closing one of two sessions in a directory keeps the shell; closing the last one kills it", async () => {
+	const d = tmpDir();
+	sessions.add("pair1", () => newSession(d));
+	sessions.add("pair2", () => newSession(d));
+	const a = await connect("pair1");
+	const pid = await shellPid(a);
+	await sessions.close("pair2");
+	await Bun.sleep(200);
+	expect(alive(pid)).toBe(true);
+	await sessions.close("pair1");
 	for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(10);
 	expect(alive(pid)).toBe(false);
 	a.sock.close();

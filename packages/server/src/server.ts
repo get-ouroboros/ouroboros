@@ -78,7 +78,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 /** Clients attached to a session's terminal (termOpen), as opposed to those merely showing the session. */
-const termTopic = (id: string) => `term:${id}`;
+const termTopic = (cwd: string) => `term:${cwd}`;
 
 /** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
 function checkRemoteHost(hostname: string) {
@@ -109,8 +109,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	const feedbackMsg = () => feedback && JSON.stringify({ type: "feedback", entries: feedback.list(), path: feedback.path });
 
 	const terminals = new TerminalManager({
-		data: (id, data) => server.publish(termTopic(id), JSON.stringify({ type: "termData", data })),
-		exit: (id, code, signal) => server.publish(termTopic(id), JSON.stringify({ type: "termExit", code, ...(signal && { signal }) })),
+		data: (cwd, data) => server.publish(termTopic(cwd), JSON.stringify({ type: "termData", data })),
+		exit: (cwd, code, signal) => server.publish(termTopic(cwd), JSON.stringify({ type: "termExit", code, ...(signal && { signal }) })),
 	}, terminalShell);
 
 	const server = Bun.serve({
@@ -232,7 +232,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			if (e.type === "removed") {
 				attached.get(e.id)?.();
 				attached.delete(e.id);
-				terminals.dispose(e.id);
+				// Sessions in one directory share a terminal: it ends with the last of them.
+				if (!sessions.all().some((s) => s.session.cwd === e.cwd)) terminals.dispose(e.cwd);
 			}
 			server.publish(GLOBAL_TOPIC, sessionsMsg());
 		}),
@@ -379,27 +380,28 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<{ id: st
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		// The terminal cases stay synchronous, so a termKill or termRestart and the termOpen or termInput right after it run in order.
+		// The terminal belongs to the working directory, shared by every session in it.
 		case "termOpen": {
-			const scrollback = terminals.open(id, session.cwd, m.cols, m.rows);
-			ws.subscribe(termTopic(id));
+			const scrollback = terminals.open(session.cwd, m.cols, m.rows);
+			ws.subscribe(termTopic(session.cwd));
 			return reply({ type: "termData", data: scrollback, reset: true });
 		}
 		case "termRestart": {
-			terminals.restart(id, session.cwd, m.cols, m.rows);
-			ws.subscribe(termTopic(id));
+			terminals.restart(session.cwd, m.cols, m.rows);
+			ws.subscribe(termTopic(session.cwd));
 			// ws.publish skips the sender, who gets the reset as the reply: once each.
 			const reset = { type: "termData", data: "", reset: true };
-			ws.publish(termTopic(id), JSON.stringify(reset));
+			ws.publish(termTopic(session.cwd), JSON.stringify(reset));
 			return reply(reset);
 		}
 		case "termDetach":
-			return void ws.unsubscribe(termTopic(id));
+			return void ws.unsubscribe(termTopic(session.cwd));
 		case "termInput":
-			return terminals.input(id, m.data);
+			return terminals.input(session.cwd, m.data);
 		case "termResize":
-			return terminals.resize(id, m.cols, m.rows);
+			return terminals.resize(session.cwd, m.cols, m.rows);
 		case "termKill":
-			return terminals.kill(id);
+			return terminals.kill(session.cwd);
 		default: {
 			const type = (m as { type?: unknown }).type;
 			if (typeof type === "string" && onMessage && (await onMessage(m as never, {

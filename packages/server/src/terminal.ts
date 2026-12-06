@@ -1,4 +1,4 @@
-// Per-session terminal: one login shell in a PTY per session id, started on first use and kept across client reconnects.
+// Per-directory terminal: one login shell in a PTY per working directory (shared by the sessions in it), started on first use and kept across client reconnects.
 
 import { existsSync } from "node:fs";
 
@@ -31,27 +31,27 @@ interface Shell {
 }
 
 export interface TerminalCallbacks {
-	/** Output to send to the session's attached clients. */
-	data: (id: string, data: string) => void;
-	exit: (id: string, code: number | null, signal?: string) => void;
+	/** Output to send to the clients attached to the terminal of directory `cwd`. */
+	data: (cwd: string, data: string) => void;
+	exit: (cwd: string, code: number | null, signal?: string) => void;
 }
 
-/** At most one shell per session id. Knows nothing about clients: the server decides who gets the callbacks' output. */
+/** At most one shell per working directory. Knows nothing about clients: the server decides who gets the callbacks' output. */
 export class TerminalManager {
 	private shells = new Map<string, Shell>();
 
 	/** `shell`: argv to run instead of the default (tests). */
 	constructor(private cb: TerminalCallbacks, private shell?: string[]) {}
 
-	/** Starts the session's shell sized cols x rows unless one runs (then resizes it). Returns the scrollback to replay. */
-	open(id: string, cwd: string, cols: unknown, rows: unknown): string {
+	/** Starts the directory's shell sized cols x rows unless one runs (then resizes it). Returns the scrollback to replay. */
+	open(cwd: string, cols: unknown, rows: unknown): string {
 		const c = size(cols, "cols");
 		const r = size(rows, "rows");
-		const running = this.shells.get(id);
+		const running = this.shells.get(cwd);
 		if (running) {
 			running.term.resize(c, r);
 			// Send output still batched to the clients already attached, so the new one gets it once, in the scrollback.
-			this.flush(id, running);
+			this.flush(cwd, running);
 			return running.scrollback;
 		}
 		const argv = this.shell ?? defaultShell();
@@ -62,70 +62,70 @@ export class TerminalManager {
 			terminal: {
 				cols: c,
 				rows: r,
-				data: (_t, bytes) => this.output(id, sh, sh.decoder.decode(bytes, { stream: true })),
+				data: (_t, bytes) => this.output(cwd, sh, sh.decoder.decode(bytes, { stream: true })),
 			},
 		});
 		sh.proc = proc;
 		sh.term = proc.terminal!;
-		this.shells.set(id, sh);
+		this.shells.set(cwd, sh);
 		void proc.exited.then((code) => {
 			// A newer shell may already have replaced this one (kill, then open).
-			if (this.shells.get(id) !== sh) return;
-			this.flush(id, sh);
-			this.shells.delete(id);
+			if (this.shells.get(cwd) !== sh) return;
+			this.flush(cwd, sh);
+			this.shells.delete(cwd);
 			// Nothing may follow termExit: drop any output the closing PTY still delivers.
 			sh.killed = true;
 			sh.term.close();
-			this.cb.exit(id, code, proc.signalCode ? String(proc.signalCode) : undefined);
+			this.cb.exit(cwd, code, proc.signalCode ? String(proc.signalCode) : undefined);
 		});
 		return "";
 	}
 
-	input(id: string, data: unknown) {
+	input(cwd: string, data: unknown) {
 		if (typeof data !== "string") throw new Error("data must be a string.");
 		if (data.length > MAX_INPUT) throw new Error("Terminal input is too large.");
-		this.shells.get(id)?.term.write(data);
+		this.shells.get(cwd)?.term.write(data);
 	}
 
-	resize(id: string, cols: unknown, rows: unknown) {
+	resize(cwd: string, cols: unknown, rows: unknown) {
 		const c = size(cols, "cols");
 		const r = size(rows, "rows");
-		this.shells.get(id)?.term.resize(c, r);
+		this.shells.get(cwd)?.term.resize(c, r);
 	}
 
-	/** Kills the session's shell, if any, and reports its exit at once, so a termOpen right after (restart) starts a
+	/** Kills the directory's shell, if any, and reports its exit at once, so a termOpen right after (restart) starts a
 	 *  fresh shell rather than attaching to the dying one. An interactive shell ignores SIGTERM, so it gets SIGHUP
 	 *  (what closing a terminal window sends), and SIGKILL if it hangs on. */
-	kill(id: string) {
-		this.stop(id, false);
+	kill(cwd: string) {
+		this.stop(cwd, false);
 	}
 
-	private stop(id: string, silent: boolean) {
-		const sh = this.shells.get(id);
+	private stop(cwd: string, silent: boolean) {
+		const sh = this.shells.get(cwd);
 		if (!sh) return;
 		if (silent) clearTimeout(sh.timer);
-		else this.flush(id, sh);
-		this.shells.delete(id);
+		else this.flush(cwd, sh);
+		this.shells.delete(cwd);
 		sh.killed = true;
 		sh.proc.kill("SIGHUP");
 		setTimeout(() => sh.proc.exitCode === null && sh.proc.signalCode === null && sh.proc.kill("SIGKILL"), 1000).unref();
 		void sh.proc.exited.then(() => sh.term.close());
-		if (!silent) this.cb.exit(id, null, "SIGHUP");
+		if (!silent) this.cb.exit(cwd, null, "SIGHUP");
 	}
 
-	/** Replaces the session's shell with a fresh one, reporting no exit and dropping the old one's unsent output. */
-	restart(id: string, cwd: string, cols: unknown, rows: unknown) {
+	/** Replaces the directory's shell with a fresh one, reporting no exit and dropping the old one's unsent output. */
+	restart(cwd: string, cols: unknown, rows: unknown) {
 		size(cols, "cols");
 		size(rows, "rows");
-		this.stop(id, true);
-		this.open(id, cwd, cols, rows);
+		this.stop(cwd, true);
+		this.open(cwd, cols, rows);
 	}
 
-	/** Kills the session's shell without reporting an exit (the session is gone). */
-	dispose(id: string) {
-		const sh = this.shells.get(id);
+	/** Kills the directory's shell without reporting an exit (its last session is gone). */
+	dispose(cwd: string) {
+		const sh = this.shells.get(cwd);
 		if (!sh) return;
-		this.shells.delete(id);
+		this.shells.delete(cwd);
 		clearTimeout(sh.timer);
 		sh.killed = true;
 		sh.proc.kill("SIGKILL");
@@ -133,23 +133,23 @@ export class TerminalManager {
 	}
 
 	disposeAll() {
-		for (const id of this.shells.keys()) this.dispose(id);
+		for (const cwd of this.shells.keys()) this.dispose(cwd);
 	}
 
-	private output(id: string, sh: Shell, text: string) {
+	private output(cwd: string, sh: Shell, text: string) {
 		if (!text || sh.killed) return;
 		sh.scrollback = trim(sh.scrollback + text);
 		sh.pending += text;
-		sh.timer ??= setTimeout(() => this.flush(id, sh), FLUSH_MS);
+		sh.timer ??= setTimeout(() => this.flush(cwd, sh), FLUSH_MS);
 	}
 
-	private flush(id: string, sh: Shell) {
+	private flush(cwd: string, sh: Shell) {
 		clearTimeout(sh.timer);
 		sh.timer = undefined;
 		if (!sh.pending) return;
 		const data = sh.pending;
 		sh.pending = "";
-		this.cb.data(id, data);
+		this.cb.data(cwd, data);
 	}
 }
 

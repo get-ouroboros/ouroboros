@@ -16,7 +16,8 @@ export interface ManagedSession {
  *  `fork` what it starts from when it is a fork of another session (see SessionManager.fork). */
 export type SessionBuilder = (id: string, peers: () => string | undefined, cwd?: string, fork?: SessionFork) => Session;
 
-export type ManagerEvent = { type: "added" | "removed" | "changed"; id: string };
+/** removed carries the closed session's cwd, since the session is no longer in the manager when it is emitted. */
+export type ManagerEvent = { type: "added" | "changed"; id: string } | { type: "removed"; id: string; cwd: string };
 
 export class SessionManager {
 	private entries = new Map<string, ManagedSession & { unsub: () => void }>();
@@ -118,7 +119,7 @@ export class SessionManager {
 		if (this.entries.size === 1) this.add(this.newId(), undefined, e.session.cwd);
 		this.entries.delete(id);
 		e.unsub();
-		this.emit({ type: "removed", id });
+		this.emit({ type: "removed", id, cwd: e.session.cwd });
 		await e.session.close();
 		return e;
 	}
