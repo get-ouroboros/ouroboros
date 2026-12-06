@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn } from "@get-ouroboros/ouroboros-protocol";
+import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, spinner, ui } from "./dom.ts";
 import type { Taken } from "./attachments.ts";
@@ -1247,6 +1247,8 @@ function progress(role: Role, a: AgentEvent) {
 	else if (a.type === "tool") {
 		const running = [...panes[role].subagents.values()].filter((x) => x.status === "running").length;
 		if (a.status === "started" && a.name === ASK_TOOL) label = "Asking you a question";
+		// Its summary lists the sessions still pending (updated as they finish).
+		else if (a.status === "started" && a.name === WAIT_TOOL_NAME) label = a.summary ? `Waiting on ${a.summary}` : "Waiting for other sessions";
 		else if (a.status === "started") label = isSubagentCall(a) && !a.parentId ? `Running ${a.name.replace(/^(Agent|Task)\((.*)\)$/, "$2")} subagent` : `Running ${a.name}${a.summary ? ` \u00b7 ${a.summary}` : ""}`;
 		else if (running) label = `Waiting on ${running} subagent${running === 1 ? "" : "s"}`;
 		else label = "Working";
