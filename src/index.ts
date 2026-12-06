@@ -211,11 +211,8 @@ const stores = new Map<string, SessionStore>();
 const workspaceId = cfg.workspace ?? newSessionId();
 // The page's address, saved with the workspace so --resume reopens the same URL.
 let serverAddress: ServerAddress | undefined;
-let awake = settings.get();
 settings.subscribe((s) => {
-	// Only keep-awake changes reach the wake lock; a Loop toggle would otherwise retry caffeinate and lid sleep.
-	if (s.preventSleep !== awake.preventSleep || s.allowDisplaySleep !== awake.allowDisplaySleep || s.allowClosedDisplaySleep !== awake.allowClosedDisplaySleep) wakeLock.setSettings(s);
-	awake = s;
+	wakeLock.setSettings(s);
 	// Loop on/off belongs to the launch: every session's file carries it for --resume.
 	for (const store of stores.values()) safeSave(() => store.setLoopEnabled(s.loopEnabled));
 });

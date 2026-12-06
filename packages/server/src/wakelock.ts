@@ -134,6 +134,10 @@ export const LID_NOTICE = "Could not keep the Mac awake with the display closed;
 
 const REASSERT_MS = 10_000;
 
+const KEYS = ["preventSleep", "allowDisplaySleep", "allowClosedDisplaySleep"] as const satisfies readonly (keyof WakeLockSettings)[];
+/** Just the wake-lock fields, so a caller can pass all its settings. */
+const own = (s: WakeLockSettings): WakeLockSettings => ({ preventSleep: s.preventSleep, allowDisplaySleep: s.allowDisplaySleep, allowClosedDisplaySleep: s.allowClosedDisplaySleep });
+
 export class WakeLock {
 	private busy = false;
 	private child?: Child;
@@ -144,10 +148,14 @@ export class WakeLock {
 	private cancelReassert?: () => void;
 	private listeners = new Set<(s: WakeLockStatus) => void>();
 
+	private settings: WakeLockSettings;
+
 	constructor(
-		private settings: WakeLockSettings,
+		settings: WakeLockSettings,
 		private deps: WakeLockDeps = defaultDeps(),
-	) {}
+	) {
+		this.settings = own(settings);
+	}
 
 	/** Whether agents are working; holds the Mac awake while true. */
 	setBusy(busy: boolean) {
@@ -156,8 +164,10 @@ export class WakeLock {
 		this.apply();
 	}
 
+	/** Follows changed keep-awake settings; other changes are ignored, so they don't retry caffeinate or lid sleep. */
 	setSettings(s: WakeLockSettings) {
-		this.settings = s;
+		if (KEYS.every((k) => s[k] === this.settings[k])) return;
+		this.settings = own(s);
 		this.notice = undefined;
 		this.apply();
 	}

@@ -143,6 +143,20 @@ test("toggling allowDisplaySleep mid-task respawns caffeinate once", () => {
 	expect(w.status().displaySleepBlocked).toBe(false);
 });
 
+test("setSettings without a keep-awake change keeps the notice, retries nothing and emits nothing", () => {
+	const f = fake(1);
+	const w = lock(f, { allowClosedDisplaySleep: false });
+	w.setBusy(true);
+	expect(w.status().notice).toBe(LID_NOTICE);
+	const seen: unknown[] = [];
+	w.subscribe((s) => seen.push(s));
+	const logged = f.log.length;
+	w.setSettings({ ...DEFAULT_SETTINGS, allowClosedDisplaySleep: false, checkUpdates: false, loopEnabled: false } as GlobalSettings);
+	expect(f.log).toHaveLength(logged);
+	expect(seen).toEqual([]);
+	expect(w.status().notice).toBe(LID_NOTICE);
+});
+
 test("does nothing off macOS", () => {
 	const f = fake();
 	f.deps.platform = "linux";
