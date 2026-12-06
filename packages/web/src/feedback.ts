@@ -86,10 +86,11 @@ function entry(e: FeedbackEntry): HTMLElement {
 		const dir = line.appendChild(el("span", null, ` · ${e.cwd.split("/").filter(Boolean).at(-1) ?? e.cwd}`));
 		dir.title = e.cwd;
 	}
-	renderRich(article.appendChild(el("div", s.details)), e.details);
+	// Filed from any directory, so no Run buttons that would run it in this one.
+	renderRich(article.appendChild(el("div", s.details)), e.details, { runnable: false });
 	if (e.suggestion) {
 		article.append(el("div", s.label, "Suggestion"));
-		renderRich(article.appendChild(el("div", s.details)), e.suggestion);
+		renderRich(article.appendChild(el("div", s.details)), e.suggestion, { runnable: false });
 	}
 	return article;
 }
