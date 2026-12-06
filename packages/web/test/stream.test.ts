@@ -81,8 +81,8 @@ class Elem {
 		return { add: (c: string) => (this.className = `${this.className} ${c}`.trim()) };
 	}
 	closest(sel: string): Elem | null {
-		for (let e: Elem | null = this; e; e = e.parent) if (e.tagName.toLowerCase() === sel) return e;
-		return null;
+		if (this.tagName.toLowerCase() === sel) return this;
+		return this.parent?.closest(sel) ?? null;
 	}
 	get out(): string {
 		const tag = this.tagName.toLowerCase();
