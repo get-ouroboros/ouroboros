@@ -7,6 +7,9 @@ import type { FeedbackInput, FeedbackReport } from "@get-ouroboros/ouroboros-pro
 import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { readOnlyCommandPolicy } from "../src/backends/read-only.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
+import { SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL } from "../src/backends/suggest-tool.ts";
+import { QUESTION_NOTE } from "../src/backends/question-tool.ts";
+import { WAIT_NOTE } from "../src/backends/wait-tool.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
 
@@ -344,4 +347,42 @@ test("setImplementer exists on a builder only, not on a read-only backend or a s
 	expect(typeof new Probe(base).setImplementer).toBe("function");
 	expect(new Probe({ ...base, readOnly: true }).setImplementer).toBeUndefined();
 	expect(new Probe({ ...base, side: true }).setImplementer).toBeUndefined();
+});
+
+const suggestHooks = (o: Options) => o.hooks?.PreToolUse?.find((m) => m.matcher === SUGGEST_TOOL)?.hooks ?? [];
+test("with suggestSessions every role gets the chat server, the hook and its own note; without it none do", () => {
+	const roles = [
+		["builder", { ...base }, SUGGEST_NOTES.builder],
+		["simplifier", { ...base, readOnly: true }, SUGGEST_NOTES.simplifier],
+		["side", { ...base, readOnly: true, side: true }, SUGGEST_NOTES.side],
+	] as const;
+	for (const [name, opts, note] of roles) {
+		const on = new Probe({ ...opts, suggestSessions: true }).options();
+		expect(on.mcpServers?.[SUGGEST_SERVER], name).toBeDefined();
+		expect(suggestHooks(on), name).toHaveLength(1);
+		expect(appendOf(on), name).toContain(note);
+		for (const other of Object.values(SUGGEST_NOTES)) if (other !== note) expect(appendOf(on), name).not.toContain(other);
+
+		const off = new Probe(opts).options();
+		expect(off.mcpServers?.[SUGGEST_SERVER], name).toBeUndefined();
+		expect(suggestHooks(off), name).toHaveLength(0);
+		expect(appendOf(off), name).not.toContain("suggest_new_session");
+	}
+	expect(SUGGEST_TOOL).toBe("mcp__chat__suggest_new_session");
+});
+
+test("the suggest tool is allowed without asking, and its hook denies subagents", async () => {
+	const o = new Probe({ ...base, suggestSessions: true, askPermission: async () => false }).options();
+	expect(await o.canUseTool!(SUGGEST_TOOL, { prompt: "p" }, {} as never)).toMatchObject({ behavior: "allow" });
+	const hook = suggestHooks(o)[0]!;
+	const run = async (input: object) => ((await hook(input as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason?: string } }).hookSpecificOutput;
+	expect(await run({ hook_event_name: "PreToolUse" })).toMatchObject({ permissionDecision: "allow" });
+	expect(await run({ hook_event_name: "PreToolUse", agent_id: "a1" })).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("main agent") });
+});
+
+test("the system prompt append joins the role, question, wait, suggest and feedback notes in order", () => {
+	const o = new Probe({ ...base, onOutstandingQuestion: () => {}, waitForPeers: async () => ({}) as never, suggestSessions: true, onFeedback: () => {}, listFeedback: () => [] }).options();
+	const plain = appendOf(new Probe(base).options());
+	expect(appendOf(o).startsWith(plain)).toBe(true);
+	expect(appendOf(o).slice(plain.length)).toBe(["", QUESTION_NOTE, WAIT_NOTE, SUGGEST_NOTES.builder, `${FEEDBACK_NOTE} ${FEEDBACK_LIST_NOTE}`].join("\n\n"));
 });

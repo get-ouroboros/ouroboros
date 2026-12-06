@@ -76,7 +76,7 @@ export function tagPrompt(push: boolean, name?: string): string {
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion" | "suggestSessions">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -528,6 +528,7 @@ export class Session {
 			askPermission: (req) => this.askPermission(role, req),
 			askQuestion: (questions) => this.askQuestion(role, questions),
 			onOutstandingQuestion: (q) => void this.outstanding.push(q),
+			suggestSessions: true,
 		});
 	}
 
@@ -1292,6 +1293,7 @@ export class Session {
 					side: true,
 					resumeSessionId,
 					askPermission: async () => false,
+					suggestSessions: true,
 				});
 			} catch (e) {
 				if (this.btws[role] === reserved) delete this.btws[role];

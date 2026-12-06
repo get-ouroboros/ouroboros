@@ -19,6 +19,7 @@ import { isReadOnlyCommand, readOnlyCommandPolicy } from "./read-only.ts";
 import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
+import { type SessionSuggestion, SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL, suggestHook, suggestServer } from "./suggest-tool.ts";
 import { WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook, waitServer } from "./wait-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
 import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
@@ -134,7 +135,7 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
 	 * default is to use them unchanged. A read-only backend's options hold a `tools` list, the read-only Bash gate and
 	 * (for the simplifier) the reviewer agent and its hook; see {@link reviewers} and {@link readOnlyBash} to drop
-	 * them without replacing them. A turn's options may already hold `mcpServers` (the feedback, question and wait tools) and
+	 * them without replacing them. A turn's options may already hold `mcpServers` (the feedback, question and wait tools, and with `suggestSessions` the suggest tool) and
 	 * `hooks.PreToolUse` (the feedback tool's hooks, which approve it and tell which subagent filed an entry, and
 	 * the AskUserQuestion hook): merge into them rather than replace them. The `agents` you return are the ones a
 	 * subagent's feedback entry takes its model from.
@@ -365,7 +366,12 @@ export class ClaudeBackend implements Backend {
 			if (!tool.summary) tools.set(id, { ...tool, summary });
 			onEvent({ type: "tool", id, ...tool, summary, status: "started" });
 		};
-		const options = this.buildOptions(abort, AbortSignal.any([abort.signal, waits.signal]), onWaitPending);
+		const onSuggest = (s: SessionSuggestion) => {
+			// Dropped once the turn is stopped or ends, so a call during the interrupt's wind-down doesn't show after "Stopped".
+			if (waits.signal.aborted) return;
+			onEvent({ type: "suggestion", prompt: s.prompt, ...(s.title && { title: s.title }) });
+		};
+		const options = this.buildOptions(abort, AbortSignal.any([abort.signal, waits.signal]), onWaitPending, onSuggest);
 		const q = this.startQuery(input.messages(), options);
 		const run = { abort, waits, cancelled: false, input, q, onCancel };
 		this.running = run;
@@ -674,7 +680,7 @@ export class ClaudeBackend implements Backend {
 	}
 
 	/** `waits`: ends the query's wait_for_sessions calls (default: the abort's signal). */
-	protected buildOptions(abort: AbortController, waits: AbortSignal = abort.signal, onWaitPending?: (toolUseId: string, pending: string[]) => void): Options {
+	protected buildOptions(abort: AbortController, waits: AbortSignal = abort.signal, onWaitPending?: (toolUseId: string, pending: string[]) => void, onSuggest: (s: SessionSuggestion) => void = () => {}): Options {
 		const { yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		// A /btw side chat is read-only whatever the factory passed.
 		const readOnly = this.opts.readOnly || !!this.opts.side;
@@ -683,10 +689,17 @@ export class ClaudeBackend implements Backend {
 		const reviewers = readOnly && !this.opts.side && this.opts.reviewers !== false;
 		const bash = readOnly && this.opts.readOnlyBash !== false;
 		const role = this.opts.side ? SIDE_APPEND : readOnly ? `${SIMPLIFIER_ROLE}${bash ? SIMPLIFIER_BASH : ""}${SIMPLIFIER_END}` : BUILDER_APPEND;
-		const base = reviewers ? `${role} ${REVIEWERS_NOTE}` : role;
 		const waitForPeers = readOnly ? undefined : this.opts.waitForPeers;
-		const withQuestions = this.questions ? `${base}\n\n${QUESTION_NOTE}` : base;
-		const append = waitForPeers ? `${withQuestions}\n\n${WAIT_NOTE}` : withQuestions;
+		const suggestNote = this.opts.side ? SUGGEST_NOTES.side : readOnly ? SUGGEST_NOTES.simplifier : SUGGEST_NOTES.builder;
+		const append = [
+			reviewers ? `${role} ${REVIEWERS_NOTE}` : role,
+			this.questions && QUESTION_NOTE,
+			waitForPeers && WAIT_NOTE,
+			this.opts.suggestSessions && suggestNote,
+			onFeedback && `${FEEDBACK_NOTE}${listFeedback ? ` ${FEEDBACK_LIST_NOTE}` : ""}`,
+		]
+			.filter(Boolean)
+			.join("\n\n");
 		const options: Options = {
 			cwd,
 			pathToClaudeCodeExecutable: claudeExecutable(),
@@ -699,7 +712,7 @@ export class ClaudeBackend implements Backend {
 			includePartialMessages: true,
 			thinking: { type: "adaptive", display: "summarized" },
 			settingSources: ["user", "project", "local"],
-			systemPrompt: { type: "preset", preset: "claude_code", append: onFeedback ? `${append}\n\n${FEEDBACK_NOTE}${listFeedback ? ` ${FEEDBACK_LIST_NOTE}` : ""}` : append },
+			systemPrompt: { type: "preset", preset: "claude_code", append },
 		};
 		if (!readOnly) options.agents = { implementer: implementerAgent(this.implementer) };
 		else {
@@ -714,6 +727,7 @@ export class ClaudeBackend implements Backend {
 		}
 		if (this.questions) options.mcpServers = { ...options.mcpServers, [QUESTION_SERVER]: this.questions.server() };
 		if (waitForPeers) options.mcpServers = { ...options.mcpServers, [WAIT_SERVER]: waitServer(waitForPeers, waits, onWaitPending) };
+		if (this.opts.suggestSessions) options.mcpServers = { ...options.mcpServers, [SUGGEST_SERVER]: suggestServer(onSuggest) };
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
@@ -727,6 +741,7 @@ export class ClaudeBackend implements Backend {
 		if (onFeedback && listFeedback) preToolUse.push({ matcher: FEEDBACK_LIST_TOOL, hooks: [allowOwnTool] });
 		if (this.questions) preToolUse.push({ matcher: QUESTION_TOOL, hooks: [this.questions.hook, allowOwnTool] });
 		if (waitForPeers) preToolUse.push({ matcher: WAIT_TOOL, hooks: [waitHook] });
+		if (this.opts.suggestSessions) preToolUse.push({ matcher: SUGGEST_TOOL, hooks: [suggestHook] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
 		if (askQuestion) {
@@ -750,7 +765,7 @@ export class ClaudeBackend implements Backend {
 			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
 			options.permissionMode = "auto";
 			const canUseTool: CanUseTool = async (name, input, opts) => {
-				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === WAIT_TOOL) return { behavior: "allow", updatedInput: input };
+				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === WAIT_TOOL || name === SUGGEST_TOOL) return { behavior: "allow", updatedInput: input };
 				const ok = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
 				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
 			};
@@ -905,6 +920,7 @@ function toolName(name: string, input: Record<string, unknown>): string {
 	if (name === FEEDBACK_LIST_TOOL) return "List feedback";
 	if (name === QUESTION_TOOL) return "Question";
 	if (name === WAIT_TOOL) return WAIT_TOOL_NAME;
+	if (name === SUGGEST_TOOL) return "Suggest session";
 	return name;
 }
 
@@ -950,8 +966,10 @@ function summarize(name: string, input: Record<string, unknown>, cwd?: string): 
 		[FEEDBACK_TOOL]: "title",
 		[FEEDBACK_LIST_TOOL]: "query",
 		[QUESTION_TOOL]: "question",
+		[SUGGEST_TOOL]: "title",
 	};
 	let s = key[name] ? str(input[key[name]]) : "";
+	if (name === SUGGEST_TOOL && !s) s = str(input.prompt);
 	if (FILE_SUMMARY_TOOLS.has(name) && s) s = relativePath(s, cwd);
 	if (name === "Grep" && s) {
 		const scope = [input.glob, input.type, input.path].map(str).filter(Boolean).join(" ");

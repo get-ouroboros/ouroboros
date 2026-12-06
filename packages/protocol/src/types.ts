@@ -127,6 +127,9 @@ export type AgentEvent =
 	/** An image the agent or a tool returned. parentId: the tool call it came from, if any. */
 	| { type: "image"; mimeType: string; data: string; parentId?: string }
 	| { type: "notice"; text: string } // retries, model fallbacks, etc.
+	/** The agent suggests the user start a new session with this prompt as its first message (suggest_new_session);
+	 *  title: a short label for it. */
+	| { type: "suggestion"; prompt: string; title?: string }
 	/** A background task (a backgrounded shell command or subagent, a Monitor, ...) started, progressed or ended.
 	 *  Each event carries the task's state so far; later events for the same id replace earlier ones. */
 	| ({ type: "task" } & BackgroundTask)
@@ -299,6 +302,9 @@ export interface BackendOptions {
 	/** Called when the agent (or a subagent) queues a question for the user with submit_question. Giving it turns the
 	 *  tool on (Claude only). */
 	onOutstandingQuestion?: (q: OutstandingQuestion) => void;
+	/** Turns on the suggest_new_session tool (Claude only): the agent can offer the user a new session with a prompt
+	 *  of its writing as the first message. Each call comes back as a `suggestion` event in the turn's stream. */
+	suggestSessions?: boolean;
 	/** Waits until the other sessions working in this session's directory (or one overlapping it) are idle, at most
 	 *  `timeoutMs`, or until `signal` aborts. Giving it turns the wait_for_sessions tool on (Claude builder only).
 	 *  `onPending` is called with the labels of the busy peers being waited on when the wait starts (only if there are

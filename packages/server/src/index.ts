@@ -45,6 +45,7 @@ export {
 export { SettingsStore, DEFAULT_SETTINGS, settingsPath, parseSettings } from "./settings.ts";
 export { FeedbackStore, feedbackPath, parseFeedbackInput } from "./feedback.ts";
 export { FEEDBACK_TOOL, FEEDBACK_LIST_TOOL, FEEDBACK_SERVER, FEEDBACK_NOTE, FEEDBACK_LIST_NOTE } from "./backends/feedback-tool.ts";
+export { SUGGEST_TOOL, SUGGEST_SERVER, SUGGEST_NOTES } from "./backends/suggest-tool.ts";
 export { WAIT_TOOL, WAIT_SERVER, WAIT_NOTE } from "./backends/wait-tool.ts";
 export { WakeLock, type WakeLockDeps, type WakeLockSettings } from "./wakelock.ts";
 export { generateTitle, cleanTitle, TITLE_PROMPT, type TitleOptions } from "./title.ts";

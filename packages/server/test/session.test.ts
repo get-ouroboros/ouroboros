@@ -529,6 +529,13 @@ test("/clear drops the last loop task, so the sidebar doesn't fall back to it", 
 	expect(session.summary().lastTask).toBeUndefined();
 });
 
+test("make() and btw() ask the factory for the suggest tool", async () => {
+	const { session, created } = setup();
+	await session.btw("builder", "q");
+	expect(created.map((b) => b.opts?.suggestSessions)).toEqual([true, true, true]);
+	await session.btwClose("builder");
+});
+
 test("btw answers on its own read-only backend without touching the main session", async () => {
 	const { session, created, builder, events } = setup();
 	builder.replies = ["hang"];
