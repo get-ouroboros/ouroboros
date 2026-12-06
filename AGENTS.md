@@ -10,6 +10,11 @@ Use **Bun only** in this repository.
   (`package-lock.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `yarn.lock`).
   `bun.lock` is the only lockfile.
 
+## Before committing
+
+Make sure `bun run lint` passes with no errors before every commit. Fix what it reports (`bun run lint:fix`
+handles the automatic fixes); don't commit with lint red.
+
 ## Documentation
 
 `docs/` is a git submodule: the site repository
