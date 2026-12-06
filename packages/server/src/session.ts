@@ -681,10 +681,13 @@ export class Session {
 	}
 
 	/** Shows the user's chat message. It can be edited later when the role's backend can rewind: note where the
-	 *  conversation stood before it. loop: the message started a loop, so editing it reruns the loop. */
+	 *  conversation stood before it. loop: the message started a loop, so editing it reruns the loop; it also notes
+	 *  where the simplifier's conversation stood, so the edit can take back the simplifier's part in the loop. */
 	private emitChat(role: Role, text: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined, loop?: true) {
 		const checkpoint = this.backends[role]!.checkpoint?.();
-		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(files && { files }), ...(checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint, ...(loop && { loop }) }) });
+		const sc = loop && checkpoint !== undefined && role !== SIMPLIFIER ? this.backends[SIMPLIFIER]?.checkpoint?.() : undefined;
+		const editable = checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint, ...(loop && { loop }), ...(sc !== undefined && { checkpoints: { [SIMPLIFIER]: sc } }) };
+		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(files && { files }), ...editable });
 	}
 
 	private async chatTurn(role: Role, text: string, images?: ImageAttachment[]): Promise<void> {
@@ -765,8 +768,12 @@ export class Session {
 		// A message that started a loop reruns it (a /tag goes to chat, as from the composer). The loop runs every
 		// role, so they must all be idle.
 		const rerun = old.loop && this.features.loop && !tag;
+		// A loop message also takes back the other loop roles' part in it: they go back to where they stood when it
+		// was sent, and their later events go too.
+		const others = Object.entries(old.checkpoints ?? {}).flatMap(([r, cp]) => (cp !== undefined && r !== role && this.backends[r]?.rewind ? [[r, cp] as const] : []));
 		const assertReady = () => {
 			this.assertIdle(role);
+			for (const [r] of others) this.assertIdle(r);
 			if (rerun && this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		};
 		assertReady();
@@ -778,6 +785,28 @@ export class Session {
 		assertReady();
 		await b.rewind(old.checkpoint);
 		assertReady();
+		const sent = this.log.indexOf(old);
+		if (sent < 0) throw new Error("That message can no longer be edited.");
+		// The message's own role is rewound by now, so another role that can't be is left as it is (and keeps its events).
+		// A role that ran no turn since the message is still where it stood then: nothing to rewind.
+		const gone = new Set([role]);
+		const failed: [Role, string][] = [];
+		for (const [r, cp] of others) {
+			if (!this.log.slice(sent + 1).some((e) => e.type === "turn-start" && e.role === r)) {
+				gone.add(r);
+				continue;
+			}
+			// Its backend may have been switched (to one that can't rewind) while this edit waited.
+			const rb = this.backends[r];
+			if (!rb?.rewind) continue;
+			try {
+				await rb.rewind(cp);
+				gone.add(r);
+			} catch (e) {
+				failed.push([r, errorText(e)]);
+			}
+		}
+		assertReady();
 		const i = this.log.indexOf(old);
 		if (i < 0) throw new Error("That message can no longer be edited.");
 		// The last loop task (what a review without a task reviews) may be among the events that go.
@@ -785,27 +814,31 @@ export class Session {
 			const last = this.log.slice(0, i).findLast(isLoopMsg);
 			this.lastTask = last && loopTask(last.text, last.images, last.files);
 		}
-		// Later events of other panes stay; role-less ones (loop phases, notes for every pane) go, except the
+		// Later events of the panes not rewound stay; role-less ones (loop phases, notes for every pane) go, except the
 		// resolutions of other panes' prompts.
-		// The resolutions of this pane's outstanding-questions blocks above the message stay too: one sent after the
-		// message (answering one, say) still belongs to its block.
+		// The resolutions of a rewound pane's outstanding-questions blocks above the message stay too: one sent after
+		// the message (answering one, say) still belongs to its block.
 		const before = this.log.slice(0, i);
 		const kept = new Set(before.flatMap((e) => (e.type === "outstanding-questions" && e.id ? [e.id] : [])));
 		const keep = (e: SessionEvent) =>
-			e.type === "outstanding-resolved" && e.role === role ? kept.has(e.id) : "role" in e && e.role !== undefined ? e.role !== role : e.type === "permission-resolved" || e.type === "question-resolved";
-		for (const e of this.log.slice(i + 1)) if (e.type === "outstanding-questions" && e.role === role && e.id) this.openOutstanding.delete(e.id);
+			e.type === "outstanding-resolved" && gone.has(e.role) ? kept.has(e.id) : "role" in e && e.role !== undefined ? !gone.has(e.role) : e.type === "permission-resolved" || e.type === "question-resolved";
+		for (const e of this.log.slice(i + 1)) if (e.type === "outstanding-questions" && gone.has(e.role) && e.id) this.openOutstanding.delete(e.id);
 		this.log = [...before, ...this.log.slice(i + 1).filter(keep)];
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));
-		this.steerQueue[role] = [];
-		this.afterQueue[role] = [];
+		for (const r of gone) {
+			this.steerQueue[r] = [];
+			this.afterQueue[r] = [];
+			this.continuable[r] = false;
+			delete this.peersSeen[r];
+		}
 		this.interrupted = undefined;
-		this.continuable[role] = false;
-		delete this.peersSeen[role];
 		if (role === this.primary) this.lastBuilderText = undefined;
-		// Live clients only: the log no longer holds the message, so a replay needs no marker.
-		const rewound: SessionEvent = { type: "rewound", role, mid };
+		// Live clients only: the log no longer holds the message, so a replay needs no marker. With other panes
+		// rewound too, the page can't tell where their part began: it replays the history instead.
+		const rewound: SessionEvent = { type: "rewound", role, mid, ...(gone.size > 1 && { events: this.history() }) };
 		for (const fn of this.listeners) fn(rewound);
 		this.emitState();
+		for (const [r, why] of failed) this.emit({ type: "info", role: r, text: `The ${r}'s part in the edited loop stays: ${why}` });
 		if (rerun) return this.beginLoop(text.trim(), old.images, old.files);
 		await this.chat(role, text, old.images, undefined, old.files);
 	}

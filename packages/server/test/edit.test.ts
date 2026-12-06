@@ -22,11 +22,12 @@ class RewindBackend extends FakeBackend {
 const cwd = mkdtempSync(join(tmpdir(), "ouroboros-edit-"));
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 
-function setup() {
+/** rewindingSimplifier: the simplifier can rewind too (as a Claude one can). */
+function setup(rewindingSimplifier = false) {
 	const created: FakeBackend[] = [];
 	const session = new Session({
 		create: (kind, o) => {
-			const b = o.role === "builder" ? new RewindBackend(kind, o.role, o.model) : new FakeBackend(kind, o.role, o.model);
+			const b = o.role === "builder" || rewindingSimplifier ? new RewindBackend(kind, o.role, o.model) : new FakeBackend(kind, o.role, o.model);
 			created.push(b);
 			return b;
 		},
@@ -40,7 +41,7 @@ function setup() {
 	});
 	const live: SessionEvent[] = [];
 	session.subscribe((e) => live.push(e));
-	return { session, builder: created[0] as RewindBackend, simplifier: created[1]!, live };
+	return { session, builder: created[0] as RewindBackend, simplifier: created[1] as RewindBackend, live };
 }
 
 const users = (log: SessionEvent[]) => log.flatMap((e) => (e.type === "user" ? [`${e.role}:${e.text}`] : []));
@@ -214,4 +215,96 @@ test("the last loop task follows edits that drop a loop message", async () => {
 	expect(session.summary().lastTask).toBe("first");
 	await session.edit("builder", loopMsg(session.history(), "first").mid!, "/tag v2");
 	expect(session.summary().lastTask).toBeUndefined();
+});
+
+const roleOf = (e: SessionEvent) => ("role" in e ? e.role : undefined);
+
+test("editing a loop message also rewinds the simplifier and drops its part in the loop", async () => {
+	const { session, builder, simplifier, live } = setup(true);
+	await session.chat("simplifier", "side");
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	expect(old.checkpoints).toEqual({ simplifier: "1" });
+	expect(simplifier.prompts.length).toBeGreaterThan(1);
+
+	await session.edit("builder", old.mid!, "make it better");
+
+	expect(builder.rewinds).toEqual(["0"]);
+	expect(simplifier.rewinds).toEqual(["1"]);
+	// The simplifier's earlier chat stays; its review of the old task went, and the rerun reviewed afresh.
+	expect(simplifier.prompts[0]).toBe("side");
+	expect(simplifier.prompts.slice(1).join("\n")).not.toContain("make it\n");
+	const log = session.history();
+	const at = log.indexOf(loopMsg(log, "make it better"));
+	expect(log.slice(0, at).filter((e) => roleOf(e) === "simplifier" && e.type === "turn-start")).toHaveLength(1);
+	// The page replays the history left after the rewind, since it can't tell where the simplifier's part began.
+	const rewound = live.find((e) => e.type === "rewound");
+	expect(rewound?.type === "rewound" && rewound.events?.some((e) => e.type === "user" && e.text === "make it")).toBe(false);
+	expect(rewound?.type === "rewound" && rewound.events?.some((e) => e.type === "user" && e.text === "side")).toBe(true);
+});
+
+test("a plain chat edit rewinds its own pane only, without a replay", async () => {
+	const { session, simplifier, live } = setup(true);
+	await session.chat("builder", "one");
+	await session.chat("simplifier", "side");
+	await session.edit("builder", loopMsg(session.history(), "one").mid!, "ONE");
+	expect(simplifier.rewinds).toEqual([]);
+	const rewound = live.find((e) => e.type === "rewound");
+	expect(rewound?.type === "rewound" && rewound.events).toBeUndefined();
+});
+
+test("a loop message edit is refused while the simplifier works, even into /tag, when the simplifier is rewound too", async () => {
+	const { session, builder, simplifier } = setup(true);
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	simplifier.replies.push("hang");
+	void session.chat("simplifier", "side");
+	await expect(session.edit("builder", old.mid!, "/tag v1")).rejects.toThrow("busy");
+	expect(builder.rewinds).toEqual([]);
+	await session.stop();
+});
+
+test("when the simplifier can't be rewound, the edit goes on and its events stay", async () => {
+	const { session, simplifier, live } = setup(true);
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	const turns = session.history().filter((e) => roleOf(e) === "simplifier" && e.type === "turn-start").length;
+	simplifier.rewind = async () => {
+		throw new Error("not in its saved conversation");
+	};
+	await session.edit("builder", old.mid!, "/tag v1");
+	expect(live.some((e) => e.type === "info" && e.role === "simplifier" && e.text.includes("not in its saved conversation"))).toBe(true);
+	expect(session.history().filter((e) => roleOf(e) === "simplifier" && e.type === "turn-start")).toHaveLength(turns);
+	const rewound = live.find((e) => e.type === "rewound");
+	expect(rewound?.type === "rewound" && rewound.events).toBeUndefined();
+});
+
+test("a simplifier that ran no turn since the loop message isn't rewound, yet its later events go", async () => {
+	const { session, simplifier, live } = setup(true);
+	session.setRounds(0);
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	expect(old.checkpoints).toBeDefined();
+	// After a restart the backend no longer knows the checkpoint; rewinding to it would fail.
+	simplifier.rewind = async () => {
+		throw new Error("not in its saved conversation");
+	};
+	await session.edit("builder", old.mid!, "/tag v1");
+	expect(live.some((e) => e.type === "info" && e.role === "simplifier")).toBe(false);
+	const rewound = live.find((e) => e.type === "rewound");
+	expect(rewound?.type === "rewound" && rewound.events).toBeDefined();
+});
+
+test("a simplifier rewind failure is noted only once the edit goes through", async () => {
+	const { session, builder, simplifier, live } = setup(true);
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	simplifier.rewind = async () => {
+		builder.replies.push("hang");
+		void session.chat("builder", "meanwhile");
+		throw new Error("not in its saved conversation");
+	};
+	await expect(session.edit("builder", old.mid!, "/tag v1")).rejects.toThrow("busy");
+	expect(live.some((e) => e.type === "info" && e.role === "simplifier")).toBe(false);
+	await session.stop();
 });

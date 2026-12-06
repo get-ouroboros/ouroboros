@@ -184,6 +184,11 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			// A fork whose agents couldn't all continue the conversation.
 			if (m.note) flash(m.note);
 			break;
+		case "rewound":
+			// Other panes were rewound too: replay the remaining history once the state that follows arrives.
+			if (m.events) pendingReplay = m.events;
+			else renderEvent(m);
+			break;
 		default:
 			if (dispatchCustom(m as CustomMessage)) return true;
 			if (m.type === "cleared" && m.role === primaryRole()) showTitle(undefined);
