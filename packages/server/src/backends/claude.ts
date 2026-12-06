@@ -19,6 +19,7 @@ import { resolveWorkspace } from "../workspace.ts";
 import { CORRECTNESS_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
+import { WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook, waitServer } from "./wait-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
 import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
 
@@ -123,7 +124,7 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * Adjust the Claude Agent SDK options before each query starts. `idle` is true for the queries that never run a
 	 * turn (model listing and usage lookups) and false for every turn's query (after the default options are built).
 	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
-	 * default is to use them unchanged. A turn's options may already hold `mcpServers` (the feedback tool) and
+	 * default is to use them unchanged. A turn's options may already hold `mcpServers` (the feedback, question and wait tools) and
 	 * `hooks.PreToolUse` (the feedback tool's hooks, which approve it and tell which subagent filed an entry, and
 	 * the AskUserQuestion hook): merge into them rather than replace them. The `agents` you return are the ones a
 	 * subagent's feedback entry takes its model from.
@@ -167,7 +168,7 @@ export class ClaudeBackend implements Backend {
 	private window?: number; // context window the SDK reported for the current model
 	private contextUsed?: number; // last context count emitted
 	private sessionCost = 0; // the SDK reports cost cumulatively over a resumed session
-	private running: { abort: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask">; onCancel: () => void } | undefined;
+	private running: { abort: AbortController; waits: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask">; onCancel: () => void } | undefined;
 	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(). */
 	private nextPromptId?: UUID;
 	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
@@ -306,9 +307,11 @@ export class ClaudeBackend implements Backend {
 		// Streaming input, so steer() can push messages into the live query.
 		const input = new InputStream();
 		input.push(taskNoteFor(this.opts) + prompt, undefined, images, undefined, promptId);
-		const options = this.buildOptions(abort);
+		// Ends this query's wait_for_sessions calls the moment the turn is stopped or ends, without the abort's grace.
+		const waits = new AbortController();
+		const options = this.buildOptions(abort, AbortSignal.any([abort.signal, waits.signal]));
 		const q = this.startQuery(input.messages(), options);
-		const run = { abort, cancelled: false, input, q, onCancel };
+		const run = { abort, waits, cancelled: false, input, q, onCancel };
 		this.running = run;
 		let costUsd = 0;
 
@@ -496,6 +499,7 @@ export class ClaudeBackend implements Backend {
 			if (run.cancelled) return { text, stopReason: "cancelled" };
 			throw err instanceof Error ? err : new Error(String(err));
 		} finally {
+			waits.abort();
 			if (this.running === run) this.running = undefined;
 			for (const ev of tasks.abandon()) onEvent(ev);
 			input.end();
@@ -526,6 +530,8 @@ export class ClaudeBackend implements Backend {
 		if (!run) return;
 		if (run.cancelled) return;
 		run.cancelled = true;
+		// Before onCancel: the session counts as idle from then on, so it must no longer count as waiting.
+		run.waits.abort();
 		run.onCancel();
 		// A control interrupt ends the turn cleanly and keeps the session's transcript intact, so the next
 		// send() resumes the same conversation. If the CLI doesn't stop promptly, abort the query.
@@ -586,7 +592,8 @@ export class ClaudeBackend implements Backend {
 		return "Feedback recorded. Continue with your task.";
 	}
 
-	protected buildOptions(abort: AbortController): Options {
+	/** `waits`: ends the query's wait_for_sessions calls (default: the abort's signal). */
+	protected buildOptions(abort: AbortController, waits: AbortSignal = abort.signal): Options {
 		const { yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		// A /btw side chat is read-only whatever the factory passed.
 		const readOnly = this.opts.readOnly || !!this.opts.side;
@@ -595,7 +602,9 @@ export class ClaudeBackend implements Backend {
 		const reviewers = readOnly && !this.opts.side;
 		const role = this.opts.side ? SIDE_APPEND : readOnly ? SIMPLIFIER_APPEND : BUILDER_APPEND;
 		const base = reviewers ? `${role} ${REVIEWERS_NOTE}` : role;
-		const append = this.questions ? `${base}\n\n${QUESTION_NOTE}` : base;
+		const waitForPeers = readOnly ? undefined : this.opts.waitForPeers;
+		const withQuestions = this.questions ? `${base}\n\n${QUESTION_NOTE}` : base;
+		const append = waitForPeers ? `${withQuestions}\n\n${WAIT_NOTE}` : withQuestions;
 		const options: Options = {
 			cwd,
 			pathToClaudeCodeExecutable: claudeExecutable(),
@@ -622,6 +631,7 @@ export class ClaudeBackend implements Backend {
 			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents)), listFeedback) };
 		}
 		if (this.questions) options.mcpServers = { ...options.mcpServers, [QUESTION_SERVER]: this.questions.server() };
+		if (waitForPeers) options.mcpServers = { ...options.mcpServers, [WAIT_SERVER]: waitServer(waitForPeers, waits) };
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
@@ -634,6 +644,7 @@ export class ClaudeBackend implements Backend {
 		if (onFeedback) preToolUse.push({ matcher: FEEDBACK_TOOL, hooks: [this.feedbackCallers.hook, allowOwnTool] });
 		if (onFeedback && listFeedback) preToolUse.push({ matcher: FEEDBACK_LIST_TOOL, hooks: [allowOwnTool] });
 		if (this.questions) preToolUse.push({ matcher: QUESTION_TOOL, hooks: [this.questions.hook, allowOwnTool] });
+		if (waitForPeers) preToolUse.push({ matcher: WAIT_TOOL, hooks: [waitHook] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
 		if (askQuestion) {
@@ -657,7 +668,7 @@ export class ClaudeBackend implements Backend {
 			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
 			options.permissionMode = "auto";
 			const canUseTool: CanUseTool = async (name, input, opts) => {
-				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL) return { behavior: "allow", updatedInput: input };
+				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === WAIT_TOOL) return { behavior: "allow", updatedInput: input };
 				const ok = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
 				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
 			};
@@ -869,6 +880,7 @@ function toolName(name: string, input: Record<string, unknown>): string {
 	if (name === FEEDBACK_TOOL) return "Feedback";
 	if (name === FEEDBACK_LIST_TOOL) return "List feedback";
 	if (name === QUESTION_TOOL) return "Question";
+	if (name === WAIT_TOOL) return "Wait for sessions";
 	return name;
 }
 

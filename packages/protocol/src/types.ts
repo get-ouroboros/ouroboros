@@ -288,9 +288,12 @@ export interface BackendOptions {
 	/** Called when the agent (or a subagent) queues a question for the user with submit_question. Giving it turns the
 	 *  tool on (Claude only). */
 	onOutstandingQuestion?: (q: OutstandingQuestion) => void;
+	/** Waits until the other sessions working in this session's directory (or one overlapping it) are idle, at most
+	 *  `timeoutMs`, or until `signal` aborts. Giving it turns the wait_for_sessions tool on (Claude builder only). */
+	waitForPeers?: (timeoutMs: number, signal: AbortSignal) => Promise<PeerWaitResult>;
 }
 
-/** How a SessionManager.waitForPeers wait ended. Peers are one-line labels: a title or task, with the directory when
+/** How a BackendOptions.waitForPeers wait ended. Peers are one-line labels: a title or task, with the directory when
  *  it differs from the waiting session's. */
 export interface PeerWaitResult {
 	/** Why it ended: every peer is idle (or waiting behind this one), the timeout ran out, or the signal aborted. */

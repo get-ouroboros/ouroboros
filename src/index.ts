@@ -168,6 +168,8 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 				// A failed save throws, so the agent is told its feedback was not recorded.
 				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd: dir }),
 				listFeedback: () => feedback.list(),
+				// Runs only at tool-call time, long after `sessions` is initialized.
+				...(o.role === "builder" && { waitForPeers: (ms, signal) => sessions.waitForPeers(id, ms, signal) }),
 			}, ACP_BACKENDS);
 		},
 		parseSpec: parseModelSpec,
