@@ -191,6 +191,11 @@ function handle(m: ServerMessage, replaying = false): boolean {
 createPanes(renderState);
 guardPageDrops();
 trackKeyboard();
+// iOS Safari ignores `user-scalable=no` (index.html), so cancel its pinch gestures to keep the page from zooming.
+// Only on touch screens: desktop Safari fires the same events for trackpad pinch, which should still zoom.
+if (navigator.maxTouchPoints > 0) {
+	for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
 initSidebar({ onOpenUpdate: openSettings });
 initSettings();
 initTerminal();

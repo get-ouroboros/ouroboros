@@ -50,6 +50,8 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
+/* no double-tap zoom on touch screens (pinch zoom is off in the viewport meta and in main.ts) */
+html { touch-action: manipulation; }
 body {
 	margin: 0;
 	/* --viewport-height tracks the visual viewport (keyboard.ts) so the composer stays above an on-screen keyboard */
