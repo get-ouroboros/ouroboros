@@ -188,6 +188,9 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .subagent { border: 1px solid var(--line); border-radius: 10px; background: var(--raised); min-width: 0; }
 .subagent > summary { flex-wrap: wrap; column-gap: 8px; row-gap: 2px; padding: 7px 12px; font-size: 13px; color: var(--muted); }
 .subagent > summary::before { order: 1; margin-left: 2px; opacity: 0.6; }
+/* share a baseline so the smaller model label sits on the name's line; the icons stay centred */
+.subagent > summary { align-items: baseline; }
+.subagent > summary .mark, .subagent > summary::before { align-self: center; }
 .subagent > summary .name { flex: none; font-weight: 600; color: var(--text-soft); max-width: 40%; }
 .subagent > summary .summary { flex: 1 1 0; min-width: 0; }
 .modelLabel { flex: 0 1 auto; min-width: 0; max-width: 30%; color: var(--muted); font-size: 11.5px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -240,7 +243,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .agentsDetailBar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; position: sticky; top: -8px; z-index: 1; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 14px; }
 .agentsBack { flex: none; font-size: 12px; padding: 2px 10px; border-radius: 6px; color: var(--muted); }
 .agentsBack:hover { color: var(--text); }
-.agentsDetailTitle { cursor: default; padding-inline: 0; }
+.agentsDetailTitle { cursor: default; padding-inline: 0; align-items: baseline; }
 .agentsDetailTitle .name { max-width: 50%; }
 /* a subagent's window shown in the pane log in place of the main transcript */
 [data-view="subagent"] > :not(.agentView) { display: none !important; }
