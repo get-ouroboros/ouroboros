@@ -5,16 +5,18 @@ import pkg from "../package.json" with { type: "json" };
 /** Set by `bun build --define` when compiling the executable (see scripts/commit.ts). */
 declare const OUROBOROS_COMMIT: string | undefined;
 
+/** The trimmed stdout of `git <args>` in the repository root, or undefined when it fails. */
+function git(...args: string[]) {
+	try {
+		const r = Bun.spawnSync(["git", "-C", `${import.meta.dir}/..`, ...args], { stdout: "pipe", stderr: "ignore" });
+		return r.exitCode === 0 ? r.stdout.toString().trim() : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** "<short hash>", "<short hash> (dev)" when the work tree has uncommitted changes, or undefined outside a git checkout. */
 export function gitCommit(): string | undefined {
-	const git = (...args: string[]) => {
-		try {
-			const r = Bun.spawnSync(["git", "-C", `${import.meta.dir}/..`, ...args], { stdout: "pipe", stderr: "ignore" });
-			return r.exitCode === 0 ? r.stdout.toString().trim() : undefined;
-		} catch {
-			return undefined;
-		}
-	};
 	const hash = git("rev-parse", "--short", "HEAD");
 	if (!hash) return undefined;
 	return git("status", "--porcelain") ? `${hash} (dev)` : hash;

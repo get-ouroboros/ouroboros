@@ -176,6 +176,9 @@ const DETAILED_TOOL_EVENTS = 500;
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** The number in a prefixed id such as "p12" (0 when there is none). */
+const idNumber = (id: string) => Number(id.slice(1)) || 0;
+
 export class Session {
 	private backends = {} as Record<Role, Backend>;
 	/** Every agent, in order, with its config. */
@@ -298,7 +301,6 @@ export class Session {
 		this.lastTask = r.lastTask;
 		const open = new Map<number, Role>();
 		const pending = new Map<string, "permission" | "question">();
-		const seq = (id: string) => Number(id.slice(1)) || 0;
 		const aliases = this.o.roleAliases ?? {};
 		for (const raw of r.events) {
 			if (raw.type === "state") continue;
@@ -313,13 +315,13 @@ export class Session {
 			} else if (e.type === "turn-end") open.delete(e.turn);
 			else if (e.type === "permission") {
 				pending.set(e.id, "permission");
-				this.permSeq = Math.max(this.permSeq, seq(e.id));
+				this.permSeq = Math.max(this.permSeq, idNumber(e.id));
 			} else if (e.type === "question") {
 				pending.set(e.id, "question");
-				this.questionSeq = Math.max(this.questionSeq, seq(e.id));
+				this.questionSeq = Math.max(this.questionSeq, idNumber(e.id));
 			} else if (e.type === "permission-resolved" || e.type === "question-resolved") pending.delete(e.id);
-			else if (e.type === "user" && e.source === "steer") this.steerSeq = Math.max(this.steerSeq, seq(e.id));
-			else if (e.type === "user" && e.source === "chat" && e.mid) this.msgSeq = Math.max(this.msgSeq, seq(e.mid));
+			else if (e.type === "user" && e.source === "steer") this.steerSeq = Math.max(this.steerSeq, idNumber(e.id));
+			else if (e.type === "user" && e.source === "chat" && e.mid) this.msgSeq = Math.max(this.msgSeq, idNumber(e.mid));
 			else if (e.type === "agent" && e.event.type === "tool") {
 				if (e.event.input !== undefined || e.event.output !== undefined) this.detailed.push(e);
 				const path = isReadTool(e.event.name) ? inputPath(e.event.input) : undefined;

@@ -193,25 +193,25 @@ test("a subagent's fields are stored and read back; old lines without them still
 	expect(list[5]).toEqual({ ...old, id: "bad" });
 });
 
-describe("list_feedback", () => {
-	const mk = (i: number, over: Partial<FeedbackEntry> = {}): FeedbackEntry => ({
-		id: `id${i}`, at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), category: "bug", title: `T${i}`, details: `details ${i}`,
-		role: "builder", kind: "claude", model: "m", sessionId: "sess", cwd: "/home/me", ...over,
-	});
+const feedbackEntry = (i: number, over: Partial<FeedbackEntry> = {}): FeedbackEntry => ({
+	id: `id${i}`, at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), category: "bug", title: `T${i}`, details: `details ${i}`,
+	role: "builder", kind: "claude", model: "m", sessionId: "sess", cwd: "/home/me", ...over,
+});
 
+describe("list_feedback", () => {
 	test("lists newest first, capped, with a details snippet and no personal fields", () => {
-		const many = Array.from({ length: LIST_MAX + 5 }, (_, i) => mk(i));
+		const many = Array.from({ length: LIST_MAX + 5 }, (_, i) => feedbackEntry(i));
 		const lines = formatFeedbackList(many).split("\n").filter((l) => l.startsWith("["));
 		expect(lines).toHaveLength(LIST_MAX);
 		expect(lines[0]).toBe(`[id${LIST_MAX + 4}] (bug) T${LIST_MAX + 4}`);
-		const text = formatFeedbackList([mk(1, { details: "x".repeat(1000) })]);
+		const text = formatFeedbackList([feedbackEntry(1, { details: "x".repeat(1000) })]);
 		expect(text.length).toBeLessThan(300);
 		expect(text).not.toContain("/home/me");
 		expect(text).not.toContain("sess");
 	});
 
 	test("filters by query (case-insensitive, any text field) and category", () => {
-		const es = [mk(1, { title: "Grep is slow" }), mk(2, { category: "friction", details: "the GREP tool" }), mk(3, { suggestion: "grep faster" }), mk(4)];
+		const es = [feedbackEntry(1, { title: "Grep is slow" }), feedbackEntry(2, { category: "friction", details: "the GREP tool" }), feedbackEntry(3, { suggestion: "grep faster" }), feedbackEntry(4)];
 		expect(formatFeedbackList(es, "grep")).not.toContain("[id4]");
 		expect(formatFeedbackList(es, "grep").match(/^\[/gm)).toHaveLength(3);
 		expect(formatFeedbackList(es, "grep", "friction").match(/^\[/gm)).toHaveLength(1);
@@ -222,7 +222,7 @@ describe("list_feedback", () => {
 	test("the tool never throws: a failing list becomes an error result", async () => {
 		const bad = await feedbackListTool(() => { throw new Error("unreadable"); }).handler({ query: undefined, category: undefined }, {});
 		expect(bad).toEqual({ content: [{ type: "text", text: "Could not list feedback: unreadable" }], isError: true });
-		const ok = await feedbackListTool(async () => [mk(1)]).handler({ query: "t1", category: undefined }, {});
+		const ok = await feedbackListTool(async () => [feedbackEntry(1)]).handler({ query: "t1", category: undefined }, {});
 		expect(ok.isError).toBeUndefined();
 		expect((ok.content[0] as { text: string }).text).toContain("[id1]");
 	});

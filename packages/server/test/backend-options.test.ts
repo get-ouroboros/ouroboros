@@ -258,9 +258,10 @@ test("read-only git may use -C only for a directory inside the session's directo
 	}
 });
 
+const callReviewerOnly = (subagent_type?: string) => reviewerOnly({ tool_input: { subagent_type } } as never, undefined, { signal: new AbortController().signal });
+
 test("reviewerOnly lets reviewer subagents through and denies every other type", async () => {
-	const call = (subagent_type?: string) => reviewerOnly({ tool_input: { subagent_type } } as never, undefined, { signal: new AbortController().signal });
-	expect(await call("reviewer")).toEqual({});
+	expect(await callReviewerOnly("reviewer")).toEqual({});
 	for (const t of ["general-purpose", "Explore", "implementer", undefined])
-		expect((await call(t)) as unknown).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+		expect((await callReviewerOnly(t)) as unknown).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
 });

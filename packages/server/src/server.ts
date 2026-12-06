@@ -450,9 +450,10 @@ export function isServerAddress(x: unknown): x is ServerAddress {
 	return !!a && typeof a === "object" && typeof a.host === "string" && isLocalHost(a.host) && isValidPort(a.port) && typeof a.token === "string" && !!a.token;
 }
 
+const pick = (words: string[]) => words[crypto.getRandomValues(new Uint32Array(1))[0]! % words.length];
+
 /** A fresh readable `<adjective>-<noun>-<n>.localhost` name; browsers and Bun resolve *.localhost to loopback. */
 export function randomLocalhost() {
-	const pick = (words: string[]) => words[crypto.getRandomValues(new Uint32Array(1))[0]! % words.length];
 	const n = crypto.getRandomValues(new Uint32Array(1))[0]! % 1000;
 	return `${pick(ADJECTIVES)}-${pick(NOUNS)}-${n}.localhost`;
 }

@@ -279,14 +279,20 @@ test("SessionStore: writes the workspace root", () => {
 	expect(JSON.parse(readFileSync(join(dir, "w1.json"), "utf8")).root).toBe("/w");
 });
 
+const workspaceAt = (srv: unknown) => () => ({ id: "w1", sessions: ["s1"], server: srv, updatedAt: "" });
+const loadWorkspaceW1 = (id: string) => {
+	if (id !== "w1") return undefined;
+	return { id: "w1", sessions: ["p1", "gone", "e1"], updatedAt: "" };
+};
+const loadHaikuImplementer = (): SavedSession => ({ ...saved("/tmp"), implementer: { model: "haiku", effort: "low" } });
+
 test("parseCli --resume: reuses a workspace's saved address, ignores a bad one, --port wins", () => {
 	const server = { host: "calm-otter-1.localhost", port: 4321, token: "t0k" };
-	const ws = (srv: unknown) => () => ({ id: "w1", sessions: ["s1"], server: srv, updatedAt: "" });
-	const good = parseCli(["--resume", "w1"], () => saved(process.cwd()), ws(server));
+	const good = parseCli(["--resume", "w1"], () => saved(process.cwd()), workspaceAt(server));
 	expect(good.server).toEqual(server);
 	expect(good.port).toBe(4321);
-	expect(parseCli(["--resume", "w1", "--port", "5000"], () => saved(process.cwd()), ws(server)).port).toBe(5000);
-	const bad = parseCli(["--resume", "w1"], () => saved(process.cwd()), ws({ ...server, host: "evil.com" }));
+	expect(parseCli(["--resume", "w1", "--port", "5000"], () => saved(process.cwd()), workspaceAt(server)).port).toBe(5000);
+	const bad = parseCli(["--resume", "w1"], () => saved(process.cwd()), workspaceAt({ ...server, host: "evil.com" }));
 	expect(bad.server).toBeUndefined();
 	expect(bad.port).not.toBe(4321);
 });
@@ -326,11 +332,7 @@ test("parseCli: --resume <workspace id> resumes the primary session and lists th
 		if (!sessions[id]) throw new Error(`no saved session "${id}"`);
 		return sessions[id];
 	};
-	const loadWs = (id: string) => {
-		if (id !== "w1") return undefined;
-		return { id: "w1", sessions: ["p1", "gone", "e1"], updatedAt: "" };
-	};
-	const c = parseCli(["--resume", "w1"], load, loadWs);
+	const c = parseCli(["--resume", "w1"], load, loadWorkspaceW1);
 	expect(c.workspace).toBe("w1");
 	expect(c.resume?.id).toBe("p1");
 	expect(c.cwd).toBe(root);
@@ -339,11 +341,11 @@ test("parseCli: --resume <workspace id> resumes the primary session and lists th
 	expect(c.warnings).toEqual([expect.stringMatching(/gone/)]);
 
 	// A plain session id still works.
-	const d = parseCli(["--resume", "e1"], load, loadWs);
+	const d = parseCli(["--resume", "e1"], load, loadWorkspaceW1);
 	expect(d.workspace).toBeUndefined();
 	expect(d.resume?.id).toBe("e1");
 	expect(d.resumeMore).toEqual([]);
-	expect(() => parseCli(["--resume", "nope"], load, loadWs)).toThrow(/no saved session "nope"/);
+	expect(() => parseCli(["--resume", "nope"], load, loadWorkspaceW1)).toThrow(/no saved session "nope"/);
 });
 
 test("parseCli: flags marks the settings given by a flag", () => {
@@ -361,9 +363,8 @@ test("parseCli: implementer flags, saved value on resume, flags win", () => {
 	expect(parseCli(["--implementer-model", "Claude:Opus"], noLoad).implementer.model).toBe("opus");
 	for (const bad of ["a b", "sonet", "low", "gpt-5"]) expect(() => parseCli(["--implementer-model", bad], noLoad)).toThrow(/--implementer-model/);
 	expect(() => parseCli(["--implementer-effort", "huge"], noLoad)).toThrow(/--implementer-effort must be one of/);
-	const load = (): SavedSession => ({ ...saved("/tmp"), implementer: { model: "haiku", effort: "low" } });
-	expect(parseCli(["-r", "abc123"], load).implementer).toEqual({ model: "haiku", effort: "low" });
-	expect(parseCli(["-r", "abc123", "--implementer-effort", "max"], load).implementer).toEqual({ model: "haiku", effort: "max" });
+	expect(parseCli(["-r", "abc123"], loadHaikuImplementer).implementer).toEqual({ model: "haiku", effort: "low" });
+	expect(parseCli(["-r", "abc123", "--implementer-effort", "max"], loadHaikuImplementer).implementer).toEqual({ model: "haiku", effort: "max" });
 });
 
 test("implementerFrom: a folder's saved implementer keeps the fields no flag gives", () => {

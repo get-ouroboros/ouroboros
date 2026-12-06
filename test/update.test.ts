@@ -39,6 +39,10 @@ const releaseJson = (over: object = {}) => ({
 	...over,
 });
 
+const writable = () => true;
+const branchGone: GitRunner = async (args) => (args[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : { code: 0, out: "", err: "" });
+const gitOffline: GitRunner = async (args) => (args[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : { code: 128, out: "", err: "fatal: unable to access" });
+
 test("parseRelease picks the asset for the platform and reads its digest", () => {
 	const r = parseRelease(releaseJson(), "darwin", "arm64")!;
 	expect(r.version).toBe("0.21.0");
@@ -49,18 +53,17 @@ test("parseRelease picks the asset for the platform and reads its digest", () =>
 
 test("availableFrom: newer only, installable only with an asset, a digest and a writable directory", () => {
 	const rel = parseRelease(releaseJson(), "darwin", "arm64")!;
-	const w = () => true;
-	expect(availableFrom(rel, "0.21.0", "/bin", w)).toBeUndefined();
-	expect(availableFrom(rel, "0.22.0", "/bin", w)).toBeUndefined();
-	expect(availableFrom(undefined, "0.1.0", "/bin", w)).toBeUndefined();
-	expect(availableFrom(rel, "0.20.0", "/bin", w)).toMatchObject({ version: "0.21.0", installable: true });
+	expect(availableFrom(rel, "0.21.0", "/bin", writable)).toBeUndefined();
+	expect(availableFrom(rel, "0.22.0", "/bin", writable)).toBeUndefined();
+	expect(availableFrom(undefined, "0.1.0", "/bin", writable)).toBeUndefined();
+	expect(availableFrom(rel, "0.20.0", "/bin", writable)).toMatchObject({ version: "0.21.0", installable: true });
 	const noWrite = availableFrom(rel, "0.20.0", "/opt/bin", () => false)!;
 	expect(noWrite.installable).toBe(false);
 	expect(noWrite.hint).toContain("/opt/bin");
 	const noAsset: Release = { ...rel, asset: undefined };
-	expect(availableFrom(noAsset, "0.20.0", "/bin", w, "darwin", "x64")!.hint).toContain("darwin-x64");
+	expect(availableFrom(noAsset, "0.20.0", "/bin", writable, "darwin", "x64")!.hint).toContain("darwin-x64");
 	const noDigest: Release = { ...rel, asset: { ...rel.asset!, sha256: undefined } };
-	expect(availableFrom(noDigest, "0.20.0", "/bin", w)!.installable).toBe(false);
+	expect(availableFrom(noDigest, "0.20.0", "/bin", writable)!.installable).toBe(false);
 });
 
 test("sourceUpdate compares the upstream commit with HEAD without fetching", async () => {
@@ -85,11 +88,9 @@ test("sourceUpdate compares the upstream commit with HEAD without fetching", asy
 	expect(await sourceUpdate("/r", run(0, 128).git)).toBeUndefined();
 	expect(await sourceUpdate("/r", async () => ({ code: 128, out: "", err: "" }))).toBeUndefined();
 	// The branch is gone from the remote: ls-remote succeeds with no output.
-	const gone: GitRunner = async (args) => (args[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : { code: 0, out: "", err: "" });
-	expect(await sourceUpdate("/r", gone)).toBeUndefined();
+	expect(await sourceUpdate("/r", branchGone)).toBeUndefined();
 	// Offline: ls-remote fails, which is an error rather than "up to date".
-	const offline: GitRunner = async (args) => (args[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : { code: 128, out: "", err: "fatal: unable to access" });
-	await expect(sourceUpdate("/r", offline)).rejects.toThrow("unable to access");
+	await expect(sourceUpdate("/r", gitOffline)).rejects.toThrow("unable to access");
 	await expect(sourceUpdate("/r", async () => { throw new Error("no git"); })).rejects.toThrow("no git");
 });
 
