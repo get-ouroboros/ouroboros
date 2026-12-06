@@ -62,6 +62,11 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	remote?: { hostname: string };
 	/** Handles { type: "enableRemote" }: serves the page remotely, resolving to its URL. Without it, the request fails. */
 	onEnableRemote?: () => Promise<string>;
+	/** Handles { type: "restart" } (the composer's /restart): gets ready to restart (e.g. rebuilds the web UI) and resolves
+	 *  to the function that restarts the process (e.g. on the same host, port and token, so open pages reconnect). The
+	 *  server replies { type: "restarted" } first and calls it about 100 ms later. Rejecting replies
+	 *  { type: "restarted", error: message }. Without it the page doesn't offer /restart and the request goes to `onMessage`. */
+	onRestart?: () => Promise<() => unknown>;
 	/** argv of the terminal's shell instead of $SHELL -l (tests). */
 	terminalShell?: string[];
 }
@@ -99,7 +104,7 @@ function checkRemoteHost(hostname: string) {
 	return h;
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote, version, terminalShell }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName, onMessage, onConnect, remote, onEnableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
 	if (!isLocalHost(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
 	// This process's id, sent with the version so a page can tell a restart that kept the version.
 	const boot = crypto.randomUUID();
@@ -205,6 +210,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
 				ws.send(sessionsMsg());
 				if (version) ws.send(JSON.stringify({ type: "version", version, boot }));
+				if (onRestart) ws.send(JSON.stringify({ type: "restartable", boot }));
 				const sm = settingsMsg();
 				if (sm) ws.send(sm);
 				const fm = feedbackMsg();
@@ -237,7 +243,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				// Every direct reply echoes the request id, unless it carries an `id` of its own.
 				const reply = (msg: unknown) => send(withId(msg, reqId));
-				handle(sessions, ws, terminals, settings, clickUrl, feedback, workspacePrefs, onMessage, onEnableRemote, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				handle(sessions, ws, terminals, settings, clickUrl, feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
 			},
 		},
 	});
@@ -246,6 +252,32 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const sm = settingsMsg();
 		if (sm) server.publish(GLOBAL_TOPIC, sm);
 	};
+	// One restart at a time: set from the request until onRestart rejects (so a failed build can be retried); a
+	// successful one keeps it set, since the process is about to go. `stopped`: stop() cancels a pending restart.
+	let restarting = false;
+	let stopped = false;
+	let restartTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Handles { type: "restart" } with onRestart: replies { type: "restarted" }, then restarts ~100 ms later. */
+	const requestRestart = onRestart && (async (reply: (msg: unknown) => void) => {
+		if (restarting) return reply({ type: "restarted", error: "Already restarting." });
+		restarting = true;
+		let restart: () => unknown;
+		try {
+			restart = await onRestart();
+		} catch (e) {
+			restarting = false;
+			return reply({ type: "restarted", error: (e instanceof Error ? e.message || e.name : String(e)) || "Restart failed." });
+		}
+		if (stopped) return;
+		reply({ type: "restarted" });
+		restartTimer = setTimeout(async () => {
+			try {
+				await restart();
+			} catch (e) {
+				console.error(e);
+			}
+		}, 100);
+	});
 	/** The page's address for a session in a notification: only while `tailscale serve` serves it (a dead link would
 	 *  only leak the token). */
 	const clickUrl = (id?: string) => {
@@ -324,6 +356,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			server.publish(GLOBAL_TOPIC, JSON.stringify(msg));
 		},
 		stop() {
+			stopped = true;
+			clearTimeout(restartTimer);
 			for (const u of unsubs) u?.();
 			for (const off of attached.values()) off();
 			attached.clear();
@@ -345,7 +379,7 @@ const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
 	m.prompt ? (m.loop ? s.startLoop(m.prompt) : s.chat(s.primary, m.prompt)) : undefined;
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
-async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<WsData>, terminals: TerminalManager, settings: SettingsStore | undefined, clickUrl: () => string | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
+async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<WsData>, terminals: TerminalManager, settings: SettingsStore | undefined, clickUrl: () => string | undefined, feedback: FeedbackStore | undefined, workspacePrefs: WorkspacePrefsStore | undefined, onMessage: ServerOptions<never>["onMessage"], onEnableRemote: (() => Promise<string>) | undefined, requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	if (m.type === "active") {
@@ -490,6 +524,10 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<WsData>,
 			return terminals.resize(session.cwd, m.cols, m.rows);
 		case "termKill":
 			return terminals.kill(session.cwd);
+		case "restart":
+			if (requestRestart) return requestRestart(reply);
+		// Without onRestart, onMessage may still handle it.
+		// falls through
 		default: {
 			const type = (m as { type?: unknown }).type;
 			if (typeof type === "string" && onMessage && (await onMessage(m as never, {

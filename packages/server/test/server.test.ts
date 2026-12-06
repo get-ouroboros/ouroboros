@@ -123,6 +123,132 @@ test("the version message carries a boot id that is the same per server and new 
 	}
 });
 
+test("without onRestart the page is not told it is restartable and a restart request is rejected", async () => {
+	const { sock, msgs, waitFor } = await connect();
+	await waitFor((m) => m.type === "sessions");
+	sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+	const rej = await waitFor((m) => m.type === "rejected" && m.id === "r1");
+	sock.close();
+	expect(rej.message).toContain("Unknown message type");
+	expect(msgs.some((m) => m.type === "restartable")).toBe(false);
+});
+
+/** Polls until `ok` holds, for up to a second. */
+const until = async (ok: () => boolean) => {
+	for (let i = 0; i < 100 && !ok(); i++) await Bun.sleep(10);
+};
+
+test("with onRestart the page is told it is restartable, and a restart replies first, then runs the returned function", async () => {
+	const order: string[] = [];
+	const srv = startServer({ session, port: 0, token: "secret", onRestart: async () => () => void order.push("restart") });
+	try {
+		const { sock, msgs, waitFor } = await connect(srv);
+		const ready = await waitFor((m) => m.type === "restartable");
+		expect(typeof ready.boot).toBe("string");
+		sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+		const done = await waitFor((m) => m.type === "restarted" && m.id === "r1");
+		order.push("replied");
+		expect(done.error).toBeUndefined();
+		expect(order).toEqual(["replied"]);
+		await until(() => order.length >= 2);
+		sock.close();
+		expect(order).toEqual(["replied", "restart"]);
+		expect(msgs.some((m) => m.type === "rejected")).toBe(false);
+	} finally {
+		srv.stop();
+	}
+});
+
+test("a rejecting onRestart replies with the error, and a later restart can be retried", async () => {
+	const errors = [new Error("build failed"), new Error()];
+	let calls = 0;
+	const srv = startServer({ session, port: 0, token: "secret", onRestart: async () => { throw errors[calls++]; } });
+	try {
+		const { sock, waitFor } = await connect(srv);
+		await waitFor((m) => m.type === "restartable");
+		sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+		const first = await waitFor((m) => m.type === "restarted" && m.id === "r1");
+		sock.send(JSON.stringify({ type: "restart", id: "r2" }));
+		const second = await waitFor((m) => m.type === "restarted" && m.id === "r2");
+		sock.close();
+		expect(first.error).toBe("build failed");
+		// An Error without a message still reports a non-empty error, so the page doesn't wait on "Restarting…".
+		expect(second.error).toBe("Error");
+		expect(calls).toBe(2);
+	} finally {
+		srv.stop();
+	}
+});
+
+test("overlapping restarts: a second request, while onRestart runs or before the restart, is refused", async () => {
+	let release!: () => void;
+	let prepared = 0;
+	let restarted = 0;
+	const srv = startServer({
+		session,
+		port: 0,
+		token: "secret",
+		onRestart: async () => {
+			prepared++;
+			await new Promise<void>((r) => (release = r));
+			return () => void restarted++;
+		},
+	});
+	try {
+		const { sock, waitFor } = await connect(srv);
+		await waitFor((m) => m.type === "restartable");
+		sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+		await until(() => prepared > 0);
+		sock.send(JSON.stringify({ type: "restart", id: "r2" }));
+		expect((await waitFor((m) => m.type === "restarted" && m.id === "r2")).error).toBe("Already restarting.");
+		release();
+		expect((await waitFor((m) => m.type === "restarted" && m.id === "r1")).error).toBeUndefined();
+		// Within the 100 ms before the restart runs.
+		sock.send(JSON.stringify({ type: "restart", id: "r3" }));
+		expect((await waitFor((m) => m.type === "restarted" && m.id === "r3")).error).toBe("Already restarting.");
+		await until(() => restarted > 0);
+		sock.close();
+		expect(prepared).toBe(1);
+		expect(restarted).toBe(1);
+	} finally {
+		srv.stop();
+	}
+});
+
+test("stop() cancels a restart that is getting ready or about to run", async () => {
+	let restarted = 0;
+	const srv = startServer({ session, port: 0, token: "secret", onRestart: async () => () => void restarted++ });
+	const { sock, waitFor } = await connect(srv);
+	await waitFor((m) => m.type === "restartable");
+	sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+	await waitFor((m) => m.type === "restarted" && m.id === "r1");
+	srv.stop();
+	await Bun.sleep(200);
+	expect(restarted).toBe(0);
+
+	// Stopped while onRestart is still getting ready: no reply and no restart either.
+	let release!: () => void;
+	let preparing = false;
+	const slow = startServer({
+		session,
+		port: 0,
+		token: "secret",
+		onRestart: async () => {
+			preparing = true;
+			await new Promise<void>((r) => (release = r));
+			return () => void restarted++;
+		},
+	});
+	const two = await connect(slow);
+	await two.waitFor((m) => m.type === "restartable");
+	two.sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+	await until(() => preparing);
+	slow.stop();
+	release();
+	await Bun.sleep(200);
+	expect(restarted).toBe(0);
+});
+
 test("WebSocket upgrade needs a same-origin Origin, the right Host, and the token", async () => {
 	const origin = base;
 	expect((await ws("/ws?token=secret", { Origin: "http://evil.example" })).status).toBe(403);
