@@ -56,6 +56,16 @@ export function inputPath(input: unknown): string | undefined {
 	return typeof v === "string" && v ? v : undefined;
 }
 
+const slashes = (s: string) => s.replace(/\\/g, "/");
+
+/** path relative to dir when it lies inside it ("src/a.ts"), otherwise path as given (dir itself included).
+ *  "/" and "\\" count as the same separator, so mixed Windows paths match. */
+export function relativePath(path: string, dir: string | undefined): string {
+	const base = dir && slashes(dir).replace(/\/+$/, "");
+	if (!base || !slashes(path).startsWith(`${base}/`)) return path;
+	return path.slice(base.length).replace(/^[\\/]+/, "") || path;
+}
+
 const IMAGE_EXTS: Record<string, ImageType> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 /** The MIME type of an image file, by extension; undefined for anything else. */
 export const imageMimeType = (path: string): ImageType | undefined => IMAGE_EXTS[/\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ""];
