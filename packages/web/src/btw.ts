@@ -196,7 +196,14 @@ function open(role: Role, host: BtwHost): Drawer {
 	submit.type = "submit";
 	submit.setAttribute("aria-label", "Send");
 	submit.append(icon("send"));
-	form.append(input, submit);
+	// Shown instead of Send while an answer streams: stops it, keeping the chat open.
+	const stop = el("button", `${s.stop} ${ui.round} ${ui.primary}`);
+	stop.type = "button";
+	stop.title = "Stop";
+	stop.setAttribute("aria-label", "Stop");
+	stop.append(icon("stop"));
+	stop.addEventListener("click", () => send({ type: "btwStop", role }));
+	form.append(input, submit, stop);
 	form.addEventListener("submit", (ev) => {
 		ev.preventDefault();
 		const text = input.value.trim();
@@ -296,6 +303,7 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 			d.answer = undefined;
 			append(d, el("div", `${t.user} ${s.user}`, e.text));
 			d.busy = true;
+			d.root.classList.add(s.busy);
 			d.working.hidden = false;
 			break;
 		case "agent":
@@ -310,9 +318,11 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 			break;
 		case "end":
 			d.busy = false;
+			d.root.classList.remove(s.busy);
 			d.working.hidden = true;
 			d.answer = undefined;
 			if (e.error) append(d, el("div", t.error, e.error));
+			else if (e.stopReason === "cancelled") append(d, el("div", s.stopped, "Stopped"));
 			else if (e.stopReason !== "end_turn") append(d, el("div", t.error, `Stopped: ${e.stopReason}`));
 			break;
 	}
