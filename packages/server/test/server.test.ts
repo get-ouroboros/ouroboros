@@ -232,6 +232,34 @@ test("a server with a feedback store sends its entries on connect and on every n
 	}
 });
 
+test("dismissFeedback dismisses and restores an entry for every client; bad ones are rejected", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-feedback-"));
+	const store = new FeedbackStore(join(dir, "feedback.jsonl"));
+	const entry = store.add({ category: "bug", title: "Grep failed", details: "It timed out.", role: "builder", kind: "claude", model: "opus" });
+	const fbServer = startServer({ session, port: 0, token: "secret", feedback: store });
+	try {
+		const a = await connect(fbServer);
+		const b = await connect(fbServer);
+		await b.waitFor((m) => m.type === "feedback");
+		a.sock.send(JSON.stringify({ type: "dismissFeedback", feedbackId: entry.id, dismissed: true }));
+		const dismissed = await b.waitFor((m) => m.type === "feedback" && m.entries[0]?.dismissed);
+		expect(dismissed.entries[0].dismissed).toBeString();
+		a.sock.send(JSON.stringify({ type: "dismissFeedback", feedbackId: entry.id, dismissed: false }));
+		// The list sent after the dismissed one, not the one sent on connect.
+		const restored = await b.waitFor((m) => m.type === "feedback" && b.msgs.indexOf(m) > b.msgs.indexOf(dismissed));
+		expect(restored.entries[0].dismissed).toBeUndefined();
+		a.sock.send(JSON.stringify({ type: "dismissFeedback", feedbackId: "nope", dismissed: true }));
+		expect((await a.waitFor((m) => m.type === "rejected")).message).toMatch(/No such feedback entry/);
+		a.sock.send(JSON.stringify({ type: "dismissFeedback", feedbackId: entry.id, dismissed: "yes" }));
+		expect(await a.waitFor((m) => m.type === "rejected" && a.msgs.filter((x) => x.type === "rejected").length === 2)).toBeTruthy();
+		a.sock.close();
+		b.sock.close();
+	} finally {
+		fbServer.stop();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 const loopOff = (m: any) => m.type === "settings" && m.settings.loopEnabled === false;
 
 test("Loop on/off from one client reaches every client and is not written to the settings file", async () => {

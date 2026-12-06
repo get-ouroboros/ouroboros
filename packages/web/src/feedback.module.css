@@ -12,6 +12,12 @@
 	font: inherit; font-size: 12px; cursor: pointer;
 }
 .action:hover, .action:focus-visible { color: var(--text); text-decoration: underline; }
+.dismissed { opacity: 0.6; }
+.toggle {
+	display: block; margin-top: 10px; padding: 0; border: none; background: none; color: var(--muted);
+	font: inherit; font-size: 12px; cursor: pointer;
+}
+.toggle:hover, .toggle:focus-visible { color: var(--text); text-decoration: underline; }
 .meta { margin: 2px 0 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .details { font-size: 13.5px; }
 .label { margin-top: 8px; color: var(--muted); font-size: 12px; font-weight: 500; }

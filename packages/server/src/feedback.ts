@@ -43,7 +43,8 @@ const isEntry = (v: unknown): v is FeedbackEntry => {
 /** A stored line's entry, with a subagent or subagentModel that is not text (or a model without a subagent) dropped.
  *  Lines written before these fields existed lack them and load as the session agent's. */
 function readEntry(v: FeedbackEntry): FeedbackEntry {
-	const { subagent, subagentModel, ...rest } = v;
+	const { subagent, subagentModel, dismissed, ...r } = v;
+	const rest = typeof dismissed === "string" && dismissed ? { ...r, dismissed } : r;
 	if (typeof subagent !== "string" || !subagent) return rest;
 	return { ...rest, subagent, ...(typeof subagentModel === "string" && subagentModel && { subagentModel }) };
 }
@@ -93,19 +94,46 @@ export class FeedbackStore {
 	}
 
 	/** Removes the entry with this id from the file and notifies subscribers. Returns whether one was
-	 *  found. Rewrites the file through a temporary one, so a reader never sees it half-written. */
+	 *  found. */
 	remove(id: string): boolean {
-		const lines = this.read().split("\n").filter((l) => l.trim());
-		const kept = lines.filter((l) => {
-			try {
-				return JSON.parse(l)?.id !== id;
-			} catch {
-				return true; // a broken line: keep it
-			}
+		return this.rewrite(id, () => null);
+	}
+
+	/** Marks the entry dismissed (stamped with the current time) or restores it, and notifies subscribers. Returns
+	 *  whether one was found. */
+	setDismissed(id: string, dismissed: boolean): boolean {
+		return this.rewrite(id, (o) => {
+			const { dismissed: _, ...rest } = o;
+			return dismissed ? { ...rest, dismissed: new Date().toISOString() } : rest;
 		});
-		if (kept.length === lines.length) return false;
+	}
+
+	/** Replaces the line of the entry with this id by `change`'s result (null drops it), keeping broken lines, and
+	 *  notifies subscribers. Returns whether the entry was found. Rewrites the file through a temporary one, so a
+	 *  reader never sees it half-written. */
+	private rewrite(id: string, change: (o: Record<string, unknown>) => Record<string, unknown> | null): boolean {
+		let found = false;
+		const out: string[] = [];
+		for (const l of this.read().split("\n")) {
+			if (!l.trim()) continue;
+			let o: Record<string, unknown> | undefined;
+			try {
+				const v = JSON.parse(l);
+				if (v && typeof v === "object" && v.id === id) o = v;
+			} catch {
+				// a broken line: keep it
+			}
+			if (!o) {
+				out.push(l);
+				continue;
+			}
+			found = true;
+			const next = change(o);
+			if (next) out.push(JSON.stringify(next));
+		}
+		if (!found) return false;
 		const tmp = `${this.path}.${process.pid}.tmp`;
-		writeFileSync(tmp, kept.map((l) => `${l}\n`).join(""));
+		writeFileSync(tmp, out.map((l) => `${l}\n`).join(""));
 		renameSync(tmp, this.path);
 		for (const l of this.listeners) l();
 		return true;

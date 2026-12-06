@@ -33,6 +33,11 @@ describe("unseenCount", () => {
 		expect(unseenCount(entries, "2026-01-02T12:00:00.000Z")).toBe(1);
 	});
 
+	test("dismissed entries are not counted", () => {
+		const dismissed = { ...entry("2026-01-04T00:00:00.000Z"), dismissed: "2026-01-04T01:00:00.000Z" };
+		expect(unseenCount([...entries, dismissed], "")).toBe(3);
+	});
+
 	test("all seen counts none", () => {
 		expect(unseenCount(entries, "2026-01-03T00:00:00.000Z")).toBe(0);
 		expect(unseenCount([], "")).toBe(0);

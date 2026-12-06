@@ -80,7 +80,7 @@ export function formatFeedbackList(entries: FeedbackEntry[], query?: string, cat
 		.slice(0, LIST_MAX);
 	if (!hits.length) return q || category ? "No matching feedback filed yet." : "No feedback filed yet.";
 	return hits
-		.map((e) => `[${e.id}] (${e.category}) ${e.title}\n  ${label(e.details, SNIPPET)}`)
+		.map((e) => `[${e.id}] (${e.category}) ${e.title}${e.dismissed ? " (dismissed by the user)" : ""}\n  ${label(e.details, SNIPPET)}`)
 		.join("\n");
 }
 

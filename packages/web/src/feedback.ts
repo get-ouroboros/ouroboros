@@ -17,12 +17,13 @@ export interface FeedbackMessage {
 	path?: string;
 }
 
-/** Entries filed after `seen` (an ISO time; "" counts all). */
-export const unseenCount = (entries: FeedbackEntry[], seen: string) => entries.filter((e) => e.at > seen).length;
+/** Entries filed after `seen` (an ISO time; "" counts all), not counting dismissed ones. */
+export const unseenCount = (entries: FeedbackEntry[], seen: string) => entries.filter((e) => e.at > seen && !e.dismissed).length;
 
 const SEEN_KEY = "ouroboros.feedbackSeen";
 let panel: Panel | undefined;
-let latest: FeedbackEntry[] = [];
+let showDismissed = false; // not persisted
+let last: FeedbackMessage | undefined;
 
 function readSeen(): string {
 	try {
@@ -34,7 +35,7 @@ function readSeen(): string {
 
 /** Records the newest entry as seen and clears the badge. */
 function markSeen() {
-	const newest = latest.at(-1)?.at;
+	const newest = last?.entries.at(-1)?.at;
 	try {
 		if (newest && newest > readSeen()) localStorage.setItem(storageKey(SEEN_KEY), newest);
 	} catch {}
@@ -64,7 +65,7 @@ export function feedbackPrompt(e: FeedbackEntry): string {
 }
 
 function entry(e: FeedbackEntry): HTMLElement {
-	const article = el("article", s.entry);
+	const article = el("article", e.dismissed ? `${s.entry} ${s.dismissed}` : s.entry);
 	const head = article.appendChild(el("div", s.head));
 	const del = el("button", s.action, "Delete");
 	del.type = "button";
@@ -73,6 +74,10 @@ function entry(e: FeedbackEntry): HTMLElement {
 		const yes = ev.shiftKey || (await confirmDialog({ title: `Delete feedback "${e.title}"?`, body: "This can't be undone.", confirmLabel: "Delete" }));
 		if (yes) send({ type: "deleteFeedback", feedbackId: e.id });
 	};
+	const dismiss = el("button", s.action, e.dismissed ? "Restore" : "Dismiss");
+	dismiss.type = "button";
+	dismiss.title = e.dismissed ? "Show this entry in the list again" : "Hide this entry (it stays in the file)";
+	dismiss.onclick = () => send({ type: "dismissFeedback", feedbackId: e.id, dismissed: !e.dismissed });
 	const chat = el("button", `${s.action} ${s.discuss}`, "Discuss");
 	chat.type = "button";
 	chat.title = "Start a new chat about this entry";
@@ -80,7 +85,7 @@ function entry(e: FeedbackEntry): HTMLElement {
 		newSession(openFolder("ouroboros"), feedbackPrompt(e));
 		panel?.close();
 	};
-	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), chat, del);
+	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), chat, dismiss, del);
 	const line = article.appendChild(el("div", s.meta, feedbackMeta(e)));
 	if (e.cwd) {
 		const dir = line.appendChild(el("span", null, ` · ${e.cwd.split("/").filter(Boolean).at(-1) ?? e.cwd}`));
@@ -108,12 +113,24 @@ export function renderFeedback(m: FeedbackMessage) {
 		// Lives at the bottom of the sessions sidebar, just above Settings, rather than in the header.
 		$("sessions").insertBefore(panel.button, $("settings-open"));
 	}
-	latest = m.entries;
-	panel.body.replaceChildren(
-		...(m.entries.length
-			? m.entries.toReversed().map(entry)
-			: [el("p", s.empty, "No feedback yet. Agents file an entry when the harness gets in their way.")]),
-	);
+	last = m;
+	const hidden = m.entries.filter((e) => e.dismissed).length;
+	// With none left to show, the toggle goes away: start hidden again for the next one dismissed.
+	if (!hidden) showDismissed = false;
+	const shown = m.entries.filter((e) => showDismissed || !e.dismissed);
+	const nodes: HTMLElement[] = shown.toReversed().map(entry);
+	if (!m.entries.length) nodes.push(el("p", s.empty, "No feedback yet. Agents file an entry when the harness gets in their way."));
+	else if (!shown.length) nodes.push(el("p", s.empty, "No feedback to show."));
+	if (hidden) {
+		const toggle = el("button", s.toggle, showDismissed ? "Hide dismissed" : `Show ${hidden} dismissed`);
+		toggle.type = "button";
+		toggle.onclick = () => {
+			showDismissed = !showDismissed;
+			renderFeedback(last!);
+		};
+		nodes.push(toggle);
+	}
+	panel.body.replaceChildren(...nodes);
 	panel.footer.textContent = m.path ? `Saved in ${m.path}` : "";
 	syncDiscuss();
 	if (panel.isOpen) return markSeen();

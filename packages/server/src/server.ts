@@ -309,6 +309,11 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<{ id: st
 		if (typeof m.feedbackId !== "string" || !feedback.remove(m.feedbackId)) throw new Error("No such feedback entry.");
 		return;
 	}
+	if (m.type === "dismissFeedback") {
+		if (!feedback) throw new Error("This server keeps no feedback.");
+		if (typeof m.feedbackId !== "string" || typeof m.dismissed !== "boolean" || !feedback.setDismissed(m.feedbackId, m.dismissed)) throw new Error("No such feedback entry.");
+		return;
+	}
 	if (m.type === "closeSession") {
 		await sessions.close(String(m.id));
 		return;

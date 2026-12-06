@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FEEDBACK_LIMITS, type FeedbackEntry, type FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
@@ -239,4 +239,38 @@ test("remove drops only the entry with that id, notifies subscribers, and report
 	expect(calls).toBe(1);
 	expect(store.remove(a.id)).toBe(false);
 	expect(calls).toBe(1);
+});
+
+test("setDismissed stamps and clears the field, keeps other lines, notifies subscribers, and reports a missing id", () => {
+	const store = new FeedbackStore(tmpFile());
+	const a = store.add({ ...report, title: "A" });
+	const b = store.add({ ...report, title: "B" });
+	appendFileSync(store.path, "{broken\n");
+	let calls = 0;
+	store.subscribe(() => calls++);
+	expect(store.setDismissed(a.id, true)).toBe(true);
+	const [first, second] = store.list();
+	expect(Number.isNaN(Date.parse(first!.dismissed ?? ""))).toBe(false);
+	expect(first).toMatchObject({ ...a, dismissed: first!.dismissed });
+	expect(second).toEqual(b);
+	expect(readFileSync(store.path, "utf8")).toContain("{broken\n");
+	expect(calls).toBe(1);
+	expect(store.setDismissed(a.id, false)).toBe(true);
+	expect(store.list()).toEqual([a, b]);
+	expect(calls).toBe(2);
+	expect(store.setDismissed("nope", true)).toBe(false);
+	expect(calls).toBe(2);
+});
+
+test("list keeps `dismissed` only when it is non-empty text", () => {
+	const store = new FeedbackStore(tmpFile());
+	const a = store.add(report);
+	appendFileSync(store.path, `${JSON.stringify({ ...a, id: "b", dismissed: "" })}\n${JSON.stringify({ ...a, id: "c", dismissed: 5 })}\n`);
+	expect(store.list().map((e) => e.dismissed)).toEqual([undefined, undefined, undefined]);
+});
+
+test("formatFeedbackList marks dismissed entries", () => {
+	const e: FeedbackEntry = { ...feedbackEntry(1), dismissed: "2026-01-01T00:00:00.000Z" };
+	expect(formatFeedbackList([e])).toContain("(dismissed by the user)");
+	expect(formatFeedbackList([feedbackEntry(1)])).not.toContain("dismissed");
 });
