@@ -238,11 +238,17 @@ function open(role: Role, host: BtwHost): Drawer {
 	log.setAttribute("role", "log");
 	// Follow growth while pinned to the bottom: streamed text revealing, entries arriving, the window resizing or expanding.
 	let lastTop = 0;
-	const grown = new ResizeObserver(() => {
+	const follow = () => {
 		if (!d.stick || d.minimized || !log.clientHeight) return;
 		log.scrollTop = log.scrollHeight;
 		lastTop = log.scrollTop;
-	});
+	};
+	/** Typing or sending jumps to the latest message and follows new output again, as in the main chat. */
+	const pin = () => {
+		d.stick = true;
+		follow();
+	};
+	const grown = new ResizeObserver(follow);
 	grown.observe(log);
 	log.addEventListener("scroll", () => {
 		// The log's size changes on its own as the window collapses or resizes, so a scroll event that finds it
@@ -278,8 +284,11 @@ function open(role: Role, host: BtwHost): Drawer {
 		const text = input.value.trim();
 		if (!text || d.busy) return;
 		input.value = "";
+		pin();
 		send({ type: "btw", role, text });
 	});
+	// Only real edits count, not values set by code.
+	input.addEventListener("input", (ev) => ev.isTrusted && pin());
 	input.addEventListener("keydown", (ev) => {
 		if (ev.key === "Enter" && !ev.shiftKey && !ev.altKey && !ev.isComposing) {
 			ev.preventDefault();
