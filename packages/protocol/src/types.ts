@@ -454,7 +454,40 @@ export type ClientMessage = { id?: string } & (
 	 *  (so no panel closes). Subscribes the sender like termOpen; every attached client, the sender included, gets
 	 *  { type: "termData", reset: true, data: "" }. */
 	| { type: "termRestart"; cols: number; rows: number }
+	/** Check for a newer version now; every client then gets { type: "update", status }. */
+	| { type: "checkUpdate" }
+	/** Install the available update (UpdateStatus.available with installable) and restart into it: the agents are
+	 *  stopped and the new version resumes the workspace on the same URL, so pages reconnect on their own. */
+	| { type: "installUpdate" }
 );
+
+/** What the app knows about updates: broadcast as { type: "update", status } on connect and whenever it changes. */
+export interface UpdateStatus {
+	/** The running version, e.g. "0.20.0". */
+	current: string;
+	/** "binary": the release executable, which can update itself; "source": a git checkout, which only reports
+	 *  that its upstream branch has new commits. */
+	mode: "binary" | "source";
+	/** A check is running. */
+	checking?: boolean;
+	/** When the last check finished (ms since the epoch). */
+	checkedAt?: number;
+	/** Why the last check or install failed. */
+	error?: string;
+	/** A newer version, when the last check found one. */
+	available?: {
+		/** "0.21.0" for a release; for a source checkout, the upstream branch, e.g. "origin/main". */
+		version: string;
+		/** Release page (or repository) to read about it. */
+		url?: string;
+		/** Whether installUpdate can install it from the page. */
+		installable: boolean;
+		/** What to do instead when it can't be installed from the page (e.g. a command to run). */
+		hint?: string;
+	};
+	/** Set while installUpdate runs. received/total: bytes downloaded so far and in all, during "downloading". */
+	installing?: { phase: "downloading" | "verifying" | "restarting"; received?: number; total?: number };
+}
 
 /** Server -> client messages of a session's terminal, sent only to the clients attached to it (termOpen). */
 export type TerminalMessage =
