@@ -184,6 +184,13 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The number in a prefixed id such as "p12" (0 when there is none). */
 const idNumber = (id: string) => Number(id.slice(1)) || 0;
 
+/** A chat message that started a loop. */
+const isLoopMsg = (e: SessionEvent): e is Extract<SessionEvent, { type: "user"; source: "chat" }> => e.type === "user" && e.source === "chat" && !!e.loop;
+
+/** The task a loop message gives the builder: its text with a note on its files, or a note on its images alone. */
+const loopTask = (typed: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined) =>
+	withFileNote(typed, files) || (images?.length ? "See the attached image" + (images.length > 1 ? "s." : ".") : undefined);
+
 export class Session {
 	private backends = {} as Record<Role, Backend>;
 	/** Every agent, in order, with its config. */
@@ -667,12 +674,17 @@ export class Session {
 			files = await saveFiles(pending, this.o.cwd);
 			this.assertIdle(role);
 		}
-		// The message can be edited later: note where the conversation stood before it.
-		const checkpoint = this.backends[role]!.checkpoint?.();
-		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(files && { files }), ...(checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint }) });
+		this.emitChat(role, text, images, files);
 		if (tag) return this.chatTurn(role, tagPrompt(tag.push, tag.name));
 		if (role === this.primary) this.requestTitle(text);
 		await this.chatTurn(role, withFileNote(text, files), images);
+	}
+
+	/** Shows the user's chat message. It can be edited later when the role's backend can rewind: note where the
+	 *  conversation stood before it. loop: the message started a loop, so editing it reruns the loop. */
+	private emitChat(role: Role, text: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined, loop?: true) {
+		const checkpoint = this.backends[role]!.checkpoint?.();
+		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(files && { files }), ...(checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint, ...(loop && { loop }) }) });
 	}
 
 	private async chatTurn(role: Role, text: string, images?: ImageAttachment[]): Promise<void> {
@@ -735,7 +747,8 @@ export class Session {
 	/**
 	 * Replaces an earlier chat message of the role: its agent is rewound to just before the message, the message and
 	 * everything after it leave the role's transcript (and the saved history), and text is sent in its place (with
-	 * the original images). The role must be idle: rewinding a conversation the agent is still writing to would race it.
+	 * the original images and files). A message that started a loop reruns the loop with the new text instead of
+	 * sending a plain chat turn. The role must be idle: rewinding a conversation the agent is still writing to would race it.
 	 */
 	async edit(role: Role, mid: string, text: string): Promise<void> {
 		this.assertPane(role);
@@ -743,14 +756,35 @@ export class Session {
 		this.assertIdle(role);
 		const old = this.log.find((e) => e.type === "user" && e.source === "chat" && e.role === role && e.mid === mid);
 		if (old?.type !== "user" || old.source !== "chat" || !old.checkpoint) throw new Error("That message can no longer be edited.");
+		const attached = !!(old.images?.length || old.files?.length);
 		// Refuse a /tag that chat() would refuse before rewinding, so the conversation isn't lost to it.
-		this.checkTag(role, text, !!(old.images?.length || old.files?.length));
+		const tag = this.checkTag(role, text, attached);
+		// A reset clears every conversation anyway, so there is nothing to rewind first; reset() checks that every pane
+		// is idle before changing anything.
+		if (isResetCommand(text) && !attached) return this.reset();
+		// A message that started a loop reruns it (a /tag goes to chat, as from the composer). The loop runs every
+		// role, so they must all be idle.
+		const rerun = old.loop && this.features.loop && !tag;
+		const assertReady = () => {
+			this.assertIdle(role);
+			if (rerun && this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+		};
+		assertReady();
 		const b = this.backends[role]!;
 		if (!b.rewind) throw new Error(`The ${role}'s backend cannot rewind its conversation.`);
+		// Check the attachments before rewinding, so an edit they would fail doesn't cost the conversation.
+		parseFiles(old.files, this.o.cwd);
+		await this.checkImages(role, old.images);
+		assertReady();
 		await b.rewind(old.checkpoint);
-		this.assertIdle(role);
+		assertReady();
 		const i = this.log.indexOf(old);
 		if (i < 0) throw new Error("That message can no longer be edited.");
+		// The last loop task (what a review without a task reviews) may be among the events that go.
+		if (role === this.primary && this.log.slice(i).some(isLoopMsg)) {
+			const last = this.log.slice(0, i).findLast(isLoopMsg);
+			this.lastTask = last && loopTask(last.text, last.images, last.files);
+		}
 		// Later events of other panes stay; role-less ones (loop phases, notes for every pane) go, except the
 		// resolutions of other panes' prompts.
 		// The resolutions of this pane's outstanding-questions blocks above the message stay too: one sent after the
@@ -772,6 +806,7 @@ export class Session {
 		const rewound: SessionEvent = { type: "rewound", role, mid };
 		for (const fn of this.listeners) fn(rewound);
 		this.emitState();
+		if (rerun) return this.beginLoop(text.trim(), old.images, old.files);
 		await this.chat(role, text, old.images, undefined, old.files);
 	}
 
@@ -942,9 +977,17 @@ export class Session {
 			files = await saveFiles(pending, this.o.cwd);
 			if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		}
-		task = withFileNote(typed, files) || (images ? "See the attached image" + (images.length > 1 ? "s." : ".") : undefined);
+		await this.beginLoop(typed, images, files);
+	}
+
+	/** The part of startLoop after the attachments are checked and saved: show the task message (editable, with the
+	 *  primary's checkpoint, and marked as having started a loop), request a title, run the loop. With an empty
+	 *  message and no attachments: review rounds on the builder's existing work. */
+	private async beginLoop(typed: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined): Promise<void> {
+		const task = loopTask(typed, images, files);
 		if (task) this.lastTask = task;
-		if (task) this.emit({ type: "user", role: this.primary, text: typed, source: "chat", ...(images && { images }), ...(files && { files }) });
+		// Nothing may send on the primary between this checkpoint and the loop's build send.
+		if (task) this.emitChat(this.primary, typed, images, files, true);
 		this.requestTitle(typed);
 		await this.runLoop({ task: task ?? this.lastTask, skipBuild: !task, images });
 	}

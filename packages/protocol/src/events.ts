@@ -60,8 +60,8 @@ export interface SessionState {
 export type SessionEvent =
 	| { type: "state"; state: SessionState }
 	/** mid: set when the message can be edited (see the "edit" client message); checkpoint: the server's opaque
-	 *  rewind point for it (Backend.checkpoint). */
-	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[]; files?: FileRef[]; mid?: string; checkpoint?: string }
+	 *  rewind point for it (Backend.checkpoint). loop: set on a message that started a loop: editing it reruns the loop. */
+	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[]; files?: FileRef[]; mid?: string; checkpoint?: string; loop?: true }
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
 	 *  places it among that turn's output at this point rather than after the whole turn. tracked: injected, and a

@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Session, type SessionEvent } from "../src/session.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
@@ -15,6 +18,10 @@ class RewindBackend extends FakeBackend {
 	}
 }
 
+// Loop messages with files save them under the session's cwd.
+const cwd = mkdtempSync(join(tmpdir(), "ouroboros-edit-"));
+afterAll(() => rmSync(cwd, { recursive: true, force: true }));
+
 function setup() {
 	const created: FakeBackend[] = [];
 	const session = new Session({
@@ -27,7 +34,7 @@ function setup() {
 			const [kind, model] = spec.split(":") as [BackendKind, string];
 			return { kind, model };
 		},
-		cwd: "/tmp/x",
+		cwd,
 		builder: { spec: "claude:opus" },
 		simplifier: { spec: "agy:gemini" },
 	});
@@ -70,4 +77,141 @@ test("editing is refused while the role works, and for messages without a checkp
 	await session.stop();
 	await expect(session.edit("builder", "m999", "b")).rejects.toThrow("can no longer be edited");
 	expect(simplifier.prompts).toEqual(["s"]);
+});
+
+const TXT = { name: "notes.txt", mimeType: "text/plain", data: Buffer.from("hello").toString("base64") };
+const IMG = { mimeType: "image/png" as const, data: "iVBORw0KGgo=" };
+const loopMsg = (log: SessionEvent[], text: string) => {
+	const e = log.find((x) => x.type === "user" && x.source === "chat" && x.text === text);
+	if (e?.type !== "user" || e.source !== "chat") throw new Error(`no message ${text}`);
+	return e;
+};
+
+test("the message that starts a loop is editable and marked as a loop", async () => {
+	const { session } = setup();
+	await session.startLoop("make it");
+	expect(loopMsg(session.history(), "make it")).toMatchObject({ mid: expect.any(String), checkpoint: "0", loop: true });
+	await session.chat("builder", "plain");
+	expect(loopMsg(session.history(), "plain")).not.toHaveProperty("loop");
+});
+
+test("editing a loop message rewinds the builder and reruns the loop with the new text", async () => {
+	const { session, builder, live } = setup();
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	const phasesBefore = session.history().filter((e) => e.type === "phase").length;
+	expect(phasesBefore).toBeGreaterThan(0);
+	const promptsBefore = builder.prompts.length;
+	expect(promptsBefore).toBeGreaterThan(0);
+
+	await session.edit("builder", old.mid!, "make it better");
+
+	expect(builder.rewinds).toEqual(["0"]);
+	expect(live.some((e) => e.type === "rewound" && e.mid === old.mid)).toBe(true);
+	const log = session.history();
+	expect(users(log)).toEqual(["builder:make it better"]);
+	const neu = loopMsg(log, "make it better");
+	expect(neu).toMatchObject({ loop: true, checkpoint: "0" });
+	expect(neu.mid).not.toBe(old.mid);
+	// A loop ran again (phases and the build prompt), not a plain chat turn.
+	expect(log.filter((e) => e.type === "phase").length).toBe(phasesBefore);
+	expect(log.some((e) => e.type === "loop-end")).toBe(true);
+	expect(builder.prompts.length).toBe(promptsBefore);
+	expect(builder.prompts[0]).toContain("make it better");
+	expect(builder.prompts[0]).not.toContain("make it\n");
+});
+
+test("editing a loop message keeps its images and files", async () => {
+	const { session, builder } = setup();
+	await session.startLoop("fix it", [IMG], [TXT]);
+	const old = loopMsg(session.history(), "fix it");
+	expect(old.files).toHaveLength(1);
+	await session.edit("builder", old.mid!, "fix it well");
+	const neu = loopMsg(session.history(), "fix it well");
+	expect(neu).toMatchObject({ loop: true, images: [IMG], files: old.files });
+	expect(builder.prompts[0]).toContain("fix it well\n\n[The user attached a file");
+	expect(builder.sentImages[0]).toEqual([IMG]);
+});
+
+test("editing a loop message into a /tag command goes through chat", async () => {
+	const { session } = setup();
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	await session.edit("builder", old.mid!, "/tag v1");
+	const neu = loopMsg(session.history(), "/tag v1");
+	expect(neu).not.toHaveProperty("loop");
+});
+
+test("editing a message into /clear resets without rewinding; with attachments a loop message reruns the loop", async () => {
+	const { session, builder } = setup();
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	await session.edit("builder", old.mid!, "/clear");
+	expect(builder.rewinds).toEqual([]);
+	expect(builder.resets).toBe(1);
+	expect(users(session.history())).toEqual([]);
+
+	await session.startLoop("fix it", [IMG]);
+	const withImage = loopMsg(session.history(), "fix it");
+	await session.edit("builder", withImage.mid!, "/clear");
+	expect(builder.resets).toBe(1);
+	expect(loopMsg(session.history(), "/clear")).toMatchObject({ loop: true, images: [IMG] });
+});
+
+test("a /clear edit is refused, conversation intact, while another pane works", async () => {
+	const { session, builder, simplifier } = setup();
+	await session.chat("builder", "one");
+	const one = loopMsg(session.history(), "one");
+	simplifier.replies.push("hang");
+	void session.chat("simplifier", "side");
+	await expect(session.edit("builder", one.mid!, "/clear")).rejects.toThrow("busy");
+	expect(builder.rewinds).toEqual([]);
+	expect(users(session.history())).toEqual(["builder:one", "simplifier:side"]);
+	await session.stop();
+});
+
+test("rerunning a loop is refused while the simplifier works, even when it starts during the rewind; a /tag edit is not", async () => {
+	const { session, builder, simplifier } = setup();
+	await session.startLoop("make it");
+	const old = loopMsg(session.history(), "make it");
+	simplifier.replies.push("hang");
+	void session.chat("simplifier", "side");
+	await expect(session.edit("builder", old.mid!, "make it better")).rejects.toThrow("Wait for the running turn");
+	expect(builder.rewinds).toEqual([]);
+	await session.edit("builder", old.mid!, "/tag v1");
+	expect(builder.rewinds).toEqual(["0"]);
+	await session.stop();
+
+	await session.startLoop("again");
+	const again = loopMsg(session.history(), "again");
+	const rewind = builder.rewind.bind(builder);
+	builder.rewind = async (cp: string) => {
+		await rewind(cp);
+		simplifier.replies.push("hang");
+		void session.chat("simplifier", "meanwhile");
+	};
+	await expect(session.edit("builder", again.mid!, "again, better")).rejects.toThrow("Wait for the running turn");
+	expect(loopMsg(session.history(), "again").mid).toBe(again.mid);
+	await session.stop();
+});
+
+test("editing a loop message checks its images before rewinding", async () => {
+	const { session, builder } = setup();
+	await session.startLoop("fix it", [IMG]);
+	const old = loopMsg(session.history(), "fix it");
+	builder.imageSupport = false;
+	await expect(session.edit("builder", old.mid!, "fix it well")).rejects.toThrow("does not accept images");
+	expect(builder.rewinds).toEqual([]);
+	expect(loopMsg(session.history(), "fix it").mid).toBe(old.mid);
+});
+
+test("the last loop task follows edits that drop a loop message", async () => {
+	const { session } = setup();
+	await session.startLoop("first");
+	await session.startLoop("second");
+	expect(session.summary().lastTask).toBe("second");
+	await session.edit("builder", loopMsg(session.history(), "second").mid!, "/tag v1");
+	expect(session.summary().lastTask).toBe("first");
+	await session.edit("builder", loopMsg(session.history(), "first").mid!, "/tag v2");
+	expect(session.summary().lastTask).toBeUndefined();
 });
