@@ -16,7 +16,7 @@ import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { initSettings, openSettings, renderSettings, showNtfyRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
-import { primaryRole, type ServerMessage, store } from "./store.ts";
+import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
 import { setCommandRunner } from "./markdown.ts";
 import { handleTerminalMessage, initTerminal, runInTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
 import { renderUpdate } from "./update.ts";
@@ -38,8 +38,6 @@ function renderState(animateTitle = true) {
 
 ensureShell();
 
-/** The app name: the server writes it into <title> and the heading (`appName`). */
-const BASE_TITLE = document.title;
 const heading = document.querySelector("h1")!;
 let typing: ReturnType<typeof setTimeout> | undefined;
 /** The task title on show; undefined while the page shows the base title. */
@@ -53,8 +51,8 @@ let currentTitle: string | undefined;
 function showTitle(title?: string, animate = false) {
 	if (title === currentTitle) return;
 	currentTitle = title;
-	const text = title ?? BASE_TITLE;
-	document.title = title ? `${title} \u00b7 ${BASE_TITLE}` : BASE_TITLE;
+	const text = title ?? APP_NAME;
+	document.title = title ? `${title} \u00b7 ${APP_NAME}` : APP_NAME;
 	heading.title = text;
 	clearTimeout(typing);
 	if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -66,7 +64,7 @@ function showTitle(title?: string, animate = false) {
 		if (cur === text) return;
 		const erase = !text.startsWith(cur);
 		heading.textContent = erase ? cur.slice(0, -1) : text.slice(0, cur.length + 1);
-		typing = setTimeout(step, erase ? 12 : 28);
+		typing = setTimeout(step, erase ? 22 : 50);
 	};
 	step();
 }
