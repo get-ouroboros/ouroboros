@@ -1330,8 +1330,8 @@ export function renderEvent(e: SessionEvent): void {
 			stopRunning(e.role);
 			const ok = e.stopReason === "end_turn" || e.stopReason === "success";
 			const bits: string[] = [];
-			if (e.stopReason === "cancelled") bits.push("interrupted");
-			else if (!ok) bits.push(`stopped: ${e.stopReason}`);
+			if (e.stopReason === "cancelled") bits.push("Interrupted");
+			else if (!ok) bits.push(`Stopped: ${e.stopReason}`);
 			if (e.costUsd != null) bits.push(money(e.costUsd));
 			if (bits.length) turnBox(e.role, e.turn).box.append(el("div", css.turnEnd, bits.join(" · ")));
 			// The reviewer has addressed the user's answers: offer to pass its reply on to the builder.
