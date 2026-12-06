@@ -100,9 +100,13 @@ g.requestAnimationFrame = (cb: (t: number) => void) => rafQueue.push(cb);
 g.cancelAnimationFrame = () => {};
 g.NodeFilter ??= { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 };
 
+/** Listeners stream.ts added to the document (its visibilitychange handler). */
+const docListeners: Record<string, (() => void)[]> = {};
 /** Install the fake document methods now, so other test files' fakes (set at their load) don't win. */
 function installDocument() {
 	g.document = Object.assign(g.document ?? { title: "Ouroboros" }, {
+		hidden: false,
+		addEventListener: (type: string, fn: () => void) => (docListeners[type] ??= []).push(fn),
 		createElement: (tag: string) => new Elem(tag.toUpperCase()),
 		createElementNS: (_ns: string, tag: string) => new Elem(tag),
 		createTextNode: (s: string) => new TextNode(s),
@@ -367,6 +371,61 @@ describe("instant and reduced motion", () => {
 		expect(c.textContent).toBe("motion");
 		expect(spans(c).length).toBe(1);
 	});
+});
+
+/** Hide or show the tab, firing visibilitychange. */
+function setHidden(hidden: boolean) {
+	g.document.hidden = hidden;
+	for (const fn of docListeners.visibilitychange ?? []) fn();
+}
+
+describe("hidden tab", () => {
+	test("text arriving while the tab is hidden is shown at once on return, not typed out", () => {
+		const b = div();
+		setHidden(true);
+		stream(b, "arrived while away", false, true);
+		setHidden(false);
+		frame(16);
+		expect(b.out).toBe("<div>arrived while away</div>");
+		expect(rafQueue.length).toBe(0);
+	});
+
+	test("hiding the tab finishes a reveal in progress, fades and all", () => {
+		const b = div();
+		stream(b, "a reply that was still being typed out when the tab was left", false, true);
+		frame(32);
+		expect(b.textContent.length).toBeLessThan(20);
+		setHidden(true);
+		setHidden(false);
+		frame(48);
+		expect(b.out).toBe("<div>a reply that was still being typed out when the tab was left</div>");
+		expect(rafQueue.length).toBe(0);
+
+		// Back in view, new text reveals as usual again.
+		stream(b, " and more", false, true);
+		frame(64);
+		expect(spans(b).length).toBe(1);
+	});
+});
+
+describe("settling a block mid-reveal", () => {
+	for (const [name, set] of [
+		["instant", () => {}],
+		["reduced motion", () => (mq.matches = true)],
+		["a hidden tab (no visibilitychange seen)", () => (g.document.hidden = true)],
+	] as const) {
+		test(`more text with ${name} drops the earlier fades instead of fading the new tail`, () => {
+			const b = div();
+			stream(b, "the start of a reply that is being typed", false, true);
+			frame(32);
+			expect(spans(b).length).toBe(1);
+			set();
+			stream(b, " and the rest", name === "instant", true);
+			frame(48);
+			expect(b.out).toBe("<div>the start of a reply that is being typed and the rest</div>");
+			expect(rafQueue.length).toBe(0);
+		});
+	}
 });
 
 describe("markdown mode", () => {

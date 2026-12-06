@@ -44,17 +44,26 @@ export function onStreamFrame(fn: () => void) {
 	onFrame = fn;
 }
 
-/** Append text to a block. With instant (history replay, reduced motion) it is shown on the next frame, unanimated.
+/** Finishes a block's reveal: its text shown in full, its fades done. */
+function settle(st: StreamState) {
+	st.shown = st.text.length;
+	st.budget = 0;
+	st.fresh.length = 0;
+}
+
+// Frames stop while the tab is hidden; finish what was revealing then, so coming back doesn't replay stale text.
+document.addEventListener("visibilitychange", () => {
+	if (document.hidden) for (const b of active) settle(streams.get(b)!);
+});
+
+/** Append text to a block. With instant (history replay, reduced motion, a hidden tab) it is shown on the next frame, unanimated.
  * With plain, the block shows the text trimmed and unrendered (a thinking trace) instead of as markdown.
  * The block's first call fixes plain and intercept for the rest of its stream. */
 export function streamText(block: HTMLElement, text: string, instant = false, plain = false, intercept?: Intercept) {
 	let st = streams.get(block);
 	if (!st) streams.set(block, (st = { text: "", shown: 0, budget: 0, fresh: [], plain, intercept }));
 	st.text += text;
-	if (instant || reduceMotion.matches) {
-		st.shown = st.text.length;
-		st.budget = 0;
-	}
+	if (instant || reduceMotion.matches || document.hidden) settle(st);
 	active.add(block);
 	if (!frame) {
 		lastTime = performance.now();
