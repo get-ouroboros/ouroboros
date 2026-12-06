@@ -54,8 +54,10 @@ export const lowerLabel = (r: string) => roleLabel(r).toLowerCase();
 /** Whether the session has the loop; assumed on until the first state arrives. */
 export const hasLoop = () => store.state?.features?.loop ?? true;
 
-/** The app's id for storage keys: its name (the server writes `appName` into <title>) in lowercase, dashed. */
-const APP_ID = document.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ouroboros";
+/** The app's name: the server writes `appName` into <title>. Read at load, before the page puts a task title in front of it. */
+export const APP_NAME = document.title.trim() || "Ouroboros";
+/** The app's id for storage keys: its name in lowercase, dashed. */
+const APP_ID = APP_NAME.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ouroboros";
 /** A localStorage key scoped to the app: unchanged for ouroboros, `<app>.<key>` (minus any `ouroboros.` prefix) for any other app. */
 export const storageKey = (key: string) => (APP_ID === "ouroboros" ? key : `${APP_ID}.${key.replace(/^ouroboros\./, "")}`);
 

@@ -4,6 +4,7 @@ import type { GlobalSettings, NtfyTestedMessage, Settings, WakeLockStatus } from
 import { send } from "./connection.ts";
 import { $, el, ui } from "./dom.ts";
 import s from "./settings.module.css";
+import { APP_NAME } from "./store.ts";
 import { refreshUpdate, updateSection } from "./update.ts";
 
 export interface SettingsMessage {
@@ -167,7 +168,7 @@ function phoneSection(): HTMLElement {
 		el(
 			"p",
 			s.hint,
-			"Install the ntfy app on your phone and subscribe to this topic. You're notified when a task finishes or an agent needs you, while no Ouroboros page is in the foreground. On ntfy.sh anyone who knows the topic can read it: keep it random, or use your own server with a token.",
+			`Install the ntfy app on your phone and subscribe to this topic. You're notified when a task finishes or an agent needs you, while no ${APP_NAME} page is in the foreground. On ntfy.sh anyone who knows the topic can read it: keep it random, or use your own server with a token.`,
 		),
 	);
 	return section;
