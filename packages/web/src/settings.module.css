@@ -14,6 +14,8 @@
 .field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
 .fieldLabel { font-size: 12.5px; color: var(--text-soft); }
 .input { border: 1px solid var(--line); border-radius: 6px; background: transparent; padding: 5px 8px; min-width: 0; }
+/* A secret typed into a text input, so browsers don't treat the dialog as a login form (see textField). */
+.secret { -webkit-text-security: disc; }
 .fieldHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .fieldHead .fieldLabel { min-width: 0; }
 .fieldAction { flex: none; padding: 0 2px; font-size: 12.5px; }

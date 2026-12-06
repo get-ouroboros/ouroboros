@@ -98,13 +98,18 @@ function saveNtfy() {
 }
 
 /** A labelled text field that saves `key` with setSettings when committed: on change (blur) or Enter. `action`, if
- *  given, sits at the end of the label line, so the input keeps the full width on a phone. */
-function textField(key: NtfyKey, label: string, type: "url" | "password", placeholder?: string, action?: HTMLElement) {
+ *  given, sits at the end of the label line, so the input keeps the full width on a phone. A "secret" field is a text
+ *  input masked with CSS, not type="password": a password field makes browsers treat the dialog as a login or sign-up
+ *  form, autofilling a saved login (which closing the dialog would then save) or offering a generated password or an
+ *  email alias in the topic URL field. */
+function textField(key: NtfyKey, label: string, type: "url" | "secret", placeholder?: string, action?: HTMLElement) {
 	const wrap = el("div", s.field);
-	const input = el("input", s.input);
-	input.type = type;
+	const input = el("input", type === "secret" ? `${s.input} ${s.secret}` : s.input);
+	input.type = type === "secret" ? "text" : type;
 	input.id = `settings-${key}`;
 	input.autocomplete = "off";
+	input.autocapitalize = "none";
+	input.setAttribute("autocorrect", "off");
 	input.spellcheck = false;
 	if (placeholder) input.placeholder = placeholder;
 	const lab = el("label", s.fieldLabel, label);
@@ -143,9 +148,8 @@ function phoneSection(): HTMLElement {
 	});
 	const url = textField("ntfyUrl", "ntfy topic URL", "url", "https://ntfy.sh/your-topic", random);
 	ntfyUrl = url.input;
-	const token = textField("ntfyToken", "Access token (optional)", "password");
+	const token = textField("ntfyToken", "Access token (optional)", "secret");
 	ntfyToken = token.input;
-	ntfyToken.autocomplete = "new-password";
 	const test = el("button", ui.primary, "Send test");
 	test.type = "button";
 	testResult = el("span", s.testResult);
