@@ -31,7 +31,7 @@ import {
 import { webDir } from "@zolbooo/ouroboros-web";
 import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
-import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, type CliConfig } from "./cli.ts";
+import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
 import { Updater } from "./update.ts";
 import { isCompiled, PACKAGE_VERSION, VERSION } from "./version.ts";
 import { findTailnet, type Tailnet, type TailnetProxy } from "./tailscale.ts";
@@ -472,7 +472,7 @@ async function restart(version: string) {
 	const args = relaunchArgs(cfg, workspaceSessions().length ? workspaceId : undefined, hadRemote);
 	let child: Bun.Subprocess;
 	try {
-		child = Bun.spawn([process.execPath, ...args], {
+		child = Bun.spawn(relaunchCommand(process.execPath, isCompiled ? undefined : Bun.main, args), {
 			stdio: ["inherit", "inherit", "inherit"],
 			env: { ...process.env, OUROBOROS_RESTART_ADDRESS: JSON.stringify(serverAddress) },
 		});

@@ -240,3 +240,7 @@ export function relaunchArgs(cfg: CliConfig, workspaceId: string | undefined, re
 	if (remote) args.push("--remote");
 	return args;
 }
+
+/** The argv that relaunches ouroboros with `args`: the compiled executable itself, or for a source checkout
+ *  (`script` set, e.g. Bun.main) bun running that script. */
+export const relaunchCommand = (execPath: string, script: string | undefined, args: string[]): string[] => [execPath, ...(script ? [script] : []), ...args];

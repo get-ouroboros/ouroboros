@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCli, relaunchArgs } from "../src/cli.ts";
+import { parseCli, relaunchArgs, relaunchCommand } from "../src/cli.ts";
 import { autoCheckEnabled, availableFrom, compareVersions, downloadAndReplace, parseRelease, sourceUpdate, Updater, type GitRunner, type Release } from "../src/update.ts";
 
 const dirs: string[] = [];
@@ -263,6 +263,11 @@ test("relaunchArgs without sessions keeps only the flags that were given, never 
 	expect(args).not.toContain("--open");
 	expect(args).not.toContain("do a thing");
 	expect(relaunchArgs(cfgFor(["--cwd", dir]), undefined, false)).toEqual(["--cwd", cfg.cwd]);
+});
+
+test("relaunchCommand runs the compiled executable itself, or bun with the script for a source checkout", () => {
+	expect(relaunchCommand("/usr/local/bin/ouroboros", undefined, ["--resume", "ws1"])).toEqual(["/usr/local/bin/ouroboros", "--resume", "ws1"]);
+	expect(relaunchCommand("/opt/bun", "/repo/src/index.ts", ["--resume", "ws1"])).toEqual(["/opt/bun", "/repo/src/index.ts", "--resume", "ws1"]);
 });
 
 test("Updater.install waits for a check in flight and installs what it found", async () => {
