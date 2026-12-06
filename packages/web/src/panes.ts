@@ -22,8 +22,8 @@ import type { StopControls } from "./tasks.ts";
 type Complete = (role: Role, typed: string, raw: string, refresh: () => void) => { name: string; hint: string }[];
 /** The finish modes a composer command can set (`finish`: the mode it sets, as the finish selector does). */
 type CommandFinish = Exclude<Finish, "custom">;
-/** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). */
-const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish }[] = [
+/** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). status: the current setting, shown after the hint. */
+const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/clear", hint: "Reset both agents" },
@@ -32,7 +32,7 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 	{ name: "/now", hint: "Send as a plain message, without starting a loop", arg: true },
-	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true },
+	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
@@ -48,6 +48,12 @@ const COMMANDS: { name: string; hint: string; arg?: boolean; complete?: Complete
 ];
 /** How each finish mode a command can set is named in its confirmation. */
 const FINISH_LABELS: Record<CommandFinish, string> = { multi: "a series of atomic commits", pr: "a pull request" };
+/** "/loop"'s current setting, e.g. "now on, 3 rounds"; none when the session has no loop. */
+function loopStatus(): string | undefined {
+	const rounds = store.state?.rounds;
+	if (!hasLoop() || rounds == null) return undefined;
+	return `now ${loopMode() ? "on" : "off"}, ${rounds} round${rounds === 1 ? "" : "s"}`;
+}
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
 const loopPref = pref("loopMode", "on", ["on", "off"]);
 
@@ -913,7 +919,10 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		} else {
 			// Commands that take an argument leave a space after the name, ready for it.
 			matches = /^\/\S*$/.test(v)
-				? COMMANDS.filter((cmd) => cmd.name.startsWith(v) && cmd.name !== v).map((cmd) => ({ ...cmd, value: cmd.arg ? `${cmd.name} ` : cmd.name }))
+				? COMMANDS.filter((cmd) => cmd.name.startsWith(v) && cmd.name !== v).map((cmd) => {
+						const status = cmd.status?.();
+						return { name: cmd.name, hint: status ? `${cmd.hint} (${status})` : cmd.hint, value: cmd.arg ? `${cmd.name} ` : cmd.name };
+					})
 				: [];
 		}
 		active = 0;
