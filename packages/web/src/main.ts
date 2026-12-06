@@ -19,6 +19,7 @@ import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } 
 import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
 import { setCommandRunner } from "./markdown.ts";
 import { handleTerminalMessage, initTerminal, runInTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
+import { createTaskTitle } from "./taskTitle.ts";
 import { renderUpdate } from "./update.ts";
 import { badgeLabel } from "./updateText.ts";
 import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
@@ -30,7 +31,7 @@ function renderState(animateTitle = true) {
 	document.body.classList.toggle("offline", !online);
 	renderPanes();
 	if (!state) return;
-	if (state.title) showTitle(state.title, animateTitle);
+	showTitle(state.title ?? taskTitle.current, animateTitle);
 	$("cwd").textContent = state.cwd;
 	syncTerminalCwd(state.cwd);
 	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
@@ -42,6 +43,8 @@ const heading = document.querySelector("h1")!;
 let typing: ReturnType<typeof setTimeout> | undefined;
 /** The task title on show; undefined while the page shows the base title. */
 let currentTitle: string | undefined;
+/** What the page is titled until the session has a generated title: the primary's first message. */
+const taskTitle = createTaskTitle();
 
 /**
  * Sets the tab title right away and types the heading over to `title` (erase the differing tail, then type).
@@ -68,11 +71,10 @@ function showTitle(title?: string, animate = false) {
 	};
 	step();
 }
-/** Titles the page after the task: the first line of the first message sent to the primary role. */
-function setTaskTitle(text: string, animate: boolean) {
-	const line = text.trim().split("\n", 1)[0]!.trim();
-	if (currentTitle || !line) return;
-	showTitle(line.length > 60 ? `${line.slice(0, 59).trimEnd()}\u2026` : line, animate);
+/** Titles the page after the task (the first message sent to the primary role) while there is no generated title. */
+function setTaskTitle(text: string, mid: string | undefined, animate: boolean) {
+	taskTitle.add(text, mid);
+	showTitle(store.state?.title ?? taskTitle.current, animate);
 }
 
 /** A session's history, held until the state that follows it says which panes there are. */
@@ -89,6 +91,7 @@ function checkBoot(boot: string | undefined) {
 let focused = false;
 
 function replay(events: ServerMessage[]) {
+	taskTitle.clear();
 	showTitle(undefined);
 	restoreDrafts();
 	for (const p of Object.values(panes)) clearPane(p);
@@ -103,7 +106,7 @@ function replay(events: ServerMessage[]) {
 /** `replaying` marks events from a session's history, so the title appears without typing. */
 /** True when an extension's onServerMessage handler took over the message (a type the page does not know). */
 function handle(m: ServerMessage, replaying = false): boolean {
-	if (m.type === "user" && m.role === primaryRole() && m.source === "chat") setTaskTitle(m.text, !replaying);
+	if (m.type === "user" && m.role === primaryRole() && m.source === "chat") setTaskTitle(m.text, m.mid, !replaying);
 	switch (m.type) {
 		case "state": {
 			store.state = m.state;
@@ -198,11 +201,19 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "rewound":
 			// Other panes were rewound too: replay the remaining history once the state that follows arrives.
 			if (m.events) pendingReplay = m.events;
-			else renderEvent(m);
+			else {
+				// When the edit took back the message that titled the page, the state that follows shows the generated
+				// title, or the page's base title until the new message arrives.
+				if (m.role === primaryRole()) taskTitle.rewind(m.mid);
+				renderEvent(m);
+			}
 			break;
 		default:
 			if (dispatchCustom(m as CustomMessage)) return true;
-			if (m.type === "cleared" && m.role === primaryRole()) showTitle(undefined);
+			if (m.type === "cleared" && m.role === primaryRole()) {
+				taskTitle.clear();
+				showTitle(undefined);
+			}
 			renderEvent(m);
 	}
 	return false;
