@@ -175,6 +175,9 @@ test("btw streams side-chat events live without adding them to the replay", asyn
 	expect(await waitFor((m) => m.type === "btw" && m.kind === "end")).toMatchObject({ role: "builder", stopReason: "end_turn" });
 	expect(await waitFor((m) => m.type === "btw" && m.kind === "agent")).toMatchObject({ event: { type: "text", text: "ok" } });
 	expect(session.history().some((e: { type: string }) => e.type === "btw")).toBe(false);
+	sock.send(JSON.stringify({ type: "btwStop", role: "nobody" }));
+	expect((await waitFor((m) => m.type === "rejected")).message).toMatch(/Unknown role "nobody"/);
+	sock.send(JSON.stringify({ type: "btwStop", role: "builder" })); // idle: nothing to stop, the chat stays open
 	sock.send(JSON.stringify({ type: "btwClose", role: "builder" }));
 	expect(await waitFor((m) => m.type === "btw" && m.kind === "closed")).toEqual({ type: "btw", kind: "closed", role: "builder" });
 	sock.close();

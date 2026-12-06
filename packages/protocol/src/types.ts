@@ -426,6 +426,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "question"; id: string; answers?: QuestionAnswer[] }
 	/** Ask a side question in the role's side chat (opened on first use) without touching its main conversation. */
 	| { type: "btw"; role: Role; text: string }
+	/** Stop the side chat's current answer, keeping the chat open. */
+	| { type: "btwStop"; role: Role }
 	/** Close the role's side chat and discard its backend. */
 	| { type: "btwClose"; role: Role }
 	/** Serve the page to the tailnet (like --remote); replies { type: "remoteEnabled", url } or { ..., error }. */

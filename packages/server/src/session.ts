@@ -1171,6 +1171,16 @@ export class Session {
 		}
 	}
 
+	/** Stops the side chat's current answer, keeping the chat open; the running btw() then ends as cancelled. */
+	async btwStop(role: Role): Promise<void> {
+		this.assertPane(role);
+		const chat = this.btws[role];
+		if (!chat?.busy) return;
+		// Still forking: there is no backend to interrupt yet, so cancel the whole chat.
+		if (!chat.backend) return this.btwClose(role);
+		await chat.backend.interrupt().catch(() => {});
+	}
+
 	/** Closes the role's side chat, if open, and disposes of its backend. */
 	async btwClose(role: Role): Promise<void> {
 		this.assertPane(role);

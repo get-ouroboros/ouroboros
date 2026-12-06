@@ -368,6 +368,8 @@ async function handle(sessions: SessionManager, ws: Bun.ServerWebSocket<{ id: st
 			return;
 		case "btw":
 			return session.btw(m.role, String(m.text ?? ""));
+		case "btwStop":
+			return session.btwStop(m.role);
 		case "btwClose":
 			return session.btwClose(m.role);
 		case "enableRemote":

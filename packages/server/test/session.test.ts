@@ -551,6 +551,26 @@ test("btw answers on its own read-only backend without touching the main session
 	await running;
 });
 
+test("btwStop interrupts a busy side chat, ends it as cancelled and keeps the chat usable", async () => {
+	const { session, created } = setup();
+	const btwEvents: BtwEvent[] = [];
+	session.subscribeBtw((e) => btwEvents.push(e));
+	await session.btw("builder", "q");
+	const side = created[2]!;
+	side.replies = ["hang"];
+	const pending = session.btw("builder", "slow");
+	await session.btwStop("builder");
+	await pending;
+	expect(btwEvents.at(-1)).toEqual({ type: "btw", kind: "end", role: "builder", stopReason: "cancelled" });
+	expect(side.closed).toBe(false);
+	await session.btw("builder", "again");
+	expect(created.length).toBe(3);
+	expect(side.prompts).toEqual(["q", "slow", "again"]);
+	// Nothing to stop when idle or when there is no chat.
+	await session.btwStop("builder");
+	await session.btwStop("simplifier");
+});
+
 test("btwClose disposes the side backend and drops its late output; reset and close do too", async () => {
 	const { session, created } = setup();
 	const btwEvents: BtwEvent[] = [];
@@ -627,6 +647,24 @@ test("btwClose during the fork cancels the btw; a later btw works", async () => 
 	expect(created).toHaveLength(3);
 	expect(created[2]!.prompts).toEqual(["two"]);
 	expect(created[2]!.opts?.resumeSessionId).toBe("f2");
+});
+
+test("btwStop during the fork cancels the side chat like btwClose; a later btw works", async () => {
+	const { session, created, builder: b } = setup();
+	const builder: Forkable = b;
+	const fork = pendingFork(builder);
+	const btwEvents: BtwEvent[] = [];
+	session.subscribeBtw((e) => btwEvents.push(e));
+	const first = session.btw("builder", "one");
+	await session.btwStop("builder");
+	expect(btwEvents.at(-1)).toEqual({ type: "btw", kind: "closed", role: "builder" });
+	fork.resolve("f1");
+	await first;
+	expect(created).toHaveLength(2);
+	builder.fork = async () => "f2";
+	await session.btw("builder", "two");
+	expect(created).toHaveLength(3);
+	expect(created[2]!.prompts).toEqual(["two"]);
 });
 
 test("a failing fork leaves no stuck side chat", async () => {
