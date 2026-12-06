@@ -1,4 +1,4 @@
-// Header badge while remote control (/rc or --remote) serves the page to the tailnet, with a hover/focus/tap
+// Header badge while remote control (/rc or `ouroboros rc`) serves the page to the tailnet, with a hover/focus/tap
 // popover of the Phone URL as a QR code and a link.
 
 import { renderSVG } from "uqr";

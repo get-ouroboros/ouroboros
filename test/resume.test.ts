@@ -34,7 +34,26 @@ const noLoad = (id: string): SavedSession => {
 test("parseCli: defaults and --help", () => {
 	const c = parseCli([], noLoad);
 	expect(c.remote).toBe(false);
-	expect(parseCli(["--remote"], noLoad).remote).toBe(true);
+	for (const a of ["rc", "remote-control"]) {
+		const r = parseCli([a], noLoad);
+		expect(r.remote).toBe(true);
+		expect(r.task).toBe("");
+	}
+	const rt = parseCli(["rc", "fix", "it"], noLoad);
+	expect([rt.remote, rt.task]).toEqual([true, "fix it"]);
+	const ry = parseCli(["--yolo", "rc", "do x"], noLoad);
+	expect([ry.remote, ry.yolo, ry.task]).toEqual([true, true, "do x"]);
+	const ro = parseCli(["rc", "--yolo", "do x"], noLoad);
+	expect([ro.remote, ro.yolo, ro.task]).toEqual([true, true, "do x"]);
+	const rd = parseCli(["--", "rc", "fix", "it"], noLoad);
+	expect([rd.remote, rd.task]).toEqual([false, "rc fix it"]);
+	const rcd = parseCli(["rc", "--", "rc", "fix"], noLoad);
+	expect([rcd.remote, rcd.task]).toEqual([true, "rc fix"]);
+	const rp = parseCli(["fix", "rc"], noLoad);
+	expect([rp.remote, rp.task]).toEqual([false, "fix rc"]);
+	// Older versions relaunch a self-update with --remote.
+	const rr = parseCli(["--remote", "fix"], noLoad);
+	expect([rr.remote, rr.task]).toEqual([true, "fix"]);
 	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
 	expect(c.builder.effort).toBe("medium");
 	expect(c.finish).toBe("multi");

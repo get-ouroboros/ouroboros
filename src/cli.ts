@@ -7,10 +7,13 @@ import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish
 
 export const DEFAULT_PORT = 4317;
 
-export const HELP = `Usage: ouroboros [options] [task...]
+export const HELP = `Usage: ouroboros [rc|remote-control] [options] [task...]
 
 Starts a local web UI for a builder agent and a simplifier agent. A task given
 as arguments starts the builder loop as soon as the page connects.
+
+Commands:
+  rc, remote-control           also serve the page to your tailnet over HTTPS via \`tailscale serve\` (for a phone); prints a QR code
 
 Options:
   --builder-model <spec>       builder model (default ${DEFAULTS.builder.kind}:${DEFAULTS.builder.model})
@@ -24,7 +27,6 @@ Options:
   --finish <multi|pr|custom>   deliver a finished loop as atomic commits, a pull request, or as the task says (default ${DEFAULTS.finish})
   --cwd <dir>                  launch directory: the first session runs here, and folders inside it can be opened as workspaces
   --port <n>                   port on 127.0.0.1, reached via a random .localhost name (default ${DEFAULT_PORT}, or a free port if taken)
-  --remote                     also serve the page to your tailnet over HTTPS via \`tailscale serve\` (for a phone); prints a QR code
   -r, --resume <id>            resume a saved workspace (every session of a launch: agents'
                                conversations, models, cwd and Loop on/off) or a single saved
                                session; the id is printed when ouroboros exits
@@ -50,7 +52,7 @@ export interface CliConfig {
 	port: number;
 	/** --port was given: don't fall back to a free port. */
 	portExplicit: boolean;
-	/** --remote: also serve the page to the tailnet through `tailscale serve`. */
+	/** `ouroboros rc` / `remote-control`: also serve the page to the tailnet through `tailscale serve`. */
 	remote: boolean;
 	/** The launch directory (workspace root). */
 	cwd: string;
@@ -93,6 +95,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		args = parseArgs({
 			args: argv,
 			allowPositionals: true,
+			tokens: true,
 			options: {
 				"builder-model": { type: "string" },
 				"builder-effort": { type: "string" },
@@ -104,6 +107,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				finish: { type: "string" },
 				cwd: { type: "string" },
 				port: { type: "string" },
+				// Undocumented alias of `rc`: versions before it relaunch a self-update with --remote.
 				remote: { type: "boolean" },
 				resume: { type: "string", short: "r" },
 				yolo: { type: "boolean" },
@@ -115,7 +119,12 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	} catch (e) {
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
-	const { values: v, positionals } = args;
+	const { values: v } = args;
+	// The command is the first positional, unless `--` came before it (`ouroboros -- rc …` is a task starting with rc).
+	const first = args.tokens.find((t) => t.kind === "positional" || t.kind === "option-terminator");
+	const command = first?.kind === "positional" && (first.value === "rc" || first.value === "remote-control");
+	const positionals = command ? args.positionals.slice(1) : args.positionals;
+	const remote = command || !!v.remote;
 	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, implementer: DEFAULTS.implementer, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], folders: [], flags: {} };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
@@ -196,7 +205,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		implementer: { model: implementerModel, effort: implementerEffort },
 		port,
 		portExplicit: v.port !== undefined,
-		remote: !!v.remote,
+		remote,
 		cwd,
 		sessionCwd,
 		yolo: !!(v.yolo ?? saved?.yolo),
@@ -227,9 +236,9 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
  * may already have run) or --open (the page is open already).
  */
 export function relaunchArgs(cfg: CliConfig, workspaceId: string | undefined, remote: boolean): string[] {
-	if (workspaceId) return ["--resume", workspaceId, ...(remote ? ["--remote"] : [])];
+	if (workspaceId) return [...(remote ? ["rc"] : []), "--resume", workspaceId];
 	const { flags } = cfg;
-	const args = ["--cwd", cfg.cwd];
+	const args = [...(remote ? ["rc"] : []), "--cwd", cfg.cwd];
 	if (flags.builder) args.push("--builder-model", cfg.builder.spec, ...(cfg.builder.effort ? ["--builder-effort", cfg.builder.effort] : []));
 	if (flags.simplifier) args.push("--simplifier-model", cfg.simplifier.spec, ...(cfg.simplifier.effort ? ["--simplifier-effort", cfg.simplifier.effort] : []));
 	if (flags.rounds) args.push("--rounds", String(cfg.rounds));
@@ -237,7 +246,6 @@ export function relaunchArgs(cfg: CliConfig, workspaceId: string | undefined, re
 	if (flags.implementerModel) args.push("--implementer-model", cfg.implementer.model);
 	if (flags.implementerEffort) args.push("--implementer-effort", cfg.implementer.effort);
 	if (cfg.yolo) args.push("--yolo");
-	if (remote) args.push("--remote");
 	return args;
 }
 

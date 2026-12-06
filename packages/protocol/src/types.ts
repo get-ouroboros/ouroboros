@@ -475,7 +475,7 @@ export type ClientMessage = { id?: string } & (
 	| { type: "btwStop"; role: Role }
 	/** Close the role's side chat and discard its backend. */
 	| { type: "btwClose"; role: Role }
-	/** Serve the page to the tailnet (like --remote); replies { type: "remoteEnabled", url } or { ..., error }. */
+	/** Serve the page to the tailnet (like `ouroboros rc`); replies { type: "remoteEnabled", url } or { ..., error }. */
 	| { type: "enableRemote" }
 	/** Whether this page is visible and focused; the server sends no phone notification (ntfy) while any page is. */
 	| { type: "active"; active: boolean }

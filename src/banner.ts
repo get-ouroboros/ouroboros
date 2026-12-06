@@ -334,7 +334,7 @@ export function qrCode(url: string): string | undefined {
 	return lines.map((l) => `\x1b[97;40m${l}\x1b[0m`).join("\n");
 }
 
-/** The "running" lines printed once the server is up: the version, the working directory and the URL to open, plus the phone URL and its QR code with --remote. */
+/** The "running" lines printed once the server is up: the version, the working directory and the URL to open, plus the phone URL and its QR code with `ouroboros rc`. */
 export function formatRunning(cwd: string, url: string, version: string, keys: boolean, remote?: { url: string; qr?: string }): string {
 	const style = styler(process.stdout);
 	const home = process.env.HOME;
@@ -385,10 +385,10 @@ export const printResumeCommand = (id: string, count: number) => {
 	console.log(`  ${style("2", `To resume this ${count > 1 ? "workspace" : "session"}:`)} ${style("1;36", `ouroboros --resume ${id}`)}`);
 };
 
-/** The help text with section headings in bold and flags in cyan. */
+/** The help text with section headings in bold and commands and flags in cyan. */
 export function formatHelp(help: string): string {
 	const style = styler(process.stdout);
 	return help
-		.replace(/^(Usage|Options):/gm, (h) => style("1", h))
-		.replace(/^(  )(-\S.*?)(?=  )/gm, (_, pad: string, flag: string) => pad + style("36", flag));
+		.replace(/^(Usage|Commands|Options):/gm, (h) => style("1", h))
+		.replace(/^(  )(\S.*?)(?=  )/gm, (_, pad: string, flag: string) => pad + style("36", flag));
 }

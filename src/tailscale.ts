@@ -1,4 +1,4 @@
-// --remote: find the Tailscale CLI, check the tailnet can serve HTTPS, and run a foreground `tailscale serve`
+// `ouroboros rc`: find the Tailscale CLI, check the tailnet can serve HTTPS, and run a foreground `tailscale serve`
 // that proxies https://<machine>.<tailnet>.ts.net:<port> to the loopback server. The proxy lives only as long as
 // the child process, so it never touches the user's saved serve config.
 

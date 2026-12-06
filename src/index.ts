@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Entry point: parse flags, create the session, serve the web UI at a random <label>.localhost (bound to 127.0.0.1),
-// and with --remote also to the tailnet through a foreground `tailscale serve`.
+// and with `ouroboros rc` also to the tailnet through a foreground `tailscale serve`.
 
 import {
 	createBackend,
@@ -74,13 +74,13 @@ if (cfg.help) {
 	console.log(formatHelp(HELP));
 	process.exit(0);
 }
-// --remote: check Tailscale can serve HTTPS before starting anything.
+// `ouroboros rc`: check Tailscale can serve HTTPS before starting anything.
 let tailscale: Tailnet | undefined;
 if (cfg.remote) {
 	try {
 		tailscale = await findTailnet();
 	} catch (e) {
-		fail(`--remote: ${(e as Error).message}`);
+		fail(`remote control: ${(e as Error).message}`);
 	}
 }
 const { cwd, task } = cfg;
@@ -367,7 +367,7 @@ saveWorkspaceFile();
 const keys = process.stdin.isTTY === true;
 const printRunning = (remote?: { url: string; qr?: string }) => console.log(formatRunning(cwd, server.url, VERSION, keys, remote));
 
-/** --remote at startup (given `ts`), or r / /rc later: serve the page on the tailnet and print the Phone URL — with
+/** `ouroboros rc` at startup (given `ts`), or r / /rc later: serve the page on the tailnet and print the Phone URL — with
  *  the "running" lines at startup, alone later since those are already out. Resolves to that URL; rejects with why
  *  it can't. Concurrent calls share one attempt. */
 function enableRemote(ts?: Tailnet): Promise<string> {
@@ -404,7 +404,7 @@ if (tailscale) {
 		server.stop();
 		await sessions.closeAll();
 		printResumeHint();
-		fail(`--remote: ${(e as Error).message}`);
+		fail(`remote control: ${(e as Error).message}`);
 	}
 } else printRunning();
 // Every client sees status changes; the terminal gets one line when a new version is first found.
