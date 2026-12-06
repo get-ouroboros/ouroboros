@@ -1,7 +1,7 @@
 // "Updates" section of the Settings dialog: the version, the last check and, when a newer one exists, a button that
 // has the server download it and restart. Hidden until the server sends its first { type: "update" } message.
 
-import type { UpdateStatus } from "@zolbooo/ouroboros-protocol";
+import type { UpdateStatus } from "@get-ouroboros/ouroboros-protocol";
 import { confirmDialog } from "./confirm.ts";
 import { send } from "./connection.ts";
 import { el, ui } from "./dom.ts";

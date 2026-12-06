@@ -1,7 +1,7 @@
 // Composer drafts scoped by session: each session keeps its own unsent text per role, persisted in
 // localStorage so it survives switching sessions and reloading. Sending clears only that session's draft.
 
-import type { Role } from "@zolbooo/ouroboros-protocol";
+import type { Role } from "@get-ouroboros/ouroboros-protocol";
 import { sessionId } from "./connection.ts";
 import { panes } from "./panes.ts";
 import { storageKey } from "./store.ts";

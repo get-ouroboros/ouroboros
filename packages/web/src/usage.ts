@@ -1,7 +1,7 @@
 // Pane-header labels for the backend's plan usage and whether it is on pace to hit a limit,
 // with a hover/focus popover listing every limit the provider reports.
 
-import { resetIn, trajectory, type Usage, type UsageGroup, type UsageWindow, usageText } from "@zolbooo/ouroboros-protocol";
+import { resetIn, trajectory, type Usage, type UsageGroup, type UsageWindow, usageText } from "@get-ouroboros/ouroboros-protocol";
 import { el } from "./dom.ts";
 import s from "./usage.module.css";
 

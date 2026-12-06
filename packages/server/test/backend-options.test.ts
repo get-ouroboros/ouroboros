@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import type { FeedbackInput, FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
+import type { FeedbackInput, FeedbackReport } from "@get-ouroboros/ouroboros-protocol/types";
 import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { createBackend } from "../src/backends/index.ts";

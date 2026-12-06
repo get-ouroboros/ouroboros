@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { SessionSummary } from "@zolbooo/ouroboros-protocol";
+import type { SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 
 // workspaces pulls in browser-only modules; give them the globals they read at load.
 const g = globalThis as Record<string, unknown>;

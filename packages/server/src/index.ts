@@ -1,7 +1,7 @@
 // Public API of the server: sessions, the builder/simplifier loop, the agent backends, persistence and the HTTP/WebSocket
 // server. Also re-exports the protocol (types, events and helpers shared with the page).
 
-export * from "@zolbooo/ouroboros-protocol";
+export * from "@get-ouroboros/ouroboros-protocol";
 
 export { Session, FINISH_PROMPTS, CONTINUE_TURN_NOTE, formatAnswers, type BackendFactory, type RoleOption, type SessionFork, type SessionOptions } from "./session.ts";
 export { resolveWorkspace } from "./workspace.ts";

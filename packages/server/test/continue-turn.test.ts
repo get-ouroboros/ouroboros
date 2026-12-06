@@ -1,7 +1,7 @@
 // continueTurn: picking up an agent's chat turn that was stopped or cut off by a restart.
 import { expect, test } from "bun:test";
 import { CONTINUE_TURN_NOTE, Session, type SessionOptions } from "../src/session.ts";
-import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 /** A fake that can rewind (for edit): a checkpoint is how many prompts it had. */

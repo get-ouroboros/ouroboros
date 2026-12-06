@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_FILE_BYTES, MAX_FILES, type BackendKind, type FileRef } from "@zolbooo/ouroboros-protocol/types";
+import { MAX_FILE_BYTES, MAX_FILES, type BackendKind, type FileRef } from "@get-ouroboros/ouroboros-protocol/types";
 import { attachmentsRoot, fileNote, parseFiles, sanitizeFileName, saveFiles } from "../src/files.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
 import { FakeBackend } from "./fake-backend.ts";

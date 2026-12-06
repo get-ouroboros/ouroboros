@@ -4,7 +4,7 @@
 
 import { openSync, readSync, closeSync, fstatSync } from "node:fs";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentEvent, BackgroundTask, TaskStatus } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent, BackgroundTask, TaskStatus } from "@get-ouroboros/ouroboros-protocol/types";
 
 type System = Extract<SDKMessage, { type: "system" }>;
 type TaskEvent = Extract<AgentEvent, { type: "task" }>;

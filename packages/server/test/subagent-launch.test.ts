@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AgentEvent } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent } from "@get-ouroboros/ouroboros-protocol/types";
 import { subagentLaunch } from "../src/backends/claude.ts";
 import { result, Scripted } from "./scripted-query.ts";
 

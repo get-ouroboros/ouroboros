@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { MAX_FILE_BYTES, MAX_FILES, formatBytes, type FileRef } from "@zolbooo/ouroboros-protocol/types";
+import { MAX_FILE_BYTES, MAX_FILES, formatBytes, type FileRef } from "@get-ouroboros/ouroboros-protocol/types";
 import { base64Bytes, isBase64 } from "./images.ts";
 
 const MB = MAX_FILE_BYTES / 1024 / 1024;

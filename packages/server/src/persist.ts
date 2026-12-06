@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Session, SessionEvent, SessionState } from "./session.ts";
-import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseImplementer, type Role } from "@zolbooo/ouroboros-protocol/types";
+import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseImplementer, type Role } from "@get-ouroboros/ouroboros-protocol/types";
 
 export interface SavedRole {
 	/** `kind:model`. */

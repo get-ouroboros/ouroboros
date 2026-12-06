@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { isNoSuggestions, NO_SUGGESTIONS, runLoop } from "../src/loop.ts";
-import type { AgentEvent, Role } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent, Role } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 function setup() {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session, type SessionEvent, type SessionOptions } from "../src/session.ts";
 import { loadSaved, SessionStore, type SavedSession } from "../src/persist.ts";
-import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 const parseSpec = (spec: string) => {

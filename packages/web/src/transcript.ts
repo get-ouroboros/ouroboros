@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
+import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, spinner, ui } from "./dom.ts";
 import type { Taken } from "./attachments.ts";

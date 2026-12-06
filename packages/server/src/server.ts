@@ -8,7 +8,7 @@ import { SessionManager } from "./sessions.ts";
 import type { SettingsStore } from "./settings.ts";
 import { TerminalManager } from "./terminal.ts";
 import type { WakeLock } from "./wakelock.ts";
-import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@zolbooo/ouroboros-protocol/types";
+import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Largest WebSocket message: a full set of base64 images and files plus text. */
 export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_FILE_BYTES) * 4) / 3) + 1024 * 1024;
@@ -41,7 +41,7 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	feedback?: FeedbackStore;
 	/** Per-directory preferences: the page's Loop switch changes are saved there. */
 	workspacePrefs?: WorkspacePrefsStore;
-	/** Directory of the built web UI (index.html and assets/), e.g. `webDir` from @zolbooo/ouroboros-web. Unused when compiled. */
+	/** Directory of the built web UI (index.html and assets/), e.g. `webDir` from @get-ouroboros/ouroboros-web. Unused when compiled. */
 	webDir?: string;
 	/** Product name shown as the page title (default "Ouroboros"). */
 	appName?: string;

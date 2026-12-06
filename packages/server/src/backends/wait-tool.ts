@@ -2,7 +2,7 @@
 
 import { createSdkMcpServer, tool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { PeerWaitResult } from "@zolbooo/ouroboros-protocol/types";
+import type { PeerWaitResult } from "@get-ouroboros/ouroboros-protocol/types";
 
 export const WAIT_SERVER = "sessions";
 export const WAIT_TOOL = `mcp__${WAIT_SERVER}__wait_for_sessions`;

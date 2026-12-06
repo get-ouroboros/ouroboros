@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import type { PeerWaitResult } from "@zolbooo/ouroboros-protocol/types";
+import type { PeerWaitResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { ClaudeBackend, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { WAIT_NOTE, WAIT_TOOL, waitHook, waitResultText, waitTool } from "../src/backends/wait-tool.ts";
 

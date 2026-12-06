@@ -2,7 +2,7 @@
 
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { DirListing } from "@zolbooo/ouroboros-protocol/types";
+import type { DirListing } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** The most subdirectories listDirs returns. */
 const MAX_DIRS = 500;

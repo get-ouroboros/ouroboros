@@ -1,8 +1,8 @@
 // Agent Client Protocol client driving Google Antigravity through agy's built-in ACP server (`agy acp`, agy 1.5.5+),
 // or any ACP agent given by $OUROBOROS_ACP_CMD.
 
-import { isReadOnlyCommand } from "@zolbooo/ouroboros-server/backends/read-only";
-import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@zolbooo/ouroboros-server/backends/tool-detail";
+import { isReadOnlyCommand } from "@get-ouroboros/ouroboros-server/backends/read-only";
+import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-server/backends/tool-detail";
 import { homedir } from "node:os";
 import {
 	client,
@@ -22,10 +22,10 @@ import {
 	type ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
 import type { Subprocess } from "bun";
-import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, Question, QuestionAnswer, TurnResult } from "@zolbooo/ouroboros-protocol/types";
-import { OTHER_OPTION } from "@zolbooo/ouroboros-protocol/types";
-import { inputPath, parseAgyEffort, relativePath } from "@zolbooo/ouroboros-protocol/types";
-import { parseAgyUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
+import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, Question, QuestionAnswer, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
+import { OTHER_OPTION } from "@get-ouroboros/ouroboros-protocol/types";
+import { inputPath, parseAgyEffort, relativePath } from "@get-ouroboros/ouroboros-protocol/types";
+import { parseAgyUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 
 /** How long to wait for a model list the server discovers after session/new. */
 const MODEL_WAIT_MS = 5000;

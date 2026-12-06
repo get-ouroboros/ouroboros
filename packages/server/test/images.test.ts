@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { base64Bytes, parseImages } from "../src/images.ts";
 import { startServer } from "../src/server.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES, type BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import { MAX_IMAGE_BYTES, MAX_IMAGES, type BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 const PNG = { mimeType: "image/png" as const, data: "iVBORw0KGgo=" };

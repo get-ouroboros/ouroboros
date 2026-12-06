@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contextBreakdown, contextLevel, contextPercent, contextTitle, contextTokens, contextUsed, contextWindow, formatTokens } from "@zolbooo/ouroboros-protocol/context";
+import { contextBreakdown, contextLevel, contextPercent, contextTitle, contextTokens, contextUsed, contextWindow, formatTokens } from "@get-ouroboros/ouroboros-protocol/context";
 import { subagentContext } from "../src/backends/claude.ts";
 
 describe("contextUsed", () => {

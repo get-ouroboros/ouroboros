@@ -1,11 +1,11 @@
 // Shared client state: what the server last told us, plus persisted UI preferences.
 
-import { type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type Settings, type SessionSummary, type TerminalMessage } from "@zolbooo/ouroboros-protocol";
+import { type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type Role, ROLES, type SessionEvent, type SessionState, type Settings, type SessionSummary, type TerminalMessage } from "@get-ouroboros/ouroboros-protocol";
 import type { FeedbackMessage } from "./feedback.ts";
 import type { SettingsMessage } from "./settings.ts";
 import type { UpdateMessage } from "./update.ts";
 
-export { EFFORTS, ROLES } from "@zolbooo/ouroboros-protocol";
+export { EFFORTS, ROLES } from "@get-ouroboros/ouroboros-protocol";
 export const KIND_LABEL: Record<string, string> = { claude: "Claude", agy: "Antigravity" };
 
 /** Server -> client messages: session events plus the connection-only ones. */

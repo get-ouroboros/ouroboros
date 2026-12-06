@@ -6,9 +6,9 @@
       "name": "builder",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.334",
-        "@zolbooo/ouroboros-acp": "workspace:*",
-        "@zolbooo/ouroboros-server": "workspace:*",
-        "@zolbooo/ouroboros-web": "workspace:*",
+        "@get-ouroboros/ouroboros-acp": "workspace:*",
+        "@get-ouroboros/ouroboros-server": "workspace:*",
+        "@get-ouroboros/ouroboros-web": "workspace:*",
         "uqr": "^0.1.3",
       },
       "devDependencies": {
@@ -19,34 +19,34 @@
       },
     },
     "packages/acp": {
-      "name": "@zolbooo/ouroboros-acp",
+      "name": "@get-ouroboros/ouroboros-acp",
       "version": "0.1.1",
       "dependencies": {
         "@agentclientprotocol/sdk": "^2.12.0",
-        "@zolbooo/ouroboros-protocol": "workspace:*",
-        "@zolbooo/ouroboros-server": "workspace:*",
+        "@get-ouroboros/ouroboros-protocol": "workspace:*",
+        "@get-ouroboros/ouroboros-server": "workspace:*",
       },
     },
     "packages/protocol": {
-      "name": "@zolbooo/ouroboros-protocol",
+      "name": "@get-ouroboros/ouroboros-protocol",
       "version": "0.1.1",
     },
     "packages/server": {
-      "name": "@zolbooo/ouroboros-server",
+      "name": "@get-ouroboros/ouroboros-server",
       "version": "0.1.1",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.334",
-        "@zolbooo/ouroboros-protocol": "workspace:*",
+        "@get-ouroboros/ouroboros-protocol": "workspace:*",
         "zod": "^4.6.7",
       },
     },
     "packages/web": {
-      "name": "@zolbooo/ouroboros-web",
+      "name": "@get-ouroboros/ouroboros-web",
       "version": "0.1.1",
       "dependencies": {
         "@xterm/addon-fit": "^0.11.0",
         "@xterm/xterm": "^6.0.0",
-        "@zolbooo/ouroboros-protocol": "workspace:*",
+        "@get-ouroboros/ouroboros-protocol": "workspace:*",
         "uqr": "^0.1.3",
       },
       "devDependencies": {
@@ -431,13 +431,13 @@
 
     "@xterm/xterm": ["@xterm/xterm@6.0.0", "", {}, "sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg=="],
 
-    "@zolbooo/ouroboros-acp": ["@zolbooo/ouroboros-acp@workspace:packages/acp"],
+    "@get-ouroboros/ouroboros-acp": ["@get-ouroboros/ouroboros-acp@workspace:packages/acp"],
 
-    "@zolbooo/ouroboros-protocol": ["@zolbooo/ouroboros-protocol@workspace:packages/protocol"],
+    "@get-ouroboros/ouroboros-protocol": ["@get-ouroboros/ouroboros-protocol@workspace:packages/protocol"],
 
-    "@zolbooo/ouroboros-server": ["@zolbooo/ouroboros-server@workspace:packages/server"],
+    "@get-ouroboros/ouroboros-server": ["@get-ouroboros/ouroboros-server@workspace:packages/server"],
 
-    "@zolbooo/ouroboros-web": ["@zolbooo/ouroboros-web@workspace:packages/web"],
+    "@get-ouroboros/ouroboros-web": ["@get-ouroboros/ouroboros-web@workspace:packages/web"],
 
     "accepts": ["accepts@2.0.0", "", { "dependencies": { "mime-types": "^3.0.0", "negotiator": "^1.0.0" } }, "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng=="],
 

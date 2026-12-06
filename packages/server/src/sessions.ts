@@ -4,7 +4,7 @@
 import { newSessionId } from "./persist.ts";
 import type { Session, SessionFork } from "./session.ts";
 import { sep } from "node:path";
-import type { DirListing, PeerWaitResult, SessionSummary } from "@zolbooo/ouroboros-protocol/types";
+import type { DirListing, PeerWaitResult, SessionSummary } from "@get-ouroboros/ouroboros-protocol/types";
 import { listDirs, resolveWorkspace } from "./workspace.ts";
 
 export interface ManagedSession {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { FINISH_PROMPTS, formatAnswers, forwardNote, Session, type SessionEvent, type BtwEvent } from "../src/session.ts";
-import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 const parseSpec = (spec: string) => {

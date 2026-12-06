@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Session, type SessionEvent } from "../src/session.ts";
-import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 /** A fake whose conversation is its list of prompts; a checkpoint is how many there were. */

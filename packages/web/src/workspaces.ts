@@ -1,7 +1,7 @@
 // Workspaces: sessions can run in folders inside the directory the server was launched in (the root).
 // Pure helpers label and group sessions by folder for the sidebar; openFolderDialog picks a folder to start a session in.
 
-import type { ClientMessage, DirListing, SessionSummary } from "@zolbooo/ouroboros-protocol";
+import type { ClientMessage, DirListing, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { el, icon, ui } from "./dom.ts";
 import { request } from "./extend.ts";

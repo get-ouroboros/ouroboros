@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { pace, parseAgyUsage, parseLimitError, parseClaudeUsage, resetIn, trajectory, type Usage, usageText, WINDOW_MS } from "@zolbooo/ouroboros-protocol/usage";
+import { pace, parseAgyUsage, parseLimitError, parseClaudeUsage, resetIn, trajectory, type Usage, usageText, WINDOW_MS } from "@get-ouroboros/ouroboros-protocol/usage";
 
 const NOW = Date.parse("2026-12-02T10:00:00Z");
 const H = 3600_000;

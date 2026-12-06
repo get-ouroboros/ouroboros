@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AgentEvent } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent } from "@get-ouroboros/ouroboros-protocol/types";
 import { result, Scripted, sys } from "./scripted-query.ts";
 
 const usage = { input_tokens: 0, output_tokens: 0 };

@@ -1,8 +1,8 @@
 // The builder loop: build, then alternate simplifier review (correctness, then simplifications) and builder apply.
 // UI-free.
 
-import { NO_SUGGESTIONS } from "@zolbooo/ouroboros-protocol/events";
-import type { AgentEvent, Backend, Role, TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { NO_SUGGESTIONS } from "@get-ouroboros/ouroboros-protocol/events";
+import type { AgentEvent, Backend, Role, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { CORRECTNESS_CHECK } from "./review-criteria.ts";
 
 export { NO_SUGGESTIONS };

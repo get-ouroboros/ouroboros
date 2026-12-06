@@ -12,7 +12,7 @@ import {
 	MAX_FILES,
 	MAX_IMAGE_BYTES,
 	MAX_IMAGES,
-} from "@zolbooo/ouroboros-protocol";
+} from "@get-ouroboros/ouroboros-protocol";
 import s from "./composer.module.css";
 import { flash } from "./connection.ts";
 import { el, icon, ui } from "./dom.ts";

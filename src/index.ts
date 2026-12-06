@@ -27,9 +27,9 @@ import {
 	type WorkspacePrefs,
 	WorkspacePrefsStore,
 	trackChoices,
-} from "@zolbooo/ouroboros-server";
-import { webDir } from "@zolbooo/ouroboros-web";
-import { ACP_BACKENDS } from "@zolbooo/ouroboros-acp";
+} from "@get-ouroboros/ouroboros-server";
+import { webDir } from "@get-ouroboros/ouroboros-web";
+import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
 import { Updater } from "./update.ts";

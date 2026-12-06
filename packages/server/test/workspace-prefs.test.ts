@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSaved, SessionStore, trackChoices, WorkspacePrefsStore, type WorkspacePrefs } from "../src/persist.ts";
 import { Session } from "../src/session.ts";
-import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 const dirs: string[] = [];

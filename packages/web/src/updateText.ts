@@ -1,6 +1,6 @@
 // Wording for the update checker (pure, so it is unit-tested without a DOM).
 
-import type { UpdateStatus } from "@zolbooo/ouroboros-protocol";
+import type { UpdateStatus } from "@get-ouroboros/ouroboros-protocol";
 
 /** "3 minutes ago"-style age of a timestamp. */
 export function relativeTime(then: number, now = Date.now()): string {

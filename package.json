@@ -29,9 +29,9 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.334",
-    "@zolbooo/ouroboros-acp": "workspace:*",
-    "@zolbooo/ouroboros-server": "workspace:*",
-    "@zolbooo/ouroboros-web": "workspace:*",
+    "@get-ouroboros/ouroboros-acp": "workspace:*",
+    "@get-ouroboros/ouroboros-server": "workspace:*",
+    "@get-ouroboros/ouroboros-web": "workspace:*",
     "uqr": "^0.1.3"
   },
   "devDependencies": {

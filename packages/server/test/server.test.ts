@@ -7,7 +7,7 @@ import { WorkspacePrefsStore } from "../src/persist.ts";
 import { SettingsStore } from "../src/settings.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
-import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 let builder: FakeBackend | undefined;

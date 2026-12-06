@@ -2,7 +2,7 @@
 
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { OutstandingQuestion } from "@zolbooo/ouroboros-protocol/types";
+import type { OutstandingQuestion } from "@get-ouroboros/ouroboros-protocol/types";
 import { ToolCallers, toolUseIdOf } from "./tool-callers.ts";
 
 export const QUESTION_SERVER = "questions";

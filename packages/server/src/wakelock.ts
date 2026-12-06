@@ -3,7 +3,7 @@
 // it's the same unprivileged IOKit user-client call Amphetamine makes.
 
 import { dlopen, FFIType } from "bun:ffi";
-import type { GlobalSettings, WakeLockStatus } from "@zolbooo/ouroboros-protocol/types";
+import type { GlobalSettings, WakeLockStatus } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** The settings the wake lock follows (GlobalSettings and Settings both satisfy it). */
 export type WakeLockSettings = Pick<GlobalSettings, "preventSleep" | "allowClosedDisplaySleep">;

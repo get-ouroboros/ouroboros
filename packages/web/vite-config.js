@@ -1,8 +1,8 @@
 // The web UI's Vite settings as a helper, so an app that builds its own page (its index.html and entry file
-// importing "@zolbooo/ouroboros-web/src/main.ts") gets the same CSS-module naming and build options:
+// importing "@get-ouroboros/ouroboros-web/src/main.ts") gets the same CSS-module naming and build options:
 //
 //   // vite.config.ts
-//   import { defineWebConfig } from "@zolbooo/ouroboros-web/vite-config";
+//   import { defineWebConfig } from "@get-ouroboros/ouroboros-web/vite-config";
 //   export default defineWebConfig({ root: import.meta.dirname, outDir: "dist" });
 //
 // Plain JavaScript (types in vite-config.d.ts) so Node can load it from node_modules, where it will not strip types.

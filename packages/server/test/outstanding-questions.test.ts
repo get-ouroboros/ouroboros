@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { BackendKind, OutstandingQuestion } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind, OutstandingQuestion } from "@get-ouroboros/ouroboros-protocol/types";
 import { QUEUED_TEXT, QUESTION_TOOL, questionTools } from "../src/backends/question-tool.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
 import { FakeBackend } from "./fake-backend.ts";

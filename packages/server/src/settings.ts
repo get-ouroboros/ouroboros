@@ -3,7 +3,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { GlobalSettings, LaunchSettings, Settings } from "@zolbooo/ouroboros-protocol/types";
+import type { GlobalSettings, LaunchSettings, Settings } from "@get-ouroboros/ouroboros-protocol/types";
 import { appHome, envPrefix } from "./persist.ts";
 
 export type { GlobalSettings, LaunchSettings, Settings };

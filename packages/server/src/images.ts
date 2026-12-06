@@ -1,6 +1,6 @@
 // Validation of images attached to user messages (they arrive as untrusted JSON from the page).
 
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ImageAttachment, type ImageType } from "@zolbooo/ouroboros-protocol/types";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES, type ImageAttachment, type ImageType } from "@get-ouroboros/ouroboros-protocol/types";
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 

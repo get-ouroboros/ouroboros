@@ -3,7 +3,7 @@
 
 import { accessSync, chmodSync, constants, lstatSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { UpdateStatus } from "@zolbooo/ouroboros-server";
+import type { UpdateStatus } from "@get-ouroboros/ouroboros-server";
 import pkg from "../package.json" with { type: "json" };
 
 /** "zolbooo/ouroboros", from package.json's `repository` ("github:zolbooo/ouroboros"). */

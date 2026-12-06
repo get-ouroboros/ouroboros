@@ -1,6 +1,6 @@
 // Settings dialog: keep-awake and update-check options that apply to every session and launch (saved in ~/.ouroboros/settings.json).
 
-import type { GlobalSettings, Settings, WakeLockStatus } from "@zolbooo/ouroboros-protocol";
+import type { GlobalSettings, Settings, WakeLockStatus } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { $, el, ui } from "./dom.ts";
 import s from "./settings.module.css";

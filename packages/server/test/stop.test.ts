@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { CONTINUE_NOTE, HANDOVER_NOTE } from "../src/loop.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
-import type { BackendKind, TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 function setup() {

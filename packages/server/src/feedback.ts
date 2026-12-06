@@ -2,7 +2,7 @@
 
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { FEEDBACK_CATEGORIES, FEEDBACK_LIMITS, type FeedbackEntry, type FeedbackInput, type FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
+import { FEEDBACK_CATEGORIES, FEEDBACK_LIMITS, type FeedbackEntry, type FeedbackInput, type FeedbackReport } from "@get-ouroboros/ouroboros-protocol/types";
 import { appHome, envPrefix } from "./persist.ts";
 
 /** Feedback file: $<APP>_FEEDBACK_FILE, else <appHome>/feedback.jsonl (default app: OUROBOROS_FEEDBACK_FILE,

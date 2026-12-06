@@ -1,7 +1,7 @@
 // Agy (Google Antigravity) backend for Ouroboros, over the Agent Client Protocol. Register it with the server:
 // `createBackend(kind, opts, ACP_BACKENDS)`. It needs the `agy` CLI (1.5.5+) on PATH.
 
-import type { BackendRegistry } from "@zolbooo/ouroboros-server";
+import type { BackendRegistry } from "@get-ouroboros/ouroboros-server";
 import { AcpBackend } from "./backend.ts";
 
 export { AcpBackend, acpTimings } from "./backend.ts";

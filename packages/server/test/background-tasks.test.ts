@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AgentEvent } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent } from "@get-ouroboros/ouroboros-protocol/types";
 import { nextMessage } from "../src/backends/claude.ts";
 import { TaskTracker } from "../src/backends/tasks.ts";
 import { Session } from "../src/session.ts";

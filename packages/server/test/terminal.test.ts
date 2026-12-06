@@ -6,7 +6,7 @@ import { Session } from "../src/session.ts";
 import { SessionManager } from "../src/sessions.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { TerminalManager } from "../src/terminal.ts";
-import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 const newSession = (cwd = "/tmp") =>

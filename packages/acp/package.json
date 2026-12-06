@@ -1,5 +1,5 @@
 {
-  "name": "@zolbooo/ouroboros-acp",
+  "name": "@get-ouroboros/ouroboros-acp",
   "version": "0.1.1",
   "description": "Ouroboros agent backend for Google Antigravity (agy) over the Agent Client Protocol",
   "license": "Apache-2.0",
@@ -27,7 +27,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.0",
-    "@zolbooo/ouroboros-protocol": "workspace:*",
-    "@zolbooo/ouroboros-server": "workspace:*"
+    "@get-ouroboros/ouroboros-protocol": "workspace:*",
+    "@get-ouroboros/ouroboros-server": "workspace:*"
   }
 }

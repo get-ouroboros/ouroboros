@@ -1,7 +1,7 @@
 // Generates build/entry.ts, the entry point of the single-file executable (`bun run compile`).
-// See writeCompileEntry in @zolbooo/ouroboros-server.
+// See writeCompileEntry in @get-ouroboros/ouroboros-server.
 
-import { writeCompileEntry } from "@zolbooo/ouroboros-server/compile-entry";
+import { writeCompileEntry } from "@get-ouroboros/ouroboros-server/compile-entry";
 
 const root = `${import.meta.dir}/..`;
 const files = await writeCompileEntry({ entry: `${root}/src/index.ts`, webDir: `${root}/packages/web/dist`, outFile: `${root}/build/entry.ts` });

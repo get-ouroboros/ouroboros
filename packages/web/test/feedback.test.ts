@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { FeedbackEntry } from "@zolbooo/ouroboros-protocol";
+import type { FeedbackEntry } from "@get-ouroboros/ouroboros-protocol";
 
 // feedback pulls in browser-only modules; give them the globals they read at load.
 const g = globalThis as Record<string, unknown>;

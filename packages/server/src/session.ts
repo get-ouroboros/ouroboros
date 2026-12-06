@@ -4,9 +4,9 @@ import { resolve as resolvePath } from "node:path";
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseFiles, saveFiles, withFileNote } from "./files.ts";
 import { parseImages } from "./images.ts";
-import type { Usage } from "@zolbooo/ouroboros-protocol/usage";
-import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@zolbooo/ouroboros-protocol/events";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@zolbooo/ouroboros-protocol/types";
+import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
+import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 

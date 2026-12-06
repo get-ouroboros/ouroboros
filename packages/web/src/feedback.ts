@@ -1,7 +1,7 @@
 // Feedback panel: what agents filed about the harness, newest first, with a badge on its sidebar button for entries not yet seen.
 // Created on the first `feedback` message, so a server without a feedback store shows no button.
 
-import type { FeedbackEntry } from "@zolbooo/ouroboros-protocol";
+import type { FeedbackEntry } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
 import { $, el } from "./dom.ts";

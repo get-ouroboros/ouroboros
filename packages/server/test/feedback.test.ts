@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { FEEDBACK_LIMITS, type FeedbackEntry, type FeedbackReport } from "@zolbooo/ouroboros-protocol/types";
+import { FEEDBACK_LIMITS, type FeedbackEntry, type FeedbackReport } from "@get-ouroboros/ouroboros-protocol/types";
 import { FeedbackStore, feedbackPath, parseFeedbackInput } from "../src/feedback.ts";
 import { FEEDBACK_TOOL, FeedbackCallers, LIST_MAX, feedbackListTool, feedbackTool, formatFeedbackList } from "../src/backends/feedback-tool.ts";
 import { toolUseIdOf } from "../src/backends/tool-callers.ts";

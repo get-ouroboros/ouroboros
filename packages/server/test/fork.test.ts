@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
 import { SessionManager } from "../src/sessions.ts";
-import type { BackendKind } from "@zolbooo/ouroboros-protocol/types";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 /** A FakeBackend whose conversation id is its resume id, else one made up per backend. */

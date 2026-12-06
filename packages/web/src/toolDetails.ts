@@ -1,6 +1,6 @@
 // Readable rendering of a tool call's input and output for the expandable tool rows.
 
-import { isReadTool } from "@zolbooo/ouroboros-protocol";
+import { isReadTool } from "@get-ouroboros/ouroboros-protocol";
 import { el } from "./dom.ts";
 import s from "./toolDetails.module.css";
 

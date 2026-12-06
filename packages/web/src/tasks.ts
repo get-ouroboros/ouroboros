@@ -3,7 +3,7 @@
 // Subagents are not listed here: they are always in the sessions sidebar (see transcript.ts), and the stop controls
 // of their windows' title bars are made here.
 
-import type { BackgroundTask, Role } from "@zolbooo/ouroboros-protocol";
+import type { BackgroundTask, Role } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { el } from "./dom.ts";
 import type { Pane } from "./panes.ts";

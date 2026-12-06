@@ -12,8 +12,8 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../compiled.ts";
 import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.ts";
-import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@zolbooo/ouroboros-protocol/context";
-import { parseClaudeUsage, type Usage } from "@zolbooo/ouroboros-protocol/usage";
+import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@get-ouroboros/ouroboros-protocol/context";
+import { parseClaudeUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
 import { GH_READ, GIT_READ, isReadOnlyCommand } from "./read-only.ts";
 import { CORRECTNESS_CHECK } from "../review-criteria.ts";
@@ -21,7 +21,7 @@ import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook, waitServer } from "./wait-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
-import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Kept here for importers of this module; the policy lives in read-only.ts, shared by every backend. */
 export { isReadOnlyCommand };

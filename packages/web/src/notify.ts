@@ -1,4 +1,4 @@
-import type { SessionEvent, SessionSummary } from "@zolbooo/ouroboros-protocol";
+import type { SessionEvent, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { sessionId, switchSession } from "./connection.ts";
 import { cap } from "./dom.ts";
 import { pref, store } from "./store.ts";

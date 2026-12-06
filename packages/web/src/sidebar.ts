@@ -3,7 +3,7 @@
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
-import type { Role, SessionSummary } from "@zolbooo/ouroboros-protocol";
+import type { Role, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { send, sessionId, switchSession } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
 import { version } from "../package.json";

@@ -4,7 +4,7 @@ import { createSdkMcpServer, tool, type HookCallback, type Options } from "@anth
 import { ToolCallers, toolUseIdOf } from "./tool-callers.ts";
 import { z } from "zod";
 import { label } from "../feedback.ts";
-import { FEEDBACK_CATEGORIES, type FeedbackEntry, type FeedbackInput } from "@zolbooo/ouroboros-protocol/types";
+import { FEEDBACK_CATEGORIES, type FeedbackEntry, type FeedbackInput } from "@get-ouroboros/ouroboros-protocol/types";
 
 export const FEEDBACK_SERVER = "harness";
 export const FEEDBACK_TOOL = `mcp__${FEEDBACK_SERVER}__submit_feedback`;

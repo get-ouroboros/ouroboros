@@ -1,7 +1,7 @@
 // The terminal panel: a shell in the session's working directory (shared by the sessions in it), docked below the panes. The shell lives on the
 // server (it keeps running while the panel is hidden and across reloads); this is just a view onto it through xterm.
 
-import type { TerminalMessage } from "@zolbooo/ouroboros-protocol";
+import type { TerminalMessage } from "@get-ouroboros/ouroboros-protocol";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import { flash, isOnline, send, sessionId } from "./connection.ts";

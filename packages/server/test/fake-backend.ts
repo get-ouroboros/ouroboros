@@ -1,7 +1,7 @@
 // In-memory Backend for tests. Replies are scripted; "hang" waits until interrupt().
 
-import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ImplementerSettings, ModelInfo, Role, TurnResult } from "@zolbooo/ouroboros-protocol/types";
-import { parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
+import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ImplementerSettings, ModelInfo, Role, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
+import { parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type Reply = string | TurnResult | "hang" | ((prompt: string, onEvent: (e: AgentEvent) => void) => Promise<TurnResult>);
 

@@ -1,7 +1,7 @@
 // Smooth reveal of streamed assistant text: deltas are buffered and shown a few characters per frame,
 // with the newest characters fading in. The markdown is re-rendered from the revealed prefix each frame.
 
-import { NO_SUGGESTIONS } from "@zolbooo/ouroboros-protocol";
+import { NO_SUGGESTIONS } from "@get-ouroboros/ouroboros-protocol";
 import { el, icon } from "./dom.ts";
 import { renderRich } from "./markdown.ts";
 import css from "./transcript.module.css";

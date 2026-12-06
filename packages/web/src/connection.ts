@@ -1,6 +1,6 @@
 // WebSocket to the server, authenticated with the token from the page URL; reconnects with backoff.
 
-import type { ClientMessage } from "@zolbooo/ouroboros-protocol";
+import type { ClientMessage } from "@get-ouroboros/ouroboros-protocol";
 import { $ } from "./dom.ts";
 import type { ServerMessage } from "./store.ts";
 

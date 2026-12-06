@@ -2,8 +2,8 @@
 // the connection, custom client messages, and side panels opened from a header button.
 // Register before (or right after) importing "./main.ts":
 //
-//   import { addPanel, onServerMessage, onState, request, sendCustom } from "@zolbooo/ouroboros-web/src/extend.ts";
-//   import "@zolbooo/ouroboros-web/src/main.ts";
+//   import { addPanel, onServerMessage, onState, request, sendCustom } from "@get-ouroboros/ouroboros-web/src/extend.ts";
+//   import "@get-ouroboros/ouroboros-web/src/main.ts";
 //   const ws = addPanel({
 //     id: "workspace", label: "Workspace", mode: "docked",
 //     onOpen: () => save(true),
@@ -14,7 +14,7 @@
 //   onState((state) => (runButton.disabled = state.busy));
 //   const files = await request<FilesMessage>({ type: "listFiles" }); // resolves with the reply echoing its id
 
-import type { SessionState } from "@zolbooo/ouroboros-protocol";
+import type { SessionState } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { $, el, ensureShell, icon, type IconName, type IconPath, ui } from "./dom.ts";
 import s from "./extend.module.css";

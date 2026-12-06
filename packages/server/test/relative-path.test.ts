@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { relativePath } from "@zolbooo/ouroboros-protocol/types";
+import { relativePath } from "@get-ouroboros/ouroboros-protocol/types";
 
 test("relativePath: a path inside dir is shown relative to it", () => {
 	expect(relativePath("/ws/src/a.ts", "/ws")).toBe("src/a.ts");

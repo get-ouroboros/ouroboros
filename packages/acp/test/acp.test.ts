@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { AcpBackend, acpTimings, batchSummary, toolSummary } from "../src/backend.ts";
-import { createBackend } from "@zolbooo/ouroboros-server";
+import { createBackend } from "@get-ouroboros/ouroboros-server";
 import { ACP_BACKENDS } from "../src/index.ts";
-import { type AgentEvent, type BackendOptions, type Question, type QuestionAnswer, parseAgyEffort } from "@zolbooo/ouroboros-protocol/types";
+import { type AgentEvent, type BackendOptions, type Question, type QuestionAnswer, parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
 
 process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
 
@@ -202,7 +202,7 @@ test("batchSummary skips lone calls and counts unknown kinds as other", () => {
 });
 
 test("agy tool JSON: toolSummary is extracted and the rest rendered readably", async () => {
-	const { agyToolJson, agyToolOutput } = await import("@zolbooo/ouroboros-server/backends/tool-detail");
+	const { agyToolJson, agyToolOutput } = await import("@get-ouroboros/ouroboros-server/backends/tool-detail");
 	const json = JSON.stringify({ toolSummary: "List src files", output: "a.ts\nb.ts", exitCode: 0 });
 	const o = agyToolJson([{ type: "content", content: { type: "text", text: json } }]);
 	expect(o?.toolSummary).toBe("List src files");
