@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
+import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn } from "@zolbooo/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, spinner, ui } from "./dom.ts";
 import type { Taken } from "./attachments.ts";
@@ -219,8 +219,9 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 		row.querySelector(`:scope > summary .${css.name}`)!.after(badge);
 	}
 	const sum = row.querySelector<HTMLElement>(`:scope > summary .${css.summary}`)!;
-	// A read shows the file it read, not the bare tool name some backends title it with.
-	const text = (isReadTool(e.name) ? inputPath(d.input) : undefined) ?? e.summary;
+	// A read shows the file it read (relative to the session's cwd when inside it), not the bare tool name some backends title it with.
+	const readPath = isReadTool(e.name) ? inputPath(d.input) : undefined;
+	const text = (readPath && relativePath(readPath, store.state?.cwd)) ?? e.summary;
 	// The call's own description (e.g. Bash's), when the backend reports one, labels the row ahead of its command.
 	const desc = row.querySelector<HTMLElement>(`:scope > summary .${css.desc}`)!;
 	if (e.description && desc.textContent !== e.description) desc.textContent = e.description;
