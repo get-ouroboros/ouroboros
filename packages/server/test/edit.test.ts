@@ -159,13 +159,26 @@ test("editing a message into /clear resets without rewinding; with attachments a
 	expect(loopMsg(session.history(), "/clear")).toMatchObject({ loop: true, images: [IMG] });
 });
 
-test("a /clear edit is refused, conversation intact, while another pane works", async () => {
+test("a /clear edit resets only that pane, even while another pane works", async () => {
 	const { session, builder, simplifier } = setup();
 	await session.chat("builder", "one");
 	const one = loopMsg(session.history(), "one");
 	simplifier.replies.push("hang");
 	void session.chat("simplifier", "side");
-	await expect(session.edit("builder", one.mid!, "/clear")).rejects.toThrow("busy");
+	await session.edit("builder", one.mid!, "/clear");
+	expect([builder.resets, simplifier.resets]).toEqual([1, 0]);
+	expect(builder.rewinds).toEqual([]);
+	expect(users(session.history())).toEqual(["simplifier:side"]);
+	await session.stop();
+});
+
+test("a /clear-all edit is refused, conversation intact, while another pane works", async () => {
+	const { session, builder, simplifier } = setup();
+	await session.chat("builder", "one");
+	const one = loopMsg(session.history(), "one");
+	simplifier.replies.push("hang");
+	void session.chat("simplifier", "side");
+	await expect(session.edit("builder", one.mid!, "/clear-all")).rejects.toThrow("busy");
 	expect(builder.rewinds).toEqual([]);
 	expect(users(session.history())).toEqual(["builder:one", "simplifier:side"]);
 	await session.stop();
@@ -241,6 +254,26 @@ test("editing a loop message also rewinds the simplifier and drops its part in t
 	const rewound = live.find((e) => e.type === "rewound");
 	expect(rewound?.type === "rewound" && rewound.events?.some((e) => e.type === "user" && e.text === "make it")).toBe(false);
 	expect(rewound?.type === "rewound" && rewound.events?.some((e) => e.type === "user" && e.text === "side")).toBe(true);
+});
+
+test("after /clear in the simplifier, editing an earlier loop message doesn't rewind it to its old conversation", async () => {
+	const { session, builder, simplifier } = setup(true);
+	await session.startLoop("make it");
+	const held = loopMsg(session.history(), "make it");
+	expect(held.checkpoints).toEqual({ simplifier: "0" });
+	await session.chat("simplifier", "/clear");
+	// Events handed out before the reset are left as they were.
+	expect(held.checkpoints).toEqual({ simplifier: "0" });
+	const old = loopMsg(session.history(), "make it");
+	expect(old.checkpoints).toBeUndefined();
+	await session.chat("simplifier", "fresh");
+
+	await session.edit("builder", old.mid!, "make it better");
+
+	expect(builder.rewinds).toEqual(["0"]);
+	expect(simplifier.rewinds).toEqual([]);
+	// The simplifier's post-/clear chat stays.
+	expect(users(session.history())).toContain("simplifier:fresh");
 });
 
 test("a plain chat edit rewinds its own pane only, without a replay", async () => {

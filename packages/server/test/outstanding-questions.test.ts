@@ -159,3 +159,20 @@ test("a block trimmed from the history can still be resolved from a tab showing 
 	session.resolveOutstanding("builder", "o1", false);
 	expect(events).toContainEqual({ type: "outstanding-resolved", role: "builder", id: "o1", answered: false });
 });
+
+test("/clear drops the questions its pane queued but couldn't show yet", async () => {
+	const { session, builder, simplifier, events } = setup();
+	simplifier.replies = ["hang"];
+	const side = session.chat("simplifier", "think");
+	builder.replies = [async () => {
+		ask(builder, "Which db?");
+		return { text: "ok", stopReason: "end_turn" };
+	}];
+	// The simplifier still works, so the builder's question waits.
+	await session.chat("builder", "go");
+	expect(events.some((e) => e.type === "outstanding-questions")).toBe(false);
+	await session.chat("builder", "/clear");
+	await simplifier.interrupt();
+	await side;
+	expect(events.some((e) => e.type === "outstanding-questions")).toBe(false);
+});

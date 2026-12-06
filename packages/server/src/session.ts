@@ -27,9 +27,6 @@ export interface RoleOption {
 const SIMPLIFIER = "simplifier";
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** /clear resets both agents (/new opens a new session in the web client instead). */
-const isResetCommand = (text: string) => text.trim() === "/clear";
-
 /** A parsed /tag command; undefined when the text is not one. Throws the usage error for a malformed /tag. */
 function parseTagCommand(text: string): { push: boolean; name?: string } | undefined {
 	// Any whitespace may follow /tag, as the composer allows (e.g. a newline).
@@ -637,6 +634,16 @@ export class Session {
 		}
 	}
 
+	/** Runs a reset when text is one: /clear resets the role it is sent from, /clear-all every pane (/new opens a new
+	 *  session in the web client instead). Undefined when text is not a reset command or has attachments. */
+	private resetIfCommand(role: Role, text: string | undefined, attached: boolean): Promise<void> | undefined {
+		if (attached) return undefined;
+		const t = text?.trim();
+		if (t === "/clear") return this.reset(role);
+		if (t === "/clear-all") return this.reset();
+		return undefined;
+	}
+
 	/** The /tag command text holds, if any, checked for where and how it was sent; throws when it can't be sent. Only
 	 *  the primary role can tag: the other roles run read-only. */
 	private checkTag(role: Role, text: string, attached: boolean): { push: boolean; name?: string } | undefined {
@@ -664,7 +671,8 @@ export class Session {
 			if (with_.spec !== undefined && with_.spec.trim() !== `${b.kind}:${b.getModel()}`) await this.setModel(role, with_.spec);
 			if (with_.effort !== undefined && with_.effort !== this.backends[role]!.getEffort()) await this.setEffort(role, with_.effort);
 		}
-		if (isResetCommand(text) && !images && !pending) return this.reset();
+		const reset = this.resetIfCommand(role, text, !!(images || pending));
+		if (reset) return reset;
 		this.assertIdle(role);
 		if (images) {
 			await this.checkImages(role, images);
@@ -763,9 +771,10 @@ export class Session {
 		const attached = !!(old.images?.length || old.files?.length);
 		// Refuse a /tag that chat() would refuse before rewinding, so the conversation isn't lost to it.
 		const tag = this.checkTag(role, text, attached);
-		// A reset clears every conversation anyway, so there is nothing to rewind first; reset() checks that every pane
-		// is idle before changing anything.
-		if (isResetCommand(text) && !attached) return this.reset();
+		// A reset clears the conversation anyway, so there is nothing to rewind first; reset() checks that the role (/clear)
+		// or every pane (/clear-all) is idle before changing anything.
+		const reset = this.resetIfCommand(role, text, attached);
+		if (reset) return reset;
 		// A message that started a loop reruns it (a /tag goes to chat, as from the composer). The loop runs every
 		// role, so they must all be idle.
 		const rerun = old.loop && this.features.loop && !tag;
@@ -999,7 +1008,8 @@ export class Session {
 		if (task && parseTagCommand(task)) return this.chat(this.primary, task, rawImages, undefined, rawFiles);
 		const images = parseImages(rawImages);
 		const pending = parseFiles(rawFiles, this.o.cwd);
-		if (task && isResetCommand(task) && !images && !pending) return this.reset();
+		const reset = this.resetIfCommand(this.primary, task, !!(images || pending));
+		if (reset) return reset;
 		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		const typed = task?.trim() ?? "";
 		if (images) {
@@ -1213,31 +1223,47 @@ export class Session {
 		this.emitState();
 	}
 
-	async reset(): Promise<void> {
-		for (const r of this.panes) this.assertIdle(r);
+	/** Starts a fresh conversation for one role, or for every pane when no role is given. */
+	async reset(role?: Role): Promise<void> {
+		if (role !== undefined) this.assertPane(role);
+		const roles = role !== undefined ? [role] : this.panes;
+		for (const r of roles) this.assertIdle(r);
+		// A loop resume spans every role, so it is no longer valid after any reset.
 		this.interrupted = undefined;
-		this.continuable = {};
-		for (const r of this.panes) {
-			await this.btwClose(r);
-			await this.backends[r]!.reset();
-			this.steerQueue[r] = [];
-			this.afterQueue[r] = [];
-			delete this.peersSeen[r];
-			if (r === this.primary) {
-				this.lastBuilderText = undefined;
-				// The sidebar names a session by its title, else its last task: clear both or the old task shows.
-				this.lastTask = undefined;
-				this.title = undefined;
-				this.titleRequested = false;
-				this.titleSeq++;
-			}
-			this.log = this.log.filter((e) => !("role" in e) || e.role !== r);
-			for (const [id, role] of this.openOutstanding) if (role === r) this.openOutstanding.delete(id);
-			this.detailed = this.detailed.filter((e) => this.log.includes(e));
-			this.emit({ type: "cleared", role: r });
-			this.emit({ type: "info", role: r, text: "Started a fresh conversation." });
-		}
+		for (const r of roles) await this.resetRole(r);
 		this.emitState();
+	}
+
+	private async resetRole(r: Role): Promise<void> {
+		await this.btwClose(r);
+		await this.backends[r]!.reset();
+		this.steerQueue[r] = [];
+		this.afterQueue[r] = [];
+		delete this.peersSeen[r];
+		delete this.continuable[r];
+		// Questions it queued in the old conversation must not reach the fresh one.
+		this.outstanding = this.outstanding.filter((q) => q.role !== r);
+		if (r === this.primary) {
+			this.lastBuilderText = undefined;
+			// The sidebar names a session by its title, else its last task: clear both or the old task shows.
+			this.lastTask = undefined;
+			this.title = undefined;
+			this.titleRequested = false;
+			this.titleSeq++;
+		}
+		this.log = this.log.filter((e) => !("role" in e) || e.role !== r);
+		// Other roles' loop messages hold checkpoints in r's old conversation: an edit must not rewind r to one. New
+		// objects, so events already handed out by history() stay as they were.
+		this.log = this.log.map((e) => {
+			if (e.type !== "user" || e.source !== "chat" || e.checkpoints?.[r] === undefined) return e;
+			const { [r]: _, ...rest } = e.checkpoints;
+			const { checkpoints: _old, ...base } = e;
+			return Object.keys(rest).length ? { ...base, checkpoints: rest } : base;
+		});
+		for (const [id, role] of this.openOutstanding) if (role === r) this.openOutstanding.delete(id);
+		this.detailed = this.detailed.filter((e) => this.log.includes(e));
+		this.emit({ type: "cleared", role: r });
+		this.emit({ type: "info", role: r, text: "Started a fresh conversation." });
 	}
 
 	/** Models for each backend kind, cached per kind. A kind whose listing fails is left out. */

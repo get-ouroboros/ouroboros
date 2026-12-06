@@ -270,15 +270,41 @@ test("reset and close", async () => {
 	expect(builder.closed && simplifier.closed).toBe(true);
 });
 
-test("/clear resets both agents and clears their history", async () => {
+test("/clear resets only the sending agent and its history", async () => {
 	const { session, builder, simplifier, events } = setup();
 	await session.chat("builder", "hi");
 	await session.chat("simplifier", "hey");
 	await session.chat("builder", "  /clear ");
+	expect([builder.resets, simplifier.resets]).toEqual([1, 0]);
+	expect(events.filter((e) => e.type === "cleared")).toEqual([{ type: "cleared", role: "builder" }]);
+	const users = session.history().filter((e) => "role" in e && e.type === "user");
+	expect(users.map((e) => (e as { role: string }).role)).toEqual(["simplifier"]);
+	await session.chat("simplifier", "/clear");
+	expect([builder.resets, simplifier.resets]).toEqual([1, 1]);
+	expect(session.history().some((e) => "role" in e && e.type === "user")).toBe(false);
+});
+
+test("/clear-all resets both agents and clears their history", async () => {
+	const { session, builder, simplifier, events } = setup();
+	await session.chat("builder", "hi");
+	await session.chat("simplifier", "hey");
+	await session.chat("simplifier", "  /clear-all ");
 	expect([builder.resets, simplifier.resets]).toEqual([1, 1]);
 	expect(events).toContainEqual({ type: "cleared", role: "builder" });
 	expect(events).toContainEqual({ type: "cleared", role: "simplifier" });
 	expect(session.history().some((e) => "role" in e && e.type === "user")).toBe(false);
+});
+
+test("/clear works while the other agent is busy; /clear-all is refused", async () => {
+	const { session, builder, simplifier } = setup();
+	await session.chat("builder", "hi");
+	simplifier.replies.push("hang");
+	void session.chat("simplifier", "side");
+	await session.chat("builder", "/clear");
+	expect(builder.resets).toBe(1);
+	await expect(session.chat("builder", "/clear-all")).rejects.toThrow("busy");
+	expect(simplifier.resets).toBe(0);
+	await session.stop();
 });
 
 test("steer is injected into the running turn", async () => {
@@ -515,6 +541,8 @@ test("titles the session once from the first builder message, and clears it on /
 	await session.chat("builder", "and more");
 	await Bun.sleep(0);
 	expect(asked).toEqual(["build the thing"]);
+	expect(session.snapshot().title).toBe("Generated title");
+	await session.chat("simplifier", "/clear");
 	expect(session.snapshot().title).toBe("Generated title");
 	await session.chat("builder", "/clear");
 	expect(session.snapshot().title).toBeUndefined();
