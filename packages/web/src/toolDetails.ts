@@ -1,6 +1,6 @@
 // Readable rendering of a tool call's input and output for the expandable tool rows.
 
-import { isReadTool } from "@get-ouroboros/ouroboros-protocol";
+import { type AgentList, type AgentStatus, isReadTool, parseAgentList } from "@get-ouroboros/ouroboros-protocol";
 import { el } from "./dom.ts";
 import s from "./toolDetails.module.css";
 
@@ -65,7 +65,59 @@ export function renderInput(input: unknown, name?: string): HTMLElement[] {
 	return out;
 }
 
+/** The colour of each agent state's dot. */
+const STATUS_TONE: Record<AgentStatus, "active" | "idle" | "ok" | "error"> = {
+	busy: "active",
+	running: "active",
+	starting: "active",
+	idle: "idle",
+	waiting: "idle",
+	paused: "idle",
+	completed: "ok",
+	failed: "error",
+	stopped: "error",
+};
+
+/** A ListAgents result: this session, then each section's agents one per line, with the tool's own notes below. */
+function agentListBlocks(list: AgentList, input: unknown): HTMLElement[] {
+	const out: HTMLElement[] = [];
+	const cursor = isObj(input) ? str(input.cursor) : undefined;
+	if (cursor) out.push(block("Cursor", cursor));
+	if (list.self) {
+		const box = el("div");
+		const line = el("div", s.agentSelf);
+		line.append(el("span", s.agentName, list.self.name));
+		if (list.self.ref) line.append(el("span", s.agentMuted, `[${list.self.ref}]`));
+		box.append(el("div", s.label, "This session"), line);
+		out.push(box);
+	}
+	for (const sec of list.sections) {
+		const box = el("div");
+		const label = el("div", s.label, sec.title);
+		label.append(el("span", s.chip, String(sec.count)));
+		const rows = el("div", `${s.pre} ${s.agentRows}`);
+		for (const r of sec.rows) {
+			const line = el("div", s.agentRow);
+			const dot = el("span", s.agentDot);
+			dot.setAttribute("aria-hidden", "true");
+			if (r.status) dot.dataset.tone = STATUS_TONE[r.status];
+			line.append(dot, el("span", s.agentName, r.name));
+			if (r.ref) line.append(el("span", s.agentMuted, `[${r.ref}]`));
+			const rest = r.status ? [r.status, ...r.fields] : r.fields;
+			if (rest.length) line.append(el("span", s.agentMuted, rest.join(" · ")));
+			rows.append(line);
+		}
+		if (!sec.rows.length) rows.append(el("div", s.agentMuted, "none"));
+		box.append(label, rows);
+		out.push(box);
+	}
+	if (list.notes.length) out.push(el("div", s.agentNotes, list.notes.join("\n")));
+	return out;
+}
+
 export function renderDetails(input: unknown, output: string | undefined, failed: boolean, name?: string): HTMLElement[] {
+	const list = name === "ListAgents" && !failed && output ? parseAgentList(output) : undefined;
+	if (list) return agentListBlocks(list, input);
 	const parts = renderInput(input, name);
 	if (output) parts.push(block(failed ? "Error" : "Output", output, failed ? "err" : undefined));
 	if (!parts.length) parts.push(el("div", s.label, "No details reported."));

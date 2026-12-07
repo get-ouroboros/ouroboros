@@ -11,3 +11,14 @@
 .pre.del { background: color-mix(in srgb, var(--danger) 7%, var(--raised)); }
 .pre.add { background: color-mix(in srgb, var(--ok) 8%, var(--raised)); }
 .pre.err { color: var(--danger); }
+/* a ListAgents result */
+.agentSelf, .agentRow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; font-size: 12px; line-height: 1.6; }
+.agentRows { display: flex; flex-direction: column; white-space: normal; }
+.agentName { font-family: var(--mono); color: var(--text); }
+.agentMuted { color: var(--muted); }
+.agentDot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.agentDot[data-tone="active"] { background: var(--accent); }
+.agentDot[data-tone="idle"] { background: var(--muted); }
+.agentDot[data-tone="ok"] { background: var(--ok); }
+.agentDot[data-tone="error"] { background: var(--danger); }
+.agentNotes { color: var(--muted); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
