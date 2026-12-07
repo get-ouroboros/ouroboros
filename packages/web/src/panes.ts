@@ -644,9 +644,6 @@ function createPane(role: Role) {
 			// Already checked before taking the attachments, so they're never lost to a late refusal.
 			routeMessage(p, text, att);
 		});
-		// Typing in the composer jumps to the latest message, as sending does. Only real edits (typing, pasting,
-		// dictation) count: drafts restored or completions filled in by code dispatch untrusted events.
-		p.input.addEventListener("input", (ev) => ev.isTrusted && pinLog(p));
 		initCommandHighlight(input, q("mirror"));
 		const menu = initCommandMenu(p, q("menu"));
 		p.input.addEventListener("keydown", (ev) => {
@@ -657,7 +654,6 @@ function createPane(role: Role) {
 				// Option/Alt+Enter: a new line (browsers don't insert one for it themselves).
 				p.input.setRangeText("\n", p.input.selectionStart, p.input.selectionEnd, "end");
 				p.input.dispatchEvent(new Event("input", { bubbles: true }));
-				pinLog(p);
 			} else p.form.requestSubmit();
 		});
 		const showPaneModels = initPicker(p);

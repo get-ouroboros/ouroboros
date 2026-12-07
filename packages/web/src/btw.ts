@@ -243,7 +243,7 @@ function open(role: Role, host: BtwHost): Drawer {
 		log.scrollTop = log.scrollHeight;
 		lastTop = log.scrollTop;
 	};
-	/** Typing or sending jumps to the latest message and follows new output again, as in the main chat. */
+	/** Sending jumps to the latest message and follows new output again, as in the main chat. */
 	const pin = () => {
 		d.stick = true;
 		follow();
@@ -287,8 +287,6 @@ function open(role: Role, host: BtwHost): Drawer {
 		pin();
 		send({ type: "btw", role, text });
 	});
-	// Only real edits count, not values set by code.
-	input.addEventListener("input", (ev) => ev.isTrusted && pin());
 	input.addEventListener("keydown", (ev) => {
 		if (ev.key === "Enter" && !ev.shiftKey && !ev.altKey && !ev.isComposing) {
 			ev.preventDefault();
