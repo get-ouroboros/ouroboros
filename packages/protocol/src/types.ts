@@ -77,6 +77,12 @@ export const imageMimeType = (path: string): ImageType | undefined => IMAGE_EXTS
 export interface ImageAttachment {
 	mimeType: ImageType;
 	data: string;
+	/** Only in history the server replays: a content key. data is "" then, and the page loads the image from
+	 *  /event-image?token=<token>&ref=<ref>. */
+	ref?: string;
+	/** Only in replayed history: pixel size read from the image header, when it could be parsed. */
+	width?: number;
+	height?: number;
 }
 
 /** A non-image file sent with a message: base64 data (no data: prefix); mimeType may be empty. A resend may
@@ -129,8 +135,8 @@ export type AgentEvent =
 	| { type: "agent-message"; id: string; to: string; text: string; parentId?: string }
 	/** A one-line description of the tool calls in toolIds (Claude's tool_use_summary). */
 	| { type: "tool-summary"; summary: string; toolIds: string[] }
-	/** An image the agent or a tool returned. parentId: the tool call it came from, if any. */
-	| { type: "image"; mimeType: string; data: string; parentId?: string }
+	/** An image the agent or a tool returned. parentId: the tool call it came from, if any. ref, width, height: as on ImageAttachment (set only in replayed history, where data is ""). */
+	| { type: "image"; mimeType: string; data: string; parentId?: string; ref?: string; width?: number; height?: number }
 	| { type: "notice"; text: string } // retries, model fallbacks, etc.
 	/** The agent suggests the user start a new session with this prompt as its first message (suggest_new_session);
 	 *  title: a short label for it. */

@@ -2,7 +2,7 @@
 
 import { modelEffortLabel, prettyModel } from "./modelName.ts";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
-import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
+import { type Attachments, inlineImages, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send, sessionId } from "./connection.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
@@ -1780,9 +1780,27 @@ export function resendForm(role: Role, text: string, attachments: Taken, done: (
 	ok.type = "submit";
 	ok.disabled = resendLocked(role);
 	form.append(resendRow("Model", model), resendRow("Effort", effort), bar);
-	form.addEventListener("submit", (ev) => {
+	form.addEventListener("submit", async (ev) => {
 		ev.preventDefault();
-		if (resendLocked(role)) return;
+		// ok.disabled also covers a resend still fetching its images (a second submit would send twice).
+		if (ok.disabled || resendLocked(role)) return;
+		let sent = attachments;
+		if (attachments.images?.some((i) => i.ref)) {
+			ok.disabled = true;
+			let images: Taken["images"];
+			try {
+				images = await inlineImages(attachments.images);
+			} catch (err) {
+				if (!form.isConnected) return;
+				ok.disabled = resendLocked(role);
+				return flash(err instanceof Error ? err.message : String(err));
+			}
+			// Cancelled (Escape, a click away) or another session shown while fetching: send nothing.
+			if (!form.isConnected) return;
+			ok.disabled = resendLocked(role);
+			if (ok.disabled) return;
+			sent = { ...attachments, images };
+		}
 		const spec = model.value;
 		const e = effort.disabled ? undefined : (effort.value as Effort);
 		const base = agyBase(spec);
@@ -1792,7 +1810,7 @@ export function resendForm(role: Role, text: string, attachments: Taken, done: (
 			type: "chat",
 			role,
 			text,
-			...attachments,
+			...sent,
 			...(base ? { spec: e ? `${base}-${e}` : spec } : { spec, ...(e && { effort: e }) }),
 		});
 		done();

@@ -3,7 +3,7 @@
 import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, el, icon, money, spinner, ui } from "./dom.ts";
-import type { Taken } from "./attachments.ts";
+import { eventImageUrl, type Taken } from "./attachments.ts";
 import { type AgentCard, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
 import { modelEffortLabel } from "./modelName.ts";
@@ -803,14 +803,21 @@ function setStatus(row: HTMLElement, status: string) {
 const SHOWN_TYPES = new Set<string>(IMAGE_TYPES);
 
 /** One thumbnail button; clicking it opens the image full size (the viewer is loaded on first use). */
-function thumb(src: string, alt: string): HTMLButtonElement {
+function thumb(src: string, alt: string, size?: { width?: number; height?: number }): HTMLButtonElement {
 	const button = el("button", css.image);
 	button.type = "button";
 	button.title = "View full size";
 	const im = button.appendChild(el("img"));
-	im.src = src;
 	im.alt = alt;
 	im.decoding = "async";
+	if (size?.width && size.height) {
+		// Known size: frame it now so loading later shifts nothing, and let offscreen ones wait until scrolled to.
+		im.style.setProperty("--ar", String(size.width / size.height));
+		button.classList.add(css.sized);
+		im.loading = "lazy";
+	}
+	// After loading/decoding: WebKit may start an eager load as soon as src is set.
+	im.src = src;
 	im.addEventListener("load", () => {
 		// Size the frame from the image's own aspect ratio so the border hugs the picture.
 		if (im.naturalWidth && im.naturalHeight) {
@@ -823,20 +830,25 @@ function thumb(src: string, alt: string): HTMLButtonElement {
 	return button;
 }
 
-/** Image thumbnails from base64 data. */
-function imageThumbs(images: { mimeType: string; data: string }[], cls: string, label: string): HTMLElement {
+type Shot = { mimeType: string; data: string; ref?: string; width?: number; height?: number };
+
+/** An image's source: the server's URL when it came by reference (replayed history), else its inline data. */
+const shotSrc = (i: Shot) => (i.ref ? eventImageUrl(i.ref) : `data:${i.mimeType};base64,${i.data}`);
+
+/** Image thumbnails from inline data or references. */
+function imageThumbs(images: Shot[], cls: string, label: string): HTMLElement {
 	const box = el("div", cls);
 	images.forEach((img, i) => {
 		if (!SHOWN_TYPES.has(img.mimeType)) return;
-		box.append(thumb(`data:${img.mimeType};base64,${img.data}`, images.length > 1 ? `${label} ${i + 1}` : label));
+		box.append(thumb(shotSrc(img), images.length > 1 ? `${label} ${i + 1}` : label, img));
 	});
 	return box;
 }
 
 /** Show (or replace) a tool call's inline image preview, right after its row. A preview that fails to load is removed. */
-function toolPreview(d: ToolData, src: string, alt: string) {
+function toolPreview(d: ToolData, src: string, alt: string, size?: { width?: number; height?: number }) {
 	const box = el("div", `${css.images} ${css.toolPreview}`);
-	const button = box.appendChild(thumb(src, alt));
+	const button = box.appendChild(thumb(src, alt, size));
 	button.querySelector("img")!.addEventListener("error", () => {
 		box.remove();
 		if (d.preview === box) d.preview = undefined;
@@ -852,7 +864,7 @@ function agentImage(role: Role, turn: number, a: Extract<AgentEvent, { type: "im
 	const p = panes[role];
 	if (!SHOWN_TYPES.has(a.mimeType)) return;
 	const tool = a.parentId ? p.tools.get(a.parentId) : undefined;
-	if (tool) return toolPreview(tool, `data:${a.mimeType};base64,${a.data}`, `Image from ${tool.name}`);
+	if (tool) return toolPreview(tool, shotSrc(a), `Image from ${tool.name}`, a);
 	const box = imageThumbs([a], css.images, "Image from the agent");
 	const sub = a.parentId ? p.subagents.get(a.parentId) : undefined;
 	if (sub) placeIn(sub, box);

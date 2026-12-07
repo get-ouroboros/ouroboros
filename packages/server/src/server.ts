@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { compiled } from "./compiled.ts";
 import type { FeedbackStore } from "./feedback.ts";
 import { publishNtfy } from "./ntfy.ts";
+import { findEventImage, replayEvent, replayEvents } from "./replay-images.ts";
 import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
@@ -13,7 +14,7 @@ import type { WakeLock } from "./wakelock.ts";
 import type { Updater } from "./update.ts";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
-import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@get-ouroboros/ouroboros-protocol/types";
+import { IMAGE_TYPES, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Largest WebSocket message: a full set of base64 images and files plus text. */
 export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_FILE_BYTES) * 4) / 3) + 1024 * 1024;
@@ -185,6 +186,15 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				if (!img || !f || !(await f.exists())) return new Response("Not found\n", { status: 404 });
 				return new Response(f, { headers: { "Content-Type": img.mimeType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
 			}
+			if (url.pathname === "/event-image") {
+				// An image of the replayed history, by the content key the replay gave; immutable, so cacheable for good.
+				if (url.searchParams.get("token") !== token || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
+				// A ref is a content key behind the token, so it names no session: whichever has it serves it, and the
+				// browser caches it once for all.
+				const img = findEventImage(sessions.all().map((s) => s.session), url.searchParams.get("ref") ?? "");
+				if (!img || !(IMAGE_TYPES as readonly string[]).includes(img.mimeType)) return new Response("Not found\n", { status: 404 });
+				return new Response(img.bytes, { headers: { "Content-Type": img.mimeType, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
+			}
 			const file = webFile(url.pathname);
 			if (!file || req.method !== "GET") return new Response("Not found\n", { status: 404 });
 			// The compiled executable serves its embedded copy; nothing else in it is reachable by name.
@@ -229,7 +239,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				const { id, session } = sessions.get(ws.data.id);
 				ws.data.id = id;
 				sockets.add(ws);
-				ws.send(JSON.stringify({ type: "replay", events: session.history() }));
+				ws.send(JSON.stringify({ type: "replay", events: replayEvents(session, session.history()) }));
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
 				ws.send(sessionsMsg());
 				if (version) ws.send(JSON.stringify({ type: "version", version, boot }));
@@ -338,7 +348,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	const attached = new Map<string, () => void>();
 	const attach = (id: string) => {
 		const { session } = sessions.get(id);
-		const offs = [session.subscribe((e) => server.publish(topic(id), JSON.stringify(e))), session.subscribeBtw((e) => server.publish(topic(id), JSON.stringify(e)))];
+		const offs = [session.subscribe((e) => server.publish(topic(id), JSON.stringify(replayEvent(session, e)))), session.subscribeBtw((e) => server.publish(topic(id), JSON.stringify(e)))];
 		if (settings) offs.push(session.subscribe((e) => notifyPhone(id, session, e)));
 		session.startUsagePolling();
 		attached.set(id, () => {

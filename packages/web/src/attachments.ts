@@ -14,7 +14,7 @@ import {
 	MAX_IMAGES,
 } from "@get-ouroboros/ouroboros-protocol";
 import s from "./composer.module.css";
-import { flash } from "./connection.ts";
+import { flash, token } from "./connection.ts";
 import { el, icon, ui } from "./dom.ts";
 
 /** What a message carries besides its text; empty lists are left out. */
@@ -39,11 +39,26 @@ interface Item {
 const IMAGE_MB = MAX_IMAGE_BYTES / 1024 / 1024;
 const FILE_MB = MAX_FILE_BYTES / 1024 / 1024;
 
-function readBase64(file: File): Promise<string> {
+/** Where the server serves a replayed image it sent by reference instead of inline. The ref is a content hash, so the
+ *  URL names no session: one cached copy serves every session (and fork) showing the image. */
+export const eventImageUrl = (ref: string) => `/event-image?token=${encodeURIComponent(token ?? "")}&ref=${encodeURIComponent(ref)}`;
+
+/** Images ready to send back to the server: any that came as a reference are fetched and base64ed (a resend
+ *  must carry the bytes, not the empty `data` of a replayed image). */
+export function inlineImages(images: ImageAttachment[]): Promise<ImageAttachment[]> {
+	return Promise.all(images.map(async ({ mimeType, data, ref }) => {
+		if (!ref) return { mimeType, data };
+		const res = await fetch(eventImageUrl(ref));
+		if (!res.ok) throw new Error("Could not load an attached image to resend.");
+		return { mimeType, data: await readBase64(await res.blob()) };
+	}));
+}
+
+function readBase64(file: Blob): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const r = new FileReader();
 		r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
-		r.onerror = () => reject(new Error(`Could not read ${file.name || "the file"}${file.type ? "" : " (folders can't be attached)"}.`));
+		r.onerror = () => reject(new Error(`Could not read ${(file as File).name || "the file"}${file.type ? "" : " (folders can't be attached)"}.`));
 		r.readAsDataURL(file);
 	});
 }
