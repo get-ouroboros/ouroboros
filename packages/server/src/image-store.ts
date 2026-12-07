@@ -1,6 +1,10 @@
-// What names an image: its pixel size read from the header, and a content-hash ref (imageRef), plus the walk over the
-// images an event carries.
+// Saved images: each screenshot is stored once, as its own file named by its content ref, in one directory shared by
+// all sessions (<sessionsDir>/images), so history.json holds refs instead of megabytes of base64 and a fork's
+// restored history can reference its source's images. Nothing deletes sessions, so nothing collects these.
+// Also what names an image (imageRef) and the walk over the images an event carries, shared with the replay form.
 
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import type { ImageAttachment } from "@get-ouroboros/ouroboros-protocol/types";
 
@@ -73,4 +77,56 @@ export function mapEventImages(e: SessionEvent, fn: <T extends Img>(img: T) => T
 	if (e.type === "agent" && e.event.type === "image" && e.event.data) return { ...e, event: fn(e.event) };
 	if (e.type === "user" && "images" in e && e.images?.some((i) => i.data)) return { ...e, images: e.images.map((i): ImageAttachment => (i.data ? fn(i) : i)) } as SessionEvent;
 	return e;
+}
+
+const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+const REF_RE = /^[0-9a-f]{32}$/;
+
+export class ImageStore {
+	/** Refs known to be on disk, so each file is checked and written once. */
+	private known = new Set<string>();
+
+	constructor(private dir: string) {}
+
+	/** The ref form of an image ({...img, data: "", ref, width?, height?}) after saving its file. Images without
+	 *  data, or of a type this doesn't store, are returned as they are. */
+	put<T extends Img>(img: T): T & { ref?: string; width?: number; height?: number } {
+		const ext = EXT[img.mimeType];
+		if (!img.data || !ext) return img;
+		const f = imageRef(img);
+		if (!this.known.has(f.ref)) {
+			const file = join(this.dir, `${f.ref}.${ext}`);
+			if (!existsSync(file)) {
+				mkdirSync(this.dir, { recursive: true });
+				// The directory is shared by every session and process: a temp name of its own, so concurrent saves of
+				// the same image never touch each other's file.
+				const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+				try {
+					writeFileSync(tmp, Buffer.from(img.data, "base64"));
+					renameSync(tmp, file);
+				} catch (e) {
+					rmSync(tmp, { force: true });
+					throw e;
+				}
+			}
+			this.known.add(f.ref);
+		}
+		return { ...img, data: "", ...f };
+	}
+
+	/** The event with its images saved and in ref form (the same object when it has none). */
+	putEvent(e: SessionEvent): SessionEvent {
+		return mapEventImages(e, (img) => this.put(img));
+	}
+
+	/** A saved image by ref; undefined for anything but a well-formed ref or a missing file. */
+	get(ref: string): { mimeType: string; bytes: Uint8Array<ArrayBuffer> } | undefined {
+		if (!REF_RE.test(ref)) return undefined;
+		for (const [mimeType, ext] of Object.entries(EXT)) {
+			try {
+				return { mimeType, bytes: readFileSync(join(this.dir, `${ref}.${ext}`)) };
+			} catch {}
+		}
+		return undefined;
+	}
 }

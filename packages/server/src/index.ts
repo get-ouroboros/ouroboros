@@ -42,6 +42,7 @@ export {
 	workspacePrefsPath,
 	type WorkspacePrefs,
 } from "./persist.ts";
+export { ImageStore } from "./image-store.ts";
 export { SettingsStore, DEFAULT_SETTINGS, settingsPath, parseSettings } from "./settings.ts";
 export { FeedbackStore, feedbackPath, parseFeedbackInput } from "./feedback.ts";
 export { FEEDBACK_TOOL, FEEDBACK_LIST_TOOL, FEEDBACK_SERVER, FEEDBACK_NOTE, FEEDBACK_LIST_NOTE } from "./backends/feedback-tool.ts";

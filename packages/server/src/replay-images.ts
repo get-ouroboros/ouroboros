@@ -9,16 +9,22 @@ type Stored = { mimeType: string; data: string };
 /** ref -> image, per session: what /event-image serves of live images. Holds only strings already in the session's log. */
 const index = new WeakMap<Session, Map<string, Stored>>();
 
-/** A ref the page was given in a replay of the session, from its replay index (images it holds in memory). */
+/** A ref the page was given in a replay of the session, from its replay index (images it holds in memory). Images
+ *  a restored transcript already held by ref are read from the session's image store instead (Session.images). */
 export function replayImage(session: Session, ref: string): { mimeType: string; bytes: Uint8Array<ArrayBuffer> } | undefined {
 	const s = index.get(session)?.get(ref);
 	return s && { mimeType: s.mimeType, bytes: Buffer.from(s.data, "base64") };
 }
 
-/** The image a ref names, from whichever session's replay index has it. */
+/** The image a ref names: from any session's replay index first (no disk), else from each distinct saved-image
+ *  store once. */
 export function findEventImage(sessions: Session[], ref: string): { mimeType: string; bytes: Uint8Array<ArrayBuffer> } | undefined {
 	for (const s of sessions) {
 		const img = replayImage(s, ref);
+		if (img) return img;
+	}
+	for (const store of new Set(sessions.map((s) => s.images))) {
+		const img = store?.get(ref);
 		if (img) return img;
 	}
 	return undefined;

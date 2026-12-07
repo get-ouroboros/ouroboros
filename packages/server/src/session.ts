@@ -174,6 +174,8 @@ export interface SessionOptions {
 	/** Status of other sessions working in the same directory, or undefined when there are none. Prepended to an
 	 *  agent's next prompt whenever it differs from what that agent last saw. */
 	peers?: () => string | undefined;
+	/** Where images a restored transcript references by ref are read from (SessionStore.images). */
+	images?: { get(ref: string): { mimeType: string; bytes: Uint8Array<ArrayBuffer> } | undefined };
 }
 
 /** The model a kind's model-listing probe is created with. */
@@ -275,6 +277,11 @@ export class Session {
 	private btwListeners = new Set<(e: BtwEvent) => void>();
 	/** The peer note each role last received (see SessionOptions.peers). */
 	private peersSeen: Partial<Record<Role, string>> = {};
+
+	/** Where the images of a restored transcript are read from (SessionOptions.images). */
+	get images(): SessionOptions["images"] {
+		return this.o.images;
+	}
 
 	constructor(private o: SessionOptions) {
 		this.rounds = o.rounds ?? DEFAULTS.rounds;
@@ -833,7 +840,8 @@ export class Session {
 		if (!b.rewind) throw new Error(`The ${role}'s backend cannot rewind its conversation.`);
 		// Check the attachments before rewinding, so an edit they would fail doesn't cost the conversation.
 		parseFiles(old.files, this.o.cwd);
-		await this.checkImages(role, old.images);
+		const images = this.inlineImages(old.images);
+		await this.checkImages(role, images);
 		assertReady();
 		await b.rewind(old.checkpoint);
 		assertReady();
@@ -900,8 +908,19 @@ export class Session {
 		for (const fn of this.listeners) fn(rewound);
 		this.emitState();
 		for (const [r, why] of failed) this.emit({ type: "info", role: r, text: `The ${r}'s part in the edited loop stays: ${why}` });
-		if (rerun) return this.beginLoop(text.trim(), old.images, old.files);
-		await this.chat(role, text, old.images, old.hidden ? { hidden: true } : undefined, old.files);
+		if (rerun) return this.beginLoop(text.trim(), images, old.files);
+		await this.chat(role, text, images, old.hidden ? { hidden: true } : undefined, old.files);
+	}
+
+	/** A logged message's images as a backend takes them: those a restored transcript holds by ref (data "") are read
+	 *  back from the image store. Throws when one can't be, so an edit fails before it rewinds anything. */
+	private inlineImages(images: ImageAttachment[] | undefined): ImageAttachment[] | undefined {
+		return images?.map(({ mimeType, data, ref }) => {
+			if (data || !ref) return { mimeType, data };
+			const saved = this.o.images?.get(ref);
+			if (!saved) throw new Error("An image attached to that message is no longer saved, so it can't be sent again.");
+			return { mimeType, data: Buffer.from(saved.bytes).toString("base64") };
+		});
 	}
 
 	/** Prepends the peer-session note when it changed since the role last saw it. */

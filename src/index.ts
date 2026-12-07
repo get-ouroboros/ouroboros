@@ -8,6 +8,7 @@ import {
 	ROLES,
 	FeedbackStore,
 	generateTitle,
+	ImageStore,
 	loadHistory,
 	loadSaved,
 	type ServerAddress,
@@ -26,11 +27,13 @@ import {
 	Updater,
 	WakeLock,
 	saveWorkspace,
+	sessionsDir,
 	type WorkspacePrefs,
 	WorkspacePrefsStore,
 	trackChoices,
 } from "@get-ouroboros/ouroboros-server";
 import { webDir } from "@get-ouroboros/ouroboros-web";
+import { join } from "node:path";
 import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
@@ -138,6 +141,9 @@ function settingsFrom(saved: WorkspacePrefs & { research?: boolean }, flags: Cli
 
 const workspacePrefs = new WorkspacePrefsStore();
 
+/** Every session's saved screenshots, in one shared directory (content-addressed, so a fork's refs resolve too). */
+const images = new ImageStore(join(sessionsDir(), "images"));
+
 /** The transcript as its saved file holds it. */
 const historyOf = (s: Session): SavedHistory => ({ title: s.title, lastTask: s.lastTask, events: s.history() });
 
@@ -157,7 +163,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		yolo: cfg.yolo,
 		loopEnabled: settings.get().loopEnabled,
 		roles: { builder: { ...opts.builder, ...resume.builder }, simplifier: { ...opts.simplifier, ...resume.simplifier } },
-	});
+	}, undefined, images);
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
 			if (side) return createBackend(kind, { ...o, cwd: dir, readOnly: true, side, onNotice }, ACP_BACKENDS);
@@ -196,6 +202,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		generateTitle,
 		// Taken before create() uses up resume: a role whose conversation isn't resumed can't continue a turn.
 		restore: restore && { ...restore, resumed: Object.keys(resume) as Role[] },
+		images,
 		peers,
 	});
 	const savedHistory = () => historyOf(session);

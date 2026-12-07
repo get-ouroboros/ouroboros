@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session, type SessionEvent, type SessionOptions } from "../src/session.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
+import { ImageStore } from "../src/image-store.ts";
 import { FakeBackend } from "./fake-backend.ts";
+
+/** A real 1x1 PNG, so the image store can save it. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 /** A fake whose conversation is its list of prompts; a checkpoint is how many there were. */
 class RewindBackend extends FakeBackend {
@@ -479,6 +483,32 @@ test("a malformed /tag in a restored transcript does not break editing a later m
 	expect(builder.prompts).toEqual(["TWO"]);
 	expect(asked).toEqual([]);
 	expect(session.summary().title).toBe("Old title");
+});
+
+test("editing a restored message whose images were saved by ref sends them again, read back from the store", async () => {
+	const { session: old } = setup();
+	await old.chat("builder", "look", [{ mimeType: "image/png", data: PNG }]);
+	const images = new ImageStore(join(cwd, "images"));
+	const { session, builder } = setup(false, { restore: { events: old.history().map((e) => images.putEvent(e)) }, images });
+	// Plain checks: toMatchObject with expect.any() would write the matcher into the logged event.
+	const [img] = (session.history().find((e) => e.type === "user") as { images: { data: string; ref?: string }[] }).images;
+	expect(img!.data).toBe("");
+	expect(img!.ref).toMatch(/^[0-9a-f]{32}$/);
+	await session.edit("builder", mid(session, "look"), "look again");
+	expect(builder.prompts).toEqual(["look again"]);
+	expect(builder.sentImages.at(-1)).toEqual([{ mimeType: "image/png", data: PNG }]);
+});
+
+test("editing a restored message whose saved image is gone fails before rewinding anything", async () => {
+	const { session: old } = setup();
+	await old.chat("builder", "look", [{ mimeType: "image/png", data: PNG }]);
+	await old.chat("builder", "more");
+	const events = old.history().map((e) => new ImageStore(join(cwd, "images-gone")).putEvent(e));
+	rmSync(join(cwd, "images-gone"), { recursive: true, force: true });
+	const { session, builder } = setup(false, { restore: { events }, images: new ImageStore(join(cwd, "images-gone")) });
+	await expect(session.edit("builder", mid(session, "look"), "look again")).rejects.toThrow("no longer saved");
+	expect(builder.rewinds).toEqual([]);
+	expect(users(session.history())).toEqual(["builder:look", "builder:more"]);
 });
 
 test("a hidden chat message is still editable, and an edit of it stays hidden", async () => {

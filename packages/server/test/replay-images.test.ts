@@ -1,5 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { base64ImageSize, imageSize } from "../src/image-store.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
+import { base64ImageSize, ImageStore, imageSize } from "../src/image-store.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
@@ -87,6 +91,34 @@ test("replay swaps image data for refs and /event-image serves them", async () =
 	expect((await fetch(url(`ref=${img.ref}`))).status).toBe(401);
 	expect((await fetch(url(`token=secret&ref=nope`))).status).toBe(404);
 	sock.close();
+});
+
+test("a restored transcript's ref-only images are served from the session's image store", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-images-"));
+	try {
+		const images = new ImageStore(dir);
+		const saved = images.putEvent({ type: "agent", role: "builder", turn: 1, event: { type: "image", mimeType: "image/png", data } } as SessionEvent);
+		const ref = (saved as { event: { ref: string } }).event.ref;
+		const restored = new Session({
+			create: (kind, o) => new FakeBackend(kind, o.role, o.model, o.effort, [], o),
+			parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
+			cwd: "/tmp",
+			builder: { spec: "claude:opus" },
+			rounds: 1,
+			images,
+			restore: { events: [saved] },
+		});
+		const srv = startServer({ session: restored, port: 0, host: randomLocalhost(), token: "secret" });
+		try {
+			const res = await fetch(`http://${srv.host}:${srv.port}/event-image?token=secret&ref=${ref}`);
+			expect(res.status).toBe(200);
+			expect(Buffer.from(await res.arrayBuffer()).toString("base64")).toBe(data);
+		} finally {
+			srv.stop();
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("a rewound event carrying a whole history is sent in replay form", async () => {

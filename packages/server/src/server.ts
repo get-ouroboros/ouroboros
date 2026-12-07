@@ -189,8 +189,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			if (url.pathname === "/event-image") {
 				// An image of the replayed history, by the content key the replay gave; immutable, so cacheable for good.
 				if (url.searchParams.get("token") !== token || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
-				// A ref is a content key behind the token, so it names no session: whichever has it serves it, and the
-				// browser caches it once for all.
+				// A ref is a content key behind the token, so it names no session: whichever has it serves it (from memory,
+				// else from a saved-image store, which sessions usually share), and the browser caches it once for all.
 				const img = findEventImage(sessions.all().map((s) => s.session), url.searchParams.get("ref") ?? "");
 				if (!img || !(IMAGE_TYPES as readonly string[]).includes(img.mimeType)) return new Response("Not found\n", { status: 404 });
 				return new Response(img.bytes, { headers: { "Content-Type": img.mimeType, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });

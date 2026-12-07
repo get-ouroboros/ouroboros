@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { ImageStore } from "./image-store.ts";
 import type { Session, SessionEvent, SessionState } from "./session.ts";
 import { parseModelSpec } from "./backends/index.ts";
 import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseImplementer, type Role } from "@get-ouroboros/ouroboros-protocol/types";
@@ -127,6 +128,8 @@ export class SessionStore {
 	constructor(
 		init: Omit<SavedSession, "updatedAt">,
 		private dir = sessionsDir(),
+		/** Where the transcript's images are saved, once each, instead of inline in history.json. */
+		readonly images = new ImageStore(join(dir, "images")),
 	) {
 		const roles: SavedRoles = {};
 		for (const [role, r] of Object.entries(init.roles)) if (r) roles[role] = { ...r };
@@ -239,7 +242,9 @@ export class SessionStore {
 		if (!get || !this.started) return;
 		this.historySource = undefined;
 		mkdirSync(this.dir, { recursive: true });
-		writeAtomic(join(this.dir, `${this.data.id}.history.json`), get());
+		const h = get();
+		// Image files first, so a saved history never references a missing one.
+		writeAtomic(join(this.dir, `${this.data.id}.history.json`), { ...h, events: h.events.map((e) => this.images.putEvent(e)) });
 	}
 }
 
