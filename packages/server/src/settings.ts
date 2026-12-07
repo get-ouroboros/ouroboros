@@ -8,9 +8,9 @@ import { appHome, envPrefix } from "./persist.ts";
 
 export type { GlobalSettings, LaunchSettings, Settings };
 
-export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "" };
+export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "", cleanupPeriodDays: 30 };
 
-const GLOBAL_KEYS = ["preventSleep", "allowDisplaySleep", "allowClosedDisplaySleep", "checkUpdates", "ntfyUrl", "ntfyToken"] as const satisfies readonly (keyof GlobalSettings)[];
+const GLOBAL_KEYS = ["preventSleep", "allowDisplaySleep", "allowClosedDisplaySleep", "checkUpdates", "ntfyUrl", "ntfyToken", "cleanupPeriodDays"] as const satisfies readonly (keyof GlobalSettings)[];
 const LAUNCH_KEYS = ["loopEnabled"] as const satisfies readonly (keyof LaunchSettings)[];
 
 /** Global settings file: $<APP>_SETTINGS_FILE, else <appHome>/settings.json (default app: OUROBOROS_SETTINGS_FILE,
@@ -45,17 +45,27 @@ export function parseNtfyToken(v: unknown): string {
 	return s;
 }
 
-/** The values of `keys` in `v`: booleans as they are, the ntfy strings when valid; anything else is dropped. With
- *  `strict`, an invalid ntfy string throws instead (a patch from the page). */
+/** How many days to keep saved sessions: a whole number from 1 to 36500. Throws a readable Error otherwise. */
+export function parseCleanupDays(v: unknown): number {
+	if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 36500) throw new Error("Keep sessions for a whole number of days, from 1 to 36500.");
+	return v;
+}
+
+/** Validators for the non-boolean settings. */
+const PARSERS: Record<string, (v: unknown) => string | number> = { ntfyUrl: parseNtfyUrl, ntfyToken: parseNtfyToken, cleanupPeriodDays: parseCleanupDays };
+
+/** The values of `keys` in `v`: booleans as they are, the ntfy strings and the days number when valid; anything else is
+ *  dropped. With `strict`, an invalid one throws instead (a patch from the page). */
 function pick<K extends string>(v: unknown, keys: readonly K[], strict = false): Partial<Settings> {
-	const out: Record<string, boolean | string> = {};
+	const out: Record<string, boolean | string | number> = {};
 	if (!v || typeof v !== "object" || Array.isArray(v)) return out;
 	const o = v as Record<string, unknown>;
 	for (const k of keys) {
-		if (k === "ntfyUrl" || k === "ntfyToken") {
+		const parse = PARSERS[k];
+		if (parse) {
 			if (!(k in o) || (o[k] === undefined && strict)) continue;
 			try {
-				out[k] = (k === "ntfyUrl" ? parseNtfyUrl : parseNtfyToken)(o[k]);
+				out[k] = parse(o[k]);
 			} catch (e) {
 				if (strict) throw e;
 			}
@@ -64,7 +74,7 @@ function pick<K extends string>(v: unknown, keys: readonly K[], strict = false):
 	return out as Partial<Settings>;
 }
 
-/** Known keys from `v` (booleans and valid ntfy strings); anything else is dropped. */
+/** Known keys from `v` (booleans, valid ntfy strings and the days number); anything else is dropped. */
 export const parseSettings = (v: unknown): Partial<Settings> => pick(v, [...GLOBAL_KEYS, ...LAUNCH_KEYS]);
 
 export class SettingsStore {
@@ -90,7 +100,7 @@ export class SettingsStore {
 	}
 
 	/** Applies the known keys of `patch`, saves the global ones if the patch had any, and notifies subscribers.
-	 *  Throws, changing nothing, when the patch has an invalid ntfy URL or token. */
+	 *  Throws, changing nothing, when the patch has an invalid ntfy URL, token or days value. */
 	update(patch: unknown): Settings {
 		const p = pick(patch, [...GLOBAL_KEYS, ...LAUNCH_KEYS], true);
 		this.value = { ...this.value, ...p };

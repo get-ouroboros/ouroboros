@@ -2,7 +2,7 @@
 // and the transcript (event log, title, last task) the web UI replays, in <id>.history.json,
 // and the conversations /clear removed, in <id>.archive.json.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ImageStore } from "./image-store.ts";
@@ -414,4 +414,89 @@ export function trackChoices(session: Session, store: SessionStore, onChange: (p
 			if (store.update(roles, rounds, finish, implementer)) onChange({ roles, rounds, finish, implementer });
 		});
 	});
+}
+
+function read(file: string): { updatedAt?: unknown; sessions?: unknown } | undefined {
+	try {
+		const v = JSON.parse(readFileSync(file, "utf8"));
+		return v && typeof v === "object" ? v : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function rm(file: string) {
+	try {
+		unlinkSync(file);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Time of the last change: the later of the main file's `updatedAt` and the newest mtime of `files` (the history is
+ *  written more often than the main file, so a live session's history keeps it fresh). */
+function stamp(main: string, files: string[]): number {
+	let newest = Date.parse(String(read(main)?.updatedAt));
+	if (!Number.isFinite(newest)) newest = 0;
+	for (const f of files) {
+		try {
+			newest = Math.max(newest, statSync(f).mtimeMs);
+		} catch {}
+	}
+	return newest;
+}
+
+/**
+ * Deletes saved sessions not touched for `days` days from `dir`: each session's `<id>.json`, `<id>.history.json` and
+ * `<id>.archive.json` (age: the later of its `updatedAt` and its files' newest mtime), and `<id>.workspace.json` files of the same
+ * age. Never removes an id in `keep`, a session a kept or fresh workspace lists (a workspace is fresh when its file or any session it lists is), or a workspace whose sessions are
+ * kept. Other files are left alone, and so is `images/`: it is content-addressed and shared between sessions, so a
+ * file there can't be tied to one session. A file that can't be removed is skipped. Returns the removed ids
+ * (sessions and workspaces).
+ */
+export function pruneSessions(days: number, keep: Iterable<string> = [], dir = sessionsDir(), now = Date.now()): string[] {
+	const cutoff = now - days * 86_400_000;
+	const kept = new Set(keep);
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return [];
+	}
+	const SUFFIXES = [".json", ".history.json", ".archive.json"];
+	const ids = new Set<string>();
+	const workspaces = new Set<string>();
+	for (const n of names) {
+		const w = /^(.+)\.workspace\.json$/.exec(n)?.[1];
+		if (w && isValidId(w)) workspaces.add(w);
+		else {
+			const m = /^(.+?)(\.history|\.archive)?\.json$/.exec(n)?.[1];
+			if (m && isValidId(m)) ids.add(m);
+		}
+	}
+	const removed: string[] = [];
+	const sessionFiles = (id: string) => SUFFIXES.map((s) => join(dir, `${id}${s}`));
+	const sessionFresh = (id: string) => stamp(sessionFiles(id)[0]!, sessionFiles(id)) >= cutoff;
+	// Workspaces first: a kept (or fresh) workspace protects the sessions it lists.
+	const protectedIds = new Set(kept);
+	const oldWorkspaces: string[] = [];
+	for (const w of workspaces) {
+		const file = join(dir, `${w}.workspace.json`);
+		const members = read(file)?.sessions;
+		const list = Array.isArray(members) ? members.filter((s): s is string => typeof s === "string") : [];
+		if (kept.has(w) || list.some((s) => kept.has(s)) || stamp(file, [file]) >= cutoff || list.some(sessionFresh)) {
+			for (const s of list) protectedIds.add(s);
+		} else oldWorkspaces.push(w);
+	}
+	for (const id of ids) {
+		if (protectedIds.has(id)) continue;
+		if (sessionFresh(id)) continue;
+		const files = sessionFiles(id);
+		let any = false;
+		for (const f of files) if (rm(f)) any = true;
+		if (any) removed.push(id);
+	}
+	for (const w of oldWorkspaces) if (rm(join(dir, `${w}.workspace.json`))) removed.push(w);
+	return removed;
 }

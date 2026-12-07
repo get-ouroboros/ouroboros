@@ -11,6 +11,7 @@ import {
 	type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "../compiled.ts";
+import { cleanupSettings } from "./claude-settings.ts";
 import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.ts";
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@get-ouroboros/ouroboros-protocol/context";
 import { agentListSummary } from "@get-ouroboros/ouroboros-protocol/agentList";
@@ -833,6 +834,8 @@ export class ClaudeBackend implements Backend {
 			settingSources: ["user", "project", "local"],
 			systemPrompt: { type: "preset", preset: "claude_code", append },
 		};
+		const cleanup = cleanupSettings(this.opts.cleanupPeriodDays?.(), cwd);
+		if (cleanup) options.settings = cleanup;
 		const readTools = bash ? READ_ONLY_TOOLS_WITH_BASH : READ_ONLY_TOOLS;
 		if (sandbox) options.sandbox = sandbox.options;
 		if (research) {

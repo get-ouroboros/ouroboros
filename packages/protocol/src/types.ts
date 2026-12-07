@@ -297,6 +297,9 @@ export interface BackendOptions {
 	askPermission?: (req: PermissionRequest) => Promise<boolean>;
 	/** Asked when the agent poses questions; one answer per question, or undefined if the user dismissed them. */
 	askQuestion?: (questions: Question[]) => Promise<QuestionAnswer[] | undefined>;
+	/** Claude only: days Claude Code keeps its transcripts, read at each query so a changed setting applies on the next
+	 *  one. Passed as the `cleanupPeriodDays` setting, but never shorter than the user's own Claude Code setting. */
+	cleanupPeriodDays?: () => number;
 	/** Backend session to continue (Claude: SDK resume; agy: ACP session/resume or session/load). */
 	resumeSessionId?: string;
 	/** The resumed session's cumulative cost in USD as of its last result. Cost reports are cumulative over a resumed
@@ -645,6 +648,9 @@ export interface GlobalSettings {
 	ntfyUrl: string;
 	/** Access token for the ntfy server (sent as a Bearer token); "" for none. */
 	ntfyToken: string;
+	/** Days to keep saved sessions (ouroboros deletes older ones at startup) and, passed to Claude Code as its
+	 *  cleanupPeriodDays, its transcripts (never shorter than the user's own setting). A whole number, at least 1. */
+	cleanupPeriodDays: number;
 }
 /** Settings of one launch (a running server): shared by its sessions, kept in memory, never written to settings.json. */
 export interface LaunchSettings {

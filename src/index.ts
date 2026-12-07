@@ -17,6 +17,7 @@ import {
 	resolveWorkspace,
 	newSessionId,
 	parseModelSpec,
+	pruneSessions,
 	type SavedHistory,
 	type SavedRole,
 	Session,
@@ -166,7 +167,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 	}, undefined, images);
 	const session = new Session({
 		create: (kind, { side, ...o }) => {
-			if (side) return createBackend(kind, { ...o, cwd: dir, readOnly: true, side, onNotice }, ACP_BACKENDS);
+			if (side) return createBackend(kind, { ...o, cwd: dir, readOnly: true, side, onNotice, cleanupPeriodDays: () => settings.get().cleanupPeriodDays }, ACP_BACKENDS);
 			// Only the first backend made for a role continues the saved session.
 			const r = resume[o.role];
 			delete resume[o.role];
@@ -183,6 +184,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 					saveWorkspaceFile();
 				}),
 				onNotice,
+				cleanupPeriodDays: () => settings.get().cleanupPeriodDays,
 				// A failed save throws, so the agent is told its feedback was not recorded.
 				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd: dir }),
 				listFeedback: () => feedback.list(),
@@ -217,6 +219,13 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 const resumed = ROLES.filter((r) => resumeIds[r]);
 // Loop on/off: a resumed session's saved value, else the launch directory's last one.
 const settings = new SettingsStore(undefined, { loopEnabled: cfg.resume ? cfg.loopEnabled : (workspacePrefs.get(cfg.sessionCwd).loopEnabled ?? cfg.loopEnabled) });
+// Saved sessions older than the "keep sessions" setting are deleted, except the ones this launch resumes.
+try {
+	const removed = pruneSessions(settings.get().cleanupPeriodDays, [cfg.resume?.id, cfg.workspace, ...cfg.resumeMore.map((r) => r.id)].filter((id): id is string => !!id));
+	if (removed.length) printStatus(`Deleted ${removed.length} saved session${removed.length === 1 ? "" : "s"} older than ${settings.get().cleanupPeriodDays} days.`);
+} catch (e) {
+	printWarning(`could not delete old saved sessions: ${(e as Error).message}`);
+}
 const feedback = new FeedbackStore();
 const wakeLock = new WakeLock(settings.get());
 // Every session's store, including closed sessions', so all of them are flushed on exit.

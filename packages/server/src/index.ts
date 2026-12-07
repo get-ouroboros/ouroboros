@@ -26,6 +26,7 @@ export {
 	loadWorkspace,
 	loadSaved,
 	loadHistory,
+	pruneSessions,
 	newSessionId,
 	resumeHint,
 	isValidId,
