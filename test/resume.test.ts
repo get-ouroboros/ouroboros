@@ -89,6 +89,14 @@ test("parseCli: Loop starts on, or with the resumed session's value", () => {
 	expect(parseCli(["--resume", "abc123"], () => saved(cwd)).loopEnabled).toBe(true);
 });
 
+test("parseCli: --yolo is the launch flag only; a resumed session's own yolo stays on that session", () => {
+	const cwd = tmp();
+	const c = parseCli(["--resume", "abc123"], () => ({ ...saved(cwd), yolo: true }));
+	expect(c.yolo).toBe(false);
+	expect(c.resume?.yolo).toBe(true);
+	expect(parseCli(["--resume", "abc123", "--yolo"], () => saved(cwd)).yolo).toBe(true);
+});
+
 test("parseCli: --*-effort on an agy model swaps the model id's effort suffix", () => {
 	const c = parseCli(["--simplifier-model", "agy:gemini-4-neon-low", "--simplifier-effort", "high"], noLoad);
 	expect(c.simplifier).toEqual({ spec: "agy:gemini-4-neon-high" });

@@ -205,7 +205,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		remote,
 		cwd,
 		sessionCwd,
-		yolo: !!(v.yolo ?? saved?.yolo),
+		yolo: !!v.yolo,
 		open: !!v.open,
 		task: positionals.join(" ").trim(),
 		loopEnabled: saved?.loopEnabled !== false,
