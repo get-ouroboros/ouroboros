@@ -5,3 +5,6 @@ dialog.box { width: min(400px, calc(100vw - 32px)); }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 button.danger { background: var(--danger); color: var(--on-clay); border-color: transparent; font-weight: 500; }
 button.danger:hover { filter: brightness(1.08); }
+/* Shortcut hint after a button's label; hidden where there's usually no keyboard. */
+.key { margin-left: 8px; font: 11px var(--mono); opacity: .7; }
+@media (hover: none) and (pointer: coarse) { .key { display: none; } }
