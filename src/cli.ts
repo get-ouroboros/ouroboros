@@ -7,13 +7,14 @@ import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish
 
 export const DEFAULT_PORT = 4317;
 
-export const HELP = `Usage: ouroboros [rc|remote-control] [options] [task...]
+export const HELP = `Usage: ouroboros [rc|remote-control|update] [options] [task...]
 
 Starts a local web UI for a builder agent and a simplifier agent. A task given
 as arguments starts the builder loop as soon as the page connects.
 
 Commands:
   rc, remote-control           also serve the page to your tailnet over HTTPS via \`tailscale serve\` (for a phone); prints a QR code
+  update                       download and install the latest release (a source checkout reports new upstream commits); with --check, only check
 
 Options:
   --builder-model <spec>       builder model (default ${DEFAULTS.builder.kind}:${DEFAULTS.builder.model})
@@ -32,6 +33,7 @@ Options:
                                session; the id is printed when ouroboros exits
   --yolo                       skip permission prompts
   --open                       open the browser at startup
+  --check                      with update: only check for a new version, don't install it
   -v, --version                print the version and exit
   -h, --help                   show this help
 
@@ -54,6 +56,8 @@ export interface CliConfig {
 	portExplicit: boolean;
 	/** `ouroboros rc` / `remote-control`: also serve the page to the tailnet through `tailscale serve`. */
 	remote: boolean;
+	/** `ouroboros update`: update from the terminal instead of starting the app (`check`: only look, don't install). */
+	update?: { check: boolean };
 	/** The launch directory (workspace root). */
 	cwd: string;
 	/** The first session's directory: cwd, or a directory inside it when resuming a workspace session. */
@@ -110,6 +114,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 				resume: { type: "string", short: "r" },
 				yolo: { type: "boolean" },
 				open: { type: "boolean" },
+				check: { type: "boolean" },
 				version: { type: "boolean", short: "v" },
 				help: { type: "boolean", short: "h" },
 			},
@@ -121,10 +126,18 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 	// The command is the first positional, unless `--` came before it (`ouroboros -- rc …` is a task starting with rc).
 	const first = args.tokens.find((t) => t.kind === "positional" || t.kind === "option-terminator");
 	const remote = first?.kind === "positional" && (first.value === "rc" || first.value === "remote-control");
-	const positionals = remote ? args.positionals.slice(1) : args.positionals;
+	const update = first?.kind === "positional" && first.value === "update";
+	const positionals = remote || update ? args.positionals.slice(1) : args.positionals;
 	const base = { builder: { spec: "" }, simplifier: { spec: "" }, rounds: 0, finish: DEFAULTS.finish, implementer: DEFAULTS.implementer, port: 0, portExplicit: false, remote: false, cwd: "", sessionCwd: "", yolo: false, open: false, task: "", loopEnabled: true, resumeMore: [], warnings: [], folders: [], flags: {} };
 	if (v.help) return { ...base, help: true, version: false };
 	if (v.version) return { ...base, help: false, version: true };
+	if (update) {
+		if (positionals.length) throw new CliError(`update takes no task; to start a task that begins with "update", run: ouroboros -- update ${positionals.join(" ")}`);
+		const other = Object.keys(v).find((k) => k !== "check");
+		if (other) throw new CliError(`--${other} is not valid with \`ouroboros update\``);
+		return { ...base, help: false, version: false, update: { check: !!v.check } };
+	}
+	if (v.check) throw new CliError("--check is only valid with `ouroboros update`");
 
 	let saved: SavedSession | undefined;
 	let workspace: SavedWorkspace | undefined;

@@ -29,6 +29,7 @@ import {
 	RemoteControl,
 	type Tailnet,
 	Updater,
+	runUpdateCommand,
 	WakeLock,
 	saveWorkspace,
 	sessionsDir,
@@ -75,6 +76,20 @@ if (cfg.version) {
 	console.log(`ouroboros ${VERSION}`);
 	process.exit(0);
 }
+/** Binary: installs new releases. Source checkout: only reports new upstream commits. */
+function createUpdater(onInstalled: (version: string) => Promise<void>) {
+	return new Updater({
+		repo: REPO,
+		asset: "ouroboros",
+		sourceHint: "git pull && bun install && bun run build, then restart ouroboros",
+		root: `${import.meta.dir}/..`,
+		mode: isCompiled ? "binary" : "source",
+		current: PACKAGE_VERSION,
+		restart: onInstalled,
+	});
+}
+// `ouroboros update`: no server or sessions, and nothing to relaunch afterwards.
+if (cfg.update) process.exit(await runUpdateCommand(createUpdater(async () => {}), { ...cfg.update, name: "ouroboros", out: { error: printError } }));
 printBanner();
 if (cfg.help) {
 	console.log(formatHelp(HELP));
@@ -335,16 +350,8 @@ const remote = new RemoteControl();
 // While `ouroboros rc` brings remote control up before the "running" lines are out.
 let starting = cfg.remote;
 process.on("exit", () => remote.kill());
-// Binary: the page can install a new release. Source checkout: it only reports new upstream commits.
-const updater = new Updater({
-	repo: REPO,
-	asset: "ouroboros",
-	sourceHint: "git pull && bun install && bun run build, then restart ouroboros",
-	root: `${import.meta.dir}/..`,
-	mode: isCompiled ? "binary" : "source",
-	current: PACKAGE_VERSION,
-	restart: (version) => restart(`Restarting into v${version}…`),
-});
+// The page can install a new release (or report new upstream commits) and restart into it.
+const updater = createUpdater((version) => restart(`Restarting into v${version}…`));
 const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUSE";
 const serve = (p: number) =>
 	startServer({
