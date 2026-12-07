@@ -1,5 +1,6 @@
 // Saved sessions for --resume: each role's model, effort and backend session id, and the launch's Loop on/off, in ~/.ouroboros/sessions/<id>.json,
-// and the transcript (event log, title, last task) the web UI replays, in <id>.history.json.
+// and the transcript (event log, title, last task) the web UI replays, in <id>.history.json,
+// and the conversations /clear removed, in <id>.archive.json.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -109,6 +110,27 @@ export function loadHistory(id: string, dir = sessionsDir()): SavedHistory | und
 	try {
 		const h = JSON.parse(readFileSync(join(dir, `${id}.history.json`), "utf8")) as SavedHistory;
 		return Array.isArray(h?.events) ? h : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A conversation /clear removed from a session. */
+export interface ArchivedConversation {
+	role: Role;
+	clearedAt: string;
+	/** The role's backend session id of the cleared conversation, when saved. */
+	sessionId?: string;
+	spec?: string;
+	events: SessionEvent[];
+}
+
+/** The conversations a session's /clear archived, oldest first; undefined when there are none or the file can't be read. */
+export function loadArchive(id: string, dir = sessionsDir()): { conversations: ArchivedConversation[] } | undefined {
+	if (!isValidId(id)) return undefined;
+	try {
+		const a = JSON.parse(readFileSync(join(dir, `${id}.archive.json`), "utf8")) as { conversations: ArchivedConversation[] };
+		return Array.isArray(a?.conversations) ? a : undefined;
 	} catch {
 		return undefined;
 	}
@@ -232,6 +254,22 @@ export class SessionStore {
 		if (this.historyTimer) return;
 		this.historyTimer = setTimeout(() => this.flushHistory(), delayMs);
 		(this.historyTimer as { unref?: () => void }).unref?.();
+	}
+
+	/** Appends a cleared conversation to <id>.archive.json (even before the backend session has started). */
+	archive(role: Role, events: SessionEvent[]) {
+		if (!events.length) return;
+		mkdirSync(this.dir, { recursive: true });
+		const saved = this.data.roles[role];
+		const entry: ArchivedConversation = {
+			role,
+			clearedAt: new Date().toISOString(),
+			...(saved?.sessionId && { sessionId: saved.sessionId }),
+			...(saved?.spec && { spec: saved.spec }),
+			events: events.map((e) => this.images.putEvent(e)),
+		};
+		const conversations = loadArchive(this.data.id, this.dir)?.conversations ?? [];
+		writeAtomic(join(this.dir, `${this.data.id}.archive.json`), { conversations: [...conversations, entry] });
 	}
 
 	/** Writes a pending transcript now (on exit). Nothing is written before a backend session has started. */

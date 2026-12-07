@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { ImageStore } from "../src/image-store.ts";
-import { loadHistory, SessionStore } from "../src/persist.ts";
+import { loadArchive, loadHistory, SessionStore } from "../src/persist.ts";
 import { replayEvents, replayImage } from "../src/replay-images.ts";
 import { Session } from "../src/session.ts";
 import { FakeBackend } from "./fake-backend.ts";
@@ -89,4 +89,20 @@ test("flushHistory saves images as files, keeps base64 out of history.json and l
 	const img = s.images!.get(ev.event.ref)!;
 	expect(img.mimeType).toBe("image/png");
 	expect(Buffer.from(img.bytes).equals(png)).toBe(true);
+});
+
+test("archive appends cleared conversations to <id>.archive.json, images saved as files", () => {
+	const dir = join(root, "arch");
+	const store = new SessionStore({ id: "s2", cwd: "/tmp", roles: { builder: { spec: "claude:opus", sessionId: "sid1" } } }, dir);
+	expect(loadArchive("s2", dir)).toBeUndefined();
+	store.archive("builder", []);
+	expect(loadArchive("s2", dir)).toBeUndefined();
+	store.archive("builder", [{ type: "user", role: "builder", text: "one", source: "chat", ts: 5, images: [{ mimeType: "image/png", data }] }]);
+	store.archive("simplifier", [{ type: "user", role: "simplifier", text: "two", source: "chat" }]);
+	const a = loadArchive("s2", dir)!;
+	expect(a.conversations.map((c) => c.role)).toEqual(["builder", "simplifier"]);
+	expect(a.conversations[0]).toMatchObject({ sessionId: "sid1", spec: "claude:opus", events: [{ text: "one", ts: 5 }] });
+	expect(Date.parse(a.conversations[0]!.clearedAt)).toBeGreaterThan(0);
+	expect(a.conversations[1]!.sessionId).toBeUndefined();
+	expect(readFileSync(join(dir, "s2.archive.json"), "utf8")).not.toContain(data);
 });

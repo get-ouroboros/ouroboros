@@ -161,6 +161,9 @@ export interface SessionOptions {
 	/** Start with the primary agent in research mode (a restored saved session or a fork); dropped when its backend has none. */
 	research?: boolean;
 	yolo?: boolean;
+	/** Called with a role's conversation (its events) just before /clear drops it, before the backend is reset, so the
+	 *  app can keep it. Not called when the role has no events. A throwing callback is ignored. */
+	onArchive?: (a: { role: Role; events: SessionEvent[] }) => void;
 	historyLimit?: number;
 	/** Writes a short title for the task (see title.ts). Without it the session has no generated title. */
 	generateTitle?: (text: string, cwd: string) => Promise<string | undefined>;
@@ -184,6 +187,8 @@ const PROBE_MODELS: Record<BackendKind, string> = { claude: "claude-opus-5-5", a
 /** Tool events in history that keep their input/output (each up to ~8 KB). */
 const DETAILED_TOOL_EVENTS = 500;
 
+/** The notice a reset leaves in the log; archiving skips it. */
+const FRESH_CONVERSATION_TEXT = "Started a fresh conversation.";
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The number in a prefixed id such as "p12" (0 when there is none). */
@@ -1340,6 +1345,15 @@ export class Session {
 
 	private async resetRole(r: Role): Promise<void> {
 		await this.btwClose(r);
+		// The housekeeping a previous reset left (its cleared marker and notice) is not part of the conversation.
+		const gone = this.log.filter((e) => "role" in e && e.role === r && e.type !== "cleared" && !(e.type === "info" && e.text === FRESH_CONVERSATION_TEXT));
+		if (gone.length) {
+			try {
+				this.o.onArchive?.({ role: r, events: gone });
+			} catch {
+				// Archiving is best effort: it must not stop the reset.
+			}
+		}
 		await this.backends[r]!.reset();
 		this.steerQueue[r] = [];
 		this.afterQueue[r] = [];
@@ -1368,7 +1382,7 @@ export class Session {
 		for (const [id, role] of this.openOutstanding) if (role === r) this.openOutstanding.delete(id);
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));
 		this.emit({ type: "cleared", role: r });
-		this.emit({ type: "info", role: r, text: "Started a fresh conversation." });
+		this.emit({ type: "info", role: r, text: FRESH_CONVERSATION_TEXT });
 	}
 
 	/** Models for each backend kind, cached per kind. A kind whose listing fails is left out. */

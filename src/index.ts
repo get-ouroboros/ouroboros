@@ -199,6 +199,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		implementer: opts.implementer,
 		research: opts.research,
 		yolo: cfg.yolo,
+		onArchive: ({ role, events }) => safeSave(() => store.archive(role, events)),
 		generateTitle,
 		// Taken before create() uses up resume: a role whose conversation isn't resumed can't continue a turn.
 		restore: restore && { ...restore, resumed: Object.keys(resume) as Role[] },

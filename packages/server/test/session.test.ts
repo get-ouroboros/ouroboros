@@ -8,7 +8,7 @@ const parseSpec = (spec: string) => {
 	return { kind, model };
 };
 
-function setup(historyLimit?: number, generateTitle?: (text: string, cwd: string) => Promise<string | undefined>) {
+function setup(historyLimit?: number, generateTitle?: (text: string, cwd: string) => Promise<string | undefined>, onArchive?: (a: { role: string; events: SessionEvent[] }) => void) {
 	const created: FakeBackend[] = [];
 	const session = new Session({
 		create: (kind, o) => {
@@ -23,6 +23,7 @@ function setup(historyLimit?: number, generateTitle?: (text: string, cwd: string
 		rounds: 2,
 		historyLimit,
 		generateTitle,
+		onArchive,
 	});
 	const events: SessionEvent[] = [];
 	session.subscribe((e) => events.push(noTs(e)));
@@ -941,6 +942,40 @@ test("a hidden /after is a hidden chat when idle, and a hidden queued steer when
 	expect(simplifier.prompts.at(-1)).toBe("later quietly\n\nlater loudly");
 });
 
+test("/clear hands the cleared role's events to onArchive before the backend resets; other roles stay", async () => {
+	const archived: { role: string; events: SessionEvent[]; resets: number }[] = [];
+	let builder!: FakeBackend;
+	const s = setup(undefined, undefined, (a) => archived.push({ ...a, resets: builder.resets }));
+	builder = s.builder;
+	await s.session.chat("builder", "hi");
+	await s.session.chat("simplifier", "hey");
+	await s.session.chat("builder", "/clear");
+	expect(archived.length).toBe(1);
+	expect(archived[0]!.role).toBe("builder");
+	expect(archived[0]!.resets).toBe(0);
+	expect(archived[0]!.events.every((e) => "role" in e && e.role === "builder")).toBe(true);
+	expect(archived[0]!.events.some((e) => e.type === "user" && e.text === "hi")).toBe(true);
+	expect(s.session.history().some((e) => e.type === "user" && e.text === "hey")).toBe(true);
+});
+
+test("/clear-all archives each pane, skips empty ones, and survives a throwing callback", async () => {
+	const roles: string[] = [];
+	const s = setup(undefined, undefined, (a) => {
+		roles.push(a.role);
+		throw new Error("disk full");
+	});
+	await s.session.chat("builder", "hi");
+	await s.session.chat("builder", "/clear-all");
+	expect(roles).toEqual(["builder"]);
+	expect([s.builder.resets, s.simplifier.resets]).toEqual([1, 1]);
+	const s2 = setup(undefined, undefined, (a) => roles.push(a.role));
+	await s2.session.chat("builder", "a");
+	await s2.session.chat("simplifier", "b");
+	roles.length = 0;
+	await s2.session.chat("simplifier", "/clear-all");
+	expect(roles.toSorted()).toEqual(["builder", "simplifier"]);
+});
+
 test("emitted events carry ts and merged deltas keep the first one", async () => {
 	const { session, builder } = setup();
 	const events: SessionEvent[] = [];
@@ -962,3 +997,18 @@ test("emitted events carry ts and merged deltas keep the first one", async () =>
 	expect(merged[0]!.ts).toBe(live[0]!.ts);
 });
 
+
+test("/clear archives only the conversation: a repeat clear archives nothing, and no stale markers leak in", async () => {
+	const archived: { role: string; events: SessionEvent[] }[] = [];
+	const s = setup(undefined, undefined, (a) => archived.push(a));
+	await s.session.chat("builder", "one");
+	await s.session.chat("builder", "/clear");
+	await s.session.chat("builder", "/clear");
+	expect(archived.length).toBe(1);
+	await s.session.chat("builder", "two");
+	await s.session.chat("builder", "/clear");
+	expect(archived.length).toBe(2);
+	const second = archived[1]!.events;
+	expect(second.some((e) => e.type === "user" && e.text === "two")).toBe(true);
+	expect(second.some((e) => e.type === "cleared" || (e.type === "info" && e.text === "Started a fresh conversation."))).toBe(false);
+});
