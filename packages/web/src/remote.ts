@@ -10,7 +10,10 @@ let badge: HTMLElement | undefined;
 /** Shows the badge for url, or hides it when remote control is off (url undefined). */
 export function renderRemote(url: string | undefined) {
 	if (!url) {
-		if (badge) badge.hidden = true;
+		if (badge) {
+			badge.hidden = true;
+			badge.classList.remove(s.open!);
+		}
 		return;
 	}
 	if (!badge) {

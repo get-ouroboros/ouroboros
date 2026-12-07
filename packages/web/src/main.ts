@@ -253,6 +253,8 @@ if (token) {
 		open: () => {
 			// The server may have restarted without onRestart; a restartable one says so again right away.
 			store.restartable = false;
+			// A live server sends the remote message right after; without it the badge from before is stale.
+			renderRemote(undefined);
 			send({ type: "listModels" });
 			terminalConnected();
 			notifyConnection(true);
