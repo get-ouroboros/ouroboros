@@ -15,13 +15,17 @@ export const QUESTION_NOTE =
 
 const DESCRIPTION =
 	"Queue a question for the user. It is not answered now: the user sees all queued questions once the current loop " +
-	"(or turn) finishes. Use it for non-blocking questions; state the assumption you made in context, then continue " +
-	"with your best judgment.";
+	"(or turn) finishes. Use it for non-blocking questions; give what you are doing meanwhile in assumption (why, in " +
+	"context), then continue with your best judgment.";
 
 const shape = {
 	question: z.string().describe("The question for the user"),
-	context: z.string().optional().describe("Why you ask, and what you assumed meanwhile"),
-	options: z.array(z.string()).optional().describe("Possible answers you suggest"),
+	context: z.string().optional().describe("Why you ask, and the reasoning behind your assumption"),
+	assumption: z
+		.string()
+		.optional()
+		.describe('What you are doing meanwhile, as a short imperative the user can accept as is (e.g. "Use Postgres")'),
+	options: z.array(z.string()).optional().describe("Alternative answers you suggest (other than your assumption)"),
 };
 
 export const QUEUED_TEXT = "Question queued; the user will see it when the work finishes. Continue with your best judgment.";
@@ -38,8 +42,17 @@ export function questionTools(onQuestion: (q: Omit<OutstandingQuestion, "role">)
 		if (!question) return { content: [{ type: "text", text: "Question not queued: the question is empty." }], isError: true };
 		const { subagent } = callers.take(args, toolUseIdOf(extra));
 		const context = args.context?.trim();
-		const options = args.options?.map((o) => o.trim()).filter(Boolean);
-		onQuestion({ question, ...(context && { context }), ...(options?.length && { options }), ...(subagent && { subagent }) });
+		const assumption = args.assumption?.trim();
+		// An option repeating the assumption would duplicate the "keep assumption" button: drop it.
+		const kept = assumption?.toLowerCase();
+		const options = args.options?.map((o) => o.trim()).filter((o) => o && o.toLowerCase() !== kept);
+		onQuestion({
+			question,
+			...(context && { context }),
+			...(assumption && { assumption }),
+			...(options?.length && { options }),
+			...(subagent && { subagent }),
+		});
 		return { content: [{ type: "text", text: QUEUED_TEXT }] };
 	});
 	return {

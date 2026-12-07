@@ -962,7 +962,7 @@ function forwardButton(role: Role, reply: string): HTMLElement {
 	return bar;
 }
 
-/** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. Each can be answered, left empty or marked "Keep assumption" (the agent's assumption stands; it is told nothing). */
+/** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. Each can be answered, left empty or marked "<assumption> (keep assumption)" (the agent's assumption stands; it is told nothing). */
 function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string): HTMLElement {
 	const box = el("form", css.outstanding);
 	if (id) box.id = `outstanding-${id}`;
@@ -977,7 +977,7 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string
 		answer.rows = 1;
 		answer.setAttribute("aria-label", `Answer to: ${q.question}`);
 		const ul = el("ul", css.outstandingOptions);
-		const keep = el("button", `${css.outstandingPick} ${css.outstandingKeep}`, "Keep assumption");
+		const keep = el("button", `${css.outstandingPick} ${css.outstandingKeep}`, q.assumption ? `${q.assumption} (keep assumption)` : "Keep assumption");
 		keep.type = "button";
 		keep.title = "The agent's assumption is fine: tell it nothing";
 		const setKept = (on: boolean) => {

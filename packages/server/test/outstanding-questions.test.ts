@@ -11,20 +11,23 @@ const signal = { signal: new AbortController().signal };
 test("submit_question queues the question with its subagent and tells the agent to carry on", async () => {
 	const got: Omit<OutstandingQuestion, "role">[] = [];
 	const t = questionTools((q) => void got.push(q));
-	const call = (args: { question: string; context?: string; options?: string[] }, extra: unknown) =>
-		t.tool.handler({ context: undefined, options: undefined, ...args }, extra);
+	const call = (args: { question: string; context?: string; assumption?: string; options?: string[] }, extra: unknown) =>
+		t.tool.handler({ context: undefined, assumption: undefined, options: undefined, ...args }, extra);
 	await t.hook(hookCall("toolu_1", "Use tabs?"), "toolu_1", signal);
-	const r = await call({ question: " Use tabs? ", context: "", options: ["yes", " ", "no"] }, { _meta: { "claudecode/toolUseId": "toolu_1" } });
+	const r = await call(
+		{ question: " Use tabs? ", context: "", assumption: " Use tabs ", options: ["yes", " ", "no"] },
+		{ _meta: { "claudecode/toolUseId": "toolu_1" } },
+	);
 	expect(r).toEqual({ content: [{ type: "text", text: QUEUED_TEXT }] });
 	// No tool_use id: matched by the trimmed question.
 	await t.hook(hookCall("toolu_2", " Which db? "), "toolu_2", signal);
-	await call({ question: "Which db?" }, {});
-	// No hook note: the session's own agent.
-	await call({ question: "Mine?" }, {});
+	await call({ question: "Which db?", assumption: " " }, {});
+	// No hook note: the session's own agent. An option repeating the assumption is dropped.
+	await call({ question: "Mine?", assumption: "Use Postgres", options: [" use postgres ", "Use SQLite"] }, {});
 	expect(got).toEqual([
-		{ question: "Use tabs?", options: ["yes", "no"], subagent: "implementer" },
+		{ question: "Use tabs?", assumption: "Use tabs", options: ["yes", "no"], subagent: "implementer" },
 		{ question: "Which db?", subagent: "implementer" },
-		{ question: "Mine?" },
+		{ question: "Mine?", assumption: "Use Postgres", options: ["Use SQLite"] },
 	]);
 	expect((await call({ question: "  " }, {})).isError).toBe(true);
 	expect(got.length).toBe(3);

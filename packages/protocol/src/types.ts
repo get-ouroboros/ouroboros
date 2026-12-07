@@ -237,6 +237,8 @@ export interface OutstandingQuestion {
 	question: string;
 	/** Why the agent asks, or what it assumed meanwhile. */
 	context?: string;
+	/** What the agent does meanwhile, as a short imperative ("Use Postgres"): the "keep assumption" answer. */
+	assumption?: string;
 	/** Possible answers the agent suggests. */
 	options?: string[];
 	/** The session's agent that asked (for a subagent's question, the agent that started it). */
