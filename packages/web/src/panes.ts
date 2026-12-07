@@ -1,5 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
+import { completeImplementer, implementerModelChoices, implementerModelName } from "./implementerModels.ts";
 import { modelEffortLabel, prettyModel } from "./modelName.ts";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
 import { type Attachments, inlineImages, initAttachments, type Taken } from "./attachments.ts";
@@ -41,7 +42,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
-	{ name: "/implementer", hint: "Show or set the implementer subagents' model and effort; /implementer <model> [effort]", arg: true, complete: implementerChoices },
+	{ name: "/implementer", hint: "Show or set the implementer subagents' model and effort; /implementer <model> [effort]", arg: true, complete: implementerChoices, twoWords: true },
 	// Below /model so that "/m" still completes to it first.
 	{ name: "/multi-commit", aliases: ["/mc"], hint: "Finish loops with a series of atomic commits, one concern each", finish: "multi" },
 	{ name: "/pr", hint: "Finish loops by opening a pull request", finish: "pr" },
@@ -1159,10 +1160,7 @@ function modelChoices(role: Role, typed: string): { name: string; hint: string }
 	const sub = /^implementer\s+(\S*)$/.exec(typed);
 	if (sub) {
 		if (!impl) return [];
-		const models = IMPLEMENTER_MODELS.some((m) => m.id === impl.model) ? [...IMPLEMENTER_MODELS] : [...IMPLEMENTER_MODELS, { id: impl.model, label: impl.model }];
-		return models
-			.filter((m) => m.id.includes(sub[1]!) || m.label.toLowerCase().includes(sub[1]!))
-			.map((m) => ({ name: `implementer ${m.id}`, hint: `Implementer model: ${m.label}${m.id === impl.model ? " (current)" : ""}` }));
+		return implementerModelChoices(sub[1]!, impl.model, store.models.claude ?? []).map((m) => ({ name: `implementer ${m.name}`, hint: `Implementer model: ${m.hint}` }));
 	}
 	if (/\s/.test(typed)) return [];
 	const current = store.state?.roles[role]?.spec;
@@ -1186,21 +1184,17 @@ function effortChoices(role: Role, typed: string): { name: string; hint: string 
 		.map((e) => ({ name: e, hint: `${e === r.effort ? "Current effort" : "Effort"} for ${label}` }));
 }
 
-/** "/implementer" completions: the models, and the efforts. */
+/** "/implementer" completions: the models and efforts; after a model, its effort. */
 function implementerChoices(role: Role, typed: string): { name: string; hint: string }[] {
 	const cur = store.state?.implementer;
-	if (role !== primaryRole() || !cur) return [];
-	return [
-		...IMPLEMENTER_MODELS.map((m) => ({ name: m.id, hint: `${m.label}${m.id === cur.model ? " (current)" : ""}` })),
-		...EFFORTS.map((e) => ({ name: e, hint: `Effort${e === cur.effort ? " (current)" : ""}` })),
-	].filter((x) => x.name.startsWith(typed));
+	return role === primaryRole() && cur ? completeImplementer(typed, cur, store.models.claude ?? []) : [];
 }
 
 /** The effort named `w`, if any. */
 const asEffort = (w?: string) => EFFORTS.find((e) => e === w);
 
-/** An implementer model's display name: a listed alias's label, else the id itself. */
-const implementerModelLabel = (id: string) => IMPLEMENTER_MODELS.find((m) => m.id === id)?.label ?? id;
+/** An implementer model's display name: an alias's label, else the listed name, else the prettified id. */
+const implementerModelLabel = (id: string) => implementerModelName(id, store.models.claude ?? []);
 
 /** "Sonnet \u00b7 medium" (sep overrides the dot). */
 const implementerLabel = (i: ImplementerSettings, sep = " \u00b7 ") => `${implementerModelLabel(i.model)}${sep}${i.effort}`;
