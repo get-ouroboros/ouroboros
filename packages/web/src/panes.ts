@@ -13,7 +13,7 @@ import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
-import { request } from "./extend.ts";
+import { type Reply, request, RequestRejected } from "./extend.ts";
 import { confirmDialog } from "./confirm.ts";
 import tr from "./transcript.module.css";
 import type { StopControls } from "./tasks.ts";
@@ -47,7 +47,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/pr", hint: "Finish loops by opening a pull request", finish: "pr" },
 	// No arg flag: picking /tag leaves no space, so Enter sends it rather than picking "push"; a typed space offers it.
 	{ name: "/tag", hint: "Ask the builder to tag the current commit; /tag push also pushes it, /tag [push] <name> names it", complete: tagChoices },
-	{ name: "/remote-control", aliases: ["/rc"], hint: "Serve this page to your tailnet for a phone" },
+	{ name: "/remote-control", aliases: ["/rc"], hint: "Serve this page to your tailnet for a phone; /rc off stops it", complete: remoteChoices },
 ];
 /** The command a typed word names, by its name or one of its aliases. */
 function findCommand(word: string) {
@@ -581,11 +581,21 @@ function createPane(role: Role) {
 				pinLog(p);
 				return send({ type: "chat", role, text });
 			}
-			if (text === "/rc" || text === "/remote-control") {
+			const rc = /^\/(?:rc|remote-control)(?:\s+([\s\S]*))?$/i.exec(text);
+			if (rc) {
+				const arg = (rc[1] ?? "").trim().toLowerCase();
+				if (arg !== "" && arg !== "on" && arg !== "off") return flash("Usage: /rc [off]");
 				if (!isOnline()) return;
+				const off = arg === "off";
+				// Opened through the proxy, turning it off drops this page's own connection.
+				if (off && location.protocol === "https:") {
+					const ok = await confirmDialog({ title: "Turn off remote control?", body: "This page is open through it, so it will disconnect.", confirmLabel: "Turn off" });
+					if (!ok || !isOnline()) return;
+				}
 				p.input.value = "";
+				p.input.dispatchEvent(new Event("input", { bubbles: true }));
 				pinLog(p);
-				return enableRemoteControl(p.log, text);
+				return off ? disableRemoteControl(p.log, text) : enableRemoteControl(p.log, text);
 			}
 			if (text === "/restart" && store.restartable) {
 				if (!isOnline()) return;
@@ -1197,6 +1207,11 @@ const implementerLabel = (i: ImplementerSettings, sep = " \u00b7 ") => `${implem
 /** /tag's argument: "push" (a tag name is typed freely). */
 function tagChoices(_role: Role, typed: string): { name: string; hint: string }[] {
 	return "push".startsWith(typed) ? [{ name: "push", hint: "Create the tag and push it" }] : [];
+}
+
+/** /rc's argument: "off" (turns remote control off; "on" is the bare command's synonym, not offered). */
+function remoteChoices(_role: Role, typed: string): { name: string; hint: string }[] {
+	return "off".startsWith(typed) ? [{ name: "off", hint: "Stop serving this page to your tailnet" }] : [];
 }
 
 /** Claude takes a separate effort; agy encodes it as a model id suffix (gemini-4-neon-high). */
@@ -1835,44 +1850,59 @@ export function resendLocked(role: Role): boolean {
 	return !isOnline() || !state?.roles[role] || state.roles[role].turn != null || !!state.loop;
 }
 
-/** /restart: the server restarts; the socket then reconnects to the new process and the page reloads. */
-async function restartHarness(log: HTMLElement, command: string) {
+/** Appends a slash command's user bubble and a pending notice to the log; runs the request and returns the notice with the outcome. */
+/** Shows a slash command and a pending notice in the log, then runs its request. error: why it failed, from a
+ *  thrown error or the reply's own error field; rejected: the server refused it (RequestRejected). */
+async function runCommand<R extends { type: string; error?: string }>(
+	log: HTMLElement,
+	command: string,
+	pending: string,
+	msg: ClientMessage,
+	timeoutMs: number,
+): Promise<{ note: HTMLElement; reply?: Reply<R>; error?: string; rejected: boolean }> {
 	const said = el("div", `${tr.userWrap} ${tr.msg}`);
 	said.append(el("div", tr.user, command));
-	const note = el("div", tr.notice, "Restarting…");
+	const note = el("div", tr.notice, pending);
 	log.append(said, note);
-	let r: { error?: string };
 	try {
-		r = await request<Extract<ServerMessage, { type: "restarted" }>>({ type: "restart" } satisfies ClientMessage, { timeoutMs: 300_000 });
+		const reply = await request<R>(msg, { timeoutMs });
+		return { note, reply, error: reply.error, rejected: false };
 	} catch (e) {
-		r = { error: e instanceof Error ? e.message : String(e) };
+		return { note, error: e instanceof Error ? e.message : String(e), rejected: e instanceof RequestRejected };
 	}
-	if (r.error) {
-		note.className = tr.error!;
-		note.textContent = `Restart failed: ${r.error}`;
-	}
+}
+
+/** Turns a command's pending notice into an error. */
+function failNote(note: HTMLElement, text: string) {
+	note.className = tr.error!;
+	note.textContent = text;
+}
+
+/** /restart: the server restarts; the socket then reconnects to the new process and the page reloads. */
+async function restartHarness(log: HTMLElement, command: string) {
+	const { note, error } = await runCommand<Extract<ServerMessage, { type: "restarted" }>>(log, command, "Restarting…", { type: "restart" }, 300_000);
+	if (error) failNote(note, `Restart failed: ${error}`);
+}
+
+/** /rc off: asks the server to stop serving the page on the tailnet, then reports it in the log. */
+async function disableRemoteControl(log: HTMLElement, command: string) {
+	const { note, error, rejected } = await runCommand<Extract<ServerMessage, { type: "remoteDisabled" }>>(log, command, "Turning off remote control…", { type: "disableRemote" }, 60_000);
+	// The server answers after the proxy stopped, which closes this page's own socket when it was opened through it.
+	if (error && !rejected && location.protocol === "https:" && !isOnline()) {
+		note.textContent = "Remote control off. This page was open through it, so it disconnected.";
+	} else if (error) failNote(note, `Turning off remote control failed: ${error}`);
+	else note.textContent = "Remote control off.";
 }
 
 /** /rc: asks the server to serve the page on the tailnet, then shows the Phone URL (or why not) in the log. */
 async function enableRemoteControl(log: HTMLElement, command: string) {
-	const said = el("div", `${tr.userWrap} ${tr.msg}`);
-	said.append(el("div", tr.user, command));
-	const note = el("div", tr.notice, "Starting remote control…");
-	log.append(said, note);
-	let r: { url?: string; error?: string };
-	try {
-		r = await request<Extract<ServerMessage, { type: "remoteEnabled" }>>({ type: "enableRemote" } satisfies ClientMessage, { timeoutMs: 60_000 });
-	} catch (e) {
-		r = { error: e instanceof Error ? e.message : String(e) };
-	}
-	if (r.url) {
-		const a = el("a", null, r.url);
-		a.href = r.url;
+	const { note, reply, error } = await runCommand<Extract<ServerMessage, { type: "remoteEnabled" }>>(log, command, "Starting remote control…", { type: "enableRemote" }, 60_000);
+	const url = reply?.url;
+	if (url) {
+		const a = el("a", null, url);
+		a.href = url;
 		a.target = "_blank";
 		a.rel = "noopener";
 		note.replaceChildren("Remote control on. Open on a device in your tailnet: ", a);
-	} else {
-		note.className = tr.error!;
-		note.textContent = `Remote control failed: ${r.error ?? "unknown error"}`;
-	}
+	} else failNote(note, `Remote control failed: ${error ?? "unknown error"}`);
 }

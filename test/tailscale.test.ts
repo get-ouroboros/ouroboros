@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findTailscale, startServe, TailscaleError, tailscaleHostname, type TailscaleDeps } from "../src/tailscale.ts";
+import { findTailscale, RemoteControl, startServe, TailscaleError, tailscaleHostname, type Tailnet, type TailscaleDeps } from "../src/tailscale.ts";
 
 const APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
@@ -72,4 +72,151 @@ test("startServe kills the child and rejects on timeout", async () => {
 	const { c, d } = fakeChild();
 	await expect(startServe("ts", 4317, "mac.tail1.ts.net", d, 20)).rejects.toThrow(/did not start/);
 	expect(c.kills).toBe(1);
+});
+
+/** A tailnet whose serve() hands out fake proxies; each exits only when the test says so (stop() just records). */
+function fakeTailnet() {
+	const proxies: { stops: number; exit: () => void }[] = [];
+	const events: string[] = [];
+	const tailnet: Tailnet = {
+		hostname: "mac.tail1.ts.net",
+		async serve() {
+			events.push("serve");
+			let exit!: () => void;
+			const exited = new Promise<number>((r) => (exit = () => r(0)));
+			const px = { stops: 0, exit };
+			proxies.push(px);
+			return { stop: () => px.stops++, exited };
+		},
+	};
+	const rc = new RemoteControl({
+		find: async () => tailnet,
+		port: () => 4317,
+		onStart: (h) => events.push(`start ${h}`),
+		onLive: (l) => events.push(`live ${l}`),
+		onUnexpectedExit: () => events.push("unexpected"),
+		stopTimeoutMs: 5000,
+	});
+	return { rc, proxies, events, tailnet };
+}
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test("RemoteControl: enable, disable, enable again", async () => {
+	const { rc, proxies } = fakeTailnet();
+	await rc.enable();
+	expect(rc.active).toBe(true);
+	await rc.enable();
+	expect(proxies.length).toBe(1);
+	const off = rc.disable();
+	proxies[0]!.exit();
+	expect(await off).toBe(true);
+	expect(rc.active).toBe(false);
+	await rc.enable();
+	expect(rc.active).toBe(true);
+	expect(proxies.length).toBe(2);
+});
+
+test("RemoteControl: concurrent disables share one stop and resolve after the exit", async () => {
+	const { rc, proxies } = fakeTailnet();
+	await rc.enable();
+	let done = 0;
+	const a = rc.disable().then((r) => (done++, r));
+	const b = rc.disable().then((r) => (done++, r));
+	await tick();
+	expect(done).toBe(0);
+	expect(proxies[0]!.stops).toBe(1);
+	proxies[0]!.exit();
+	expect(await Promise.all([a, b])).toEqual([true, true]);
+});
+
+test("RemoteControl: enable during a disable waits for the old child to exit", async () => {
+	const { rc, proxies } = fakeTailnet();
+	await rc.enable();
+	const off = rc.disable();
+	const on = rc.enable();
+	await tick();
+	expect(proxies.length).toBe(1);
+	proxies[0]!.exit();
+	await Promise.all([off, on]);
+	expect(proxies.length).toBe(2);
+	expect(rc.active).toBe(true);
+});
+
+test("RemoteControl: disable during an enable stops the proxy once it is up", async () => {
+	const { rc, proxies, tailnet } = fakeTailnet();
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	const serve = tailnet.serve;
+	tailnet.serve = async (port) => (await gate, serve(port));
+	const on = rc.enable();
+	const off = rc.disable();
+	await tick();
+	release();
+	await on;
+	await tick();
+	expect(proxies[0]!.stops).toBe(1);
+	proxies[0]!.exit();
+	expect(await off).toBe(true);
+	expect(rc.active).toBe(false);
+});
+
+test("RemoteControl: a stop we asked for is not an unexpected exit; a crash is", async () => {
+	const { rc, proxies, events } = fakeTailnet();
+	await rc.enable();
+	const off = rc.disable();
+	proxies[0]!.exit();
+	await off;
+	await tick();
+	expect(events).not.toContain("unexpected");
+	events.length = 0;
+	await rc.enable();
+	proxies[1]!.exit();
+	await tick();
+	expect(rc.active).toBe(false);
+	expect(events.slice(-2)).toEqual(["live false", "unexpected"]);
+});
+
+test("RemoteControl: disable when off resolves false; a failed enable doesn't block it", async () => {
+	const { rc, tailnet } = fakeTailnet();
+	expect(await rc.disable()).toBe(false);
+	tailnet.serve = async () => {
+		throw new TailscaleError("nope");
+	};
+	const on = rc.enable();
+	const off = rc.disable();
+	await expect(on).rejects.toThrow("nope");
+	expect(await off).toBe(false);
+});
+
+test("RemoteControl: an enable overlapping stop() or kill() rejects and leaves nothing running", async () => {
+	// Closed while finding the tailnet: serve is never called.
+	let found!: (t: Tailnet) => void;
+	const a = fakeTailnet();
+	const slow = new RemoteControl({ find: () => new Promise((r) => (found = r)), port: () => 4317, onStart: () => {}, onLive: () => {}, onUnexpectedExit: () => {} });
+	const first = slow.enable();
+	await tick();
+	slow.kill();
+	found(a.tailnet);
+	await expect(first).rejects.toThrow("shutting down");
+	expect(a.proxies.length).toBe(0);
+	// Closed while serve() starts: the new child is stopped at once.
+	const b = fakeTailnet();
+	let served!: () => void;
+	const gate = new Promise<void>((r) => (served = r));
+	const serve = b.tailnet.serve.bind(b.tailnet);
+	b.tailnet.serve = async (port) => {
+		await gate;
+		return serve(port);
+	};
+	const second = b.rc.enable();
+	await tick();
+	const stopping = b.rc.stop();
+	served();
+	await expect(second).rejects.toThrow("shutting down");
+	await stopping;
+	expect(b.proxies[0]!.stops).toBe(1);
+	expect(b.rc.active).toBe(false);
+	expect(b.events).not.toContain("live true");
+	// And after close, a fresh enable rejects too.
+	await expect(b.rc.enable()).rejects.toThrow("shutting down");
 });

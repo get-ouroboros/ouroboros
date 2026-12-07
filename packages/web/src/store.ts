@@ -22,6 +22,7 @@ export type ServerMessage =
 	| ({ type: "dirs"; id?: string } & DirListing)
 	| { type: "sessionCreated"; id: string; note?: string }
 	| { type: "remoteEnabled"; url?: string; error?: string; id?: string }
+	| { type: "remoteDisabled"; error?: string; id?: string }
 	| { type: "restarted"; error?: string; id?: string }
 	/** Sent on connect when the server handles /restart (ServerOptions.onRestart); boot is the process's id. */
 	| { type: "restartable"; boot: string }

@@ -36,7 +36,7 @@ export function renderRemote(url: string | undefined) {
 	const pop = el("div", s.pop);
 	pop.id = "remote-pop";
 	pop.setAttribute("role", "tooltip");
-	pop.append(el("div", s.popHead, "Remote control on"), qr, link, el("div", s.popNote, "Scan the code, or open the URL on a device in your tailnet."));
+	pop.append(el("div", s.popHead, "Remote control on"), qr, link, el("div", s.popNote, "Scan the code, or open the URL on a device in your tailnet. /rc off turns it off."));
 	badge.replaceChildren(icon({ d: "M5 2.5h6v11H5zM7.5 11.5h1" }), el("span", null, "Remote"), pop);
 	badge.hidden = false;
 }

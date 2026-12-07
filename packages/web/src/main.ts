@@ -194,8 +194,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderRemote(m.url);
 			break;
 		case "remoteEnabled":
+		case "remoteDisabled":
 		case "restarted":
-			// The reply to /rc or /restart; its promise (extend.ts request) consumes it.
+			// The reply to /rc, /rc off or /restart; its promise (extend.ts request) consumes it.
 			break;
 		case "sessionCreated":
 			// The reply to this page's new session (Ctrl+N, a folder's +, /new, /fork): type into it once its state arrives.

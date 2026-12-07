@@ -117,3 +117,104 @@ export async function findTailnet(deps: TailscaleDeps = defaultDeps): Promise<Ta
 	const hostname = await tailscaleHostname(bin, deps);
 	return { hostname, serve: (port) => startServe(bin, port, hostname, deps) };
 }
+
+export interface RemoteControlOptions {
+	/** Finds the tailnet when enable() isn't given one. */
+	find?: () => Promise<Tailnet>;
+	port: () => number;
+	/** The tailnet is known, before `tailscale serve` starts. */
+	onStart(hostname: string): void;
+	/** The proxy came up (true) or went away (false). */
+	onLive(live: boolean): void;
+	/** The proxy died on its own; never called for a stop we asked for. */
+	onUnexpectedExit(): void;
+	/** How long to wait for a stopped `tailscale serve` to exit. */
+	stopTimeoutMs?: number;
+}
+
+/** Owns the `tailscale serve` child and serializes enable/disable, so two never run on the same port and "off" means
+ *  the old child is gone (or the bounded wait ran out). */
+export class RemoteControl {
+	private proxy: TailnetProxy | undefined;
+	private enabling: Promise<void> | undefined;
+	private disabling: Promise<boolean> | undefined;
+	// After stop(): an enable still in flight must not leave a child behind.
+	private closed = false;
+
+	constructor(private readonly o: RemoteControlOptions) {}
+
+	get active(): boolean {
+		return this.proxy !== undefined;
+	}
+
+	/** Starts the proxy; no-op when running. Concurrent calls share one attempt, which waits for a disable in flight.
+	 *  Rejects once stop() or kill() ran, even mid-attempt. */
+	enable(ts?: Tailnet): Promise<void> {
+		this.enabling ??= (async () => {
+			await this.disabling;
+			this.checkOpen();
+			if (this.proxy) return;
+			const tailnet = ts ?? (await (this.o.find ?? findTailnet)());
+			this.checkOpen();
+			this.o.onStart(tailnet.hostname);
+			const p = await tailnet.serve(this.o.port());
+			if (this.closed) p.stop();
+			this.checkOpen();
+			this.proxy = p;
+			this.o.onLive(true);
+			void p.exited.then(() => {
+				// Not the current proxy when it was stopped on purpose.
+				if (this.proxy !== p) return;
+				this.proxy = undefined;
+				this.o.onLive(false);
+				this.o.onUnexpectedExit();
+			});
+		})().finally(() => {
+			this.enabling = undefined;
+		});
+		return this.enabling;
+	}
+
+	/** Stops the proxy once an enable in flight settles. Resolves true if it stopped one, false if it was already off. */
+	disable(): Promise<boolean> {
+		this.disabling ??= (async () => {
+			await this.enabling?.catch(() => {});
+			const p = this.proxy;
+			if (!p) return false;
+			this.proxy = undefined;
+			this.o.onLive(false);
+			p.stop();
+			await this.waitExit(p);
+			return true;
+		})().finally(() => {
+			this.disabling = undefined;
+		});
+		return this.disabling;
+	}
+
+	/** For quit and restart: stops the proxy now and never lets another start. Waits for the exit, bounded. */
+	async stop(): Promise<void> {
+		const p = this.kill();
+		await Promise.all([this.disabling, p && this.waitExit(p)]);
+	}
+
+	/** Synchronous stop for the process "exit" hook. */
+	kill(): TailnetProxy | undefined {
+		this.closed = true;
+		const p = this.proxy;
+		this.proxy = undefined;
+		p?.stop();
+		return p;
+	}
+
+	// After stop() or kill() an enable must fail rather than resolve with nothing serving.
+	private checkOpen() {
+		if (this.closed) throw new Error("ouroboros is shutting down.");
+	}
+
+	private async waitExit(p: TailnetProxy) {
+		let timer: ReturnType<typeof setTimeout>;
+		await Promise.race([p.exited, new Promise((r) => (timer = setTimeout(r, this.o.stopTimeoutMs ?? 5000)))]);
+		clearTimeout(timer!);
+	}
+}

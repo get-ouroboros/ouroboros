@@ -38,7 +38,7 @@ import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
 import { isCompiled, PACKAGE_VERSION, REPO, VERSION } from "./version.ts";
-import { findTailnet, type Tailnet, type TailnetProxy } from "./tailscale.ts";
+import { findTailnet, RemoteControl, type Tailnet } from "./tailscale.ts";
 
 function fail(msg: string): never {
 	printError(msg);
@@ -317,9 +317,21 @@ process.on("uncaughtException", crash);
 process.on("unhandledRejection", crash);
 
 let quitting = false;
-let proxy: TailnetProxy | undefined;
-let enabling: Promise<string> | undefined;
-process.on("exit", () => proxy?.stop());
+const remote = new RemoteControl({
+	port: () => server.port,
+	onStart: (hostname) => server.enableRemote(hostname),
+	onLive: (live) => {
+		server.setRemoteLive(live);
+		// At startup the "running" lines print it instead, below.
+		if (live && !starting) console.log(`\n${formatRemote(phoneUrl(), keyHints)}`);
+	},
+	onUnexpectedExit: () => {
+		if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
+	},
+});
+// While `ouroboros rc` brings remote control up before the "running" lines are out.
+let starting = cfg.remote;
+process.on("exit", () => remote.kill());
 // Binary: the page can install a new release. Source checkout: it only reports new upstream commits.
 const updater = new Updater({
 	repo: REPO,
@@ -344,6 +356,7 @@ const serve = (p: number) =>
 		webDir,
 		workspacePrefs,
 		onEnableRemote: () => enableRemote(),
+		onDisableRemote: () => disableRemote(),
 		// /restart rebuilds the web UI the server serves from disk, so only a source checkout has it.
 		...(!isCompiled && {
 			onRestart: async () => {
@@ -378,41 +391,31 @@ saveWorkspaceFile();
 // Whether the r/b/c key presses (and R in a source checkout) are handled (stdin is a terminal); the banner lists them only then.
 const keys = process.stdin.isTTY === true;
 const keyHints: Keys = keys && { reload: !isCompiled };
-const printRunning = (remote?: { url: string; qr?: string }) => console.log(formatRunning(cwd, server.url, VERSION, keyHints, remote));
+const printRunning = (phone?: { url: string; qr?: string }) => console.log(formatRunning(cwd, server.url, VERSION, keyHints, phone));
 
-/** `ouroboros rc` at startup (given `ts`), or r / /rc later: serve the page on the tailnet and print the Phone URL — with
- *  the "running" lines at startup, alone later since those are already out. Resolves to that URL; rejects with why
- *  it can't. Concurrent calls share one attempt. */
-function enableRemote(ts?: Tailnet): Promise<string> {
-	if (proxy) return Promise.resolve(server.remoteUrl!);
-	const atStartup = ts !== undefined;
-	enabling ??= (async () => {
-		ts ??= await findTailnet();
-		server.enableRemote(ts.hostname);
-		const p = await ts.serve(server.port);
-		proxy = p;
-		server.setRemoteLive(true);
-		void p.exited.then(() => {
-			if (proxy === p) {
-				proxy = undefined;
-				if (!quitting) server.setRemoteLive(false);
-			}
-			if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
-		});
-		const url = server.remoteUrl!;
-		const remote = { url, qr: qrCode(url) };
-		if (atStartup) printRunning(remote);
-		else console.log(`\n${formatRemote(remote, keyHints)}`);
-		return url;
-	})().finally(() => {
-		enabling = undefined;
-	});
-	return enabling;
+/** The Phone URL and its QR code, once remote control is on. */
+function phoneUrl() {
+	const url = server.remoteUrl!;
+	return { url, qr: qrCode(url) };
+}
+
+/** r / /rc: serve the page on the tailnet (onLive prints the Phone URL). Resolves to that URL; rejects with why it
+ *  can't. Concurrent calls share one attempt. */
+async function enableRemote(): Promise<string> {
+	await remote.enable();
+	return server.remoteUrl!;
+}
+
+/** /rc off: stops serving the page on the tailnet. Idempotent; waits for an enable attempt in flight. */
+async function disableRemote(): Promise<void> {
+	if (await remote.disable()) printStatus("Remote control off.");
 }
 
 if (tailscale) {
 	try {
-		await enableRemote(tailscale);
+		await remote.enable(tailscale);
+		starting = false;
+		printRunning(phoneUrl());
 	} catch (e) {
 		server.stop();
 		await sessions.closeAll();
@@ -444,7 +447,7 @@ const openBrowser = () => {
 	}
 };
 async function copyUrl() {
-	const phone = proxy ? server.remoteUrl : undefined;
+	const phone = remote.active ? server.remoteUrl : undefined;
 	const url = phone ?? server.url;
 	const cmd = process.platform === "darwin" ? ["pbcopy"] : ["xclip", "-selection", "clipboard"];
 	try {
@@ -481,7 +484,7 @@ function onKey(data: string) {
 		else if (key === "b") openBrowser();
 		else if (key === "c") void copyUrl();
 		else if (key === "r") {
-			if (proxy) printStatus("Remote control is already on.");
+			if (remote.active) printStatus("Remote control is already on; send /rc off in the page to turn it off.");
 			else {
 				printStatus("Turning on remote control…");
 				enableRemote().catch((e) => printWarning(`remote control: ${(e as Error).message}`));
@@ -540,10 +543,8 @@ async function restart(status: string) {
 	console.log();
 	printStatus(status);
 	server.stop();
-	const oldProxy = proxy;
-	const hadRemote = !!oldProxy;
-	oldProxy?.stop();
-	await Promise.all([sessions.closeAll(), oldProxy && Promise.race([oldProxy.exited, Bun.sleep(5000)])]);
+	const hadRemote = remote.active;
+	await Promise.all([sessions.closeAll(), remote.stop()]);
 	flushHistory();
 	if (keys) {
 		process.stdin.off("data", onKey);
@@ -581,7 +582,7 @@ async function quit() {
 	console.log();
 	printStatus("Shutting down…");
 	server.stop();
-	proxy?.stop();
+	remote.kill();
 	await sessions.closeAll();
 	flushHistory();
 	printResumeHint();
