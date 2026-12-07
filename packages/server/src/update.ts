@@ -1,13 +1,11 @@
-// Update checker: finds a newer release on GitHub (or, in a source checkout, new upstream commits) and, for the
-// compiled executable, downloads, verifies and swaps itself in. index.ts restarts the app afterwards.
+// Self-update for apps built on this package: finds a newer release on GitHub (or, in a source checkout, new upstream
+// commits) and, for the compiled executable, downloads, verifies and swaps itself in. The app's `restart` callback
+// relaunches it afterwards. Expects the release layout `<asset>-<tag>-<platform>-<arch>.tar.gz` (see UpdaterOptions).
 
 import { accessSync, chmodSync, constants, lstatSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { UpdateStatus } from "@get-ouroboros/ouroboros-server";
-import pkg from "../package.json" with { type: "json" };
-
-/** "get-ouroboros/ouroboros", from package.json's `repository` ("github:get-ouroboros/ouroboros"). */
-export const REPO = String(pkg.repository).replace(/^github:/, "");
+import type { UpdateStatus } from "@get-ouroboros/ouroboros-protocol/types";
+import { envPrefix } from "./persist.ts";
 
 const STALL_TIMEOUT_MS = 60_000;
 const CHECK_DELAY_MS = 10_000;
@@ -75,12 +73,12 @@ interface ReleaseJson {
 const str = (x: unknown) => (typeof x === "string" && x ? x : undefined);
 
 /** Reads a "latest release" API response; undefined when it has no usable tag. The asset is the one named
- *  `ouroboros-<tag>-<platform>-<arch>.tar.gz`. */
-export function parseRelease(json: unknown, platform = process.platform, arch = process.arch): Release | undefined {
+ *  `<asset>-<tag>-<platform>-<arch>.tar.gz`. */
+export function parseRelease(json: unknown, asset: string, platform = process.platform, arch = process.arch): Release | undefined {
 	const r = json as ReleaseJson | null;
 	const tag = str(r?.tag_name);
 	if (!tag) return undefined;
-	const name = `ouroboros-${tag}-${platform}-${arch}.tar.gz`;
+	const name = `${asset}-${tag}-${platform}-${arch}.tar.gz`;
 	const a = Array.isArray(r?.assets) ? r.assets.find((x) => x?.name === name) : undefined;
 	const url = str(a?.browser_download_url);
 	const digest = str(a?.digest)?.match(/^sha256:([0-9a-f]{64})$/i);
@@ -91,13 +89,14 @@ export function parseRelease(json: unknown, platform = process.platform, arch = 
 	};
 }
 
-export async function fetchLatestRelease(current: string, fetchFn: typeof fetch = fetch, repo = REPO): Promise<Release | undefined> {
+/** The latest release of `repo` ("owner/name"); `asset` is the release asset prefix, `product` the User-Agent name. */
+export async function fetchLatestRelease(repo: string, asset: string, current: string, fetchFn: typeof fetch = fetch, product = asset): Promise<Release | undefined> {
 	const res = await fetchFn(`https://api.github.com/repos/${repo}/releases/latest`, {
-		headers: { Accept: "application/vnd.github+json", "User-Agent": `ouroboros/${current}` },
+		headers: { Accept: "application/vnd.github+json", "User-Agent": `${product}/${current}` },
 		signal: AbortSignal.timeout(20_000),
 	});
 	if (!res.ok) throw new Error(`GitHub answered ${res.status} ${res.statusText}`.trim());
-	return parseRelease(await res.json());
+	return parseRelease(await res.json(), asset);
 }
 
 /** Whether `dir` can be written to (so the executable in it can be replaced). */
@@ -112,11 +111,11 @@ export const isWritable = (dir: string) => {
 
 /** The status's `available` for a release newer than `current` (undefined when there is none). For the binary: it
  *  can be installed only with a build for this platform that has a digest, into a writable directory. */
-export function availableFrom(release: Release | undefined, current: string, execDir: string, writable = isWritable, platform = process.platform, arch = process.arch): UpdateStatus["available"] {
+export function availableFrom(release: Release | undefined, current: string, execDir: string, repo: string, writable = isWritable, platform = process.platform, arch = process.arch): UpdateStatus["available"] {
 	if (!release || compareVersions(release.version, current) <= 0) return undefined;
 	const { version, url, asset } = release;
 	const base = { version, url };
-	const download = url ?? `https://github.com/${REPO}/releases`;
+	const download = url ?? `https://github.com/${repo}/releases`;
 	if (!asset) return { ...base, installable: false, hint: `No release build for ${platform}-${arch}; see ${download}` };
 	if (!asset.sha256) return { ...base, installable: false, hint: `The release build has no SHA-256 digest to verify; download it from ${download}` };
 	if (!writable(execDir)) return { ...base, installable: false, hint: `Can't write to ${execDir}; download the new version from ${download}` };
@@ -135,7 +134,7 @@ export const runGit: GitRunner = async (args, cwd) => {
 /** For a source checkout: whether its upstream branch has commits it lacks. Read-only (git ls-remote, no fetch).
  *  Undefined when it is up to date, has no upstream or its branch is gone from the remote. Throws when the remote
  *  can't be reached or git can't run. */
-export async function sourceUpdate(root: string, git: GitRunner = runGit): Promise<UpdateStatus["available"]> {
+export async function sourceUpdate(root: string, repo: string, hint: string, git: GitRunner = runGit): Promise<UpdateStatus["available"]> {
 	const up = await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], root);
 	const slash = up.out.indexOf("/");
 	if (up.code !== 0 || slash < 1) return undefined;
@@ -151,7 +150,7 @@ export async function sourceUpdate(root: string, git: GitRunner = runGit): Promi
 		const anc = await git(["merge-base", "--is-ancestor", sha, "HEAD"], root);
 		if (anc.code !== 1) return undefined;
 	}
-	return { version: up.out, url: `https://github.com/${REPO}`, installable: false, hint: "git pull && bun install && bun run build, then restart ouroboros" };
+	return { version: up.out, url: `https://github.com/${repo}`, installable: false, hint };
 }
 
 export interface InstallOptions {
@@ -160,6 +159,10 @@ export interface InstallOptions {
 	version: string;
 	/** The executable to replace. */
 	target: string;
+	/** The executable's name inside the archive (the release asset prefix). */
+	executable: string;
+	/** The User-Agent product name (default: `executable`). */
+	product?: string;
 	fetch?: typeof fetch;
 	onProgress?: (received: number, total: number | undefined) => void;
 	onVerifying?: () => void;
@@ -176,9 +179,9 @@ const runVersion = async (exe: string) => {
 /** Downloads `asset`, checks its size and SHA-256, unpacks it, runs it with --version and renames it over
  *  `target`. The scratch directory sits next to `target` (the rename stays on one filesystem, so it is atomic) and is
  *  always removed; on any failure `target` is untouched. */
-export async function downloadAndReplace({ asset, version, target, fetch: fetchFn = fetch, onProgress, onVerifying, stallTimeoutMs = STALL_TIMEOUT_MS }: InstallOptions): Promise<void> {
+export async function downloadAndReplace({ asset, version, target, executable, product = executable, fetch: fetchFn = fetch, onProgress, onVerifying, stallTimeoutMs = STALL_TIMEOUT_MS }: InstallOptions): Promise<void> {
 	if (!asset.sha256) throw new Error("the release build has no SHA-256 digest");
-	const tmp = mkdtempSync(join(dirname(target), ".ouroboros-update-"));
+	const tmp = mkdtempSync(join(dirname(target), `.${executable}-update-`));
 	const ctl = new AbortController();
 	let timer: Timer | undefined;
 	const arm = () => {
@@ -187,7 +190,7 @@ export async function downloadAndReplace({ asset, version, target, fetch: fetchF
 	};
 	try {
 		arm();
-		const res = await fetchFn(asset.url, { headers: { "User-Agent": `ouroboros/${version}` }, signal: ctl.signal });
+		const res = await fetchFn(asset.url, { headers: { "User-Agent": `${product}/${version}` }, signal: ctl.signal });
 		if (!res.ok || !res.body) throw new Error(`download failed: ${res.status} ${res.statusText}`.trim());
 		const total = Number(res.headers.get("content-length")) || asset.size;
 		const file = join(tmp, "download.tar.gz");
@@ -219,8 +222,8 @@ export async function downloadAndReplace({ asset, version, target, fetch: fetchF
 		const tar = Bun.spawn(["tar", "-xzf", file, "-C", tmp], { stdout: "ignore", stderr: "pipe", stdin: "ignore" });
 		const [err, code] = await Promise.all([new Response(tar.stderr).text(), tar.exited]);
 		if (code !== 0) throw new Error(`could not unpack the download: ${err.trim() || `tar exited ${code}`}`);
-		const exe = join(tmp, "ouroboros");
-		if (!lstatSync(exe, { throwIfNoEntry: false })?.isFile()) throw new Error("the download has no ouroboros executable");
+		const exe = join(tmp, executable);
+		if (!lstatSync(exe, { throwIfNoEntry: false })?.isFile()) throw new Error(`the download has no ${executable} executable`);
 		chmodSync(exe, 0o755);
 		const ran = await runVersion(exe).catch((e: Error) => ({ out: "", code: -1, error: e.message }));
 		if (ran.code !== 0 || !ran.out.includes(version)) throw new Error(`the downloaded executable did not report version ${version}`);
@@ -234,13 +237,28 @@ export async function downloadAndReplace({ asset, version, target, fetch: fetchF
 	}
 }
 
-/** Whether automatic checks run: not when $OUROBOROS_NO_UPDATE_CHECK is set to anything but "" or "0". */
-export const autoCheckEnabled = (env: Record<string, string | undefined> = process.env) => {
-	const v = env.OUROBOROS_NO_UPDATE_CHECK;
+/** The environment variable that disables automatic checks for an app: `<ASSET>_NO_UPDATE_CHECK`
+ *  (OUROBOROS_NO_UPDATE_CHECK for "ouroboros"; see envPrefix). */
+export const noUpdateCheckVar = (asset: string) => `${envPrefix(asset)}_NO_UPDATE_CHECK`;
+
+/** Whether automatic checks run for `asset`'s app: not when $<ASSET>_NO_UPDATE_CHECK is set to anything but "" or "0". */
+export const autoCheckEnabled = (asset: string, env: Record<string, string | undefined> = process.env) => {
+	const v = env[noUpdateCheckVar(asset)];
 	return !v || v === "0";
 };
 
 export interface UpdaterOptions {
+	/** The GitHub repository releases are published to, "owner/name". */
+	repo: string;
+	/** The release asset prefix and the executable's name inside the archive: releases carry
+	 *  `<asset>-<tag>-<platform>-<arch>.tar.gz` (with a SHA-256 digest) containing an `<asset>` executable that
+	 *  prints its version for `--version`. Also names the scratch directory `.<asset>-update-*` and, via envPrefix,
+	 *  the variable `<ASSET>_NO_UPDATE_CHECK` that disables automatic checks. */
+	asset: string;
+	/** The User-Agent product name (default: `asset`). */
+	product?: string;
+	/** The hint shown for a source checkout with new commits (default: pull, reinstall, rebuild and restart `asset`). */
+	sourceHint?: string;
 	mode: UpdateStatus["mode"];
 	/** The bare running version, e.g. "0.20.0". */
 	current: string;
@@ -250,7 +268,7 @@ export interface UpdaterOptions {
 	git?: GitRunner;
 	/** The executable to replace (default: this process's). */
 	target?: string;
-	/** A source checkout's root. */
+	/** A source checkout's root: any directory inside it (default: the directory of the running script). */
 	root?: string;
 	env?: Record<string, string | undefined>;
 }
@@ -286,7 +304,7 @@ export class Updater {
 	/** First check shortly after now, then every 6 hours (unless disabled by the environment). Does nothing while
 	 *  the automatic checks already run, so the Settings toggle can call it on every change. */
 	start() {
-		if (this.timers.length || !autoCheckEnabled(this.opts.env)) return;
+		if (this.timers.length || !autoCheckEnabled(this.opts.asset, this.opts.env)) return;
 		const run = () => void this.check();
 		this.timers = [setTimeout(run, CHECK_DELAY_MS), setInterval(run, CHECK_INTERVAL_MS)];
 		for (const t of this.timers) t.unref();
@@ -312,11 +330,11 @@ export class Updater {
 		try {
 			let available: UpdateStatus["available"];
 			if (this.opts.mode === "source") {
-				available = await sourceUpdate(this.opts.root ?? `${import.meta.dir}/..`, this.opts.git);
+				available = await sourceUpdate(this.opts.root ?? dirname(Bun.main), this.opts.repo, this.opts.sourceHint ?? `git pull, reinstall and rebuild, then restart ${this.opts.asset}`, this.opts.git);
 			} else {
 				const target = this.opts.target ?? process.execPath;
-				const release = await fetchLatestRelease(this.opts.current, this.opts.fetch);
-				available = availableFrom(release, this.opts.current, dirname(target));
+				const release = await fetchLatestRelease(this.opts.repo, this.opts.asset, this.opts.current, this.opts.fetch, this.opts.product);
+				available = availableFrom(release, this.opts.current, dirname(target), this.opts.repo);
 				this.asset = available ? release?.asset : undefined;
 			}
 			this.set({ available, checking: undefined, checkedAt: Date.now(), error: undefined });
@@ -343,6 +361,8 @@ export class Updater {
 					asset,
 					version: available.version,
 					target: this.opts.target ?? process.execPath,
+					executable: this.opts.asset,
+					product: this.opts.product,
 					fetch: this.opts.fetch,
 					onProgress: (received, total) => this.set({ installing: { phase: "downloading", received, total } }),
 					onVerifying: () => this.set({ installing: { phase: "verifying" } }),

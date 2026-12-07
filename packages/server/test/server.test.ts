@@ -7,6 +7,7 @@ import { WorkspacePrefsStore } from "../src/persist.ts";
 import { SettingsStore } from "../src/settings.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
+import { Updater } from "../src/update.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -738,4 +739,44 @@ test("setResearch from a client toggles research mode; a non-boolean `on` is rej
 	sock.send(JSON.stringify({ type: "setResearch", on: false }));
 	expect(await waitFor((m) => m.type === "state" && m.state.research === false)).toBeTruthy();
 	sock.close();
+});
+
+test("with an updater the page gets its status on connect, checkUpdate runs a check and status changes are broadcast", async () => {
+	let calls = 0;
+	const fetchFn = (async () => {
+		calls++;
+		return Response.json({ tag_name: "v2.0.0", html_url: "https://example.test/r", assets: [] });
+	}) as unknown as typeof fetch;
+	const updater = new Updater({ repo: "o/app", asset: "app", mode: "binary", current: "1.0.0", restart: async () => {}, fetch: fetchFn });
+	const srv = startServer({ session, port: 0, token: "secret", updater });
+	try {
+		const a = await connect(srv);
+		const b = await connect(srv);
+		const first = await a.waitFor((m) => m.type === "update");
+		expect(first.status).toMatchObject({ current: "1.0.0", mode: "binary" });
+		a.sock.send(JSON.stringify({ type: "checkUpdate", id: "c1" }));
+		await a.waitFor((m) => m.type === "update" && m.status.available?.version === "2.0.0");
+		await b.waitFor((m) => m.type === "update" && m.status.available?.version === "2.0.0");
+		expect(calls).toBe(1);
+		expect(a.msgs.some((m) => m.type === "rejected")).toBe(false);
+		// Nothing is installable: the failure reaches the page as a rejection.
+		a.sock.send(JSON.stringify({ type: "installUpdate", id: "i1" }));
+		const rej = await a.waitFor((m) => m.type === "rejected" && m.id === "i1");
+		expect(rej).toBeDefined();
+		a.sock.close();
+		b.sock.close();
+	} finally {
+		srv.stop();
+	}
+	// Stopped: the server no longer listens to the updater.
+	await updater.check();
+	expect(calls).toBe(2);
+});
+
+test("without an updater checkUpdate is rejected as unknown", async () => {
+	const { sock, waitFor } = await connect();
+	sock.send(JSON.stringify({ type: "checkUpdate", id: "u1" }));
+	const rej = await waitFor((m) => m.type === "rejected" && m.id === "u1");
+	sock.close();
+	expect(rej.message).toContain("Unknown message type");
 });

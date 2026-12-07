@@ -10,6 +10,7 @@ import { SessionManager } from "./sessions.ts";
 import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
 import { TerminalManager } from "./terminal.ts";
 import type { WakeLock } from "./wakelock.ts";
+import type { Updater } from "./update.ts";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
 import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@get-ouroboros/ouroboros-protocol/types";
@@ -56,6 +57,10 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 * The message is only checked to have a string `type`; declaring a narrower M is the handler's claim.
 	 */
 	onMessage?: (msg: M, ctx: MessageContext) => boolean | Promise<boolean>;
+	/** Self-update for the app (see Updater): answers { type: "checkUpdate" } and { type: "installUpdate" }, sends
+	 *  { type: "update", status } to each client on connect and to all clients whenever the status changes. Starting and
+	 *  stopping the automatic checks (updater.start()/stop()) stays with the app. */
+	updater?: Updater;
 	/** Called for each client after its replay, state, sessions, settings and feedback messages; `send` writes to that client only. */
 	onConnect?: (send: (msg: unknown) => void, ctx: { sessionId: string; session: Session }) => void;
 	/** Also serve the page at https://<hostname>:<port> (the server's own port), for a TLS-terminating reverse proxy
@@ -114,7 +119,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, remote, onEnableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, onEnableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -234,6 +239,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				const fm = feedbackMsg();
 				if (fm) ws.send(fm);
 				if (remoteLive) ws.send(remoteMsg());
+				if (updater) ws.send(JSON.stringify({ type: "update", status: updater.get() }));
 				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session });
 				ws.subscribe(topic(id));
 				ws.subscribe(GLOBAL_TOPIC);
@@ -309,7 +315,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart };
+	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, updater, onEnableRemote, requestRestart };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -354,6 +360,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		}),
 		settings?.subscribe(publishSettings),
 		wakeLock?.subscribe(publishSettings),
+		updater?.subscribe((status) => server.publish(GLOBAL_TOPIC, JSON.stringify({ type: "update", status }))),
 		feedback?.subscribe(() => {
 			const fm = feedbackMsg();
 			if (fm) server.publish(GLOBAL_TOPIC, fm);
@@ -414,13 +421,14 @@ interface HandleContext {
 	feedback: FeedbackStore | undefined;
 	workspacePrefs: WorkspacePrefsStore | undefined;
 	onMessage: ServerOptions<never>["onMessage"];
+	updater: Updater | undefined;
 	onEnableRemote: (() => Promise<string>) | undefined;
 	requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined;
 }
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, onEnableRemote, requestRestart } = ctx;
+	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, updater, onEnableRemote, requestRestart } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	if (m.type === "active") {
@@ -576,6 +584,8 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		// falls through
 		default: {
 			const type = (m as { type?: unknown }).type;
+			if (updater && type === "checkUpdate") return updater.check();
+			if (updater && type === "installUpdate") return updater.install();
 			if (typeof type === "string" && onMessage && (await onMessage(m as never, {
 						sessionId: id,
 						session,

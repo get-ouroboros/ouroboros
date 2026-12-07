@@ -51,3 +51,4 @@ export { WakeLock, type WakeLockDeps, type WakeLockSettings } from "./wakelock.t
 export { generateTitle, cleanTitle, TITLE_PROMPT, type TitleOptions } from "./title.ts";
 export { writeCompileEntry, compileEntrySource, type CompileEntryOptions } from "./compile-entry.ts";
 export { compiled, claudeExecutable, type CompiledAssets } from "./compiled.ts";
+export { Updater, type UpdaterOptions, type GitRunner } from "./update.ts";

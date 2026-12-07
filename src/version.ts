@@ -28,6 +28,9 @@ export const isCompiled = typeof OUROBOROS_COMMIT === "string";
 /** The bare package version, e.g. "0.1.1". */
 export const PACKAGE_VERSION: string = pkg.version;
 
+/** "get-ouroboros/ouroboros", from package.json's `repository` ("github:get-ouroboros/ouroboros"). */
+export const REPO: string = String(pkg.repository).replace(/^github:/, "");
+
 const commit = typeof OUROBOROS_COMMIT === "string" ? OUROBOROS_COMMIT : gitCommit();
 
 /** e.g. "0.1.1 37e8d64 (dev)", or just "0.1.1" when the commit is unknown. */

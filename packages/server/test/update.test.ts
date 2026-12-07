@@ -2,8 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCli, relaunchArgs, relaunchCommand } from "../src/cli.ts";
-import { autoCheckEnabled, availableFrom, compareVersions, downloadAndReplace, parseRelease, sourceUpdate, Updater, type GitRunner, type Release } from "../src/update.ts";
+import { autoCheckEnabled, availableFrom, compareVersions, downloadAndReplace, noUpdateCheckVar, parseRelease, sourceUpdate, Updater, type GitRunner, type Release } from "../src/update.ts";
+
+const REPO = "get-ouroboros/ouroboros";
+const HINT = "git pull, then restart";
 
 const dirs: string[] = [];
 const servers: { stop(close?: boolean): void }[] = [];
@@ -44,26 +46,26 @@ const branchGone: GitRunner = async (args) => (args[0] === "rev-parse" ? { code:
 const gitOffline: GitRunner = async (args) => (args[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : { code: 128, out: "", err: "fatal: unable to access" });
 
 test("parseRelease picks the asset for the platform and reads its digest", () => {
-	const r = parseRelease(releaseJson(), "darwin", "arm64")!;
+	const r = parseRelease(releaseJson(), "ouroboros", "darwin", "arm64")!;
 	expect(r.version).toBe("0.21.0");
 	expect(r.asset).toEqual({ name: "ouroboros-v0.21.0-darwin-arm64.tar.gz", url: "https://example.test/a.tgz", size: 12, sha256: digest });
-	expect(parseRelease(releaseJson(), "linux", "x64")!.asset).toBeUndefined();
-	expect(parseRelease({}, "darwin", "arm64")).toBeUndefined();
+	expect(parseRelease(releaseJson(), "ouroboros", "linux", "x64")!.asset).toBeUndefined();
+	expect(parseRelease({}, "ouroboros", "darwin", "arm64")).toBeUndefined();
 });
 
 test("availableFrom: newer only, installable only with an asset, a digest and a writable directory", () => {
-	const rel = parseRelease(releaseJson(), "darwin", "arm64")!;
-	expect(availableFrom(rel, "0.21.0", "/bin", writable)).toBeUndefined();
-	expect(availableFrom(rel, "0.22.0", "/bin", writable)).toBeUndefined();
-	expect(availableFrom(undefined, "0.1.0", "/bin", writable)).toBeUndefined();
-	expect(availableFrom(rel, "0.20.0", "/bin", writable)).toMatchObject({ version: "0.21.0", installable: true });
-	const noWrite = availableFrom(rel, "0.20.0", "/opt/bin", () => false)!;
+	const rel = parseRelease(releaseJson(), "ouroboros", "darwin", "arm64")!;
+	expect(availableFrom(rel, "0.21.0", "/bin", REPO, writable)).toBeUndefined();
+	expect(availableFrom(rel, "0.22.0", "/bin", REPO, writable)).toBeUndefined();
+	expect(availableFrom(undefined, "0.1.0", "/bin", REPO, writable)).toBeUndefined();
+	expect(availableFrom(rel, "0.20.0", "/bin", REPO, writable)).toMatchObject({ version: "0.21.0", installable: true });
+	const noWrite = availableFrom(rel, "0.20.0", "/opt/bin", REPO, () => false)!;
 	expect(noWrite.installable).toBe(false);
 	expect(noWrite.hint).toContain("/opt/bin");
 	const noAsset: Release = { ...rel, asset: undefined };
-	expect(availableFrom(noAsset, "0.20.0", "/bin", writable, "darwin", "x64")!.hint).toContain("darwin-x64");
+	expect(availableFrom(noAsset, "0.20.0", "/bin", REPO, writable, "darwin", "x64")!.hint).toContain("darwin-x64");
 	const noDigest: Release = { ...rel, asset: { ...rel.asset!, sha256: undefined } };
-	expect(availableFrom(noDigest, "0.20.0", "/bin", writable)!.installable).toBe(false);
+	expect(availableFrom(noDigest, "0.20.0", "/bin", REPO, writable)!.installable).toBe(false);
 });
 
 test("sourceUpdate compares the upstream commit with HEAD without fetching", async () => {
@@ -80,18 +82,18 @@ test("sourceUpdate compares the upstream commit with HEAD without fetching", asy
 		return { git, calls };
 	};
 	const behind = run(0, 1);
-	expect(await sourceUpdate("/r", behind.git)).toMatchObject({ version: "origin/main", installable: false });
+	expect(await sourceUpdate("/r", REPO, HINT, behind.git)).toMatchObject({ version: "origin/main", installable: false });
 	expect(behind.calls.some((c) => c[0] === "fetch")).toBe(false);
 	expect(behind.calls).toContainEqual(["ls-remote", "origin", "refs/heads/main"]);
-	expect(await sourceUpdate("/r", run(1, 0).git)).toMatchObject({ version: "origin/main" });
-	expect(await sourceUpdate("/r", run(0, 0).git)).toBeUndefined();
-	expect(await sourceUpdate("/r", run(0, 128).git)).toBeUndefined();
-	expect(await sourceUpdate("/r", async () => ({ code: 128, out: "", err: "" }))).toBeUndefined();
+	expect(await sourceUpdate("/r", REPO, HINT, run(1, 0).git)).toMatchObject({ version: "origin/main" });
+	expect(await sourceUpdate("/r", REPO, HINT, run(0, 0).git)).toBeUndefined();
+	expect(await sourceUpdate("/r", REPO, HINT, run(0, 128).git)).toBeUndefined();
+	expect(await sourceUpdate("/r", REPO, HINT, async () => ({ code: 128, out: "", err: "" }))).toBeUndefined();
 	// The branch is gone from the remote: ls-remote succeeds with no output.
-	expect(await sourceUpdate("/r", branchGone)).toBeUndefined();
+	expect(await sourceUpdate("/r", REPO, HINT, branchGone)).toBeUndefined();
 	// Offline: ls-remote fails, which is an error rather than "up to date".
-	await expect(sourceUpdate("/r", gitOffline)).rejects.toThrow("unable to access");
-	await expect(sourceUpdate("/r", async () => { throw new Error("no git"); })).rejects.toThrow("no git");
+	await expect(sourceUpdate("/r", REPO, HINT, gitOffline)).rejects.toThrow("unable to access");
+	await expect(sourceUpdate("/r", REPO, HINT, async () => { throw new Error("no git"); })).rejects.toThrow("no git");
 });
 
 /** A tarball with an `ouroboros` shell script that prints `ouroboros <version>`, built with the system tar. */
@@ -122,7 +124,7 @@ async function setup(version = "9.9.9") {
 test("downloadAndReplace installs a verified download over the target and cleans up", async () => {
 	const { bin, target, asset } = await setup();
 	const progress: number[] = [];
-	await downloadAndReplace({ asset, version: "9.9.9", target, onProgress: (r) => progress.push(r) });
+	await downloadAndReplace({ executable: "ouroboros", asset, version: "9.9.9", target, onProgress: (r) => progress.push(r) });
 	expect(readFileSync(target, "utf8")).toContain("ouroboros 9.9.9");
 	expect(progress.at(-1)).toBe(asset.size);
 	expect(readdirSync(bin)).toEqual(["ouroboros"]);
@@ -130,9 +132,9 @@ test("downloadAndReplace installs a verified download over the target and cleans
 
 test("downloadAndReplace rejects a bad digest, a wrong size or a wrong version and leaves the target alone", async () => {
 	const { bin, target, asset } = await setup();
-	await expect(downloadAndReplace({ asset: { ...asset, sha256: "0".repeat(64) }, version: "9.9.9", target })).rejects.toThrow(/SHA-256/);
-	await expect(downloadAndReplace({ asset: { ...asset, size: asset.size + 1 }, version: "9.9.9", target })).rejects.toThrow(/bytes/);
-	await expect(downloadAndReplace({ asset, version: "1.2.3", target })).rejects.toThrow(/version 1.2.3/);
+	await expect(downloadAndReplace({ executable: "ouroboros", asset: { ...asset, sha256: "0".repeat(64) }, version: "9.9.9", target })).rejects.toThrow(/SHA-256/);
+	await expect(downloadAndReplace({ executable: "ouroboros", asset: { ...asset, size: asset.size + 1 }, version: "9.9.9", target })).rejects.toThrow(/bytes/);
+	await expect(downloadAndReplace({ executable: "ouroboros", asset, version: "1.2.3", target })).rejects.toThrow(/version 1.2.3/);
 	expect(readFileSync(target, "utf8")).toBe("old");
 	expect(readdirSync(bin)).toEqual(["ouroboros"]);
 });
@@ -146,7 +148,7 @@ test("Updater.check reports the release and shares concurrent checks", async () 
 		return Response.json(releaseJson());
 	}) as unknown as typeof fetch;
 	const dir = tmp();
-	const u = new Updater({ mode: "binary", current: "0.20.0", restart: async () => {}, fetch: fetchFn, target: join(dir, "ouroboros") });
+	const u = new Updater({ repo: REPO, asset: "ouroboros", mode: "binary", current: "0.20.0", restart: async () => {}, fetch: fetchFn, target: join(dir, "ouroboros") });
 	const seen: boolean[] = [];
 	u.subscribe((s) => seen.push(!!s.checking));
 	await Promise.all([u.check(), u.check()]);
@@ -162,14 +164,14 @@ test("Updater.check reports the release and shares concurrent checks", async () 
 
 test("Updater.check surfaces a failed request and install refuses without an installable update", async () => {
 	const fetchFn = (async () => new Response("no", { status: 500, statusText: "Server Error" })) as unknown as typeof fetch;
-	const u = new Updater({ mode: "binary", current: "0.20.0", restart: async () => {}, fetch: fetchFn });
+	const u = new Updater({ repo: REPO, asset: "ouroboros", mode: "binary", current: "0.20.0", restart: async () => {}, fetch: fetchFn });
 	await u.check();
 	expect(u.get().error).toContain("500");
 	await expect(u.install()).rejects.toThrow();
-	const source = new Updater({ mode: "source", current: "0.20.0", restart: async () => {}, git: async () => ({ code: 1, out: "", err: "" }) });
+	const source = new Updater({ repo: REPO, asset: "ouroboros", mode: "source", current: "0.20.0", restart: async () => {}, git: async () => ({ code: 1, out: "", err: "" }) });
 	await source.check();
 	expect(source.get().error).toBeUndefined();
-	const offline = new Updater({ mode: "source", current: "0.20.0", restart: async () => {}, git: async (a) => (a[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : { code: 128, out: "", err: "offline" }) });
+	const offline = new Updater({ repo: REPO, asset: "ouroboros", mode: "source", current: "0.20.0", restart: async () => {}, git: async (a) => (a[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : { code: 128, out: "", err: "offline" }) });
 	await offline.check();
 	expect(offline.get().error).toContain("offline");
 	await expect(source.install()).rejects.toThrow(/git/);
@@ -181,6 +183,8 @@ test("Updater.install downloads, replaces the target and restarts; a failure set
 	const json = (a: typeof asset) => releaseJson({ tag_name: "v9.9.9", assets: [{ name: `ouroboros-v9.9.9-${process.platform}-${process.arch}.tar.gz`, browser_download_url: a.url, size: a.size, digest: `sha256:${a.sha256}` }] });
 	const make = (a: typeof asset) =>
 		new Updater({
+			repo: REPO,
+			asset: "ouroboros",
 			mode: "binary",
 			current: "0.20.0",
 			restart: async () => void restarted++,
@@ -207,7 +211,7 @@ test("downloadAndReplace fails a stalled download", async () => {
 	const { bin, target, asset } = await setup();
 	const stalled = (async (_url: string, init: RequestInit) =>
 		new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(4)); init.signal?.addEventListener("abort", () => c.error(new Error("aborted"))); } }))) as unknown as typeof fetch;
-	await expect(downloadAndReplace({ asset, version: "9.9.9", target, fetch: stalled, stallTimeoutMs: 100 })).rejects.toThrow(/stalled/);
+	await expect(downloadAndReplace({ executable: "ouroboros", asset, version: "9.9.9", target, fetch: stalled, stallTimeoutMs: 100 })).rejects.toThrow(/stalled/);
 	expect(readdirSync(bin)).toEqual(["ouroboros"]);
 });
 
@@ -219,6 +223,8 @@ test("Updater.check during an install leaves the status and asset alone and rest
 	const hold = new Promise<void>((r) => (gate = r));
 	let restarted: string | undefined;
 	const u = new Updater({
+		repo: REPO,
+		asset: "ouroboros",
 		mode: "binary",
 		current: "0.20.0",
 		restart: async (v) => void (restarted = v),
@@ -241,34 +247,11 @@ test("Updater.check during an install leaves the status and asset alone and rest
 });
 
 test("autoCheckEnabled", () => {
-	expect(autoCheckEnabled({})).toBe(true);
-	expect(autoCheckEnabled({ OUROBOROS_NO_UPDATE_CHECK: "" })).toBe(true);
-	expect(autoCheckEnabled({ OUROBOROS_NO_UPDATE_CHECK: "0" })).toBe(true);
-	expect(autoCheckEnabled({ OUROBOROS_NO_UPDATE_CHECK: "1" })).toBe(false);
-	expect(autoCheckEnabled({ OUROBOROS_NO_UPDATE_CHECK: "true" })).toBe(false);
-});
-
-const cfgFor = (argv: string[]) => parseCli(argv, () => { throw new Error("no"); });
-
-test("relaunchArgs resumes the workspace when sessions started", () => {
-	const cfg = cfgFor(["--rounds", "3", "--yolo", "do a thing"]);
-	expect(relaunchArgs(cfg, "ws1", false)).toEqual(["--resume", "ws1"]);
-	expect(relaunchArgs(cfg, "ws1", true)).toEqual(["rc", "--resume", "ws1"]);
-});
-
-test("relaunchArgs without sessions keeps only the flags that were given, never the task or --open", () => {
-	const dir = tmp();
-	const cfg = cfgFor(["--cwd", dir, "--rounds", "3", "--builder-model", "claude:x", "--builder-effort", "high", "--yolo", "--open", "do a thing"]);
-	const args = relaunchArgs(cfg, undefined, true);
-	expect(args).toEqual(["rc", "--cwd", cfg.cwd, "--builder-model", "claude:x", "--builder-effort", "high", "--rounds", "3", "--yolo"]);
-	expect(args).not.toContain("--open");
-	expect(args).not.toContain("do a thing");
-	expect(relaunchArgs(cfgFor(["--cwd", dir]), undefined, false)).toEqual(["--cwd", cfg.cwd]);
-});
-
-test("relaunchCommand runs the compiled executable itself, or bun with the script for a source checkout", () => {
-	expect(relaunchCommand("/usr/local/bin/ouroboros", undefined, ["--resume", "ws1"])).toEqual(["/usr/local/bin/ouroboros", "--resume", "ws1"]);
-	expect(relaunchCommand("/opt/bun", "/repo/src/index.ts", ["--resume", "ws1"])).toEqual(["/opt/bun", "/repo/src/index.ts", "--resume", "ws1"]);
+	expect(autoCheckEnabled("ouroboros", {})).toBe(true);
+	expect(autoCheckEnabled("ouroboros", { OUROBOROS_NO_UPDATE_CHECK: "" })).toBe(true);
+	expect(autoCheckEnabled("ouroboros", { OUROBOROS_NO_UPDATE_CHECK: "0" })).toBe(true);
+	expect(autoCheckEnabled("ouroboros", { OUROBOROS_NO_UPDATE_CHECK: "1" })).toBe(false);
+	expect(autoCheckEnabled("ouroboros", { OUROBOROS_NO_UPDATE_CHECK: "true" })).toBe(false);
 });
 
 test("Updater.install waits for a check in flight and installs what it found", async () => {
@@ -279,6 +262,8 @@ test("Updater.install waits for a check in flight and installs what it found", a
 	const hold = new Promise<void>((r) => (gate = r));
 	let restarted: string | undefined;
 	const u = new Updater({
+		repo: REPO,
+		asset: "ouroboros",
 		mode: "binary",
 		current: "0.20.0",
 		restart: async (v) => void (restarted = v),
@@ -304,14 +289,72 @@ test("Updater.install waits for a check in flight and installs what it found", a
 });
 
 test("Updater.start is idempotent and stop ends the automatic checks", () => {
-	const u = new Updater({ mode: "source", current: "0.20.0", restart: async () => {}, env: {} });
+	const u = new Updater({ repo: REPO, asset: "ouroboros", mode: "source", current: "0.20.0", restart: async () => {}, env: {} });
 	const timers = () => (u as unknown as { timers: unknown[] }).timers.length;
 	u.start();
 	u.start();
 	expect(timers()).toBe(2);
 	u.stop();
 	expect(timers()).toBe(0);
-	const off = new Updater({ mode: "source", current: "0.20.0", restart: async () => {}, env: { OUROBOROS_NO_UPDATE_CHECK: "1" } });
+	const off = new Updater({ repo: REPO, asset: "ouroboros", mode: "source", current: "0.20.0", restart: async () => {}, env: { OUROBOROS_NO_UPDATE_CHECK: "1" } });
 	off.start();
 	expect((off as unknown as { timers: unknown[] }).timers.length).toBe(0);
+});
+
+test("asset, product and repo options name the archive, the executable, the User-Agent and the env var", async () => {
+	const repo = "get-ouroboros/metalearn";
+	expect(parseRelease(releaseJson({ tag_name: "v1.0.0", assets: [{ name: "metalearn-v1.0.0-darwin-arm64.tar.gz", browser_download_url: "https://example.test/m.tgz", digest: `sha256:${digest}` }] }), "metalearn", "darwin", "arm64")!.asset?.url).toBe("https://example.test/m.tgz");
+	expect(parseRelease(releaseJson(), "metalearn", "darwin", "arm64")!.asset).toBeUndefined();
+	expect(availableFrom({ version: "2.0.0" }, "1.0.0", "/bin", repo, writable, "darwin", "x64")!.hint).toContain(`https://github.com/${repo}/releases`);
+	expect(await sourceUpdate("/r", repo, "pull it", async (a) => (a[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : a[0] === "ls-remote" ? { code: 0, out: `${"c".repeat(40)}\tx`, err: "" } : { code: 1, out: "", err: "" }))).toEqual({ version: "origin/main", url: `https://github.com/${repo}`, installable: false, hint: "pull it" });
+
+	const seen: { url: string; ua: string }[] = [];
+	const fetchFn = (async (url: string, init: RequestInit) => {
+		seen.push({ url, ua: (init.headers as Record<string, string>)["User-Agent"]! });
+		return Response.json(releaseJson({ tag_name: "v1.0.0", assets: [] }));
+	}) as unknown as typeof fetch;
+	const u = new Updater({ repo, asset: "metalearn", mode: "binary", current: "0.9.0", restart: async () => {}, fetch: fetchFn });
+	await u.check();
+	expect(seen).toEqual([{ url: "https://api.github.com/repos/get-ouroboros/metalearn/releases/latest", ua: "metalearn/0.9.0" }]);
+	const p = new Updater({ repo, asset: "metalearn", product: "MetaLearn", mode: "binary", current: "0.9.0", restart: async () => {}, fetch: fetchFn });
+	await p.check();
+	expect(seen[1]!.ua).toBe("MetaLearn/0.9.0");
+
+	// The default source hint names the asset.
+	const src = new Updater({ repo, asset: "metalearn", mode: "source", current: "0.9.0", restart: async () => {}, root: "/r", git: async (a) => (a[0] === "rev-parse" ? { code: 0, out: "origin/main", err: "" } : a[0] === "ls-remote" ? { code: 0, out: `${"c".repeat(40)}\tx`, err: "" } : { code: 1, out: "", err: "" }) });
+	await src.check();
+	expect(src.get().available?.hint).toContain("restart metalearn");
+
+	expect(noUpdateCheckVar("ouroboros")).toBe("OUROBOROS_NO_UPDATE_CHECK");
+	expect(noUpdateCheckVar("metalearn")).toBe("METALEARN_NO_UPDATE_CHECK");
+	expect(autoCheckEnabled("metalearn", { METALEARN_NO_UPDATE_CHECK: "1" })).toBe(false);
+	expect(autoCheckEnabled("metalearn", { OUROBOROS_NO_UPDATE_CHECK: "1" })).toBe(true);
+});
+
+test("downloadAndReplace unpacks the asset's executable and names the scratch directory after it", async () => {
+	const dir = tmp();
+	const src = join(dir, "src");
+	mkdirSync(src);
+	writeFileSync(join(src, "metalearn"), `#!/bin/sh\necho "metalearn 3.0.0"\n`);
+	chmodSync(join(src, "metalearn"), 0o755);
+	await Bun.spawn(["tar", "-czf", join(dir, "m.tgz"), "-C", src, "metalearn"]).exited;
+	const bytes = new Uint8Array(await Bun.file(join(dir, "m.tgz")).arrayBuffer());
+	const bin = join(dir, "bin");
+	mkdirSync(bin);
+	const target = join(bin, "metalearn");
+	writeFileSync(target, "old");
+	const asset = { name: "m.tgz", url: "http://x.test/m.tgz", size: bytes.length, sha256: sha(bytes) };
+	const uas: string[] = [];
+	const fetchFn = (async (_u: string, init: RequestInit) => {
+		uas.push((init.headers as Record<string, string>)["User-Agent"]!);
+		return new Response(bytes);
+	}) as unknown as typeof fetch;
+	await downloadAndReplace({ asset, version: "3.0.0", target, executable: "metalearn", fetch: fetchFn });
+	expect(readFileSync(target, "utf8")).toContain("metalearn 3.0.0");
+	expect(uas).toEqual(["metalearn/3.0.0"]);
+	// An archive without the executable of that name fails with its name in the message.
+	const other = join(bin, "ouroboros");
+	writeFileSync(other, "old");
+	await expect(downloadAndReplace({ asset, version: "3.0.0", target: other, executable: "ouroboros", fetch: fetchFn })).rejects.toThrow("no ouroboros executable");
+	expect(readdirSync(bin).toSorted()).toEqual(["metalearn", "ouroboros"]);
 });

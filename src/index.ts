@@ -23,6 +23,7 @@ import {
 	SessionStore,
 	SettingsStore,
 	startServer,
+	Updater,
 	WakeLock,
 	saveWorkspace,
 	type WorkspacePrefs,
@@ -33,8 +34,7 @@ import { webDir } from "@get-ouroboros/ouroboros-web";
 import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
-import { Updater } from "./update.ts";
-import { isCompiled, PACKAGE_VERSION, VERSION } from "./version.ts";
+import { isCompiled, PACKAGE_VERSION, REPO, VERSION } from "./version.ts";
 import { findTailnet, type Tailnet, type TailnetProxy } from "./tailscale.ts";
 
 function fail(msg: string): never {
@@ -314,7 +314,15 @@ let proxy: TailnetProxy | undefined;
 let enabling: Promise<string> | undefined;
 process.on("exit", () => proxy?.stop());
 // Binary: the page can install a new release. Source checkout: it only reports new upstream commits.
-const updater = new Updater({ mode: isCompiled ? "binary" : "source", current: PACKAGE_VERSION, restart: (version) => restart(`Restarting into v${version}…`) });
+const updater = new Updater({
+	repo: REPO,
+	asset: "ouroboros",
+	sourceHint: "git pull && bun install && bun run build, then restart ouroboros",
+	root: `${import.meta.dir}/..`,
+	mode: isCompiled ? "binary" : "source",
+	current: PACKAGE_VERSION,
+	restart: (version) => restart(`Restarting into v${version}…`),
+});
 const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUSE";
 const serve = (p: number) =>
 	startServer({
@@ -336,13 +344,7 @@ const serve = (p: number) =>
 				return () => restart("Restarting…").catch((e) => printError((e as Error).message));
 			},
 		}),
-		onMessage: async (msg) => {
-			if (msg.type === "checkUpdate") await updater.check();
-			else if (msg.type === "installUpdate") await updater.install();
-			else return false;
-			return true;
-		},
-		onConnect: (send) => send({ type: "update", status: updater.get() }),
+		updater,
 		onFirstConnect: () => {
 			if (task) first.session.startLoop(task).catch((e) => printError((e as Error).message));
 		},
@@ -411,10 +413,9 @@ if (tailscale) {
 		fail(`remote control: ${(e as Error).message}`);
 	}
 } else printRunning();
-// Every client sees status changes; the terminal gets one line when a new version is first found.
+// The terminal gets one line when a new version is first found (the server tells every page).
 let announced: string | undefined;
 updater.subscribe((status) => {
-	server.publish({ type: "update", status });
 	const a = status.available;
 	if (!a || a.version === announced) return;
 	announced = a.version;
