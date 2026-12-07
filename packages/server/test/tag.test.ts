@@ -50,6 +50,7 @@ test("/tag push and /tag push <name> send the push variant", async () => {
 		expect(p).toMatch(/don't retry it/);
 		expect(p).toMatch(/Don't delete the local tag/);
 		expect(p).toMatch(/exact command the user can run/);
+		expect(p).toContain("labeled `sh` (```sh)");
 		expect(p).toMatch(/never use `--tags`/i);
 	}
 	expect(builder.prompts[1]).toContain("v1.2.3");

@@ -66,7 +66,7 @@ export function tagPrompt(push: boolean, name?: string): string {
 				"failure, rejected ref, hook), don't retry it and don't look for another way to push (a different command, " +
 				"remote, URL or flags, a script, or asking a subagent). Don't delete the local tag either. Stop and reply " +
 				"saying that the tag was created locally but not pushed, why, and the exact command the user can run to push " +
-				"it. On success, reply with one line: the tag name, its commit, and the remote it was pushed to."
+				"it, in a code block labeled `sh` (```sh) so the UI can run it. On success, reply with one line: the tag name, its commit, and the remote it was pushed to."
 			: "Don't push anything. Reply with one line: the tag name and the commit it points to.")
 	);
 }
