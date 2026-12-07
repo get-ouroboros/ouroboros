@@ -1,30 +1,34 @@
-// Background tasks (backgrounded shell commands, Monitors, workflows, ...): a strip above each pane's composer with
-// each task's status, description and elapsed time, a stop button while it runs and its output once it ends.
+// Background tasks (backgrounded shell commands, Monitors, workflows, ...): a strip above each pane's composer lists
+// the running ones with their description and elapsed time and a stop button. A task that ends leaves the strip and
+// goes into the chat as a collapsed card with its status and output (see finishTask).
 // Subagents are not listed here: they are always in the sessions sidebar (see transcript.ts), and the stop controls
 // of their windows' title bars are made here.
 
 import type { BackgroundTask, Role } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { el } from "./dom.ts";
-import type { Pane } from "./panes.ts";
 import css from "./tasks.module.css";
+
+/** What tasks.ts needs of a pane (the real Pane has these). */
+type TaskPane = { role: Role; busy: HTMLElement; log: HTMLElement };
 
 interface Strip {
 	root: HTMLElement;
 	list: HTMLElement;
 	count: HTMLElement;
-	clear: HTMLButtonElement;
 	tasks: Map<string, BackgroundTask>;
 	rows: Map<string, HTMLDetailsElement>;
 }
 
 const strips = new Map<Role, Strip>();
+/** Each role's chat cards of finished tasks, by task id. */
+const cards = new Map<Role, Map<string, HTMLDetailsElement>>();
 let ticker: ReturnType<typeof setInterval> | undefined;
 
 const KIND: Record<string, string> = { local_bash: "Shell", local_agent: "Agent", monitor: "Monitor", local_workflow: "Workflow", mcp_task: "MCP" };
 const kindLabel = (k?: string) => (k ? (KIND[k] ?? k.replace(/^local_/, "").replace(/_/g, " ")) : "Task");
 
-function strip(p: Pane): Strip {
+function strip(p: TaskPane): Strip {
 	let s = strips.get(p.role);
 	if (s && s.root.isConnected) return s;
 	const root = el("div", css.strip);
@@ -33,26 +37,11 @@ function strip(p: Pane): Strip {
 	root.hidden = true;
 	const head = root.appendChild(el("div", css.head));
 	const count = head.appendChild(el("span"));
-	const clear = head.appendChild(el("button", css.clear, "Clear finished"));
-	clear.type = "button";
 	const list = root.appendChild(el("div"));
 	p.busy.before(root);
-	s = { root, list, count, clear, tasks: new Map(), rows: new Map() };
-	const st = s;
-	clear.addEventListener("click", () => removeTasks(st));
+	s = { root, list, count, tasks: new Map(), rows: new Map() };
 	strips.set(p.role, s);
 	return s;
-}
-
-/** Removes the strip's finished tasks (all: every task) and re-renders it. */
-function removeTasks(s: Strip, all = false) {
-	for (const [id, t] of s.tasks)
-		if (all || t.status !== "running") {
-			s.tasks.delete(id);
-			s.rows.get(id)?.remove();
-			s.rows.delete(id);
-		}
-	render(s);
 }
 
 /** A subagent's background task, as its window's stop controls see it (a new task is a new object). */
@@ -143,83 +132,121 @@ export function stopControls(role: Role): StopControls {
 	};
 }
 
-/** A task event of the role's pane. */
-export function taskEvent(p: Pane, task: BackgroundTask) {
+/** The role's chat card for a task, if it is still in the log (rewinding or clearing removes it without telling us). */
+function liveCard(p: TaskPane, id: string): HTMLDetailsElement | undefined {
+	const card = cards.get(p.role)?.get(id);
+	if (card && !p.log.contains(card)) {
+		cards.get(p.role)!.delete(id);
+		return undefined;
+	}
+	return card;
+}
+
+/** A task that has ended leaves the strip and is shown in the chat: its card is updated in place, or made and given to `place`. */
+function finishTask(p: TaskPane, task: BackgroundTask, place: (card: HTMLElement) => void) {
+	const s = strips.get(p.role);
+	if (s) {
+		dropRow(s, task.id);
+		render(s);
+	}
+	const old = liveCard(p, task.id);
+	if (old) return fillRow(old, task);
+	const card = buildRow();
+	card.classList.add(css.card!);
+	fillRow(card, task);
+	let m = cards.get(p.role);
+	if (!m) cards.set(p.role, (m = new Map()));
+	m.set(task.id, card);
+	place(card);
+}
+
+/** A task event of the role's pane. A running task is shown in the strip; one that has ended goes into the chat
+ *  (`place` puts a new card there). */
+export function taskEvent(p: TaskPane, task: BackgroundTask, place: (card: HTMLElement) => void) {
+	if (task.status !== "running") return finishTask(p, task, place);
 	const s = strip(p);
 	s.tasks.set(task.id, task); // each event carries the task's full state
 	renderRow(p.role, s, task.id);
 	render(s);
 }
 
-/** A task now shown elsewhere (a subagent's, once placed in the sidebar) leaves the role's strip. */
-export function removeTask(p: Pane, id: string) {
-	const s = strips.get(p.role);
-	if (!s?.tasks.delete(id)) return;
+function dropRow(s: Strip, id: string) {
+	s.tasks.delete(id);
 	s.rows.get(id)?.remove();
 	s.rows.delete(id);
+}
+
+function emptyStrip(s: Strip) {
+	s.tasks.clear();
+	s.rows.clear();
+	s.list.replaceChildren();
 	render(s);
 }
 
-/** The role's turn ended: whatever it still showed as running was stopped with it. */
-export function endTasks(p: Pane) {
+/** A task now shown elsewhere (a subagent's, once placed in the sidebar) leaves the role's strip and chat. */
+export function removeTask(p: TaskPane, id: string) {
+	const s = strips.get(p.role);
+	if (s?.tasks.has(id)) {
+		dropRow(s, id);
+		render(s);
+	}
+	liveCard(p, id)?.remove();
+	cards.get(p.role)?.delete(id);
+}
+
+/** The role's turn ended: whatever the strip still showed as running was stopped with it, and goes into the chat.
+ *  Live it ends now; a replayed one has no known end time. */
+export function endTasks(p: TaskPane, place: (card: HTMLElement) => void, replaying: boolean) {
 	const s = strips.get(p.role);
 	if (!s) return;
-	for (const [id, t] of s.tasks)
-		if (t.status === "running") {
-			s.tasks.set(id, { ...t, status: "stopped", endedAt: t.endedAt ?? Date.now() });
-			renderRow(p.role, s, id);
-		}
-	render(s);
+	const ended = [...s.tasks.values()];
+	emptyStrip(s);
+	for (const t of ended) finishTask(p, { ...t, status: "stopped", endedAt: t.endedAt ?? (replaying ? undefined : Date.now()) }, place);
 }
 
-/** A new turn starts: finished tasks from earlier turns go. */
-export function pruneTasks(p: Pane) {
+/** Empties the role's strip and forgets its chat cards. */
+export function clearTasks(p: TaskPane) {
 	const s = strips.get(p.role);
-	if (s) removeTasks(s);
-}
-
-export function clearTasks(p: Pane) {
-	const s = strips.get(p.role);
-	if (s) removeTasks(s, true);
+	if (s) emptyStrip(s);
+	cards.delete(p.role);
 }
 
 function render(s: Strip) {
-	const all = [...s.tasks.values()];
-	const running = all.filter((t) => t.status === "running").length;
-	s.root.hidden = !all.length;
-	s.count.textContent = running ? `${running} background task${running === 1 ? "" : "s"} running` : `Background tasks`;
-	s.clear.hidden = running === all.length;
+	const running = s.tasks.size;
+	s.root.hidden = !running;
+	s.count.textContent = `${running} background task${running === 1 ? "" : "s"} running`;
 	syncTicker();
 }
 
-function renderRow(role: Role, s: Strip, id: string) {
-	const t = s.tasks.get(id)!;
-	let row = s.rows.get(id);
-	if (!row) {
-		row = el("details", css.task);
-		const sum = row.appendChild(el("summary"));
-		sum.append(el("span", css.dot), el("span", css.kind), el("span", css.desc), el("span", css.time));
+/** An empty task row; `onStop` adds its stop button. */
+function buildRow(onStop?: () => void): HTMLDetailsElement {
+	const row = el("details", css.task);
+	const sum = row.appendChild(el("summary"));
+	sum.append(el("span", css.dot), el("span", css.kind), el("span", css.desc), el("span", css.time));
+	if (onStop) {
 		const stop = sum.appendChild(el("button", css.stop, "Stop"));
 		stop.type = "button";
 		stop.addEventListener("click", (ev) => {
 			ev.preventDefault();
 			stop.disabled = true;
-			send({ type: "stopTask", role, taskId: id });
+			onStop();
 		});
-		row.append(el("div", css.body));
-		s.rows.set(id, row);
-		s.list.append(row);
 	}
+	row.append(el("div", css.body));
+	return row;
+}
+
+/** Shows the task's state in a row made by buildRow. */
+function fillRow(row: HTMLDetailsElement, t: BackgroundTask) {
 	row.dataset.status = t.status;
-	const q = (c: string) => row!.querySelector<HTMLElement>(`.${c}`)!;
+	const q = (c: string) => row.querySelector<HTMLElement>(`.${c}`)!;
 	q(css.dot).title = t.status;
 	q(css.kind).textContent = t.subagentType ? `${kindLabel(t.kind)} · ${t.subagentType}` : kindLabel(t.kind);
 	q(css.desc).textContent = t.description || t.id;
 	q(css.desc).title = t.description;
 	q(css.time).textContent = elapsed(t);
-	const stop = q(css.stop) as HTMLButtonElement;
-	stop.hidden = t.status !== "running";
-	stop.setAttribute("aria-label", `Stop ${t.description || "task"}`);
+	const stop = row.querySelector<HTMLButtonElement>(`.${css.stop}`);
+	stop?.setAttribute("aria-label", `Stop ${t.description || "task"}`);
 	const body = q(css.body);
 	body.replaceChildren();
 	if (t.command) body.append(el("pre", css.command, t.command));
@@ -228,10 +255,22 @@ function renderRow(role: Role, s: Strip, id: string) {
 	if (!t.summary && !t.output) body.append(el("span", css.empty, t.status === "running" ? "Running…" : `${statusText(t)}; no output.`));
 }
 
+function renderRow(role: Role, s: Strip, id: string) {
+	const t = s.tasks.get(id)!;
+	let row = s.rows.get(id);
+	if (!row) {
+		row = buildRow(() => send({ type: "stopTask", role, taskId: id }));
+		s.rows.set(id, row);
+		s.list.append(row);
+	}
+	fillRow(row, t);
+}
+
 const statusText = (t: BackgroundTask) => (t.status === "completed" ? "Completed" : t.status === "failed" ? "Failed" : "Stopped");
 
 function elapsed(t: BackgroundTask): string {
 	if (!t.startedAt) return t.status === "running" ? "" : statusText(t);
+	if (t.status !== "running" && !t.endedAt) return statusText(t);
 	const ms = (t.endedAt ?? Date.now()) - t.startedAt;
 	const sec = Math.max(0, Math.round(ms / 1000));
 	const text = sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
@@ -240,7 +279,7 @@ function elapsed(t: BackgroundTask): string {
 
 /** Ticks the elapsed time of running tasks once a second, only while there are any. */
 function syncTicker() {
-	const live = [...strips.values()].some((s) => [...s.tasks.values()].some((t) => t.status === "running"));
+	const live = [...strips.values()].some((s) => s.tasks.size > 0);
 	if (live && !ticker)
 		ticker = setInterval(() => {
 			for (const s of strips.values())

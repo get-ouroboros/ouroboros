@@ -14,7 +14,7 @@ import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { notifyEvent } from "./notify.ts";
-import { clearTasks, endTasks, pruneTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
+import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
 import { type Intercept, onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
@@ -230,7 +230,7 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 	// Started with run_in_background: its tool call returns at once and the work goes on as a background task.
 	if ((d.input as { run_in_background?: unknown } | undefined)?.run_in_background === true && !row.querySelector(`:scope > summary .${css.bgBadge}`)) {
 		const badge = el("span", css.bgBadge, "background");
-		badge.title = "Runs in the background; see background tasks above the composer";
+		badge.title = "Runs in the background; shown above the composer while it runs";
 		row.querySelector(`:scope > summary .${css.name}`)!.after(badge);
 	}
 	const sum = row.querySelector<HTMLElement>(`:scope > summary .${css.summary}`)!;
@@ -1259,6 +1259,14 @@ function rewindPane(p: Pane, mid: string) {
 	touched();
 }
 
+/** A finished background task's card goes into the chat, at the end of its turn's box. */
+const placeTask = (role: Role, turn: number) => (card: HTMLElement) => {
+	const t = turnBox(role, turn);
+	t.box.append(enter(card));
+	t.kind = "task";
+	touched();
+};
+
 export function clearPane(p: Pane) {
 	p.log.replaceChildren();
 	answered.delete(p.role);
@@ -1326,7 +1334,6 @@ export function renderEvent(e: SessionEvent): void {
 			steerCancelled(e.role, e.id);
 			break;
 		case "turn-start": {
-			pruneTasks(panes[e.role]);
 			turnBox(e.role, e.turn);
 			break;
 		}
@@ -1370,7 +1377,7 @@ export function renderEvent(e: SessionEvent): void {
 					removeTask(p, a.id);
 					if (!inSidebar(sub)) adoptSubagent(e.role, e.turn, sub);
 					subagentTask(e.role, sub, a);
-				} else taskEvent(p, a);
+				} else taskEvent(p, a, placeTask(e.role, e.turn));
 			}
 			else if (a.type === "notice") {
 				const t = turnBox(e.role, e.turn);
@@ -1382,7 +1389,7 @@ export function renderEvent(e: SessionEvent): void {
 		}
 		case "turn-end": {
 			for (const d of panes[e.role].log.querySelectorAll<HTMLElement>("[data-live]")) delete d.dataset.live;
-			endTasks(panes[e.role]);
+			endTasks(panes[e.role], placeTask(e.role, e.turn), replaying);
 			stopRunning(e.role);
 			const ok = e.stopReason === "end_turn" || e.stopReason === "success";
 			const bits: string[] = [];
