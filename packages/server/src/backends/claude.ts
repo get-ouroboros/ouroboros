@@ -13,6 +13,7 @@ import {
 import { claudeExecutable } from "../compiled.ts";
 import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.ts";
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@get-ouroboros/ouroboros-protocol/context";
+import { agentListSummary } from "@get-ouroboros/ouroboros-protocol/agentList";
 import { parseClaudeUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
 import { isReadOnlyCommand, readOnlyCommandPolicy } from "./read-only.ts";
@@ -626,7 +627,9 @@ export class ClaudeBackend implements Backend {
 						if (agentId) this.agentCalls.set(agentId, { id: block.tool_use_id, tool });
 						// An Agent call's report in full: it is shown as the subagent's reply.
 						const output = r ? r.report || (r.delivered ? (handbacks.get(block.tool_use_id) ?? "").trim() : "") || undefined : toolOutput(block.content);
-						onEvent({ type: "tool", id: block.tool_use_id, ...tool, status, output, ...(agentId && { agentId }) });
+						// ListAgents: the row's summary counts what the listing holds.
+						const listed = tool.name === "ListAgents" && !block.is_error && output ? agentListSummary(output) : undefined;
+						onEvent({ type: "tool", id: block.tool_use_id, ...tool, ...(listed && { summary: listed }), status, output, ...(agentId && { agentId }) });
 						for (const img of resultImages(block.content)) onEvent({ type: "image", ...img, parentId: block.tool_use_id });
 					}
 				} else if (msg.type === "tool_use_summary") {
@@ -1107,6 +1110,8 @@ function summarize(name: string, input: Record<string, unknown>, cwd?: string): 
 		const scope = [input.glob, input.type, input.path].map(str).filter(Boolean).join(" ");
 		if (scope) s = `${s} in ${scope}`;
 	}
+	// ListAgents has no summary of its own (its cursor is no title); the result supplies one.
+	if (name === "ListAgents") return str(input.cursor) ? "next page" : "";
 	if (!s) s = Object.values(input).map(str).find(Boolean) ?? "";
 	return oneLineSummary(s);
 }
