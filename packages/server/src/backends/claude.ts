@@ -226,6 +226,17 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * When it runs out the remaining tasks are stopped and the turn ends. Undefined waits for them indefinitely.
 	 */
 	taskWaitMs?: number;
+	/**
+	 * How the main agent's thinking reaches `onEvent`. Narration (prose the agent wrote before a tool call in the
+	 * same response) comes back from the API as a thinking block holding a one-line summary, and only the block's
+	 * signature, which arrives at its end, says which it is.
+	 * - "separate" (default): each thinking block is held until it ends, then emitted whole as a `narration` or a
+	 *   `thinking` event. Thinking shows a block at a time.
+	 * - "live": thinking deltas are emitted as `thinking` events as they stream, narration included (it is not told
+	 *   apart).
+	 * Messages that arrive whole (subagents') have their narration emitted as `narration` events either way.
+	 */
+	narration?: "separate" | "live";
 }
 
 /** The note put in front of each prompt for these options; "" for none. */
@@ -514,7 +525,7 @@ export class ClaudeBackend implements Backend {
 						replied = true;
 					}
 					else if (ev.type === "content_block_start" && ev.content_block.type === "text") newBlock = true;
-					else if (ev.type === "content_block_start" && ev.content_block.type === "thinking") thinking.set(ev.index, { text: "" });
+					else if (ev.type === "content_block_start" && ev.content_block.type === "thinking" && this.opts.narration !== "live") thinking.set(ev.index, { text: "" });
 					else if (ev.type === "content_block_delta") {
 						if (ev.delta.type === "text_delta") emitText(ev.delta.text);
 						else if (ev.delta.type === "thinking_delta") {

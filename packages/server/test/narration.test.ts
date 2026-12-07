@@ -16,9 +16,9 @@ const block = (index: number, kind: string, parts: string[]) => [
 const usage = { input_tokens: 0, output_tokens: 0 };
 const assistant = (content: Record<string, unknown>[], parent: string | null = null) => ({ type: "assistant", parent_tool_use_id: parent, session_id: "s", message: { id: `n${parent}`, model: "claude-opus-5-5", usage, content } });
 
-const run = async (script: Record<string, unknown>[]) => {
+const run = async (script: Record<string, unknown>[], narration?: "separate" | "live") => {
 	const events: AgentEvent[] = [];
-	await new Scripted({}, [script]).send("go", (e) => events.push(e));
+	await new Scripted({ narration }, [script]).send("go", (e) => events.push(e));
 	return events.filter((e) => e.type === "narration" || e.type === "thinking");
 };
 
@@ -73,4 +73,25 @@ test("a block left open when a new message starts is flushed before that message
 		result,
 	]);
 	expect(events).toEqual([{ type: "thinking", text: "first" }, { type: "thinking", text: "second" }]);
+});
+
+test("in live mode thinking streams delta by delta and narration is not told apart", async () => {
+	const events = await run([stream({ type: "message_start", message: { id: "m1" } }), ...block(0, "thinking", ["Hmm, ", "let me think."]), ...block(1, "narration", ["Looking at the file."]), result], "live");
+	expect(events).toEqual([
+		{ type: "thinking", text: "Hmm, " },
+		{ type: "thinking", text: "let me think." },
+		{ type: "thinking", text: "Looking at the file." },
+	]);
+});
+
+test("in live mode a subagent's narration is still a narration event", async () => {
+	const events = await run(
+		[
+			assistant([{ type: "tool_use", id: "A", name: "Agent", input: { description: "d", prompt: "p", subagent_type: "implementer" } }]),
+			assistant([{ type: "thinking", thinking: "Reading the config.", signature: sign("narration") }], "A"),
+			result,
+		],
+		"live",
+	);
+	expect(events).toEqual([{ type: "narration", text: "Reading the config.", parentId: "A" }]);
 });
