@@ -15,6 +15,7 @@ import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
+import { eventTime } from "./time.ts";
 import { type Intercept, onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
@@ -1078,6 +1079,15 @@ function fileChips(files: FileRef[]): HTMLElement {
 	return box;
 }
 
+/** A quiet time label for an event, or undefined when it has no timestamp. */
+function timeLabel(ts: number | undefined): HTMLElement | undefined {
+	const when = eventTime(ts);
+	if (!when) return undefined;
+	const t = el("span", css.time, when.text);
+	t.title = when.full;
+	return t;
+}
+
 function userMessage(e: UserEvent): HTMLElement {
 	const shots = "images" in e ? e.images : undefined;
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
@@ -1094,8 +1104,13 @@ function userMessage(e: UserEvent): HTMLElement {
 		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
 		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit, mid), resend);
 		if (resend) actions.querySelector<HTMLButtonElement>("[data-resend]")!.disabled = resendLocked(e.role);
+		const when = timeLabel(e.ts);
+		if (when) actions.append(when);
 		wrap.append(bubble);
 		foot = actions;
+	} else {
+		// Image-only or file-only: no actions row, so the time stands alone under the attachments (and a steer's status).
+		foot = timeLabel(e.ts);
 	}
 	if (mid) wrap.dataset.mid = mid;
 	if (e.source === "steer") steerStatus(wrap, e);
@@ -1422,7 +1437,15 @@ export function renderEvent(e: SessionEvent): void {
 			if (e.stopReason === "cancelled") bits.push("Interrupted");
 			else if (!ok) bits.push(`Stopped: ${e.stopReason}`);
 			if (e.costUsd != null) bits.push(money(e.costUsd));
-			if (bits.length) turnBox(e.role, e.turn).box.append(el("div", css.turnEnd, bits.join(" · ")));
+			const when = timeLabel(e.ts);
+			if (bits.length || when) {
+				const line = el("div", css.turnEnd, bits.join(" · "));
+				if (when) {
+					if (bits.length) line.append(" · ");
+					line.append(when);
+				}
+				turnBox(e.role, e.turn).box.append(line);
+			}
 			// The reviewer has addressed the user's answers: offer to pass its reply on to the builder.
 			const t = answered.delete(e.role) && ok ? panes[e.role].turns.get(e.turn) : undefined;
 			if (t?.kind === "text" && t.block) {

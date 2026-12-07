@@ -354,3 +354,6 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 /* an empty disabled answer (kept, or skipped once resolved) reads as inactive; global CSS doesn't dim textareas */
 .outstandingAnswer:disabled:placeholder-shown { opacity: 0.45; cursor: default; }
 .outstanding .permActions { margin-top: 12px; }
+/* the time of a message or turn end: quiet, with the actions row or the turn-end line */
+.time { padding: 0 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.msgActions .time { align-self: center; }
