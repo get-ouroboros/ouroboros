@@ -223,6 +223,13 @@ export class SessionStore {
 		this.save();
 	}
 
+	/** YOLO of the session (/yolo): saved while it is on or off, so a resume restores it; not a workspace preference. */
+	setYolo(on: boolean) {
+		if (!!this.data.yolo === on) return;
+		this.data.yolo = on;
+		this.save();
+	}
+
 	setLoopEnabled(on: boolean) {
 		if (this.data.loopEnabled === on) return;
 		this.data.loopEnabled = on;
@@ -404,6 +411,7 @@ export function trackChoices(session: Session, store: SessionStore, onChange: (p
 	guard(() => {
 		store.update(...choices(initial));
 		store.setResearch(!!initial.research);
+		store.setYolo(initial.yolo);
 	});
 	return session.subscribe((e) => {
 		if (e.type !== "state") return;
@@ -411,6 +419,7 @@ export function trackChoices(session: Session, store: SessionStore, onChange: (p
 		guard(() => {
 			// Research mode belongs to the session only: it is saved, but is not a workspace preference.
 			store.setResearch(!!e.state.research);
+			store.setYolo(e.state.yolo);
 			if (store.update(roles, rounds, finish, implementer)) onChange({ roles, rounds, finish, implementer });
 		});
 	});

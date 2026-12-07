@@ -835,3 +835,14 @@ test("without an updater checkUpdate is rejected as unknown", async () => {
 	sock.close();
 	expect(rej.message).toContain("Unknown message type");
 });
+
+test("setYolo from a client toggles YOLO for the session; a non-boolean `on` is rejected", async () => {
+	const { sock, waitFor } = await connect();
+	sock.send(JSON.stringify({ type: "setYolo", on: "yes", id: "yolo-bad" }));
+	expect((await waitFor((m) => m.type === "rejected" && m.id === "yolo-bad")).message).toMatch(/boolean `on`/);
+	sock.send(JSON.stringify({ type: "setYolo", on: true }));
+	expect(await waitFor((m) => m.type === "state" && m.state.yolo === true)).toBeTruthy();
+	sock.send(JSON.stringify({ type: "setYolo", on: false }));
+	expect(await waitFor((m) => m.type === "state" && m.state.yolo === false)).toBeTruthy();
+	sock.close();
+});

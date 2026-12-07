@@ -75,7 +75,7 @@ const RESEARCH_LOOP_ERROR = "Research mode is on: send /research to turn it off 
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "outstandingQuestions" | "suggestSessions">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "yolo" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "outstandingQuestions" | "suggestSessions">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -273,6 +273,8 @@ export class Session {
 	/** Research mode: the primary only reads and answers in the chat (see Backend.setResearch). Kept in step with the
 	 *  primary's backend: change it through setResearch only. */
 	private research = false;
+	/** YOLO: agents run tools without asking permission (see Backend.setYolo). Backends made later get it from make(). */
+	private yolo = false;
 	lastTask?: string;
 	lastBuilderText?: string;
 	title?: string;
@@ -297,6 +299,7 @@ export class Session {
 		this.finish = o.finish ?? DEFAULTS.finish;
 		this.implementer = { ...(o.implementer ?? DEFAULTS.implementer) };
 		this.research = !!o.research;
+		this.yolo = !!o.yolo;
 		this.historyLimit = o.historyLimit ?? 5000;
 		this.extraData = o.extra;
 		this.roleDefs = roleOptions(o).map((r) => ({ ...r, label: r.label ?? cap(r.id) }));
@@ -488,7 +491,7 @@ export class Session {
 		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role], ...(this.continuable[role] && { canContinue: true }) };
 		return {
 			cwd: this.o.cwd,
-			yolo: !!this.o.yolo,
+			yolo: this.yolo,
 			busy: this.busy,
 			...(this.features.loop && {
 				rounds: this.rounds,
@@ -572,6 +575,7 @@ export class Session {
 		return this.o.create(kind, {
 			role,
 			model,
+			yolo: this.yolo,
 			...(fallbackModels && { fallbackModels }),
 			effort: kind === "claude" ? effort : undefined,
 			...(role === this.primary && { implementer: { ...this.implementer }, ...(this.research && { research: true }) }),
@@ -1353,6 +1357,21 @@ export class Session {
 			role,
 			text: on ? "Research mode on: the builder only reads and answers in the chat. Send /research to go back to building." : "Research mode off: the builder can change files again.",
 			setting: "research",
+		});
+		this.emitState();
+	}
+
+	/** Turns YOLO on or off for this session's agents. Allowed at any time (mid-turn, loop running); a permission
+	 *  prompt already pending stays for the user to answer. Side chats are read-only and ignore it. */
+	setYolo(on: boolean) {
+		if (on === this.yolo) return;
+		this.yolo = on;
+		for (const backend of Object.values(this.backends)) backend?.setYolo?.(on);
+		this.emit({
+			type: "info",
+			role: this.primary,
+			text: on ? "YOLO on: agents in this chat run tools without asking for permission. Send /yolo to turn permission prompts back on." : "YOLO off: agents ask for permission again.",
+			setting: "yolo",
 		});
 		this.emitState();
 	}

@@ -28,6 +28,11 @@ export class FakeBackend implements Backend {
 	/** A "claude" fake has a research mode (from opts.research, else off). */
 	research = false;
 	setResearch?: (on: boolean) => void;
+	/** Set from opts.yolo and by setYolo. */
+	yolo = false;
+	setYolo(on: boolean) {
+		this.yolo = on;
+	}
 
 	constructor(
 		readonly kind: BackendKind,
@@ -40,6 +45,7 @@ export class FakeBackend implements Backend {
 	) {
 		this.model = model;
 		this.effort = effort;
+		this.yolo = !!opts?.yolo;
 		if (kind === "claude") {
 			this.implementer = opts?.implementer ?? { model: "sonnet", effort: "medium" };
 			this.setImplementer = (settings) => void (this.implementer = settings);

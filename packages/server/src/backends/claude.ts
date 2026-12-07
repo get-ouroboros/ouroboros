@@ -270,6 +270,8 @@ export class ClaudeBackend implements Backend {
 	readonly setResearch?: (on: boolean) => void;
 	/** Research mode: read-only tools plus web search, the research prompt, no implementers. Never set when read-only. */
 	private research = false;
+	/** YOLO (see Backend.setYolo): read when a query is built and by canUseTool at each tool call. */
+	private yolo: boolean;
 	private model: string;
 	private effort: Effort | undefined;
 	/** Models to fall back to, in order, while the current one is unavailable; cleared by an explicit setModel. */
@@ -282,7 +284,7 @@ export class ClaudeBackend implements Backend {
 	 *  turn's cost is the difference. Undefined for a resumed session whose total at resume is unknown: its first result
 	 *  can't be split into this turn and earlier ones. */
 	private sessionCost: number | undefined = 0;
-	private running: { abort: AbortController; waits: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask">; onCancel: () => void } | undefined;
+	private running: { abort: AbortController; waits: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask" | "setPermissionMode">; onCancel: () => void } | undefined;
 	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(), and the session it was taken in (null:
 	 *  none yet). Dropped once the session changes otherwise (reset, rewind), so it never lands in another one. */
 	private nextPrompt?: { session: string | null; id: UUID };
@@ -306,6 +308,7 @@ export class ClaudeBackend implements Backend {
 		this.model = opts.model;
 		this.fallbacks = [...(opts.fallbackModels ?? [])];
 		this.implementer = { ...(opts.implementer ?? DEFAULTS.implementer) };
+		this.yolo = !!opts.yolo;
 		if (!opts.readOnly && !opts.side) {
 			this.setImplementer = (settings) => void (this.implementer = { ...settings });
 			this.research = !!opts.research;
@@ -316,6 +319,18 @@ export class ClaudeBackend implements Backend {
 		if (oq) this.questions = questionTools((q) => oq.submit({ ...q, role: this.role }), (id) => oq.cancel(id));
 		this.sessionId = opts.resumeSessionId;
 		this.sessionCost = opts.resumeSessionId ? opts.resumeCostUsd : 0;
+	}
+
+	/** Turns YOLO on or off. A running query keeps the permission mode it started in, so: canUseTool allows at once
+	 *  while it is on (a query started without it still escalates), and turning it off puts a bypassing query back in
+	 *  auto mode so prompts return within the turn. */
+	setYolo(on: boolean) {
+		this.yolo = on;
+		const q = this.running?.q;
+		if (on || !q) return;
+		try {
+			void Promise.resolve(q.setPermissionMode("auto")).catch(() => {});
+		} catch {}
 	}
 
 	async listModels(): Promise<ModelInfo[]> {
@@ -816,7 +831,7 @@ export class ClaudeBackend implements Backend {
 
 	/** `waits`: ends the query's wait_for_sessions calls (default: the abort's signal). */
 	protected buildOptions(abort: AbortController, waits: AbortSignal = abort.signal, onWaitPending?: (toolUseId: string, pending: string[]) => void, onSuggest: (s: SessionSuggestion) => void = () => {}): Options {
-		const { yolo, cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
+		const { cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		// A /btw side chat is read-only whatever the factory passed.
 		const readOnly = this.opts.readOnly || !!this.opts.side;
 		// Research mode (the builder only) reads like the read-only simplifier for tools, plus the web and `researcher`s.
@@ -912,18 +927,19 @@ export class ClaudeBackend implements Backend {
 			preToolUse.push({ matcher: "AskUserQuestion", hooks: [hook], timeout: 7 * 24 * 3600 });
 		}
 		if (preToolUse.length) options.hooks = { PreToolUse: preToolUse };
-		if (yolo) {
+		// Always installed, also in a yolo query: /yolo can be turned off mid-turn (back to auto mode), and on mid-turn.
+		const canUseTool: CanUseTool = async (name, input, opts) => {
+			if (this.yolo || name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === CANCEL_QUESTION_TOOL || name === WAIT_TOOL || name === SUGGEST_TOOL) return { behavior: "allow", updatedInput: input };
+			const ok = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
+			return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
+		};
+		options.canUseTool = canUseTool;
+		if (this.yolo) {
 			options.permissionMode = "bypassPermissions";
 			options.allowDangerouslySkipPermissions = true;
 		} else {
 			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
 			options.permissionMode = "auto";
-			const canUseTool: CanUseTool = async (name, input, opts) => {
-				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === CANCEL_QUESTION_TOOL || name === WAIT_TOOL || name === SUGGEST_TOOL) return { behavior: "allow", updatedInput: input };
-				const ok = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
-				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
-			};
-			options.canUseTool = canUseTool;
 		}
 		const final = this.opts.configure?.(options, { idle: false, side: !!this.opts.side }) ?? options;
 		agents = final.agents;

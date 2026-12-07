@@ -558,6 +558,9 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 			return session.setRounds(Number(m.rounds));
 		case "setFinish":
 			return session.setFinish(m.finish);
+		case "setYolo":
+			if (typeof m.on !== "boolean") throw new Error("setYolo needs a boolean `on`.");
+			return session.setYolo(m.on);
 		case "setResearch":
 			if (typeof m.on !== "boolean") throw new Error("setResearch needs a boolean `on`.");
 			return session.setResearch(m.on);

@@ -367,6 +367,9 @@ export interface Backend {
 	 *  prompt, no implementers); takes effect from the next turn; the conversation is kept. Absent when the backend has
 	 *  no research mode (agy). */
 	setResearch?(on: boolean): void;
+	/** Turns permission prompts off (true) or back on (false) for this backend, as the `yolo` option does at start.
+	 *  A read-only backend stays read-only. Absent when the backend can't switch. */
+	setYolo?(on: boolean): void;
 	/** Run one turn in this backend's ongoing conversation. Never called concurrently. */
 	send(prompt: string, onEvent: (e: AgentEvent) => void, images?: ImageAttachment[]): Promise<TurnResult>;
 	/** Inject a user message into the running turn. Resolves false if it could not be taken. A backend that can
@@ -492,6 +495,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "setFinish"; finish: Finish }
 	/** Turn research mode on or off (the builder idle, no loop). */
 	| { type: "setResearch"; on: boolean }
+	/** Turn permission prompts off (on: true) or back on for this session only (/yolo). */
+	| { type: "setYolo"; on: boolean }
 	/** Change the primary agent's implementer subagents' model and/or effort (omitted fields keep their value). */
 	| { type: "setImplementer"; model?: string; effort?: Effort }
 	| { type: "listModels" }
