@@ -25,6 +25,14 @@ test("the builder gets the wait tool, its hook and the note when waitForPeers is
 	expect(appendOf(none)).not.toContain(WAIT_NOTE);
 });
 
+test("the tool requires a non-empty sessions list, and the note and description say to name them", () => {
+	const shape = waitTool(noPeers).inputSchema as Record<string, { safeParse: (v: unknown) => { success: boolean } }>;
+	expect(shape.sessions!.safeParse(["a"]).success).toBe(true);
+	expect(shape.sessions!.safeParse([]).success).toBe(false);
+	expect(shape.sessions!.safeParse(undefined).success).toBe(false);
+	expect(WAIT_NOTE).toContain("ids of the sessions you need");
+});
+
 test("read-only and side backends never get the wait tool", () => {
 	const waitForPeers = noPeers;
 	for (const o of [new Probe({ ...base, readOnly: true, waitForPeers }).options(), new Probe({ ...base, readOnly: true, side: true, waitForPeers }).options()]) {
@@ -35,7 +43,7 @@ test("read-only and side backends never get the wait tool", () => {
 });
 
 test("result texts", () => {
-	expect(waitResultText(result({}), 10)).toBe("No other sessions are busy; go ahead.");
+	expect(waitResultText(result({}), 10)).toBe("None of the sessions you named is busy; go ahead.");
 	expect(waitResultText(result({ finished: ["a", "b"] }), 10)).toBe("The sessions you waited on are done: a, b.");
 	expect(waitResultText(result({ finished: ["a"], waiting: ["w"] }), 10)).toBe(
 		"The sessions you waited on are done: a. These sessions started waiting after you and will wait for your session to finish: w.",
@@ -56,15 +64,19 @@ test("the hook approves the session agent's calls and denies a subagent's", asyn
 	expect(await decision({ agent_id: "sub1", agent_type: "implementer" })).toBe("deny");
 });
 
-const call = (wait: (ms: number, s: AbortSignal) => Promise<PeerWaitResult>, args: { timeout_minutes?: number }, signal?: AbortSignal, extra: object = {}) =>
-	waitTool(wait, signal).handler(args as { timeout_minutes: number | undefined }, extra) as Promise<{ content: { text: string }[]; isError?: boolean }>;
+const call = (wait: (ids: string[], ms: number, s: AbortSignal) => Promise<PeerWaitResult>, args: { sessions?: string[]; timeout_minutes?: number }, signal?: AbortSignal, extra: object = {}) =>
+	waitTool(wait, signal).handler({ sessions: ['x'], ...args } as { sessions: string[]; timeout_minutes: number | undefined }, extra) as Promise<{ content: { text: string }[]; isError?: boolean }>;
 
 test("the handler clamps the timeout, forwards aborts and reports errors", async () => {
 	let ms = 0;
 	let sig!: AbortSignal;
-	const wait = async (m: number, s: AbortSignal) => ((ms = m), (sig = s), result({ ended: "timeout", busy: ["x"] }));
+	let ids: string[] = [];
+	const wait = async (n: string[], m: number, s: AbortSignal) => ((ids = n), (ms = m), (sig = s), result({ ended: "timeout", busy: ["x"] }));
 	expect((await call(wait, {})).content[0]!.text).toContain("after 10 minutes");
 	expect(ms).toBe(600_000);
+	expect(ids).toEqual(["x"]);
+	await call(wait, { sessions: ["A", "B (busy)"] });
+	expect(ids).toEqual(["A", "B (busy)"]);
 	await call(wait, { timeout_minutes: 500 });
 	expect(ms).toBe(3_600_000);
 	await call(wait, { timeout_minutes: 0 });
@@ -86,10 +98,10 @@ test("the handler clamps the timeout, forwards aborts and reports errors", async
 	expect(r.content[0]!.text).toContain("boom");
 });
 
-const reportingWait = async (_ms: number, _s: AbortSignal, onPending?: (p: string[]) => void) => (onPending?.(["x", "y"]), result({}));
+const reportingWait = async (_n: string[], _ms: number, _s: AbortSignal, onPending?: (p: string[]) => void) => (onPending?.(["x", "y"]), result({}));
 
 const runReporting = (extra: object, onPending?: (id: string, p: string[]) => void) =>
-	waitTool(reportingWait, undefined, onPending).handler({} as { timeout_minutes: number | undefined }, extra as never);
+	waitTool(reportingWait, undefined, onPending).handler({ sessions: ["x"] } as { sessions: string[]; timeout_minutes: number | undefined }, extra as never);
 
 test("the handler passes the tool use id from extra._meta to onPending", async () => {
 	const seen: [string, string[]][] = [];
@@ -125,11 +137,11 @@ const waitRig = () => {
 		call: () => {
 			type Tools = Record<string, { handler: (a: unknown, e: unknown) => Promise<unknown> }>;
 			const tools = (rig.b.options.mcpServers!.sessions as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;
-			return tools.wait_for_sessions!.handler({}, { _meta: { "claudecode/toolUseId": "w1" } });
+			return tools.wait_for_sessions!.handler({ sessions: ["x"] }, { _meta: { "claudecode/toolUseId": "w1" } });
 		},
 	};
 	rig.b = new Waiter({
-		waitForPeers: (_ms, _s, onPending) => {
+		waitForPeers: (_n, _ms, _s, onPending) => {
 			rig.pending = onPending;
 			return new Promise((r) => (rig.release = () => r(result({}))));
 		},

@@ -23,8 +23,9 @@ export class SessionManager {
 	private entries = new Map<string, ManagedSession & { unsub: () => void }>();
 	private listeners = new Set<(e: ManagerEvent) => void>();
 	private seenFolders = new Set<string>();
-	/** Ids whose agent is inside waitForPeers -> the place in line (from waitSeq) its waits share, and how many are pending. */
-	private waiting = new Map<string, { ticket: number; count: number }>();
+	/** Ids whose agent is inside waitForPeers -> the place in line (from waitSeq) its waits share, and the session ids
+	 *  each pending wait is for (one set per wait; the count of pending waits is their number). */
+	private waiting = new Map<string, { ticket: number; waits: Set<Set<string>> }>();
 	private waitSeq = 0;
 	/** The pending waits' re-check callbacks. */
 	private rechecks = new Set<() => void>();
@@ -147,7 +148,7 @@ export class SessionManager {
 		if (!peers.length) return undefined;
 		const same = peers.every((e) => e.session.cwd === cwd);
 		const lines = peers.map(
-			(e) => `- ${peerLabel(e.session, cwd, e.session.busy ? (this.waiting.has(e.id) ? "waiting" : "busy") : "idle")}`,
+			(e) => `- ${peerLabel(e.session, cwd, e.session.busy ? (this.waiting.has(e.id) ? "waiting" : "busy") : "idle", e.id)}`,
 		);
 		// Tagged as context so the listed tasks aren't read as part of (or instead of) the user's request that follows.
 		return (
@@ -159,11 +160,13 @@ export class SessionManager {
 		);
 	}
 
-	/** Waits until no session in a directory overlapping `id`'s is busy, at most `timeoutMs`, or until `signal` aborts
-	 *  (or session `id` is closed). Waits are served in the order they began: a busy peer whose agent started waiting
-	 *  after this session did is not waited for (it waits for this session in turn), so sessions waiting on each other
-	 *  go one at a time and never deadlock. */
-	waitForPeers(id: string, timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void): Promise<PeerWaitResult> {
+	/** Waits until the sessions with ids `sessions` are idle, at most `timeoutMs`, or until `signal` aborts (or session
+	 *  `id` is closed). The ids must be other sessions in directories overlapping `id`'s (see matchPeers); an unknown id
+	 *  or an empty list rejects. The set of sessions is fixed when the wait starts. Waits are served in the order they
+	 *  began: a busy peer in the list whose agent started waiting after this session did, and whose own waits lead back to
+	 *  this session (see skips), is not waited for, so sessions waiting on each other go one at a time and never
+	 *  deadlock. */
+	waitForPeers(id: string, sessions: string[], timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void): Promise<PeerWaitResult> {
 		const none = { finished: [], busy: [], waiting: [] };
 		// A progress report only: a throwing listener must not stall this wait's bookkeeping or other sessions' rechecks.
 		const tell = (labels: string[]) => {
@@ -174,12 +177,18 @@ export class SessionManager {
 		if (signal.aborted) return Promise.resolve({ ended: "aborted", ...none });
 		const cwd = this.entries.get(id)?.session.cwd;
 		if (cwd === undefined) return Promise.resolve({ ended: "idle", ...none });
+		let targets: Set<string>;
+		try {
+			targets = this.matchPeers(id, cwd, sessions);
+		} catch (e) {
+			return Promise.reject(e);
+		}
 		// A session already waiting (a parallel call) keeps its place in line.
 		const ticket = this.waiting.get(id)?.ticket ?? this.waitSeq + 1;
 		const label = ({ session }: ManagedSession) => peerLabel(session, cwd);
 		const peers = () => {
-			const busy = this.all().filter((e) => e.id !== id && e.session.busy && overlaps(e.session.cwd, cwd));
-			const later = (e: ManagedSession) => (this.waiting.get(e.id)?.ticket ?? 0) > ticket;
+			const busy = [...targets].map((t) => this.entries.get(t)).filter((e): e is ManagedSession & { unsub: () => void } => !!e && e.session.busy);
+			const later = (e: ManagedSession) => this.skips(id, ticket, e.id);
 			return { blocking: busy.filter((e) => !later(e)), waiting: busy.filter(later) };
 		};
 		const start = peers();
@@ -187,8 +196,8 @@ export class SessionManager {
 		const waitedOn = new Map(start.blocking.map((e) => [e.id, label(e)]));
 		return new Promise((resolve) => {
 			const entry = this.waiting.get(id);
-			if (entry) entry.count++;
-			else this.waiting.set(id, { ticket: (this.waitSeq = ticket), count: 1 });
+			if (entry) entry.waits.add(targets);
+			else this.waiting.set(id, { ticket: (this.waitSeq = ticket), waits: new Set([targets]) });
 			let over = false;
 			const done = (ended: PeerWaitResult["ended"]) => {
 				if (over) return;
@@ -201,7 +210,8 @@ export class SessionManager {
 				const finished = [...waitedOn].filter(([peer]) => !still.has(peer)).map(([, l]) => l);
 				resolve({ ended, finished, busy: now.blocking.map(label), waiting: now.waiting.map(label) });
 				const w = this.waiting.get(id)!;
-				if (--w.count > 0) return this.recheckWaits();
+				w.waits.delete(targets);
+				if (w.waits.size > 0) return this.recheckWaits();
 				// The last of its waits: the session's sidebar entry stops showing it waiting (emit rechecks the others). A
 				// closed session has no entry left to change.
 				this.waiting.delete(id);
@@ -233,6 +243,48 @@ export class SessionManager {
 		});
 	}
 
+	/** The ids in `ids` (trimmed, deduped), which must belong to other sessions in directories overlapping `cwd` (busy
+	 *  or idle). Throws on an unknown id (also this session's own or a non-overlapping one) or an empty list. */
+	private matchPeers(id: string, cwd: string, ids: string[]): Set<string> {
+		const candidates = this.all().filter((e) => e.id !== id && overlaps(e.session.cwd, cwd));
+		const list = () =>
+			candidates.length
+				? `Sessions in this directory or overlapping ones: ${candidates.map((e) => peerLabel(e.session, cwd, undefined, e.id)).join(", ")}.`
+				: "There are no other sessions in this directory or overlapping ones.";
+		if (!ids.length) throw new Error(`Give the ids of the sessions to wait for. ${list()}`);
+		const found = new Set<string>();
+		for (const given of ids) {
+			const key = given.trim();
+			if (!candidates.some((e) => e.id === key)) throw new Error(`No session with id "${given}". ${list()}`);
+			found.add(key);
+		}
+		return found;
+	}
+
+	/** Whether the wait of session `waiter` (place in line `ticket`) skips busy session `peer`: peer started waiting
+	 *  after it did, and a path of active edges leads from peer back to the waiter, so peer waits for it in turn. An edge
+	 *  x -> t is a wait of a session x that started after `ticket`, for a busy t that x does not itself skip; so a waiter
+	 *  drops an edge only when it is the earliest member of a cycle, and the recursion ends because tickets rise. */
+	private skips(waiter: string, ticket: number, peer: string): boolean {
+		const ticketOf = (x: string) => this.waiting.get(x)?.ticket ?? 0;
+		const busy = (x: string) => !!this.entries.get(x)?.session.busy;
+		// Only a busy waiter can hold a peer up: an edge into an idle or closed one is not part of a cycle.
+		if (ticketOf(peer) <= ticket || !busy(peer) || !busy(waiter)) return false;
+		const seen = new Set([peer]);
+		const stack = [peer];
+		for (let x = stack.pop(); x !== undefined; x = stack.pop()) {
+			for (const w of this.waiting.get(x)?.waits ?? []) {
+				for (const t of w) {
+					if (t === waiter) return true;
+					if (seen.has(t) || !busy(t) || ticketOf(t) <= ticket || this.skips(x, ticketOf(x), t)) continue;
+					seen.add(t);
+					stack.push(t);
+				}
+			}
+		}
+		return false;
+	}
+
 	/** Re-checks every pending waitForPeers, after a session or the set of waiting sessions changed. */
 	private recheckWaits() {
 		for (const fn of this.rechecks) fn();
@@ -253,10 +305,11 @@ export class SessionManager {
 const overlaps = (a: string, b: string) => inside(a, b) || inside(b, a);
 const inside = (x: string, y: string) => x === y || x.startsWith(y.endsWith(sep) ? y : y + sep);
 
-/** A peer in a note or wait result: its title or task, and where it is when that differs from `cwd`. */
-const peerLabel = (s: Session, cwd: string, status?: string) => {
+/** A peer in a note or wait result: its title or task, and where it is when that differs from `cwd`; the peer note
+ *  also gives its id. */
+const peerLabel = (s: Session, cwd: string, status?: string, id?: string) => {
 	const where = s.cwd === cwd ? "" : `in ${s.cwd}`;
-	const extra = [status, where].filter(Boolean).join(", ");
+	const extra = [id && `id: ${id}`, status, where].filter(Boolean).join(", ");
 	return `${oneLine(s.title ?? s.lastTask ?? "Untitled session")}${extra && ` (${extra})`}`;
 };
 

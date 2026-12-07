@@ -1,28 +1,36 @@
-// The wait_for_sessions MCP tool: the builder waits until other sessions working in overlapping directories are idle.
+// The wait_for_sessions MCP tool: the builder waits until the sessions whose ids it gives, working in overlapping directories, are idle.
 
 import { createSdkMcpServer, tool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { toolUseIdOf } from "./tool-callers.ts";
-import type { PeerWaitResult } from "@get-ouroboros/ouroboros-protocol/types";
+import type { BackendOptions, PeerWaitResult } from "@get-ouroboros/ouroboros-protocol/types";
 
 export const WAIT_SERVER = "sessions";
 export const WAIT_TOOL = `mcp__${WAIT_SERVER}__wait_for_sessions`;
 /** Appended to the system prompt when the tool is on. */
 export const WAIT_NOTE =
 	"Other agent sessions may be working in the same directory; the peer note in your prompt lists them. When you need " +
-	"them to finish first (before running the whole test suite, committing, or editing files they are likely " +
-	"changing), call the `wait_for_sessions` tool rather than polling with sleep.";
+	"some of them to finish first (before running the whole test suite, committing, or editing files they are likely " +
+	"changing), call the `wait_for_sessions` tool, giving the ids of the sessions you need to finish (as the peer note lists them), " +
+	"rather than polling with sleep.";
 
 const DEFAULT_WAIT_MINUTES = 10;
 const MIN_WAIT_MINUTES = 1;
 const MAX_WAIT_MINUTES = 60;
 
 const DESCRIPTION =
-	"Wait until the other ouroboros sessions working in this directory (or one overlapping it) are idle, then return. " +
-	"Use it before running the whole test suite, committing, or touching files another session is editing, instead of " +
-	"polling with sleep. Returns at once when none is busy.";
+	"Wait until the ouroboros sessions with the given ids, working in this directory (or one overlapping it), are idle, then return. " +
+	"Give the ids of the sessions whose work you need finished, as the peer note lists them. Use it before running the whole test " +
+	"suite, committing, or touching files another session is editing, instead of polling with sleep. Returns at once " +
+	"when none of them is busy.";
 
 const shape = {
+	sessions: z
+		.array(z.string())
+		.min(1)
+		.describe(
+			"The ids of the sessions to wait for, as the peer note lists them (`id: …` in the parentheses). List only the sessions whose work you need finished.",
+		),
 	timeout_minutes: z
 		.number()
 		.optional()
@@ -41,11 +49,11 @@ export function waitResultText(r: PeerWaitResult, minutes: number): string {
 			? [`Still busy after ${minutes} minutes: ${r.busy.join(", ")}. Carry on, or call wait_for_sessions again.`, waiting]
 			: r.finished.length
 				? [`The sessions you waited on are done: ${r.finished.join(", ")}.`, waiting]
-				: [waiting ? "Go ahead." : "No other sessions are busy; go ahead.", waiting];
+				: [waiting ? "Go ahead." : "None of the sessions you named is busy; go ahead.", waiting];
 	return parts.filter(Boolean).join(" ");
 }
 
-type Wait = (timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void) => Promise<PeerWaitResult>;
+type Wait = NonNullable<BackendOptions["waitForPeers"]>;
 /** Told which sessions the call with this tool_use id is waiting on (see BackendOptions.waitForPeers). */
 type OnPending = (toolUseId: string, pending: string[]) => void;
 
@@ -59,7 +67,7 @@ export function waitTool(wait: Wait, signal?: AbortSignal, onPending?: OnPending
 		const combined = signals.length ? AbortSignal.any(signals) : new AbortController().signal;
 		const id = toolUseIdOf(extra);
 		try {
-			return { content: [{ type: "text", text: waitResultText(await wait(minutes * 60_000, combined, id && onPending ? (p) => onPending(id, p) : undefined), minutes) }] };
+			return { content: [{ type: "text", text: waitResultText(await wait(args.sessions, minutes * 60_000, combined, id && onPending ? (p) => onPending(id, p) : undefined), minutes) }] };
 		} catch (e) {
 			return { content: [{ type: "text", text: `Could not wait for sessions: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
 		}

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
-import { SessionManager } from "../src/sessions.ts";
+import { SessionManager, type ManagedSession } from "../src/sessions.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -108,7 +108,7 @@ test("the peer note is prepended once, and again only when the peers' status cha
 	await b.session.chat("builder", "fix the parser");
 	await Bun.sleep(0);
 	await a.session.chat("builder", "one");
-	expect(ab.prompts[1]).toStartWith("<system-reminder>\nOther agent sessions are working in this same directory concurrently:\n- fix the parser (idle)");
+	expect(ab.prompts[1]).toStartWith("<system-reminder>\nOther agent sessions are working in this same directory concurrently:\n- fix the parser (id: b, idle)");
 	expect(ab.prompts[1]).toEndWith("\n\none");
 	await a.session.chat("builder", "two");
 	expect(ab.prompts[2]).toBe("two");
@@ -117,7 +117,7 @@ test("the peer note is prepended once, and again only when the peers' status cha
 	const running = b.session.chat("builder", "more");
 	await Bun.sleep(0);
 	await a.session.chat("builder", "three");
-	expect(ab.prompts[3]).toContain("- fix the parser (busy)");
+	expect(ab.prompts[3]).toContain("- fix the parser (id: b, busy)");
 	await b.session.stop();
 	await running;
 	await m.closeAll();
@@ -168,12 +168,12 @@ test("the peer note lists sessions in overlapping directories, with where they a
 	await Bun.sleep(0);
 	const note = m.peerNote("parent")!;
 	expect(note).toContain("Other agent sessions are working in this directory or ones that overlap it concurrently:");
-	expect(note).toContain("- fix the parser (idle, in /repo/packages/web)");
-	expect(note).toContain("- tune the server (idle, in /repo/packages/server)");
+	expect(note).toContain("- fix the parser (id: child, idle, in /repo/packages/web)");
+	expect(note).toContain("- tune the server (id: sibling, idle, in /repo/packages/server)");
 	await parent.session.chat("builder", "build");
 	await Bun.sleep(0);
 	const childNote = m.peerNote("child")!;
-	expect(childNote).toContain("- build (idle, in /repo)");
+	expect(childNote).toContain("- build (id: parent, idle, in /repo)");
 	expect(childNote).not.toContain("tune the server");
 	await m.closeAll();
 });
@@ -336,9 +336,9 @@ const waitSetup = () => {
 
 test("waitForPeers resolves idle at once with no busy peers, or for an unknown session", async () => {
 	const { m } = waitSetup();
-	const r = await m.waitForPeers("a", 1000, new AbortController().signal);
+	const r = await m.waitForPeers("a", ["b"], 1000, new AbortController().signal);
 	expect(r).toEqual({ ended: "idle", finished: [], busy: [], waiting: [] });
-	expect((await m.waitForPeers("nope", 1000, new AbortController().signal)).ended).toBe("idle");
+	expect((await m.waitForPeers("nope", ["x"], 1000, new AbortController().signal)).ended).toBe("idle");
 	await m.closeAll();
 });
 
@@ -346,7 +346,7 @@ test("waitForPeers waits for a busy overlapping peer to go idle, and ignores non
 	const { m, b, far, runs } = waitSetup();
 	await hang(far, "far", runs);
 	await hang(b, "b", runs);
-	const wait = m.waitForPeers("a", 5000, new AbortController().signal);
+	const wait = m.waitForPeers("a", ["b"], 5000, new AbortController().signal);
 	let settled = false;
 	void wait.then(() => (settled = true));
 	await Bun.sleep(10);
@@ -364,11 +364,11 @@ test("a session waiting for peers is marked peerWait in the list, with a change 
 	m.subscribe((e) => e.type === "changed" && changed.push(e.id));
 	const peerWait = (id: string) => m.list().find((s) => s.id === id)?.peerWait;
 	// Nothing busy: never marked.
-	await m.waitForPeers("a", 1000, new AbortController().signal);
+	await m.waitForPeers("a", ["b"], 1000, new AbortController().signal);
 	expect(peerWait("a")).toBeUndefined();
 	await hang(b, "b", runs);
 	changed.length = 0;
-	const wait = m.waitForPeers("a", 5000, new AbortController().signal);
+	const wait = m.waitForPeers("a", ["b"], 5000, new AbortController().signal);
 	await Bun.sleep(10);
 	expect(peerWait("a")).toBe(true);
 	expect(peerWait("b")).toBeUndefined();
@@ -385,7 +385,7 @@ test("a session waiting for peers is marked peerWait in the list, with a change 
 test("closing a session while it waits for peers emits no change for it after its removal", async () => {
 	const { m, b, runs } = waitSetup();
 	await hang(b, "b", runs);
-	const wait = m.waitForPeers("a", 5000, new AbortController().signal);
+	const wait = m.waitForPeers("a", ["b"], 5000, new AbortController().signal);
 	await Bun.sleep(10);
 	const events: string[] = [];
 	m.subscribe((e) => e.id === "a" && events.push(e.type));
@@ -402,11 +402,11 @@ test("waitForPeers reports the pending peers through onPending, and again as the
 	const c = m.add("c", undefined, "/w/repo/c");
 	const calls: string[][] = [];
 	// Nothing busy: no call.
-	await m.waitForPeers("a", 1000, new AbortController().signal, (p) => calls.push(p));
+	await m.waitForPeers("a", ["b"], 1000, new AbortController().signal, (p) => calls.push(p));
 	expect(calls).toEqual([]);
 	await hang(b, "b", runs);
 	await hang(c, "c", runs);
-	const wait = m.waitForPeers("a", 5000, new AbortController().signal, (p) => calls.push(p));
+	const wait = m.waitForPeers("a", ["b", "c"], 5000, new AbortController().signal, (p) => calls.push(p));
 	await Bun.sleep(10);
 	expect(calls).toEqual([["task b (in /w/repo/sub)", "task c (in /w/repo/c)"]]);
 	await b.session.stop();
@@ -423,7 +423,7 @@ test("onPending is not called again when an unrelated session changes", async ()
 	const { m, b, far, runs } = waitSetup();
 	await hang(b, "b", runs);
 	const calls: string[][] = [];
-	const wait = m.waitForPeers("a", 5000, new AbortController().signal, (p) => calls.push(p));
+	const wait = m.waitForPeers("a", ["b"], 5000, new AbortController().signal, (p) => calls.push(p));
 	await Bun.sleep(10);
 	expect(calls).toEqual([["task b (in /w/repo/sub)"]]);
 	// A session in a non-overlapping directory goes busy, then idle, with a new title.
@@ -440,22 +440,24 @@ test("onPending is not called again when an unrelated session changes", async ()
 });
 
 test("onPending drops a peer that started waiting behind the waiter", async () => {
-	const { m, b, runs } = waitSetup();
+	const { m, a, b, runs } = waitSetup();
 	const c = m.add("c", undefined, "/w/repo/sub");
+	await hang(a, "a", runs);
 	await hang(b, "b", runs);
 	await hang(c, "c", runs);
 	const calls: string[][] = [];
-	const waiter = m.waitForPeers("a", 5000, new AbortController().signal, (p) => calls.push(p));
+	const waiter = m.waitForPeers("a", ["b", "c"], 5000, new AbortController().signal, (p) => calls.push(p));
 	await Bun.sleep(10);
 	expect(calls).toEqual([["task b (in /w/repo/sub)", "task c (in /w/repo/sub)"]]);
-	// b begins waiting (for c) after a did: a no longer waits for b, so only c is left to wait for.
-	const second = m.waitForPeers("b", 5000, new AbortController().signal);
+	// b begins waiting (for a) after a did: a no longer waits for b, so only c is left to wait for.
+	const second = m.waitForPeers("b", ["a"], 5000, new AbortController().signal);
 	await Bun.sleep(10);
 	expect(calls).toEqual([["task b (in /w/repo/sub)", "task c (in /w/repo/sub)"], ["task c (in /w/repo/sub)"]]);
 	await c.session.stop();
 	expect((await waiter).ended).toBe("idle");
-	await b.session.stop();
+	await a.session.stop();
 	expect((await second).ended).toBe("idle");
+	await b.session.stop();
 	await Promise.all(runs);
 	await m.closeAll();
 });
@@ -465,11 +467,11 @@ test("a throwing onPending does not break the wait or other sessions' waits", as
 	const d = m.add("d", undefined, "/w/repo");
 	await hang(b, "b", runs);
 	let threw = 0;
-	const bad = m.waitForPeers("a", 5000, new AbortController().signal, () => {
+	const bad = m.waitForPeers("a", ["b"], 5000, new AbortController().signal, () => {
 		threw++;
 		throw new Error("listener broke");
 	});
-	const other = m.waitForPeers("d", 5000, new AbortController().signal);
+	const other = m.waitForPeers("d", ["b"], 5000, new AbortController().signal);
 	await Bun.sleep(10);
 	expect(threw).toBe(1);
 	await b.session.stop();
@@ -483,15 +485,15 @@ test("a throwing onPending does not break the wait or other sessions' waits", as
 test("waitForPeers times out listing the peer that is still busy, and aborts", async () => {
 	const { m, b, runs } = waitSetup();
 	await hang(b, "b", runs);
-	const t = await m.waitForPeers("a", 20, new AbortController().signal);
+	const t = await m.waitForPeers("a", ["b"], 20, new AbortController().signal);
 	expect(t).toEqual({ ended: "timeout", finished: [], busy: ["task b (in /w/repo/sub)"], waiting: [] });
 	const ac = new AbortController();
-	const wait = m.waitForPeers("a", 5000, ac.signal);
+	const wait = m.waitForPeers("a", ["b"], 5000, ac.signal);
 	setTimeout(() => ac.abort(), 10);
 	expect((await wait).ended).toBe("aborted");
 	const pre = new AbortController();
 	pre.abort();
-	expect((await m.waitForPeers("a", 5000, pre.signal)).ended).toBe("aborted");
+	expect((await m.waitForPeers("a", ["b"], 5000, pre.signal)).ended).toBe("aborted");
 	await b.session.stop();
 	await Promise.all(runs);
 	await m.closeAll();
@@ -500,7 +502,7 @@ test("waitForPeers times out listing the peer that is still busy, and aborts", a
 test("a wait ends aborted when its own session is closed", async () => {
 	const { m, b, runs } = waitSetup();
 	await hang(b, "b", runs);
-	const wait = m.waitForPeers("a", 5000, new AbortController().signal);
+	const wait = m.waitForPeers("a", ["b"], 5000, new AbortController().signal);
 	await Bun.sleep(10);
 	await m.close("a");
 	expect((await wait).ended).toBe("aborted");
@@ -514,11 +516,11 @@ test("sessions waiting on each other go in the order they began waiting", async 
 	await hang(a, "a", runs);
 	await hang(b, "b", runs);
 	const ac = new AbortController();
-	const wa = m.waitForPeers("a", 5000, ac.signal);
+	const wa = m.waitForPeers("a", ["b"], 5000, ac.signal);
 	await Bun.sleep(10);
-	expect(m.peerNote("b")).toContain("task a (waiting, in /w/repo)");
+	expect(m.peerNote("b")).toContain("task a (id: a, waiting, in /w/repo)");
 	// b starts waiting after a: a goes ahead (b is waiting, not done), and b waits for a's session to go idle.
-	const wb = m.waitForPeers("b", 5000, ac.signal);
+	const wb = m.waitForPeers("b", ["a"], 5000, ac.signal);
 	let bSettled = false;
 	void wb.then(() => (bSettled = true));
 	expect(await wa).toEqual({ ended: "idle", finished: [], busy: [], waiting: ["task b (in /w/repo/sub)"] });
@@ -534,11 +536,11 @@ test("sessions waiting on each other go in the order they began waiting", async 
 test("a wait that returns at once does not count as waiting, so it releases no earlier wait", async () => {
 	const { m, b, runs } = waitSetup();
 	await hang(b, "b", runs);
-	const wa = m.waitForPeers("a", 5000, new AbortController().signal);
+	const wa = m.waitForPeers("a", ["b"], 5000, new AbortController().signal);
 	let aSettled = false;
 	void wa.then(() => (aSettled = true));
 	// a is idle, so b has nothing to wait for: it returns at once and keeps working, and a keeps waiting for it.
-	expect((await m.waitForPeers("b", 5000, new AbortController().signal)).ended).toBe("idle");
+	expect((await m.waitForPeers("b", ["a"], 5000, new AbortController().signal)).ended).toBe("idle");
 	await Bun.sleep(10);
 	expect(aSettled).toBe(false);
 	await b.session.stop();
@@ -553,9 +555,9 @@ test("parallel waits of one session share its place in line", async () => {
 	const runs: Promise<unknown>[] = [];
 	for (const [id, e] of Object.entries(s)) await hang(e, id, runs);
 	const sig = new AbortController().signal;
-	const a1 = m.waitForPeers("a", 5000, sig); // a's place: first
-	const b = m.waitForPeers("b", 5000, sig); // second: waits for a
-	const a2 = m.waitForPeers("a", 5000, sig); // a again, still first
+	const a1 = m.waitForPeers("a", ["b", "c"], 5000, sig); // a's place: first
+	const b = m.waitForPeers("b", ["a", "c"], 5000, sig); // second: waits for a
+	const a2 = m.waitForPeers("a", ["b", "c"], 5000, sig); // a again, still first
 	let bSettled = false;
 	void b.then(() => (bSettled = true));
 	await s.c.session.stop();
@@ -566,6 +568,189 @@ test("parallel waits of one session share its place in line", async () => {
 	await s.a.session.stop();
 	expect((await b).ended).toBe("idle");
 	await s.b.session.stop();
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+
+test("waitForPeers takes session ids: trimmed, deduped, and only those of other sessions in overlapping directories", async () => {
+	const { m, a, b, far, runs } = waitSetup();
+	await hang(b, "b", runs);
+	await hang(far, "far", runs);
+	const sig = new AbortController().signal;
+	const wait = m.waitForPeers("a", [" b ", "b"], 5000, sig);
+	let settled = false;
+	void wait.then(() => (settled = true));
+	await Bun.sleep(10);
+	expect(settled).toBe(false);
+	await b.session.stop();
+	expect((await wait).finished).toEqual(["task b (in /w/repo/sub)"]);
+	// Unknown ids, a name instead of an id, the session's own id and a non-overlapping session's all reject.
+	const listed = 'Sessions in this directory or overlapping ones: task b (id: b, in /w/repo/sub).';
+	await expect(m.waitForPeers("a", ["b", "nope"], 5000, sig)).rejects.toThrow(`No session with id "nope". ${listed}`);
+	await expect(m.waitForPeers("a", ["task b"], 5000, sig)).rejects.toThrow('No session with id "task b"');
+	await expect(m.waitForPeers("a", ["a"], 5000, sig)).rejects.toThrow('No session with id "a"');
+	await expect(m.waitForPeers("a", ["far"], 5000, sig)).rejects.toThrow('No session with id "far"');
+	await expect(m.waitForPeers("a", [], 5000, sig)).rejects.toThrow(listed);
+	const lone = new SessionManager((id, peers, cwd = "/w/repo") => peerSession(id, peers, cwd, `wp-${id}`));
+	lone.add("a");
+	await expect(lone.waitForPeers("a", ["x"], 5000, sig)).rejects.toThrow("There are no other sessions");
+	expect(a.session.busy).toBe(false);
+	await far.session.stop();
+	await Promise.all(runs);
+	await m.closeAll();
+	await lone.closeAll();
+});
+
+test("a busy peer that is not named is not waited for", async () => {
+	const { m, b, runs } = waitSetup();
+	const c = m.add("c", undefined, "/w/repo/c");
+	await hang(b, "b", runs);
+	await hang(c, "c", runs);
+	const wait = m.waitForPeers("a", ["c"], 5000, new AbortController().signal);
+	await Bun.sleep(10);
+	await c.session.stop();
+	// b is still busy, but a did not name it.
+	expect(await wait).toEqual({ ended: "idle", finished: ["task c (in /w/repo/c)"], busy: [], waiting: [] });
+	expect(b.session.busy).toBe(true);
+	await b.session.stop();
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+/** Sessions with these ids, all busy in one directory, so any of them can wait for any other. */
+const crowd = async (ids: string[]) => {
+	const m = new SessionManager((id, peers, cwd = "/w/repo") => peerSession(id, peers, cwd, `wp-${id}`));
+	const runs: Promise<unknown>[] = [];
+	const s: Record<string, ManagedSession> = {};
+	for (const id of ids) {
+		s[id] = m.add(id);
+		await hang(s[id], id, runs);
+	}
+	const wait = (id: string, on: string[]) => {
+		const p = m.waitForPeers(id, on, 5000, new AbortController().signal);
+		const state = { settled: false };
+		void p.then(() => (state.settled = true));
+		return Object.assign(p, { state });
+	};
+	const stop = async (id: string) => {
+		await s[id]!.session.stop();
+		await Bun.sleep(10);
+	};
+	return { m, runs, wait, stop };
+};
+
+test("a later waiter that is not waiting on this session is still waited for", async () => {
+	const { m, runs, wait, stop } = await crowd(["a", "b", "c"]);
+	const wa = wait("a", ["b"]);
+	// b starts waiting after a, but for c: it does not wait on a, so a still waits for b.
+	const wb = wait("b", ["c"]);
+	await Bun.sleep(10);
+	expect(wa.state.settled).toBe(false);
+	await stop("c");
+	expect(wb.state.settled).toBe(true);
+	expect(wa.state.settled).toBe(false);
+	await stop("b");
+	expect(await wa).toEqual({ ended: "idle", finished: ["task b"], busy: [], waiting: [] });
+	await stop("a");
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+test("a later waiter listing an idle waiter does not release it: only busy sessions form a cycle", async () => {
+	const { m, runs, wait, stop } = await crowd(["b", "c"]);
+	m.add("a"); // idle
+	const wa = wait("a", ["b"]);
+	// b lists a too, but a is idle, so b waits only for c and a must keep waiting for b.
+	const wb = wait("b", ["a", "c"]);
+	await Bun.sleep(10);
+	expect(wa.state.settled).toBe(false);
+	await stop("c");
+	expect(wb.state.settled).toBe(true);
+	expect(wa.state.settled).toBe(false);
+	await stop("b");
+	expect(await wa).toEqual({ ended: "idle", finished: ["task b"], busy: [], waiting: [] });
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+test("a 3-cycle of waits resolves instead of deadlocking", async () => {
+	const { m, runs, wait, stop } = await crowd(["a", "b", "c"]);
+	const wa = wait("a", ["b"]);
+	const wb = wait("b", ["c"]);
+	const wc = wait("c", ["a"]);
+	// a -> b -> c -> a: the earliest waiter skips its (later, leading back) target and goes ahead while all stay busy.
+	expect(await wa).toEqual({ ended: "idle", finished: [], busy: [], waiting: ["task b"] });
+	expect(wb.state.settled || wc.state.settled).toBe(false);
+	await stop("a");
+	expect((await wc).ended).toBe("idle");
+	await stop("c");
+	expect((await wb).ended).toBe("idle");
+	await stop("b");
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+test("only the earliest waiter of a cycle drops its edge: b keeps waiting for c, which waits on the earlier a", async () => {
+	const { m, runs, wait, stop } = await crowd(["a", "b", "c", "d"]);
+	const wa = wait("a", ["b", "d"]);
+	const wb = wait("b", ["c"]);
+	const wc = wait("c", ["a"]);
+	await Bun.sleep(10);
+	// a skips b (b -> c -> a) but still waits for d; b must not skip c, or it would run alongside it.
+	expect([wa, wb, wc].map((w) => w.state.settled)).toEqual([false, false, false]);
+	await stop("d");
+	expect(await wa).toEqual({ ended: "idle", finished: ["task d"], busy: [], waiting: ["task b"] });
+	expect([wb, wc].map((w) => w.state.settled)).toEqual([false, false]);
+	await stop("a");
+	expect((await wc).ended).toBe("idle");
+	expect(wb.state.settled).toBe(false);
+	await stop("c");
+	expect((await wb).ended).toBe("idle");
+	await stop("b");
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+test("a waiter skipped by an earlier one does not make that one skip its own target", async () => {
+	const { m, runs, wait, stop } = await crowd(["a", "b", "c", "d"]);
+	const wa = wait("a", ["b"]);
+	const wb = wait("b", ["c", "d"]);
+	const wc = wait("c", ["b", "a"]);
+	await Bun.sleep(10);
+	// b skips c (c waits on b), so c's edge to a is not an edge a can follow: a keeps waiting for b.
+	expect([wa, wb, wc].map((w) => w.state.settled)).toEqual([false, false, false]);
+	await stop("d");
+	expect(await wb).toEqual({ ended: "idle", finished: ["task d"], busy: [], waiting: ["task c"] });
+	expect(wa.state.settled).toBe(false);
+	await stop("b");
+	expect((await wa).ended).toBe("idle");
+	expect(wc.state.settled).toBe(false);
+	await stop("a");
+	expect((await wc).ended).toBe("idle");
+	await stop("c");
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+test("a parallel second wait of the earliest waiter skips its cycle without releasing the later ones", async () => {
+	const { m, runs, wait, stop } = await crowd(["a", "b", "c", "d"]);
+	const wa1 = wait("a", ["d"]);
+	const wb = wait("b", ["c"]);
+	const wc = wait("c", ["a"]);
+	const wa2 = wait("a", ["b"]);
+	expect(await wa2).toEqual({ ended: "idle", finished: [], busy: [], waiting: ["task b"] });
+	await Bun.sleep(10);
+	expect([wa1, wb, wc].map((w) => w.state.settled)).toEqual([false, false, false]);
+	await stop("d");
+	expect((await wa1).ended).toBe("idle");
+	expect(wb.state.settled).toBe(false);
+	await stop("a");
+	expect((await wc).ended).toBe("idle");
+	expect(wb.state.settled).toBe(false);
+	await stop("c");
+	expect((await wb).ended).toBe("idle");
+	await stop("b");
 	await Promise.all(runs);
 	await m.closeAll();
 });

@@ -320,24 +320,27 @@ export interface BackendOptions {
 	/** Turns on the suggest_new_session tool (Claude only): the agent can offer the user a new session with a prompt
 	 *  of its writing as the first message. Each call comes back as a `suggestion` event in the turn's stream. */
 	suggestSessions?: boolean;
-	/** Waits until the other sessions working in this session's directory (or one overlapping it) are idle, at most
-	 *  `timeoutMs`, or until `signal` aborts. Giving it turns the wait_for_sessions tool on (Claude builder only).
-	 *  `onPending` is called with the labels of the busy peers being waited on when the wait starts (only if there are
-	 *  any) and again whenever that list changes while the wait is pending; never with an empty list. */
-	waitForPeers?: (timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void) => Promise<PeerWaitResult>;
+	/** Waits until the given sessions are idle, at most `timeoutMs`, or until `signal` aborts. `sessions` are ids of
+	 *  other sessions working in this session's directory (or one overlapping it), as the peer note lists them; an
+	 *  unknown id (or an empty list) rejects. Giving it turns the wait_for_sessions
+	 *  tool on (Claude builder only). `onPending` is called with the labels of the busy peers being waited on when the
+	 *  wait starts (only if there are any) and again whenever that list changes while the wait is pending; never with an
+	 *  empty list. */
+	waitForPeers?: (sessions: string[], timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void) => Promise<PeerWaitResult>;
 }
 
-/** How a BackendOptions.waitForPeers wait ended. Peers are one-line labels: a title or task, with the directory when
+/** How a BackendOptions.waitForPeers wait ended. Peers are the sessions waited for, as one-line labels: a title or task, with the directory when
  *  it differs from the waiting session's. */
 export interface PeerWaitResult {
-	/** Why it ended: every peer is idle (or waiting behind this one), the timeout ran out, or the signal aborted. */
+	/** Why it ended: every waited-for peer is idle (or waiting behind this one), the timeout ran out, or the signal aborted. */
 	ended: "idle" | "timeout" | "aborted";
-	/** Peers that were busy when the wait began and have since gone idle or closed. */
+	/** Peers that were blocking when the wait began and have since gone idle or closed. */
 	finished: string[];
-	/** Peers still busy when it ended (empty when ended is "idle"). */
+	/** Peers still blocking when it ended (empty when ended is "idle"). */
 	busy: string[];
-	/** Busy peers whose agent started waiting after this one did: not waited for, since they wait for this session in
-	 *  turn (waits are served in the order they began, so sessions waiting on each other never deadlock). */
+	/** Busy peers not waited for: their agent started waiting after this one did and their waits lead back to this
+	 *  session (directly or through other waiting sessions), so they wait for it in turn (waits are served in the order
+	 *  they began, so sessions waiting on each other never deadlock). */
 	waiting: string[];
 }
 
