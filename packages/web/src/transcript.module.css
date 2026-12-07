@@ -73,6 +73,7 @@
 .codeBlock:hover .codeActions, .codeBlock:focus-within .codeActions { opacity: 1; }
 @media (hover: none) { .codeActions { opacity: 1; } }
 
+.narration { font: 400 15px/1.6 var(--serif); color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
 .thinking { color: var(--muted); font-size: 13.5px; }
 .thinking .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0 2px 14px; border-left: 1px solid var(--line); font-family: var(--serif); font-size: 14.5px; line-height: 1.55; }
 

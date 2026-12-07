@@ -114,10 +114,17 @@ function endThinking(t: StreamTarget | undefined) {
 	delete t?.box.querySelector<HTMLElement>(":scope > [data-live]")?.dataset.live;
 }
 
-function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
-	if (t.kind !== kind || !t.block) {
+function streamInto(t: StreamTarget, kind: "text" | "thinking" | "narration", text: string) {
+	// Each narration event is a whole block of its own, never joined to the one before.
+	if (t.kind !== kind || !t.block || kind === "narration") {
+		// A whitespace-only delta doesn't open a block, which would show empty.
+		if (!text.trim()) return;
 		endThinking(t);
-		if (kind === "thinking") {
+		if (kind === "narration") {
+			// A faint one-line summary of what the agent wrote before a tool call, shown where its text goes.
+			t.block = el("div", css.narration);
+			t.box.append(enter(t.block));
+		} else if (kind === "thinking") {
 			// Thinking always shows expanded, however long it grows.
 			const d = el("div", css.thinking);
 			t.block = d.appendChild(el("div", css.body));
@@ -133,8 +140,8 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking", text: string) {
 		}
 		t.kind = kind;
 	}
-	// Thinking reveals like a reply, but as trimmed plain text rather than markdown.
-	streamText(t.block, text, replaying, kind === "thinking", noSuggestions);
+	// Thinking and narration reveal like a reply, but as trimmed plain text rather than markdown.
+	streamText(t.block, text, replaying, kind !== "text", noSuggestions);
 	touched();
 }
 
@@ -1286,7 +1293,7 @@ export function clearPane(p: Pane) {
 function progress(role: Role, a: AgentEvent) {
 	let label: string | undefined;
 	if (a.type === "thinking" && !a.parentId) label = "Thinking";
-	else if (a.type === "text" && !a.parentId) label = "Writing";
+	else if ((a.type === "text" || a.type === "narration") && !a.parentId) label = "Writing";
 	else if (a.type === "tool") {
 		const running = [...panes[role].subagents.values()].filter((x) => x.status === "running").length;
 		if (a.status === "started" && a.name === ASK_TOOL) label = "Asking you a question";
@@ -1345,8 +1352,8 @@ export function renderEvent(e: SessionEvent): void {
 			// Anything else arriving where a thinking block streams means that thinking has finished.
 			if (a.type !== "thinking" && a.type !== "context") endThinking("parentId" in a && a.parentId ? panes[e.role].subagents.get(a.parentId) : panes[e.role].turns.get(e.turn));
 			// New work under a finished subagent means it was resumed (its final hand-back excepted).
-			if ((a.type === "text" || a.type === "thinking" || (a.type === "tool" && a.status === "started" && a.name !== HANDBACK)) && a.parentId) resumeSubagent(e.role, e.turn, panes[e.role].subagents.get(a.parentId));
-			if (a.type === "text" || a.type === "thinking") {
+			if ((a.type === "text" || a.type === "thinking" || a.type === "narration" || (a.type === "tool" && a.status === "started" && a.name !== HANDBACK)) && a.parentId) resumeSubagent(e.role, e.turn, panes[e.role].subagents.get(a.parentId));
+			if (a.type === "text" || a.type === "thinking" || a.type === "narration") {
 				if (!a.text) break;
 				// Subagent output we cannot place (no known subagent) is dropped, as before.
 				const target = a.parentId ? panes[e.role].subagents.get(a.parentId) : turnBox(e.role, e.turn);

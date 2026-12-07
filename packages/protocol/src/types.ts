@@ -96,6 +96,11 @@ export type AgentEvent =
 	/** Assistant text delta. parentId: the subagent call (e.g. an Agent tool call) that produced it. */
 	| { type: "text"; text: string; parentId?: string }
 	| { type: "thinking"; text: string; parentId?: string } // reasoning delta (may be empty/absent)
+	/**
+	 * The server's one-line summary of prose the agent wrote before a tool call in the same response. Unlike thinking
+	 * it is meant for the user. A whole block, never merged with another. parentId: the subagent call that produced it.
+	 */
+	| { type: "narration"; text: string; parentId?: string }
 	| {
 			type: "tool";
 			id: string;

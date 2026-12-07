@@ -24,7 +24,7 @@ interface Drawer {
 	working: HTMLElement;
 	input: HTMLTextAreaElement;
 	/** The block being streamed into (a thinking trace or the answer); stream.ts reveals its text. */
-	block?: { kind: "text" | "thinking"; node: HTMLElement };
+	block?: { kind: "text" | "thinking" | "narration"; node: HTMLElement };
 	/** Whether the log follows new output: false once the user scrolls up from the bottom. */
 	stick: boolean;
 	/** Watches the log and each entry, re-pinning the log to its bottom as they grow while stick is set. */
@@ -409,8 +409,9 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 				append(d, suggestionCard(a));
 				break;
 			}
-			if ((a.type !== "text" && a.type !== "thinking") || !a.text) break;
-			if (d.block?.kind !== a.type) {
+			if ((a.type !== "text" && a.type !== "thinking" && a.type !== "narration") || !a.text) break;
+			// Each narration event is a block of its own.
+			if (d.block?.kind !== a.type || a.type === "narration") {
 				// A whitespace-only delta doesn't open a block, which would show empty.
 				if (!a.text.trim()) break;
 				endBlock(d);
@@ -420,13 +421,16 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 					trace.dataset.live = "";
 					d.block = { kind: a.type, node: trace.appendChild(el("div", t.body)) };
 					append(d, trace);
+				} else if (a.type === "narration") {
+					d.block = { kind: a.type, node: el("div", t.narration) };
+					append(d, d.block.node);
 				} else {
 					d.block = { kind: a.type, node: el("div", t.text) };
 					append(d, d.block.node);
 				}
 			}
 			// Revealed like the main pane's replies, the newest words fading in: a thinking trace as trimmed plain text, the answer as rendered markdown.
-			streamText(d.block.node, a.text, false, d.block.kind === "thinking");
+			streamText(d.block.node, a.text, false, d.block.kind !== "text");
 			break;
 		}
 		case "end":

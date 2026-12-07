@@ -23,6 +23,7 @@ import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER,
 import { type SessionSuggestion, SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL, suggestHook, suggestServer } from "./suggest-tool.ts";
 import { WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook, waitServer } from "./wait-tool.ts";
 import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
+import { isNarration } from "./thinking-kind.ts";
 import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Kept here for importers of this module; the policy lives in read-only.ts, shared by every backend. */
@@ -447,6 +448,18 @@ export class ClaudeBackend implements Backend {
 		const commands = new Map<string, string>(); // Bash/Monitor tool id -> its command
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
+		// Top-level thinking blocks (by stream index) held back until their signature, which says whether the block is
+		// narration, has arrived at the end of the block.
+		const thinking = new Map<number, { text: string; signature?: string }>();
+		const flushThinking = (index: number) => {
+			const b = thinking.get(index);
+			thinking.delete(index);
+			if (b?.text.trim()) onEvent({ type: isNarration(b.signature) ? "narration" : "thinking", text: b.text });
+		};
+		/** Blocks still held: cut off at the end of a message or turn, or by a stream that started over. */
+		const flushAllThinking = () => {
+			for (const i of thinking.keys()) flushThinking(i);
+		};
 		let tokens: ContextTokens | undefined; // the last main-agent response's counts
 		let categories: ContextCategory[] | undefined; // the SDK's /context categories, as of the last turn end
 		const agentReports = new Map<string, string>(); // subagent agent_id -> its SubagentHandback message
@@ -496,14 +509,24 @@ export class ClaudeBackend implements Backend {
 					if (!top) continue;
 					const ev = msg.event;
 					if (ev.type === "message_start") {
+						flushAllThinking();
 						streamed.add(ev.message.id);
 						replied = true;
 					}
 					else if (ev.type === "content_block_start" && ev.content_block.type === "text") newBlock = true;
+					else if (ev.type === "content_block_start" && ev.content_block.type === "thinking") thinking.set(ev.index, { text: "" });
 					else if (ev.type === "content_block_delta") {
 						if (ev.delta.type === "text_delta") emitText(ev.delta.text);
-						else if (ev.delta.type === "thinking_delta") onEvent({ type: "thinking", text: ev.delta.thinking });
-					}
+						else if (ev.delta.type === "thinking_delta") {
+							const b = thinking.get(ev.index);
+							if (b) b.text += ev.delta.thinking;
+							else onEvent({ type: "thinking", text: ev.delta.thinking });
+						} else if (ev.delta.type === "signature_delta") {
+							const b = thinking.get(ev.index);
+							if (b) b.signature = (b.signature ?? "") + ev.delta.signature;
+						}
+					} else if (ev.type === "content_block_stop") flushThinking(ev.index);
+					else if (ev.type === "message_stop") flushAllThinking();
 				} else if (msg.type === "assistant") {
 					if (top) replied = true;
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
@@ -547,6 +570,9 @@ export class ClaudeBackend implements Backend {
 								if (msg.agent_id) agentReports.set(msg.agent_id, args.message);
 							}
 							onEvent({ type: "tool", id: block.id, ...tool, ...launch, ...(early && { summary: early.latest }), status: "started", input: callInput(block.name, args) });
+						} else if (block.type === "thinking" && (!top || !streamed.has(msg.message.id))) {
+							// Whole thinking blocks (subagents', or a top-level message that was not streamed): only narration is shown.
+							if (isNarration(block.signature) && block.thinking.trim()) onEvent({ type: "narration", text: block.thinking, ...(!top && { parentId: msg.parent_tool_use_id ?? undefined }) });
 						} else if (block.type === "text" && !top) {
 							// Subagent text arrives whole; it is shown under the subagent, not in the turn's text.
 							if (block.text.trim()) onEvent({ type: "text", text: block.text, parentId: msg.parent_tool_use_id ?? undefined });
@@ -643,6 +669,8 @@ export class ClaudeBackend implements Backend {
 		} finally {
 			waits.abort();
 			if (this.running === run) this.running = undefined;
+			// A block cut off by the end of the turn: keep what it said.
+			flushAllThinking();
 			for (const ev of tasks.abandon()) onEvent(ev);
 			input.end();
 			q.close();
