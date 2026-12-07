@@ -1316,7 +1316,7 @@ function initPicker(p: Pane): () => void {
 		const step = el("div", `${c.pickStep} ${c.pickStep2}`);
 		step.append(head);
 		const models = [...IMPLEMENTER_MODELS];
-		if (!models.some((m) => m.id === impl.model)) models.push({ id: impl.model, label: impl.model });
+		if (!models.some((m) => m.id === impl.model)) models.push({ id: impl.model, label: implementerModelLabel(impl.model) });
 		let model = impl.model;
 		const buttons = models.map((m) =>
 			option(m.label, m.id === model, () => {
