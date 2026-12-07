@@ -311,11 +311,23 @@ tabBar.setAttribute("role", "tablist");
 let activeTab: Role | undefined;
 
 function selectTab(role: Role) {
+	const tabs = [...tabBar.children];
+	const from = activeTab ? tabs.indexOf(panes[activeTab]!.tab) : -1;
+	const to = tabs.indexOf(panes[role]!.tab);
 	activeTab = role;
 	for (const p of Object.values(panes)) {
 		p.root.toggleAttribute("data-active", p.role === role);
 		p.tab.setAttribute("aria-selected", String(p.role === role));
+		if (from !== to) p.root.removeAttribute("data-enter");
 	}
+	// The indicator slides to the picked tab; the pane comes in from that tab's side (narrow-screen CSS only).
+	tabBar.style.setProperty("--tab-n", String(tabs.length || 1));
+	tabBar.style.setProperty("--tab-i", String(Math.max(to, 0)));
+	tabBar.toggleAttribute("data-secondary", to > 0);
+	// Reading offsetWidth also flushes the cleared data-enter, so setting it again restarts the slide on a quick switch back.
+	// No slide without a tab bar on show (wide: every pane visible) or in a background tab (it would play on return).
+	if (from < 0 || to < 0 || from === to || document.hidden || !tabBar.offsetWidth) return;
+	panes[role]!.root.dataset.enter = to > from ? "next" : "prev";
 }
 
 const EMPTY_TEXT: Record<string, string> = {
@@ -329,6 +341,11 @@ function createPane(role: Role) {
 		const root = el("section", s.pane);
 		root.innerHTML = paneHtml();
 		root.dataset.role = role;
+		// The tab-switch slide (see selectTab) is the root's own animation; descendants' animation events bubble here too.
+		// It is cancelled, not ended, when the pane is hidden or the screen widens mid-slide.
+		const clearEnter = (ev: Event) => ev.target === root && root.removeAttribute("data-enter");
+		root.addEventListener("animationend", clearEnter);
+		root.addEventListener("animationcancel", clearEnter);
 		$("panes").append(root);
 		const q = <T extends Element>(name: string) => root.querySelector(`[data-q="${name}"]`) as T;
 		const form = q<HTMLFormElement>("form");

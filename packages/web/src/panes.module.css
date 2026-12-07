@@ -16,10 +16,24 @@
 	.pane + .pane { border-top: 0; }
 	.pane:not([data-active]) { display: none; }
 	.tabs { display: flex; flex: none; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+	/* switching tabs: the pane slides in from its tab's side (no transform left once it settles) */
+	.panes { overflow-x: clip; }
+	.pane[data-enter] { animation: paneIn 0.34s var(--ease) backwards; }
+	.pane[data-enter="prev"] { --enter-from: -1; }
 }
-.tab { flex: 1 1 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; padding: 12px 8px; border: 0; border-radius: 0; background: none; color: var(--muted); font-size: 14px; }
+@keyframes paneIn { from { opacity: 0; translate: calc(var(--enter-from, 1) * 32px) 0; } }
+/* one indicator that slides between tabs, taking the picked agent's colour */
+.tabs { position: relative; }
+.tabs::after {
+	content: ""; position: absolute; top: -1px; left: 0; height: 2px;
+	width: calc(100% / var(--tab-n, 1)); translate: calc(var(--tab-i, 0) * 100%) 0;
+	background: var(--accent); pointer-events: none;
+	transition: translate 0.34s var(--ease), background-color 0.34s;
+}
+.tabs[data-secondary]::after { background: var(--simplifier); }
+.tab { flex: 1 1 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; padding: 12px 8px; border: 0; border-radius: 0; background: none; color: var(--muted); font-size: 14px; transition: color 0.2s; }
 .tab > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab[aria-selected="true"] { color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
+.tab[aria-selected="true"] { color: var(--text); }
 .tab:not(.isBusy) .roleDot { opacity: 0.45; }
 .head { display: flex; flex-wrap: wrap; gap: 10px; row-gap: 4px; align-items: center; padding: 12px 20px 6px; min-width: 0; }
 .roleDot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
