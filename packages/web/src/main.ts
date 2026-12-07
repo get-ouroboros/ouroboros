@@ -14,7 +14,7 @@ import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, obse
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
-import { enableSettings, initSettings, openSettings, renderSettings, showNtfyRejected, showNtfyTested } from "./settings.ts";
+import { enableSettings, initSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
 import { setCommandRunner } from "./markdown.ts";
@@ -165,8 +165,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderFeedback(m);
 			break;
 		case "rejected":
-			if (m.id?.startsWith("ntfy-")) showNtfyRejected(m.message);
-			else if (isUnknownTypeRejection(m.message)) showOutdated(store.restartable);
+			if (handleSettingsRejected(m.id, m.message)) {
+				// Shown in the settings dialog.
+			} else if (isUnknownTypeRejection(m.message)) showOutdated(store.restartable);
 			else flash(m.message);
 			renderState();
 			break;

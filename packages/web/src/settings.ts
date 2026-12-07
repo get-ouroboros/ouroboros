@@ -57,14 +57,17 @@ export function initSettings() {
 	const updates = updateSection();
 	settingsOnly.push(updates.appendChild(checkboxRow(CHECK_UPDATES)));
 	dialog.append(updates);
-	settingsOnly.push(dialog.appendChild(phoneSection()), statusLine, noticeLine);
+	settingsOnly.push(dialog.appendChild(sessionsSection()), dialog.appendChild(phoneSection()), statusLine, noticeLine);
 	for (const node of settingsOnly) node.hidden = true;
 	const actions = dialog.appendChild(el("div", s.actions));
 	const close = actions.appendChild(el("button", null, "Done"));
 	close.type = "button";
 	close.addEventListener("click", () => dialog.close());
 	// Done, Escape: save what was typed. Safari doesn't move focus to a clicked button, so no change event fired.
-	dialog.addEventListener("close", saveNtfy);
+	dialog.addEventListener("close", () => {
+		saveNtfy();
+		saveCleanup();
+	});
 	document.body.append(dialog);
 	dialogEl = dialog;
 	button.addEventListener("click", () => openSettings());
@@ -130,6 +133,52 @@ function textField(key: NtfyKey, label: string, type: "url" | "secret", placehol
 	return { wrap, input };
 }
 
+let cleanupInput: HTMLInputElement;
+let cleanupError: HTMLParagraphElement;
+let savedCleanup = "";
+
+/** Saves the days field if it changed; the server's rejection (an invalid number) comes back with the "cleanup-days" id. */
+function saveCleanup() {
+	const text = cleanupInput.value.trim();
+	cleanupError.hidden = true;
+	if (text === savedCleanup) return;
+	send({ type: "setSettings", settings: { cleanupPeriodDays: text === "" ? NaN : Number(text) }, id: "cleanup-days" });
+}
+
+/** A rejected "keep sessions" value: shown under the field, since the page's flash line is behind the dialog. */
+function showCleanupRejected(message: string) {
+	if (!cleanupError) return;
+	cleanupError.textContent = message;
+	cleanupError.hidden = false;
+}
+
+/** "Saved sessions": how long ouroboros (and Claude Code's transcripts) keep old sessions. */
+function sessionsSection(): HTMLElement {
+	const section = el("section", s.section);
+	section.setAttribute("aria-labelledby", "settings-sessions");
+	const h = el("h3", s.sectionTitle, "Saved sessions");
+	h.id = "settings-sessions";
+	const wrap = el("div", s.field);
+	cleanupInput = el("input", s.input);
+	cleanupInput.type = "number";
+	cleanupInput.min = "1";
+	cleanupInput.max = "36500";
+	cleanupInput.step = "1";
+	cleanupInput.id = "settings-cleanupPeriodDays";
+	const lab = el("label", s.fieldLabel, "Keep sessions for (days)");
+	lab.htmlFor = cleanupInput.id;
+	cleanupInput.addEventListener("change", saveCleanup);
+	cleanupInput.addEventListener("keydown", (e) => {
+		if (e.key === "Enter") saveCleanup();
+	});
+	cleanupError = el("p", `${s.testResult} ${s.bad}`);
+	cleanupError.setAttribute("role", "alert");
+	cleanupError.hidden = true;
+	wrap.append(lab, cleanupInput, cleanupError);
+	section.append(h, wrap, el("p", s.hint, `Saved sessions older than this are deleted when ${APP_NAME} starts, and Claude Code keeps its transcripts (needed to resume a session) at least this long.`));
+	return section;
+}
+
 /** "Phone notifications": publish finished-work and needs-you events to an ntfy topic. */
 function phoneSection(): HTMLElement {
 	const section = el("section", s.section);
@@ -189,9 +238,13 @@ export function showNtfyTested(m: NtfyTestedMessage) {
 	testResult.classList.toggle(s.bad!, !!m.error);
 }
 
-/** A rejected ntfy setting (an "ntfy-" request id): shown in the dialog, since the page's flash line is behind it. */
-export function showNtfyRejected(message: string) {
-	showNtfyTested({ type: "ntfyTested", error: message });
+/** Shows a rejected setting (by its request id: "ntfy-*" or "cleanup-days") in the dialog, since the page's flash
+ *  line is behind it. Returns whether the id was one of this dialog's. */
+export function handleSettingsRejected(id: string | undefined, message: string): boolean {
+	if (id?.startsWith("ntfy-")) showNtfyTested({ type: "ntfyTested", error: message });
+	else if (id === "cleanup-days") showCleanupRejected(message);
+	else return false;
+	return true;
 }
 
 /** Opens the dialog (the sidebar's "Update available" pill does). */
@@ -215,6 +268,9 @@ export function renderSettings(m: SettingsMessage) {
 		savedNtfy[key] = settings[key] ?? "";
 		if (document.activeElement !== input) input.value = savedNtfy[key];
 	}
+	savedCleanup = settings.cleanupPeriodDays === undefined ? "" : String(settings.cleanupPeriodDays);
+	if (document.activeElement !== cleanupInput) cleanupInput.value = savedCleanup;
+	cleanupError.hidden = true;
 	boxes.allowDisplaySleep.disabled = !settings.preventSleep;
 	boxes.allowClosedDisplaySleep.disabled = !settings.preventSleep;
 	statusLine.textContent = !status
