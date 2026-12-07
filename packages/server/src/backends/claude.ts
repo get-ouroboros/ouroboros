@@ -24,7 +24,7 @@ import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { type SessionSuggestion, SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL, suggestHook, suggestServer } from "./suggest-tool.ts";
 import { WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook, waitServer } from "./wait-tool.ts";
-import { QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
+import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
 import { isNarration } from "./thinking-kind.ts";
 import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
 
@@ -288,7 +288,7 @@ export class ClaudeBackend implements Backend {
 	private nextPrompt?: { session: string | null; id: UUID };
 	private feedbackSeen = new Set<string>(); // feedback already handed on, so a repeat is not filed twice
 	private feedbackCallers = new FeedbackCallers(); // which subagent, if any, made each feedback call
-	/** The submit_question tool, when onOutstandingQuestion is given. */
+	/** The submit_question and cancel_question tools, when outstandingQuestions is given. */
 	private questions?: ReturnType<typeof questionTools>;
 	private agentTypes = new Map<string, string>(); // subagent agent_id -> its subagent_type, for permission prompts
 	/** Subagent agent_id -> the Agent call that started it and that call's row. Kept across turns: a subagent resumed
@@ -312,8 +312,8 @@ export class ClaudeBackend implements Backend {
 			this.setResearch = (on) => void (this.research = on);
 		}
 		this.effort = opts.effort;
-		const onQuestion = opts.onOutstandingQuestion;
-		if (onQuestion) this.questions = questionTools((q) => onQuestion({ ...q, role: this.role }));
+		const oq = opts.outstandingQuestions;
+		if (oq) this.questions = questionTools((q) => oq.submit({ ...q, role: this.role }), (id) => oq.cancel(id));
 		this.sessionId = opts.resumeSessionId;
 		this.sessionCost = opts.resumeSessionId ? opts.resumeCostUsd : 0;
 	}
@@ -890,7 +890,10 @@ export class ClaudeBackend implements Backend {
 		// (the SDK warns CLAUDE_SDK_CAN_USE_TOOL_SHADOWED), and a hook's allow holds in every permission mode.
 		if (onFeedback) preToolUse.push({ matcher: FEEDBACK_TOOL, hooks: [this.feedbackCallers.hook, allowOwnTool] });
 		if (onFeedback && listFeedback) preToolUse.push({ matcher: FEEDBACK_LIST_TOOL, hooks: [allowOwnTool] });
-		if (this.questions) preToolUse.push({ matcher: QUESTION_TOOL, hooks: [this.questions.hook, allowOwnTool] });
+		if (this.questions) {
+			preToolUse.push({ matcher: QUESTION_TOOL, hooks: [this.questions.hook, allowOwnTool] });
+			preToolUse.push({ matcher: CANCEL_QUESTION_TOOL, hooks: [allowOwnTool] });
+		}
 		if (waitForPeers) preToolUse.push({ matcher: WAIT_TOOL, hooks: [waitHook] });
 		if (this.opts.suggestSessions) preToolUse.push({ matcher: SUGGEST_TOOL, hooks: [suggestHook] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
@@ -916,7 +919,7 @@ export class ClaudeBackend implements Backend {
 			// Auto mode: a classifier approves safe tool calls; only what it escalates reaches canUseTool.
 			options.permissionMode = "auto";
 			const canUseTool: CanUseTool = async (name, input, opts) => {
-				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === WAIT_TOOL || name === SUGGEST_TOOL) return { behavior: "allow", updatedInput: input };
+				if (name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === CANCEL_QUESTION_TOOL || name === WAIT_TOOL || name === SUGGEST_TOOL) return { behavior: "allow", updatedInput: input };
 				const ok = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
 				return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
 			};
@@ -1084,6 +1087,7 @@ function toolName(name: string, input: Record<string, unknown>): string {
 	if (name === FEEDBACK_TOOL) return "Feedback";
 	if (name === FEEDBACK_LIST_TOOL) return "List feedback";
 	if (name === QUESTION_TOOL) return "Question";
+	if (name === CANCEL_QUESTION_TOOL) return "Cancel question";
 	if (name === WAIT_TOOL) return WAIT_TOOL_NAME;
 	if (name === SUGGEST_TOOL) return "Suggest session";
 	return name;
@@ -1131,6 +1135,7 @@ function summarize(name: string, input: Record<string, unknown>, cwd?: string): 
 		[FEEDBACK_TOOL]: "title",
 		[FEEDBACK_LIST_TOOL]: "query",
 		[QUESTION_TOOL]: "question",
+		[CANCEL_QUESTION_TOOL]: "id",
 		[SUGGEST_TOOL]: "title",
 	};
 	let s = key[name] ? str(input[key[name]]) : "";

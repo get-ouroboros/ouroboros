@@ -486,7 +486,7 @@ test("dismissFeedback dismisses and restores an entry for every client; bad ones
 test("resolveOutstanding resolves a block for every client; a malformed one is rejected", async () => {
 	// The session's own builder: `builder` may by now be a /btw chat's backend (made for the builder role too).
 	const main = (session as unknown as { backends: Record<string, FakeBackend> }).backends.builder!;
-	main.replies = [async () => (main.opts!.onOutstandingQuestion!({ question: "Tabs?", role: "builder" }), { text: "ok", stopReason: "end_turn" })];
+	main.replies = [async () => (main.opts!.outstandingQuestions!.submit({ question: "Tabs?", role: "builder" }), { text: "ok", stopReason: "end_turn" })];
 	const a = await connect();
 	const b = await connect();
 	await session.chat("builder", "go");

@@ -7,11 +7,13 @@ import { ToolCallers, toolUseIdOf } from "./tool-callers.ts";
 
 export const QUESTION_SERVER = "questions";
 export const QUESTION_TOOL = `mcp__${QUESTION_SERVER}__submit_question`;
+export const CANCEL_QUESTION_TOOL = `mcp__${QUESTION_SERVER}__cancel_question`;
 /** Appended to the system prompt when the tool is on. */
 export const QUESTION_NOTE =
 	"If you have a question for the user that does not block your work (a preference, an ambiguity you resolved by " +
 	"assumption, a decision they should confirm), queue it with the `submit_question` tool and carry on with your best " +
-	"judgment; the user sees the queued questions once the work finishes.";
+	"judgment; the user sees the queued questions once the work finishes. " +
+	"If you no longer need an answer, withdraw the question with `cancel_question`.";
 
 const DESCRIPTION =
 	"Queue a question for the user. It is not answered now: the user sees all queued questions once the current loop " +
@@ -28,14 +30,23 @@ const shape = {
 	options: z.array(z.string()).optional().describe("Alternative answers you suggest (other than your assumption)"),
 };
 
-export const QUEUED_TEXT = "Question queued; the user will see it when the work finishes. Continue with your best judgment.";
+const CANCEL_DESCRIPTION =
+	"Withdraw a question you queued with submit_question, by the id it returned. It only works on a question the user " +
+	"has not been shown yet (they see queued questions once the loop or turn finishes); use it when you found the " +
+	"answer yourself.";
+
+export const QUEUED_TEXT = (id: string) =>
+	`Question queued (id: ${id}); the user will see it when the work finishes. Continue with your best judgment. ` +
+	"If you later no longer need the answer, withdraw it with cancel_question.";
+export const CANCELLED_TEXT = "Question withdrawn; the user will not see it.";
+export const NOT_CANCELLED_TEXT = "Question not withdrawn: no queued question has that id, or it was already shown to the user.";
 
 /** The question key a call is matched by when the CLI sent no tool_use id: the trimmed question. */
 const keyOf = (i: unknown) => String((i as { question?: unknown } | null)?.question ?? "").trim();
 
 /** The tool for one backend: `hook` (register with matcher QUESTION_TOOL; notes which subagent calls) and `server()`
  *  (a fresh in-process MCP server per query). Each queued question goes to `onQuestion` with its subagent, if any. */
-export function questionTools(onQuestion: (q: Omit<OutstandingQuestion, "role">) => void) {
+export function questionTools(onQuestion: (q: Omit<OutstandingQuestion, "role">) => string, onCancel: (id: string) => boolean) {
 	const callers = new ToolCallers(QUESTION_TOOL, keyOf);
 	const submit = tool("submit_question", DESCRIPTION, shape, async (args, extra) => {
 		const question = keyOf(args);
@@ -46,19 +57,26 @@ export function questionTools(onQuestion: (q: Omit<OutstandingQuestion, "role">)
 		// An option repeating the assumption would duplicate the "keep assumption" button: drop it.
 		const kept = assumption?.toLowerCase();
 		const options = args.options?.map((o) => o.trim()).filter((o) => o && o.toLowerCase() !== kept);
-		onQuestion({
+		const id = onQuestion({
 			question,
 			...(context && { context }),
 			...(assumption && { assumption }),
 			...(options?.length && { options }),
 			...(subagent && { subagent }),
 		});
-		return { content: [{ type: "text", text: QUEUED_TEXT }] };
+		return { content: [{ type: "text", text: QUEUED_TEXT(id) }] };
+	});
+	const cancel = tool("cancel_question", CANCEL_DESCRIPTION, { id: z.string().describe("The id submit_question returned") }, async (args) => {
+		const id = args.id.trim();
+		if (!id || !onCancel(id)) return { content: [{ type: "text", text: NOT_CANCELLED_TEXT }], isError: true };
+		return { content: [{ type: "text", text: CANCELLED_TEXT }] };
 	});
 	return {
 		hook: callers.hook,
 		/** The tool definition itself (what server() holds). */
 		tool: submit,
-		server: () => createSdkMcpServer({ name: QUESTION_SERVER, version: "1.0.0", alwaysLoad: true, tools: [submit] }),
+		/** The cancel_question tool definition. */
+		cancelTool: cancel,
+		server: () => createSdkMcpServer({ name: QUESTION_SERVER, version: "1.0.0", alwaysLoad: true, tools: [submit, cancel] }),
 	};
 }

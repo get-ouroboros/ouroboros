@@ -317,9 +317,11 @@ export interface BackendOptions {
 	/** Reads the feedback already filed. Giving it (with onFeedback) adds a list_feedback tool so agents can check for
 	 *  an existing entry before filing a new one (Claude only). */
 	listFeedback?: () => FeedbackEntry[] | Promise<FeedbackEntry[]>;
-	/** Called when the agent (or a subagent) queues a question for the user with submit_question. Giving it turns the
-	 *  tool on (Claude only). */
-	onOutstandingQuestion?: (q: OutstandingQuestion) => void;
+	/** Turns on the submit_question and cancel_question tools (Claude only). `submit` is called when the agent (or a
+	 *  subagent) queues a question and returns the id it was queued under; `cancel` is called when the agent withdraws
+	 *  one by that id, and returns false when the id is unknown, belongs to another pane or the question was already
+	 *  shown to the user. */
+	outstandingQuestions?: { submit: (q: OutstandingQuestion) => string; cancel: (id: string) => boolean };
 	/** Turns on the suggest_new_session tool (Claude only): the agent can offer the user a new session with a prompt
 	 *  of its writing as the first message. Each call comes back as a `suggestion` event in the turn's stream. */
 	suggestSessions?: boolean;

@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { FeedbackInput, FeedbackReport } from "@get-ouroboros/ouroboros-protocol/types";
-import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, SHELL_FENCE_NOTE, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+import { ClaudeBackend, isReadOnlyCommand, permissionRequest, reviewerOnly, SHELL_FENCE_NOTE, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { readOnlyCommandPolicy } from "../src/backends/read-only.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL } from "../src/backends/suggest-tool.ts";
-import { QUESTION_NOTE } from "../src/backends/question-tool.ts";
+import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER } from "../src/backends/question-tool.ts";
 import { WAIT_NOTE } from "../src/backends/wait-tool.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
@@ -384,8 +384,33 @@ test("the suggest tool is allowed without asking, and its hook denies subagents"
 	expect(await run({ hook_event_name: "PreToolUse", agent_id: "a1" })).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("main agent") });
 });
 
+test("outstandingQuestions wires submit_question and cancel_question: server, hooks, permission and display", async () => {
+	const cancelled: string[] = [];
+	const o = new Probe({
+		...base,
+		askPermission: async () => {
+			throw new Error("must not ask");
+		},
+		outstandingQuestions: { submit: () => "oq_abc", cancel: (id) => (cancelled.push(id), true) },
+	}).options();
+	type Tools = Record<string, { handler: (a: unknown, e: unknown) => Promise<unknown> }>;
+	const tools = (o.mcpServers![QUESTION_SERVER] as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;
+	expect(Object.keys(tools).toSorted()).toEqual(["cancel_question", "submit_question"]);
+	await tools.cancel_question!.handler({ id: "oq_abc" }, {});
+	expect(cancelled).toEqual(["oq_abc"]);
+	const hook = o.hooks?.PreToolUse?.find((m) => m.matcher === CANCEL_QUESTION_TOOL)?.hooks[0];
+	const out = (await hook!({ hook_event_name: "PreToolUse" } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput: { permissionDecision: string } };
+	expect(out.hookSpecificOutput.permissionDecision).toBe("allow");
+	expect(await o.canUseTool!(CANCEL_QUESTION_TOOL, { id: "oq_abc" }, {} as never)).toMatchObject({ behavior: "allow" });
+	expect(permissionRequest(CANCEL_QUESTION_TOOL, { id: "oq_abc" }, undefined, new Map())).toMatchObject({ tool: "Cancel question", summary: "oq_abc" });
+	// Without the option neither tool is there.
+	const off = new Probe(base).options();
+	expect(off.mcpServers?.[QUESTION_SERVER]).toBeUndefined();
+	expect(off.hooks?.PreToolUse?.some((m) => m.matcher === CANCEL_QUESTION_TOOL)).toBeFalsy();
+});
+
 test("the system prompt append joins the role, question, wait, suggest and feedback notes in order", () => {
-	const o = new Probe({ ...base, onOutstandingQuestion: () => {}, waitForPeers: async () => ({}) as never, suggestSessions: true, onFeedback: () => {}, listFeedback: () => [] }).options();
+	const o = new Probe({ ...base, outstandingQuestions: { submit: () => "oq1", cancel: () => false }, waitForPeers: async () => ({}) as never, suggestSessions: true, onFeedback: () => {}, listFeedback: () => [] }).options();
 	const plain = appendOf(new Probe(base).options());
 	expect(appendOf(o).startsWith(plain)).toBe(true);
 	expect(appendOf(o).slice(plain.length)).toBe(["", QUESTION_NOTE, WAIT_NOTE, SUGGEST_NOTES.builder, `${FEEDBACK_NOTE} ${FEEDBACK_LIST_NOTE}`].join("\n\n"));

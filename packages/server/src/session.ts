@@ -75,7 +75,7 @@ const RESEARCH_LOOP_ERROR = "Research mode is on: send /research to turn it off 
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onOutstandingQuestion" | "suggestSessions">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "outstandingQuestions" | "suggestSessions">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -247,7 +247,7 @@ export class Session {
 	/** Messages sent with /after: each role gets them as a turn of its own once the loop (or its running turn) ends. */
 	private afterQueue: Record<string, { id: string; text: string; images?: ImageAttachment[] }[]> = {};
 	/** Questions agents queued with submit_question; emitted once the loop (or the turn, with no loop) ends. */
-	private outstanding: OutstandingQuestion[] = [];
+	private outstanding: { id: string; q: OutstandingQuestion }[] = [];
 	private steerSeq = 0;
 	/** Last id given to an editable chat message (SessionEvent mid). */
 	private msgSeq = 0;
@@ -572,7 +572,19 @@ export class Session {
 			...(role === this.primary && { implementer: { ...this.implementer }, ...(this.research && { research: true }) }),
 			askPermission: (req) => this.askPermission(role, req),
 			askQuestion: (questions) => this.askQuestion(role, questions),
-			onOutstandingQuestion: (q) => void this.outstanding.push(q),
+			outstandingQuestions: {
+				submit: (q) => {
+					const id = `oq_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
+					this.outstanding.push({ id, q });
+					return id;
+				},
+				cancel: (id) => {
+					const i = this.outstanding.findIndex((e) => e.id === id && e.q.role === role);
+					if (i < 0) return false;
+					this.outstanding.splice(i, 1);
+					return true;
+				},
+			},
 			suggestSessions: true,
 		});
 	}
@@ -781,7 +793,7 @@ export class Session {
 	private flushQuestions(): void {
 		if (this.busy || !this.outstanding.length) return;
 		const byPane = new Map<Role, OutstandingQuestion[]>();
-		for (const q of this.outstanding.splice(0)) byPane.set(q.role, [...(byPane.get(q.role) ?? []), q]);
+		for (const { q } of this.outstanding.splice(0)) byPane.set(q.role, [...(byPane.get(q.role) ?? []), q]);
 		for (const [role, questions] of byPane) {
 			const id = `o${++this.outstandingSeq}`;
 			this.openOutstanding.set(id, role);
@@ -1360,7 +1372,7 @@ export class Session {
 		delete this.peersSeen[r];
 		delete this.continuable[r];
 		// Questions it queued in the old conversation must not reach the fresh one.
-		this.outstanding = this.outstanding.filter((q) => q.role !== r);
+		this.outstanding = this.outstanding.filter((e) => e.q.role !== r);
 		if (r === this.primary) {
 			this.lastBuilderText = undefined;
 			// The sidebar names a session by its title, else its last task: clear both or the old task shows.

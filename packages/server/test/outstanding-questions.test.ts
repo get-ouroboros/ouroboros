@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { BackendKind, OutstandingQuestion } from "@get-ouroboros/ouroboros-protocol/types";
-import { QUEUED_TEXT, QUESTION_TOOL, questionTools } from "../src/backends/question-tool.ts";
+import { CANCELLED_TEXT, NOT_CANCELLED_TEXT, QUEUED_TEXT, QUESTION_TOOL, questionTools } from "../src/backends/question-tool.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
 import { FakeBackend, noTs } from "./fake-backend.ts";
 
@@ -10,7 +10,7 @@ const signal = { signal: new AbortController().signal };
 
 test("submit_question queues the question with its subagent and tells the agent to carry on", async () => {
 	const got: Omit<OutstandingQuestion, "role">[] = [];
-	const t = questionTools((q) => void got.push(q));
+	const t = questionTools((q) => `oq${got.push(q)}`, () => false);
 	const call = (args: { question: string; context?: string; assumption?: string; options?: string[] }, extra: unknown) =>
 		t.tool.handler({ context: undefined, assumption: undefined, options: undefined, ...args }, extra);
 	await t.hook(hookCall("toolu_1", "Use tabs?"), "toolu_1", signal);
@@ -18,7 +18,7 @@ test("submit_question queues the question with its subagent and tells the agent 
 		{ question: " Use tabs? ", context: "", assumption: " Use tabs ", options: ["yes", " ", "no"] },
 		{ _meta: { "claudecode/toolUseId": "toolu_1" } },
 	);
-	expect(r).toEqual({ content: [{ type: "text", text: QUEUED_TEXT }] });
+	expect(r).toEqual({ content: [{ type: "text", text: QUEUED_TEXT("oq1") }] });
 	// No tool_use id: matched by the trimmed question.
 	await t.hook(hookCall("toolu_2", " Which db? "), "toolu_2", signal);
 	await call({ question: "Which db?", assumption: " " }, {});
@@ -31,6 +31,18 @@ test("submit_question queues the question with its subagent and tells the agent 
 	]);
 	expect((await call({ question: "  " }, {})).isError).toBe(true);
 	expect(got.length).toBe(3);
+});
+
+test("cancel_question withdraws a queued question by id and errors on an unknown or empty id", async () => {
+	const live = new Set<string>();
+	const t = questionTools((_q) => (live.add("oq_x1"), "oq_x1"), (id) => live.delete(id));
+	const r = await t.tool.handler({ question: "Q?", context: undefined, assumption: undefined, options: undefined }, {});
+	expect((r.content[0] as { text: string }).text).toContain("id: oq_x1");
+	expect(await t.cancelTool.handler({ id: " oq_x1 " }, {})).toEqual({ content: [{ type: "text", text: CANCELLED_TEXT }] });
+	for (const id of ["oq_x1", "", "  "]) {
+		expect(await t.cancelTool.handler({ id }, {})).toEqual({ content: [{ type: "text", text: NOT_CANCELLED_TEXT }], isError: true });
+	}
+	expect((await questionTools(() => "oq1", () => false).cancelTool.handler({ id: "oq1" }, {})).isError).toBe(true);
 });
 
 /** A builder that can rewind (for edit): a checkpoint is how many prompts it had. */
@@ -70,7 +82,8 @@ function setup(o: { events?: SessionEvent[]; historyLimit?: number } = {}) {
 }
 
 const ask = (b: FakeBackend, question: string, subagent?: string) =>
-	b.opts!.onOutstandingQuestion!({ question, role: b.role, ...(subagent && { subagent }) });
+	b.opts!.outstandingQuestions!.submit({ question, role: b.role, ...(subagent && { subagent }) });
+const cancelQ = (b: FakeBackend, id: string) => b.opts!.outstandingQuestions!.cancel(id);
 
 test("questions asked in a plain turn are emitted when the turn ends, then cleared", async () => {
 	const { session, builder, events } = setup();
@@ -180,3 +193,41 @@ test("/clear drops the questions its pane queued but couldn't show yet", async (
 	expect(events.some((e) => e.type === "outstanding-questions")).toBe(false);
 });
 
+
+test("a question cancelled before the turn ends is not emitted, and an all-cancelled turn emits no block", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = [async () => {
+		const a = ask(builder, "Q1");
+		ask(builder, "Q2");
+		expect(cancelQ(builder, a)).toBe(true);
+		expect(cancelQ(builder, a)).toBe(false);
+		return { text: "ok", stopReason: "end_turn" };
+	}, async () => {
+		expect(cancelQ(builder, ask(builder, "Q3"))).toBe(true);
+		return { text: "ok", stopReason: "end_turn" };
+	}];
+	await session.chat("builder", "go");
+	expect(events.filter((e) => e.type === "outstanding-questions")).toEqual([
+		{ type: "outstanding-questions", role: "builder", questions: [{ question: "Q2", role: "builder" }], id: "o1" },
+	]);
+	await session.chat("builder", "again");
+	expect(events.filter((e) => e.type === "outstanding-questions").length).toBe(1);
+});
+
+test("a question already shown can no longer be cancelled", async () => {
+	const { session, builder } = setup();
+	let id = "";
+	builder.replies = [async () => ((id = ask(builder, "Q1")), { text: "ok", stopReason: "end_turn" })];
+	await session.chat("builder", "go");
+	expect(cancelQ(builder, id)).toBe(false);
+});
+
+test("another pane cannot cancel a question", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = [async () => {
+		expect(cancelQ(simplifier, ask(builder, "Q1"))).toBe(false);
+		return { text: "ok", stopReason: "end_turn" };
+	}];
+	await session.chat("builder", "go");
+	expect(events.filter((e) => e.type === "outstanding-questions").length).toBe(1);
+});
