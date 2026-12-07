@@ -25,8 +25,15 @@
 .stopInput:focus-visible { outline: none; border-color: var(--line-strong); }
 .body { padding: 4px 8px 8px; border-top: 1px solid var(--line); }
 .summary { color: var(--text-soft); margin: 0 0 4px; white-space: pre-wrap; }
-.output { margin: 0; padding: 6px 8px; background: var(--sunken); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow-y: auto; }
-.command { margin: 0 0 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10rem; overflow-y: auto; }
+.output { margin: 0; padding: 6px 38px 6px 8px; background: var(--sunken); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow-y: auto; }
+.command { margin: 0; padding: 6px 38px 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10rem; overflow-y: auto; }
+.copyable { position: relative; }
+.copyable:has(> .command) { margin: 0 0 6px; }
+.copy { position: absolute; top: 4px; right: 12px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity 0.15s var(--ease); }
+.copyable:hover > .copy, .copy:focus-visible { opacity: 1; }
+@media (hover: none) { .copy { opacity: 1; } }
+.copy:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.copy svg { width: 14px; height: 14px; }
 .command::before { content: "$ "; color: var(--muted); }
 .empty { color: var(--muted); font-size: 12px; }
 @keyframes pulse { 50% { opacity: 0.45; } }

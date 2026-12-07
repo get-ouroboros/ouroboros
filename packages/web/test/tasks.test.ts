@@ -84,7 +84,7 @@ const g = globalThis as Record<string, unknown>;
 let savedDocument: unknown;
 beforeEach(() => {
 	savedDocument = g.document;
-	g.document = { title: "Ouroboros", createElement: (tag: string) => new Elem(tag) };
+	g.document = { title: "Ouroboros", createElement: (tag: string) => new Elem(tag), createElementNS: (_ns: string, tag: string) => new Elem(tag) };
 });
 const sent: unknown[] = [];
 mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: (m: unknown) => sent.push(m) }));
@@ -108,6 +108,11 @@ const stopBtn = (e: Elem) => e.querySelector(".stop");
 const placer = (p: ReturnType<typeof makePane>) => {
 	const placed: Elem[] = [];
 	return { placed, place: (c: HTMLElement) => (p.logEl.append(c as unknown as Elem), placed.push(c as unknown as Elem)) };
+};
+
+/** Lets a clipboard write's promise callbacks run. */
+const settle = async () => {
+	for (let i = 0; i < 3; i++) await Promise.resolve();
 };
 
 const panes: ReturnType<typeof makePane>[] = [];
@@ -149,6 +154,51 @@ describe("background task strip and chat cards", () => {
 		expect((card as unknown as { open?: boolean }).open).toBeUndefined();
 		expect(card.querySelector(".time")!.textContent).toBe("Completed · 5s");
 		expect(card.textContent).toContain("done");
+	});
+
+	test("command and output blocks have Copy buttons that copy the raw text", async () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task(), place);
+		taskEvent(p, task({ status: "completed", endedAt: 6000, command: "echo hi", output: "hi\n" }), place);
+		const card = placed[0]!;
+		const buttons: Elem[] = [];
+		const walk = (e: Elem) => {
+			for (const c of e.children) {
+				if (c.className.split(" ").includes("copy")) buttons.push(c);
+				else walk(c);
+			}
+		};
+		walk(card);
+		expect(buttons.map((b) => b.attrs["aria-label"])).toEqual(["Copy command", "Copy output"]);
+		const written: string[] = [];
+		const savedNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+		Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: (t: string) => (written.push(t), Promise.resolve()) } }, configurable: true });
+		// The check mark's reset timers are caught and run here, so none fires after this test's document is gone.
+		const timers = new Map<number, () => void>();
+		let nextTimer = 0;
+		const { setTimeout: savedSet, clearTimeout: savedClear } = globalThis;
+		globalThis.setTimeout = ((f: () => void) => (timers.set(++nextTimer, f), nextTimer)) as unknown as typeof setTimeout;
+		globalThis.clearTimeout = ((id: number) => timers.delete(id)) as unknown as typeof clearTimeout;
+		try {
+			buttons[0]!.click();
+			buttons[1]!.click();
+			await settle();
+			expect(written).toEqual(["echo hi", "hi\n"]);
+			expect(buttons.map((b) => b.title)).toEqual(["Copied", "Copied"]);
+			// Copying again restarts the check mark's timer rather than leaving the first one to cut it short.
+			buttons[1]!.click();
+			await settle();
+			expect(timers.size).toBe(2);
+			for (const f of timers.values()) f();
+			timers.clear();
+			expect(buttons.map((b) => b.title)).toEqual(["Copy", "Copy"]);
+		} finally {
+			globalThis.setTimeout = savedSet;
+			globalThis.clearTimeout = savedClear;
+			if (savedNav) Object.defineProperty(globalThis, "navigator", savedNav);
+			else delete (globalThis as Record<string, unknown>).navigator;
+		}
 	});
 
 	test("a finished event without a strip makes no strip", () => {

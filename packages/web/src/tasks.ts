@@ -6,7 +6,7 @@
 
 import type { BackgroundTask, Role } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
-import { el } from "./dom.ts";
+import { copyButton, el } from "./dom.ts";
 import css from "./tasks.module.css";
 
 /** What tasks.ts needs of a pane (the real Pane has these). */
@@ -236,6 +236,13 @@ function buildRow(onStop?: () => void): HTMLDetailsElement {
 	return row;
 }
 
+/** A `pre` of `text` with a Copy button in its top-right corner (copies `text` raw). */
+function copyable(cls: string, text: string, label: string): HTMLElement {
+	const box = el("div", css.copyable);
+	box.append(el("pre", cls, text), copyButton(css.copy!, label, text));
+	return box;
+}
+
 /** Shows the task's state in a row made by buildRow. */
 function fillRow(row: HTMLDetailsElement, t: BackgroundTask) {
 	row.dataset.status = t.status;
@@ -249,9 +256,9 @@ function fillRow(row: HTMLDetailsElement, t: BackgroundTask) {
 	stop?.setAttribute("aria-label", `Stop ${t.description || "task"}`);
 	const body = q(css.body);
 	body.replaceChildren();
-	if (t.command) body.append(el("pre", css.command, t.command));
+	if (t.command) body.append(copyable(css.command!, t.command, "Copy command"));
 	if (t.summary) body.append(el("p", css.summary, t.summary));
-	if (t.output) body.append(el("pre", css.output, t.output));
+	if (t.output) body.append(copyable(css.output!, t.output, "Copy output"));
 	if (!t.summary && !t.output) body.append(el("span", css.empty, t.status === "running" ? "Running…" : `${statusText(t)}; no output.`));
 }
 
