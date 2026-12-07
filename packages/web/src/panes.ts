@@ -997,7 +997,8 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		const argCmd = arg?.[1];
 		const cmd = argCmd ? findCommand(argCmd) : undefined;
 		if (arg && cmd?.complete && (cmd.twoWords || !/\s/.test(arg[2]!))) {
-			const typed = arg[2]!.toLowerCase();
+			// One space between words, so an exact match is recognised however many were typed.
+			const typed = arg[2]!.toLowerCase().replace(/\s+/g, " ");
 			const choices = cmd.complete(p.role, typed, arg[2]!, () => document.activeElement === p.input && update());
 			// An exact match is complete: don't offer the longer specs that contain it.
 			matches = choices.some((m) => m.name.toLowerCase() === typed) ? [] : choices.map((m) => ({ ...m, value: `${cmd.name} ${m.name}` }));
