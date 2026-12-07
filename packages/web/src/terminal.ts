@@ -156,8 +156,25 @@ function ensureTerm(): Promise<void> {
 		const f = new FitAddon();
 		x.loadAddon(f);
 		x.open(host);
-		// Ctrl+` toggles the panel (see initTerminal); keep it from reaching the shell as a NUL byte.
-		x.attachCustomKeyEventHandler((ev) => !isToggleKey(ev));
+		x.attachCustomKeyEventHandler((ev) => {
+			// Ctrl+` toggles the panel (see initTerminal); keep it from reaching the shell as a NUL byte.
+			if (isToggleKey(ev)) return false;
+			// Cmd+K clears the screen and scrollback as in Terminal.app and VS Code, keeping the prompt line; the browser
+			// would otherwise take it (Firefox focuses its search bar). Local to this view: the shell isn't told, and the
+			// server's scrollback, replayed on reopen or reload, keeps it. Not in a full-screen program (vim, less): that
+			// would wipe its screen behind its back. clear() fires onScroll, which repositions the overlay.
+			if (isClearKey(ev)) {
+				ev.preventDefault();
+				if (ev.type === "keydown" && x.buffer.active.type === "normal") {
+					x.clearSelection();
+					x.clear();
+					// Scrolled up before the clear, xterm would otherwise stop following new output.
+					x.scrollToBottom();
+				}
+				return false;
+			}
+			return true;
+		});
 		x.onData((data) => {
 			typed(data);
 		});
@@ -266,6 +283,9 @@ export async function runInTerminal(command: string, submit = true) {
 }
 
 const isToggleKey = (ev: KeyboardEvent) => ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && (ev.key === "`" || ev.code === "Backquote");
+/** Cmd+K. ev.key follows the layout (AZERTY, Dvorak); off Latin layouts (Cyrillic, Greek) fall back to the physical key. */
+const isClearKey = (ev: KeyboardEvent) =>
+	ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.isComposing && (ev.key.toLowerCase() === "k" || (!/^[a-z]$/i.test(ev.key) && ev.code === "KeyK"));
 
 /** Drag the top edge to resize; arrow keys on the focused handle too. */
 function initResize(handle: HTMLElement) {
