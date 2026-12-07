@@ -907,3 +907,36 @@ test("setImplementer is allowed mid-turn and a new session starts from its optio
 	expect(s2.snapshot().implementer).toEqual({ model: "fable", effort: "max" });
 	expect(seen.at(-1)!.implementer).toEqual({ model: "fable", effort: "max" });
 });
+
+test("a hidden chat message reaches the backend, is marked hidden and never titles the session", async () => {
+	const asked: string[] = [];
+	const { session, builder, events } = setup(undefined, async (text) => (asked.push(text), "Generated title"));
+	await session.chat("builder", "do it for me", undefined, { hidden: true });
+	await Bun.sleep(0);
+	expect(builder.prompts).toEqual(["do it for me"]);
+	expect(events.find((e) => e.type === "user")).toEqual({ type: "user", role: "builder", text: "do it for me", source: "chat", hidden: true });
+	expect(asked).toEqual([]);
+	await session.chat("builder", "the real task");
+	await Bun.sleep(0);
+	expect(asked).toEqual(["the real task"]);
+	const users = events.filter((e) => e.type === "user");
+	expect("hidden" in users[1]!).toBe(false);
+});
+
+test("a hidden /after is a hidden chat when idle, and a hidden queued steer when the role is busy", async () => {
+	const { session, simplifier, events } = setup();
+	await session.after("simplifier", "quiet", undefined, undefined, { hidden: true });
+	expect(simplifier.prompts).toEqual(["quiet"]);
+	expect(events.find((e) => e.type === "user")).toMatchObject({ source: "chat", text: "quiet", hidden: true });
+	let finish!: () => void;
+	simplifier.replies = [() => new Promise((r) => (finish = () => r({ text: "done", stopReason: "end_turn" }))), "ok"];
+	const running = session.chat("simplifier", "review");
+	await session.after("simplifier", "later quietly", undefined, undefined, { hidden: true });
+	await session.after("simplifier", "later loudly");
+	const steers = events.filter((e) => e.type === "user" && e.source === "steer");
+	expect(steers[0]).toMatchObject({ queued: true, after: true, hidden: true, text: "later quietly" });
+	expect("hidden" in steers[1]!).toBe(false);
+	finish();
+	await running;
+	expect(simplifier.prompts.at(-1)).toBe("later quietly\n\nlater loudly");
+});

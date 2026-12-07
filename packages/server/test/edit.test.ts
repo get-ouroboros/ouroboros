@@ -480,3 +480,41 @@ test("a malformed /tag in a restored transcript does not break editing a later m
 	expect(asked).toEqual([]);
 	expect(session.summary().title).toBe("Old title");
 });
+
+test("a hidden chat message is still editable, and an edit of it stays hidden", async () => {
+	const { session, builder, live } = setup();
+	await session.chat("builder", "quiet", undefined, { hidden: true });
+	const first = live.find((e) => e.type === "user");
+	expect(first).toMatchObject({ hidden: true, mid: expect.any(String), checkpoint: "0" });
+	await session.edit("builder", (first as { mid: string }).mid, "quieter");
+	expect(builder.prompts).toEqual(["quieter"]);
+	expect(live.filter((e) => e.type === "user").at(-1)).toMatchObject({ text: "quieter", hidden: true });
+});
+
+test("editing the first visible message after a hidden one titles the session again", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.chat("builder", "quiet", undefined, { hidden: true });
+	await session.chat("builder", "one");
+	await settle();
+	expect(session.summary().title).toBe("T one");
+	await session.edit("builder", mid(session, "one"), "ONE");
+	await settle();
+	expect(asked).toEqual(["one", "ONE"]);
+	expect(session.summary().title).toBe("T ONE");
+});
+
+test("editing a hidden message before the titled one clears the title and sends the history to replay", async () => {
+	const { session, live } = setup(false, titler());
+	await session.chat("builder", "quiet", undefined, { hidden: true });
+	await session.chat("builder", "one");
+	await settle();
+	expect(session.summary().title).toBe("T one");
+	await session.edit("builder", mid(session, "quiet"), "quieter");
+	await settle();
+	expect(session.summary().title).toBeUndefined();
+	const rewound = live.find((e) => e.type === "rewound");
+	// The page has no bubble for the hidden message to cut from, so it replays the history instead.
+	expect(rewound?.type === "rewound" && rewound.events?.some((e) => e.type === "user" && e.text === "one")).toBe(false);
+	expect(rewound?.type === "rewound" && rewound.events).toBeDefined();
+});

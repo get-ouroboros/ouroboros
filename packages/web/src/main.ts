@@ -112,7 +112,7 @@ function replay(events: ServerMessage[]) {
 /** `replaying` marks events from a session's history, so the title appears without typing. */
 /** True when an extension's onServerMessage handler took over the message (a type the page does not know). */
 function handle(m: ServerMessage, replaying = false): boolean {
-	if (m.type === "user" && m.role === primaryRole() && m.source === "chat") setTaskTitle(m.text, m.mid, !replaying);
+	if (m.type === "user" && m.role === primaryRole() && m.source === "chat" && !m.hidden) setTaskTitle(m.text, m.mid, !replaying);
 	switch (m.type) {
 		case "state": {
 			store.state = m.state;
@@ -205,7 +205,8 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			if (m.note) flash(m.note);
 			break;
 		case "rewound":
-			// Other panes were rewound too: replay the remaining history once the state that follows arrives.
+			// Other panes were rewound too, or the message was hidden: replay the remaining history once the state that
+			// follows arrives.
 			if (m.events) pendingReplay = m.events;
 			else {
 				// When the edit took back the message that titled the page, the state that follows shows the generated

@@ -442,13 +442,14 @@ export interface NtfyTestedMessage {
 /** Any client message may also carry a client-supplied request `id` (see above). */
 export type ClientMessage = { id?: string } & (
 	/** spec/effort: switch the role's model and/or effort (as setModel/setEffort would) before sending. research: turn
-	 *  research mode on first (the primary only; /research <question>), refusing the message if it can't be. */
-	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; spec?: string; effort?: Effort; research?: true }
+	 *  research mode on first (the primary only; /research <question>), refusing the message if it can't be.
+	 *  hidden: the message is for the agent only; it is kept in the history but the page shows no bubble for it. */
+	| { type: "chat"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; spec?: string; effort?: Effort; research?: true; hidden?: true }
 	/** to: a subagent of the role the message is meant for; the role's main agent is asked to forward it. */
 	| { type: "steer"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; to?: SteerTarget }
 	/** Queue a message for the role to get as a turn of its own once the loop (or its running turn) ends; sent at
-	 *  once as a chat message when nothing is running. */
-	| { type: "after"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[] }
+	 *  once as a chat message when nothing is running. hidden: as for chat. */
+	| { type: "after"; role: Role; text: string; images?: ImageAttachment[]; files?: FileAttachment[]; hidden?: true }
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
 	| { type: "sendNow"; role: Role }
 	/** Replace an earlier chat message (by its SessionEvent mid) with text: the role's transcript and agent are

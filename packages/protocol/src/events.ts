@@ -63,14 +63,16 @@ export type SessionEvent =
 	| { type: "state"; state: SessionState }
 	/** mid: set when the message can be edited (see the "edit" client message); checkpoint: the server's opaque
 	 *  rewind point for it (Backend.checkpoint). loop: set on a message that started a loop: editing it reruns the loop.
-	 *  checkpoints: on such a message, the other loop roles' rewind points when it was sent. */
-	| { type: "user"; role: Role; text: string; source: "chat"; images?: ImageAttachment[]; files?: FileRef[]; mid?: string; checkpoint?: string; loop?: true; checkpoints?: Partial<Record<Role, string>> }
+	 *  checkpoints: on such a message, the other loop roles' rewind points when it was sent. hidden: sent for the agent
+	 *  only. It is saved with the history like any message, but the page shows no bubble for it. */
+	| { type: "user"; role: Role; text: string; source: "chat"; hidden?: true; images?: ImageAttachment[]; files?: FileRef[]; mid?: string; checkpoint?: string; loop?: true; checkpoints?: Partial<Record<Role, string>> }
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
 	 *  places it among that turn's output at this point rather than after the whole turn. tracked: injected, and a
 	 *  steer-delivered (injected) or steer-undelivered event will follow once the backend knows its fate. after: sent
-	 *  with /after; it waits for the loop (or the running turn) to end and then goes as a turn of its own. */
-	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; tracked?: boolean; after?: boolean }
+	 *  with /after; it waits for the loop (or the running turn) to end and then goes as a turn of its own. hidden: sent
+	 *  for the agent only; saved with the history, but the page shows no bubble for it. */
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; tracked?: boolean; after?: boolean; hidden?: true }
 	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
 	/** Steers the model has received: queued ones handed to the backend (turn is the turn that carries them; they
@@ -101,7 +103,8 @@ export type SessionEvent =
 	| { type: "question-resolved"; id: string; answers?: QuestionAnswer[] }
 	| { type: "cleared"; role: Role }
 	/** The role's chat message mid and everything after it in the role's transcript were removed (an edit). events:
-	 *  set when other panes were rewound too: the whole remaining history, to replay in place of every pane. */
+	 *  set when other panes were rewound too, or when the message was hidden (it has no bubble to cut from): the
+	 *  whole remaining history, to replay in place of every pane. */
 	| { type: "rewound"; role: Role; mid: string; events?: SessionEvent[] }
 	| { type: "info"; role?: Role; text: string; /** Set on model/effort change notes: "model:<role>" or "effort:<role>". */ setting?: string }
 	| { type: "error"; role?: Role; message: string };

@@ -482,11 +482,12 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 				...(typeof m.spec === "string" && m.spec.trim() && { spec: m.spec }),
 				...(m.effort !== undefined && { effort: m.effort }),
 				...(m.research === true && { research: true }),
+				...(m.hidden === true && { hidden: true }),
 			}, m.files);
 		case "steer":
 			return session.steer(m.role, String(m.text ?? ""), m.images, m.to, undefined, m.files);
 		case "after":
-			return session.after(m.role, String(m.text ?? ""), m.images, m.files);
+			return session.after(m.role, String(m.text ?? ""), m.images, m.files, { hidden: m.hidden === true });
 		case "sendNow":
 			return session.sendNow(m.role);
 		case "edit":

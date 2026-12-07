@@ -191,7 +191,7 @@ const idNumber = (id: string) => Number(id.slice(1)) || 0;
  *  one with text that is not a /tag. A malformed /tag in a log can only predate /tag (chat refuses one), when it was
  *  sent as text. */
 function titled(e: SessionEvent, role: Role): boolean {
-	if (e.type !== "user" || e.source !== "chat" || e.role !== role || !e.text.trim()) return false;
+	if (e.type !== "user" || e.source !== "chat" || e.hidden || e.role !== role || !e.text.trim()) return false;
 	try {
 		return !parseTagCommand(e.text);
 	} catch {
@@ -691,8 +691,10 @@ export class Session {
 	}
 
 	/** with: a model spec and/or effort to switch the role to first (a resend with other settings); research: turn
-	 *  research mode on first (/research <question>), so the message never reaches a builder that can change files. */
-	async chat(role: Role, text: string, rawImages?: unknown, with_?: { spec?: string; effort?: Effort; research?: boolean }, rawFiles?: unknown): Promise<void> {
+	 *  research mode on first (/research <question>), so the message never reaches a builder that can change files.
+	 *  hidden: the message is for the agent only: its event is saved with the history but marked hidden (the page shows
+	 *  no bubble), and it never titles the session. */
+	async chat(role: Role, text: string, rawImages?: unknown, with_?: { spec?: string; effort?: Effort; research?: boolean; hidden?: boolean }, rawFiles?: unknown): Promise<void> {
 		this.assertPane(role);
 		// Validate the message, switch model/effort if asked (a reset command just resets), check its images against
 		// the model, save its files, show it, request a title, then run the turn. Without images, files or a switch
@@ -723,20 +725,20 @@ export class Session {
 			files = await saveFiles(pending, this.o.cwd);
 			this.assertIdle(role);
 		}
-		this.emitChat(role, text, images, files);
+		this.emitChat(role, text, images, files, undefined, with_?.hidden);
 		if (tag) return this.chatTurn(role, tagPrompt(tag.push, tag.name));
-		if (role === this.primary) this.requestTitle(text);
+		if (role === this.primary && !with_?.hidden) this.requestTitle(text);
 		await this.chatTurn(role, withFileNote(text, files), images);
 	}
 
 	/** Shows the user's chat message. It can be edited later when the role's backend can rewind: note where the
 	 *  conversation stood before it. loop: the message started a loop, so editing it reruns the loop; it also notes
 	 *  where the simplifier's conversation stood, so the edit can take back the simplifier's part in the loop. */
-	private emitChat(role: Role, text: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined, loop?: true) {
+	private emitChat(role: Role, text: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined, loop?: true, hidden?: boolean) {
 		const checkpoint = this.backends[role]!.checkpoint?.();
 		const sc = loop && checkpoint !== undefined && role !== SIMPLIFIER ? this.backends[SIMPLIFIER]?.checkpoint?.() : undefined;
 		const editable = checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint, ...(loop && { loop }), ...(sc !== undefined && { checkpoints: { [SIMPLIFIER]: sc } }) };
-		this.emit({ type: "user", role, text, source: "chat", ...(images && { images }), ...(files && { files }), ...editable });
+		this.emit({ type: "user", role, text, source: "chat", ...(hidden && { hidden: true as const }), ...(images && { images }), ...(files && { files }), ...editable });
 	}
 
 	private async chatTurn(role: Role, text: string, images?: ImageAttachment[]): Promise<void> {
@@ -865,12 +867,12 @@ export class Session {
 			this.lastTask = last && loopTask(last.text, last.images, last.files);
 		}
 		// The title came from the primary's first titled message: when that goes, the new text titles the session
-		// again. The old title shows until the new one arrives; when none will be requested (a /tag, no title
-		// generator) it goes now.
+		// again. The old title shows until the new one arrives; when none will be requested (a /tag, a hidden message,
+		// no title generator) it goes now.
 		if (role === this.primary && !this.titleTrimmed && !this.log.slice(0, i).some((e) => titled(e, role))) {
 			this.titleRequested = false;
 			this.titleSeq++;
-			if (tag || !this.o.generateTitle) this.title = undefined;
+			if (tag || old.hidden || !this.o.generateTitle) this.title = undefined;
 		}
 		// Later events of the panes not rewound stay; role-less ones (loop phases, notes for every pane) go, except the
 		// resolutions of other panes' prompts.
@@ -892,13 +894,14 @@ export class Session {
 		this.interrupted = undefined;
 		if (role === this.primary) this.lastBuilderText = undefined;
 		// Live clients only: the log no longer holds the message, so a replay needs no marker. With other panes
-		// rewound too, the page can't tell where their part began: it replays the history instead.
-		const rewound: SessionEvent = { type: "rewound", role, mid, ...(gone.size > 1 && { events: this.history() }) };
+		// rewound too, or when the message was hidden (the page shows no bubble to cut from), the page can't tell where
+		// the rewound part began: it replays the history instead.
+		const rewound: SessionEvent = { type: "rewound", role, mid, ...((gone.size > 1 || old.hidden) && { events: this.history() }) };
 		for (const fn of this.listeners) fn(rewound);
 		this.emitState();
 		for (const [r, why] of failed) this.emit({ type: "info", role: r, text: `The ${r}'s part in the edited loop stays: ${why}` });
 		if (rerun) return this.beginLoop(text.trim(), old.images, old.files);
-		await this.chat(role, text, old.images, undefined, old.files);
+		await this.chat(role, text, old.images, old.hidden ? { hidden: true } : undefined, old.files);
 	}
 
 	/** Prepends the peer-session note when it changed since the role last saw it. */
@@ -958,19 +961,20 @@ export class Session {
 	}
 
 	/** /after: queue a message for the role to get as a turn of its own once the loop (or its running turn) ends.
-	 *  Sent at once as a chat message when nothing is running. */
-	async after(role: Role, text: string, rawImages?: unknown, rawFiles?: unknown): Promise<void> {
+	 *  Sent at once as a chat message when nothing is running. hidden: as for chat. */
+	async after(role: Role, text: string, rawImages?: unknown, rawFiles?: unknown, options?: { hidden?: boolean }): Promise<void> {
+		const hidden = options?.hidden === true;
 		this.assertPane(role);
 		const images = parseImages(rawImages);
 		text = text.trim();
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		if (!text && !images && !pending) throw new Error("Empty message.");
-		if (!this.loopCtl && this.running[role] === undefined) return this.chat(role, text, images, undefined, rawFiles);
+		if (!this.loopCtl && this.running[role] === undefined) return this.chat(role, text, images, hidden ? { hidden } : undefined, rawFiles);
 		if (images) await this.checkImages(role, images);
 		const files = await saveFiles(pending, this.o.cwd);
 		const id = `s${++this.steerSeq}`;
 		this.afterQueue[role]!.push({ id, text: withFileNote(text, files), ...(images && { images }) });
-		this.emit({ type: "user", role, text, source: "steer", id, queued: true, after: true, ...this.turnOf(role), ...(images && { images }), ...(files && { files }) });
+		this.emit({ type: "user", role, text, source: "steer", id, queued: true, after: true, ...(hidden && { hidden: true as const }), ...this.turnOf(role), ...(images && { images }), ...(files && { files }) });
 		// The work may have ended while the images were checked.
 		await this.flushAfter(role, false);
 	}

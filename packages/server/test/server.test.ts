@@ -351,6 +351,18 @@ test("a connected client gets replay + state, live events, and rejections", asyn
 	sock.close();
 });
 
+test("hidden on a chat or after message reaches the session's user event", async () => {
+	const { sock, waitFor } = await connect();
+	await waitFor((m) => m.type === "state");
+	sock.send(JSON.stringify({ type: "chat", role: "simplifier", text: "psst", hidden: true }));
+	expect(await waitFor((m) => m.type === "user" && m.text === "psst")).toMatchObject({ source: "chat", hidden: true });
+	sock.send(JSON.stringify({ type: "after", role: "simplifier", text: "psst2", hidden: true }));
+	expect(await waitFor((m) => m.type === "user" && m.text === "psst2")).toMatchObject({ hidden: true });
+	sock.send(JSON.stringify({ type: "chat", role: "simplifier", text: "loud", hidden: false }));
+	expect((await waitFor((m) => m.type === "user" && m.text === "loud")).hidden).toBeUndefined();
+	sock.close();
+});
+
 test("question answers from a client reach the asking backend; malformed ones are rejected", async () => {
 	let answers: unknown;
 	builder!.replies = [

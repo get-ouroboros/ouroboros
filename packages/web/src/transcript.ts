@@ -1307,6 +1307,8 @@ export function renderEvent(e: SessionEvent): void {
 	if ("role" in e && typeof e.role === "string" && !panes[e.role]) return;
 	switch (e.type) {
 		case "user":
+			// Sent for the agent only: no bubble (and no answers to note).
+			if (e.source !== "question" && e.hidden) break;
 			if (e.source === "steer") {
 				const node = enter(userMessage(e));
 				const sub = e.to && panes[e.role].subagents.get(e.to.id);
