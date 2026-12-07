@@ -5,7 +5,7 @@ import type { UpdateStatus } from "@get-ouroboros/ouroboros-protocol";
 import { confirmDialog } from "./confirm.ts";
 import { send } from "./connection.ts";
 import { el, ui } from "./dom.ts";
-import { store } from "./store.ts";
+import { APP_NAME, store } from "./store.ts";
 import s from "./update.module.css";
 import { installText, statusText } from "./updateText.ts";
 
@@ -51,7 +51,7 @@ async function install(u: UpdateStatus) {
 	const warn = busy ? ` ${busy} session${busy === 1 ? " is" : "s are"} working; their agents will be stopped.` : "";
 	const ok = await confirmDialog({
 		title: `Update to v${a.version}?`,
-		body: `Ouroboros will download the update and restart. Open pages reconnect automatically.${warn}`,
+		body: `${APP_NAME} will download the update and restart. Open pages reconnect automatically.${warn}`,
 		confirmLabel: "Update and restart",
 	});
 	if (ok) send({ type: "installUpdate" });
@@ -67,7 +67,7 @@ export function renderUpdate(m: UpdateMessage) {
 	const u = (latest = m.status);
 	section.hidden = false;
 	const busy = !!u.checking || !!u.installing;
-	name.textContent = `Ouroboros v${u.current}`;
+	name.textContent = `${APP_NAME} v${u.current}`;
 	check.disabled = busy;
 	status.textContent = statusText(u);
 	status.classList.toggle(s.error!, !!u.error && !u.checking && !u.installing);

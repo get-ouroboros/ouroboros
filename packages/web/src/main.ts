@@ -14,7 +14,7 @@ import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, obse
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
-import { initSettings, openSettings, renderSettings, showNtfyRejected, showNtfyTested } from "./settings.ts";
+import { enableSettings, initSettings, openSettings, renderSettings, showNtfyRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
 import { setCommandRunner } from "./markdown.ts";
@@ -158,6 +158,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "update":
 			renderUpdate(m);
+			enableSettings();
 			setUpdateBadge(badgeLabel(m.status));
 			break;
 		case "feedback":

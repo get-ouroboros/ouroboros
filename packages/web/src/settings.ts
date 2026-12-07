@@ -33,6 +33,9 @@ let statusLine: HTMLParagraphElement;
 let noticeLine: HTMLParagraphElement;
 let button: HTMLButtonElement;
 let dialogEl: HTMLDialogElement;
+/** The controls backed by the server's settings store: hidden until it sends { type: "settings" }, since a server
+ *  started with an updater but no settings store still shows the Updates section. */
+const settingsOnly: HTMLElement[] = [];
 
 export function initSettings() {
 	button = el("button", `${ui.ghost} ${s.open}`, "Settings");
@@ -47,14 +50,15 @@ export function initSettings() {
 	const h = el("h2", null, "Settings");
 	h.id = "settings-title";
 	dialog.append(h, el("p", s.sub, "Apply to every session."));
-	for (const o of OPTIONS) dialog.append(checkboxRow(o));
+	for (const o of OPTIONS) settingsOnly.push(dialog.appendChild(checkboxRow(o)));
 	statusLine = dialog.appendChild(el("p", s.status));
 	noticeLine = dialog.appendChild(el("p", s.notice));
 	noticeLine.setAttribute("role", "status");
 	const updates = updateSection();
-	updates.append(checkboxRow(CHECK_UPDATES));
+	settingsOnly.push(updates.appendChild(checkboxRow(CHECK_UPDATES)));
 	dialog.append(updates);
-	dialog.append(phoneSection());
+	settingsOnly.push(dialog.appendChild(phoneSection()), statusLine, noticeLine);
+	for (const node of settingsOnly) node.hidden = true;
 	const actions = dialog.appendChild(el("div", s.actions));
 	const close = actions.appendChild(el("button", null, "Done"));
 	close.type = "button";
@@ -197,8 +201,14 @@ export function openSettings() {
 	dialogEl.showModal();
 }
 
-export function renderSettings(m: SettingsMessage) {
+/** Lets the dialog open; the server sent settings or update status, so it has something to show. */
+export function enableSettings() {
 	button.disabled = false;
+}
+
+export function renderSettings(m: SettingsMessage) {
+	enableSettings();
+	for (const node of settingsOnly) node.hidden = false;
 	const { settings, status } = m;
 	for (const o of [...OPTIONS, CHECK_UPDATES]) boxes[o.key].checked = settings[o.key] as boolean;
 	for (const [key, input] of [["ntfyUrl", ntfyUrl], ["ntfyToken", ntfyToken]] as const) {
