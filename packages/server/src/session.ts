@@ -230,6 +230,10 @@ export class Session {
 	private loopCtl?: AbortController;
 	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
 	private handingOver = false;
+	/** The simplifier's conversation was cleared since its last loop review: its next review is a first-round one. */
+	private reviewerCleared = false;
+	/** Resets in flight per role: the loop waits for one before starting that role's turn. */
+	private resetting: Partial<Record<Role, Promise<void>>> = {};
 	private permissions = new Map<string, { role: Role; resolve: (allow: boolean) => void }>();
 	private permSeq = 0;
 	private questions = new Map<string, { role: Role; questions: Question[]; resolve: (answers: QuestionAnswer[] | undefined) => void }>();
@@ -555,7 +559,8 @@ export class Session {
 	}
 
 	get busy(): boolean {
-		return !!this.loopCtl || this.panes.some((r) => this.running[r] !== undefined);
+		// A role mid-reset counts: a turn or loop started then would be wiped (or reset) when the reset finishes.
+		return !!this.loopCtl || this.panes.some((r) => this.running[r] !== undefined || this.resetting[r] !== undefined);
 	}
 
 	// --- turns ---
@@ -683,7 +688,7 @@ export class Session {
 	/** duringLoop: also allowed while a loop runs, between the role's turns. */
 	private assertIdle(role: Role, duringLoop = false) {
 		if (this.loopCtl && !duringLoop) throw new Error("A loop is running. Stop it or wait for it to finish.");
-		if (this.running[role] !== undefined) throw new Error(`The ${role} is busy.`);
+		if (this.running[role] !== undefined || this.resetting[role]) throw new Error(`The ${role} is busy.`);
 	}
 
 	/** Throws a readable error when the role's model cannot take images. */
@@ -812,7 +817,8 @@ export class Session {
 	/** Deliver the role's /after messages: as a turn of their own, or, when the user stopped the work, as queued
 	 *  steers for the role's next prompt. */
 	private async flushAfter(role: Role, stopped: boolean): Promise<void> {
-		if (this.loopCtl || this.running[role] !== undefined) return;
+		// A role mid-reset gets none: the reset drops its queue anyway, and a turn started now would be reset under it.
+		if (this.loopCtl || this.running[role] !== undefined || this.resetting[role]) return;
 		const items = this.afterQueue[role]!.splice(0);
 		if (!items.length) return;
 		this.steerQueue[role]!.push(...items.map((n) => ({ ...n, plain: !stopped })));
@@ -974,6 +980,7 @@ export class Session {
 		text = text.trim();
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		if (!text && !images && !pending) throw new Error("Empty message.");
+		if (this.resetting[role]) throw new Error(`The ${role} is busy.`);
 		const idle = this.running[role] === undefined;
 		if (idle && !this.loopCtl) throw new Error(`The ${role} is not working; send a normal message.`);
 		if (images) await this.checkImages(role, images);
@@ -1006,6 +1013,7 @@ export class Session {
 		text = text.trim();
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		if (!text && !images && !pending) throw new Error("Empty message.");
+		if (this.resetting[role]) throw new Error(`The ${role} is busy.`);
 		if (!this.loopCtl && this.running[role] === undefined) return this.chat(role, text, images, hidden ? { hidden } : undefined, rawFiles);
 		if (images) await this.checkImages(role, images);
 		const files = await saveFiles(pending, this.o.cwd);
@@ -1172,7 +1180,18 @@ export class Session {
 				handedOver: () => this.handingOver,
 				onEvent: (role, e) => this.onAgentEvent(pane(role), e),
 				onPhase: (text, role) => this.emit({ type: "phase", text, ...(role && { role: pane(role) }) }),
-				onTurnStart: (role) => this.beginTurn(pane(role)),
+				reviewerCleared: () => {
+					const c = this.reviewerCleared;
+					this.reviewerCleared = false;
+					return c;
+				},
+				onTurnStart: async (role) => {
+					const r = pane(role);
+					while (this.resetting[r]) await this.resetting[r]!.catch(() => {});
+					// Stopped while waiting: no turn begins in the cleared pane.
+					if (ctl.signal.aborted) return;
+					this.beginTurn(r);
+				},
 				onTurnEnd: (role, result) => this.endTurn(pane(role), result),
 			});
 			const { resume, ...rest } = summary;
@@ -1270,6 +1289,7 @@ export class Session {
 		} else {
 			const effort = kind !== "claude" || role === SIMPLIFIER ? undefined : cfg.effort ?? DEFAULTS.builder.effort;
 			this.backends[role] = this.make(role, kind, model, effort, false);
+			if (role === SIMPLIFIER) this.reviewerCleared = true;
 			if (role === this.primary && this.research && !this.backends[role].setResearch) {
 				this.research = false;
 				researchOff = true;
@@ -1348,11 +1368,25 @@ export class Session {
 	async reset(role?: Role): Promise<void> {
 		if (role !== undefined) this.assertPane(role);
 		const roles = role !== undefined ? [role] : this.panes;
-		for (const r of roles) this.assertIdle(r);
+		// A single simplifier reset is allowed between its loop turns; /clear-all is not.
+		for (const r of roles) this.assertIdle(r, role === SIMPLIFIER);
+		if (roles.includes(SIMPLIFIER)) this.reviewerCleared = true;
 		// A loop resume spans every role, so it is no longer valid after any reset.
 		this.interrupted = undefined;
-		for (const r of roles) await this.resetRole(r);
+		// One promise for the whole reset, registered for every role before anything is awaited.
+		const p = (async () => {
+			for (const r of roles) await this.resetRole(r);
+		})();
+		for (const r of roles) this.resetting[r] = p;
 		this.emitState();
+		try {
+			await p;
+		} finally {
+			for (const r of roles) if (this.resetting[r] === p) delete this.resetting[r];
+			// The reset counted as busy: deliver questions it held back, and tell clients it is over, even if it failed.
+			this.flushQuestions();
+			this.emitState();
+		}
 	}
 
 	private async resetRole(r: Role): Promise<void> {

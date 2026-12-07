@@ -131,3 +131,60 @@ test("isNoSuggestions is tolerant but not fooled by long replies", () => {
 	expect(isNoSuggestions(`1. ${"a".repeat(400)}\nOtherwise NO_SUGGESTIONS`)).toBe(false);
 	expect(isNoSuggestions("1. Remove foo")).toBe(false);
 });
+
+describe("runLoop after the reviewer was cleared", () => {
+	test("a cleared reviewer gets the first round's full prompt with the task again", async () => {
+		const { simplifier, builder, base } = setup();
+		builder.replies = ["Built it.", "Applied."];
+		simplifier.replies = ["1. src/a.ts: inline foo.", NO_SUGGESTIONS];
+		const cleared = [false, true];
+		await runLoop({ ...base, task: "Add a CLI flag", rounds: 2, reviewerCleared: () => cleared.shift() ?? false });
+		expect(simplifier.prompts[1]).toContain("Add a CLI flag");
+		expect(simplifier.prompts[1]).toBe(simplifier.prompts[0]!.replace("Built it.", "Applied."));
+	});
+
+	test("an async onTurnStart is awaited before the turn is sent", async () => {
+		const { log, base } = setup();
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		const run = runLoop({ ...base, task: "t", rounds: 1, onTurnStart: (role) => (role === "builder" ? gate : undefined) });
+		await new Promise((r) => setTimeout(r, 10));
+		expect(log).toEqual([]);
+		release();
+		await run;
+		expect(log[0]).toBe("builder");
+	});
+
+	test("stopped while onTurnStart waits: the turn ends without sending", async () => {
+		const { log, base } = setup();
+		const ctl = new AbortController();
+		const ended: string[] = [];
+		const summary = await runLoop({
+			...base,
+			task: "t",
+			rounds: 1,
+			signal: ctl.signal,
+			onTurnStart: async () => ctl.abort(),
+			onTurnEnd: (role) => void ended.push(role),
+		});
+		expect(log).toEqual([]);
+		expect(ended).toEqual(["builder"]);
+		expect(summary.stopped).toBe("cancelled");
+	});
+
+	test("stopped before the review turn: the reviewerCleared flag is not consumed", async () => {
+		const { log, base } = setup();
+		const ctl = new AbortController();
+		let asked = 0;
+		await runLoop({
+			...base,
+			task: "t",
+			rounds: 1,
+			signal: ctl.signal,
+			onTurnEnd: (role) => void (role === "builder" && ctl.abort()),
+			reviewerCleared: () => (asked++, true),
+		});
+		expect(log).toEqual(["builder"]);
+		expect(asked).toBe(0);
+	});
+});

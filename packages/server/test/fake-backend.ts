@@ -90,8 +90,11 @@ export class FakeBackend implements Backend {
 		this.cancel?.();
 		this.cancel = undefined;
 	}
+	/** When set, reset() waits for it (a slow reset). */
+	resetGate?: Promise<void>;
 	async reset() {
 		this.resets++;
+		await this.resetGate;
 	}
 	async close() {
 		this.closed = true;

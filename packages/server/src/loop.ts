@@ -21,11 +21,13 @@ export interface LoopOptions {
 	onEvent: (role: Role, e: AgentEvent) => void;
 	onPhase: (phase: string, role?: Role) => void;
 	/** Optional hooks around each agent turn (the session uses them to tag events with turn ids). */
-	onTurnStart?: (role: Role) => void;
+	onTurnStart?: (role: Role) => void | Promise<void>;
 	onTurnEnd?: (role: Role, result: TurnResult) => void;
 	signal?: AbortSignal;
 	/** Asked when a simplifier turn ends cancelled: true if the user stopped it to hand its partial review on. */
 	handedOver?: () => boolean;
+	/** Asked before each review: true when the simplifier's conversation was cleared since its last loop review, so it gets the first round's full prompt with the task. */
+	reviewerCleared?: () => boolean;
 	/** Continue an interrupted loop from this step (task and rounds as before). */
 	resume?: LoopResume;
 }
@@ -118,13 +120,20 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 	/** The first turn re-runs a step the user stopped. */
 	let continuing = !!o.resume;
 	const cancelled: TurnResult = { text: "", stopReason: "cancelled" };
-	const turn = async (role: Role, prompt: string): Promise<TurnResult> => {
+	const turn = async (role: Role, promptOf: string | (() => string)): Promise<TurnResult> => {
 		// Stopped between turns: don't start the next one.
 		if (o.signal?.aborted) return cancelled;
+		await o.onTurnStart?.(role);
+		// Stopped while the hook waited (e.g. for a reset): end the turn it began without sending.
+		if (o.signal?.aborted) {
+			o.onTurnEnd?.(role, cancelled);
+			return cancelled;
+		}
+		// Evaluated only now, so a prompt that consumes state (reviewerCleared) is not spent by a turn that never runs.
+		let prompt = typeof promptOf === "function" ? promptOf() : promptOf;
 		if (continuing) prompt = `${CONTINUE_NOTE}\n\n${prompt}`;
 		continuing = false;
 		active = role === "builder" ? o.builder : o.simplifier;
-		o.onTurnStart?.(role);
 		let result: TurnResult;
 		let streamed = ""; // top-level text so far, in case a cancelled turn reports none
 		try {
@@ -165,7 +174,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 			if (round === first && start.phase === "apply") suggestions = start.suggestions;
 			else {
 				o.onPhase(`review ${round}/${maxRounds()}`);
-				const review = await turn("simplifier", reviewPrompt(round, o.task, builderMessage));
+				const review = await turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : round, o.task, builderMessage));
 				let hr = halt(review);
 				// Stopped with "hand over": pass on whatever the simplifier wrote so far instead of discarding it.
 				const handedOver = hr === "cancelled" && !o.signal?.aborted && !!o.handedOver?.();

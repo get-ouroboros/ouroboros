@@ -1012,3 +1012,145 @@ test("/clear archives only the conversation: a repeat clear archives nothing, an
 	expect(second.some((e) => e.type === "user" && e.text === "two")).toBe(true);
 	expect(second.some((e) => e.type === "cleared" || (e.type === "info" && e.text === "Started a fresh conversation."))).toBe(false);
 });
+
+test("/clear in the simplifier's composer works between its loop turns; the next review gets the task again", async () => {
+	const { session, builder, simplifier, events } = setup();
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	builder.replies = ["built", () => gate.then(() => ({ text: "applied", stopReason: "end_turn" }))];
+	simplifier.replies = ["1. a.ts: inline foo.", "NO_SUGGESTIONS"];
+	const loop = session.startLoop("make it");
+	while (builder.prompts.length < 2) await new Promise((r) => setTimeout(r, 5));
+	// /clear-all stays refused during a loop.
+	await expect(session.chat("builder", "/clear-all")).rejects.toThrow(/loop is running/);
+	await session.chat("simplifier", "/clear");
+	expect(simplifier.resets).toBe(1);
+	expect(events.some((e) => e.type === "cleared" && e.role === "simplifier")).toBe(true);
+	release();
+	await loop;
+	expect(simplifier.prompts).toHaveLength(2);
+	expect(simplifier.prompts[1]).toContain("make it");
+});
+
+test("/clear is refused while the simplifier's loop turn runs", async () => {
+	const { session, simplifier } = setup();
+	simplifier.replies = ["hang"];
+	const loop = session.startLoop("make it");
+	while (simplifier.prompts.length < 1) await new Promise((r) => setTimeout(r, 5));
+	await expect(session.chat("simplifier", "/clear")).rejects.toThrow(/busy/);
+	await session.stop();
+	await loop;
+});
+
+/** A loop stopped in the builder's apply turn, with a slow simplifier reset started meanwhile. */
+async function slowReset() {
+	const s = setup();
+	let releaseBuilder!: () => void;
+	let releaseReset!: () => void;
+	const builderGate = new Promise<void>((r) => (releaseBuilder = r));
+	s.simplifier.resetGate = new Promise<void>((r) => (releaseReset = r));
+	s.builder.replies = ["built", () => builderGate.then(() => ({ text: "applied", stopReason: "end_turn" }))];
+	s.simplifier.replies = ["1. a.ts: inline foo.", "NO_SUGGESTIONS"];
+	const loop = s.session.startLoop("make it");
+	while (s.builder.prompts.length < 2) await new Promise((r) => setTimeout(r, 5));
+	const clearing = s.session.chat("simplifier", "/clear");
+	while (s.simplifier.resets < 1) await new Promise((r) => setTimeout(r, 5));
+	return { ...s, loop, clearing, releaseBuilder, releaseReset };
+}
+
+test("a slow simplifier reset delays the next review, and a second /clear, a steer or a model switch meanwhile are refused", async () => {
+	const { session, simplifier, loop, clearing, releaseBuilder, releaseReset } = await slowReset();
+	await expect(session.chat("simplifier", "/clear")).rejects.toThrow(/simplifier is busy/);
+	await expect(session.steer("simplifier", "hint")).rejects.toThrow(/simplifier is busy/);
+	await expect(session.after("simplifier", "hint")).rejects.toThrow(/simplifier is busy/);
+	await expect(session.setModel("simplifier", "agy:other")).rejects.toThrow(/simplifier is busy/);
+	releaseBuilder();
+	await new Promise((r) => setTimeout(r, 40));
+	expect(simplifier.prompts).toHaveLength(1);
+	releaseReset();
+	await clearing;
+	await loop;
+	expect(simplifier.prompts).toHaveLength(2);
+	expect(simplifier.prompts[1]).toContain("make it");
+});
+
+test("stop() while the loop waits for a simplifier reset starts no turn; Continue loop re-sends the full first-round prompt", async () => {
+	const { session, simplifier, events, loop, clearing, releaseBuilder, releaseReset } = await slowReset();
+	releaseBuilder();
+	await new Promise((r) => setTimeout(r, 40));
+	await session.stop();
+	releaseReset();
+	await clearing;
+	await loop;
+	const cleared = events.findIndex((e) => e.type === "cleared" && e.role === "simplifier");
+	expect(cleared).toBeGreaterThanOrEqual(0);
+	expect(events.slice(cleared).some((e) => e.type === "turn-start" && e.role === "simplifier")).toBe(false);
+	expect(simplifier.prompts).toHaveLength(1);
+	await session.continueLoop();
+	expect(simplifier.prompts).toHaveLength(2);
+	expect(simplifier.prompts[1]).toContain("make it");
+});
+
+test("switching the simplifier to another backend kind between its loop turns gives the next review the task again", async () => {
+	const { session, builder, simplifier, created } = setup();
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	builder.replies = ["built", () => gate.then(() => ({ text: "applied", stopReason: "end_turn" }))];
+	simplifier.replies = ["1. a.ts: inline foo."];
+	const loop = session.startLoop("make it");
+	while (builder.prompts.length < 2) await new Promise((r) => setTimeout(r, 5));
+	await session.setModel("simplifier", "claude:opus");
+	const fresh = created[created.length - 1]!;
+	expect(fresh).not.toBe(simplifier);
+	fresh.replies = ["NO_SUGGESTIONS"];
+	release();
+	await loop;
+	expect(fresh.prompts).toHaveLength(1);
+	expect(fresh.prompts[0]).toContain("make it");
+});
+
+test("/clear-all from the simplifier's composer is refused while a loop runs", async () => {
+	const { session, builder, simplifier } = setup();
+	simplifier.replies = ["hang"];
+	const loop = session.startLoop("make it");
+	while (simplifier.prompts.length < 1) await new Promise((r) => setTimeout(r, 5));
+	await expect(session.chat("simplifier", "/clear-all")).rejects.toThrow(/loop is running/);
+	await expect(session.chat("simplifier", "/ca")).rejects.toThrow(/loop is running/);
+	expect(builder.resets + simplifier.resets).toBe(0);
+	await session.stop();
+	await loop;
+});
+
+test("a loop can't start while a reset is in flight", async () => {
+	const { session, builder } = setup();
+	let release!: () => void;
+	builder.resetGate = new Promise<void>((r) => (release = r));
+	const clearing = session.chat("builder", "/clear");
+	expect(session.busy).toBe(true);
+	await expect(session.startLoop("make it")).rejects.toThrow(/Wait for the running turn/);
+	release();
+	await clearing;
+	expect(session.busy).toBe(false);
+	expect(builder.prompts).toHaveLength(0);
+});
+
+test("a simplifier reset still in flight when the loop ends gets no /after turn", async () => {
+	const { session, builder, simplifier } = setup();
+	let releaseFinish!: () => void;
+	let releaseReset!: () => void;
+	const finishGate = new Promise<void>((r) => (releaseFinish = r));
+	builder.replies = ["built", "applied", () => finishGate.then(() => ({ text: "committed", stopReason: "end_turn" }))];
+	simplifier.replies = ["1. a.ts: inline foo.", "NO_SUGGESTIONS", "should not run"];
+	const loop = session.startLoop("make it");
+	await session.after("simplifier", "later");
+	while (builder.prompts.length < 3) await new Promise((r) => setTimeout(r, 5));
+	simplifier.resetGate = new Promise<void>((r) => (releaseReset = r));
+	const clearing = session.chat("simplifier", "/clear");
+	releaseFinish();
+	await loop;
+	expect(simplifier.prompts).toHaveLength(2);
+	releaseReset();
+	await clearing;
+	await new Promise((r) => setTimeout(r, 20));
+	expect(simplifier.prompts).toHaveLength(2);
+});
