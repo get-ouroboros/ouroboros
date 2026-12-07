@@ -164,6 +164,13 @@ const SIDE_NOTE =
 	"<system-reminder>\nThe message below is a side question to answer in the chat, not a task to act on or " +
 	"delegate. Don't edit files or spawn subagents.\n</system-reminder>\n\n";
 
+// The web UI gives a code block Run and Paste buttons only when its fence names a shell language (see SHELL_LANGS in
+// the web package's markdown.ts); an unlabeled fence renders as plain code, so a command the agent hands the user
+// can't be run from the transcript.
+export const SHELL_FENCE_NOTE =
+	"When you give the user a shell command to run, put it in a fenced code block labeled `sh` (```sh), never in an " +
+	"unlabeled fence: the UI adds Run and Paste buttons only to code blocks labeled with a shell language.";
+
 const REVIEWERS_NOTE =
 	"After reading enough of the codebase to see the change's shape, always spawn at least one read-only `reviewer` " +
 	"subagent with the Agent tool for the correctness check: one covering the whole change for a small change, or, " +
@@ -801,6 +808,7 @@ export class ClaudeBackend implements Backend {
 		const suggestNote = this.opts.side ? SUGGEST_NOTES.side : readOnly ? SUGGEST_NOTES.simplifier : SUGGEST_NOTES.builder;
 		const append = [
 			reviewers ? `${role} ${REVIEWERS_NOTE}` : role,
+			SHELL_FENCE_NOTE,
 			this.questions && QUESTION_NOTE,
 			waitForPeers && WAIT_NOTE,
 			this.opts.suggestSessions && suggestNote,

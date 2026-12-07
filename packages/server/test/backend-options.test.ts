@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { FeedbackInput, FeedbackReport } from "@get-ouroboros/ouroboros-protocol/types";
-import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
+import { ClaudeBackend, isReadOnlyCommand, reviewerOnly, SHELL_FENCE_NOTE, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { readOnlyCommandPolicy } from "../src/backends/read-only.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } from "../src/backends/feedback-tool.ts";
 import { SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL } from "../src/backends/suggest-tool.ts";
@@ -40,6 +40,10 @@ test("the builder plans, may ask questions, and delegates to Sonnet implementers
 	expect(appendOf(o)).toContain("AskUserQuestion");
 	expect(appendOf(o)).toContain("Don't wait for approval");
 	expect(o.agents?.implementer).toMatchObject({ model: "sonnet", effort: "medium" });
+});
+
+test("every role is told to label shell commands so the UI can run them", () => {
+	for (const opts of [base, { ...base, readOnly: true }, { ...base, side: true }]) expect(appendOf(new Probe(opts).options())).toContain(SHELL_FENCE_NOTE);
 });
 
 test("the implementer subagent follows the options and setImplementer for the next query", () => {
