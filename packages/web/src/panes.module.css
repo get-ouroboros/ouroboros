@@ -74,6 +74,6 @@
 }
 .toBottom:hover { color: var(--text); }
 
-/* research mode badge next to the primary pane's name */
-.researchBadge { flex: none; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 11px; line-height: 1.5; white-space: nowrap; cursor: default; }
-.researchBadge[hidden] { display: none; }
+/* mode badges next to the primary pane's name: research mode, YOLO */
+.headBadge { flex: none; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 11px; line-height: 1.5; white-space: nowrap; cursor: default; }
+.headBadge[hidden] { display: none; }

@@ -40,6 +40,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined },
+	{ name: "/yolo", hint: "Toggle YOLO for this chat: agents run tools without asking for permission", status: yoloStatus },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
 	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
 	{ name: "/implementer", hint: "Show or set the implementer subagents' model and effort; /implementer <model> [effort]", arg: true, complete: implementerChoices, twoWords: true },
@@ -65,6 +66,11 @@ function loopStatus(): string | undefined {
 /** "/research"'s current setting. */
 function researchStatus(): string | undefined {
 	const on = store.state?.research;
+	return on === undefined ? undefined : `now ${on ? "on" : "off"}`;
+}
+/** "/yolo"'s current setting for this chat. */
+function yoloStatus(): string | undefined {
+	const on = store.state?.yolo;
 	return on === undefined ? undefined : `now ${on ? "on" : "off"}`;
 }
 /** Loop on/off in this browser: only the fallback for a server started without a settings store. */
@@ -152,6 +158,7 @@ export interface Pane {
 	/** Plan usage and its trajectory, in the pane header. */
 	usage: HTMLElement;
 	research: HTMLElement;
+	yolo: HTMLElement;
 	/** Progress indicator above the composer, shown while the agent works. */
 	busy: HTMLElement;
 	/** "Press Ctrl+C again to stop", shown after a first Ctrl+C. */
@@ -206,7 +213,8 @@ const paneHtml = () => `
 	<div class="${s.head}">
 		<span class="${s.roleDot}" aria-hidden="true"></span>
 		<h2 data-q="name"></h2>
-		<span class="${s.researchBadge}" data-q="research" hidden title="The builder only reads and answers; send /research to go back to building">Research · read-only</span>
+		<span class="${s.headBadge}" data-q="research" hidden title="The builder only reads and answers; send /research to go back to building">Research · read-only</span>
+		<span class="${s.headBadge}" data-q="yolo" hidden title="Agents in this chat run tools without asking for permission; send /yolo to turn the prompts back on">YOLO · no permission prompts</span>
 		<span data-q="usage" hidden></span>
 		<span class="${ui.spacer}"></span>
 		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
@@ -340,6 +348,7 @@ function createPane(role: Role) {
 			handOver: q("handOver"),
 			usage: q("usage"),
 			research: q("research"),
+			yolo: q("yolo"),
 			busy: q("busy"),
 			stopHint: q("stopHint"),
 			context: q("context"),
@@ -498,6 +507,25 @@ function createPane(role: Role) {
 				// question on a builder that can change files. Always flagged, in case another tab turned research off.
 				pinLog(p);
 				return send({ type: "chat", role, text: question, ...att, research: true });
+			}
+			// "/yolo": toggle permission prompts for this chat only; any argument is a typo, not a setting.
+			const yoloCmd = /^\/yolo(?:\s+([\s\S]*))?$/.exec(text);
+			if (yoloCmd) {
+				if (yoloCmd[1]?.trim()) return flash("Usage: /yolo");
+				if (!store.state) return;
+				if (!isOnline()) return;
+				const on = !store.state.yolo;
+				// Turning it off is the safe direction; only turning it on asks.
+				if (on) {
+					const target = sessionId;
+					const ok = await confirmDialog({ title: "Turn on YOLO for this chat?", body: "Its agents will run any tool, including shell commands and file changes, without asking.", confirmLabel: "Turn on" });
+					// The page may have switched to another chat while the dialog was open: never turn YOLO on there.
+					if (!ok || !isOnline() || sessionId !== target) return;
+				}
+				p.input.value = "";
+				// The drafts module saved "/yolo" on submit, before the dialog's await: clear it, or a reload restores it.
+				p.input.dispatchEvent(new Event("input", { bubbles: true }));
+				return send({ type: "setYolo", on });
 			}
 			// "/model implementer": show the builder's implementer model; "/model implementer <model>": set it.
 			const implModel = /^\/model\s+implementer(?:\s+(\S+))?$/i.exec(text);
@@ -1070,6 +1098,7 @@ export function renderPanes() {
 	if (!research) b.loopToggle.title = "When on, your message starts a build followed by review rounds with the simplifier. When off, it is a plain message to the builder.";
 	b.finish.title = research ? researchTitle : "How a finished loop delivers its changes";
 	b.research.hidden = !research;
+	b.yolo.hidden = state.yolo !== true;
 	// Controls of features the session doesn't have are hidden.
 	const noLoop = !hasLoop();
 	b.loopToggle.parentElement!.hidden = b.finish.hidden = noLoop;
