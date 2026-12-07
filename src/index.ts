@@ -25,6 +25,9 @@ import {
 	SessionStore,
 	SettingsStore,
 	startServer,
+	findTailnet,
+	RemoteControl,
+	type Tailnet,
 	Updater,
 	WakeLock,
 	saveWorkspace,
@@ -39,7 +42,6 @@ import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
 import { isCompiled, PACKAGE_VERSION, REPO, VERSION } from "./version.ts";
-import { findTailnet, RemoteControl, type Tailnet } from "./tailscale.ts";
 
 function fail(msg: string): never {
 	printError(msg);
@@ -327,18 +329,7 @@ process.on("uncaughtException", crash);
 process.on("unhandledRejection", crash);
 
 let quitting = false;
-const remote = new RemoteControl({
-	port: () => server.port,
-	onStart: (hostname) => server.enableRemote(hostname),
-	onLive: (live) => {
-		server.setRemoteLive(live);
-		// At startup the "running" lines print it instead, below.
-		if (live && !starting) console.log(`\n${formatRemote(phoneUrl(), keyHints)}`);
-	},
-	onUnexpectedExit: () => {
-		if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
-	},
-});
+const remote = new RemoteControl();
 // While `ouroboros rc` brings remote control up before the "running" lines are out.
 let starting = cfg.remote;
 process.on("exit", () => remote.kill());
@@ -365,8 +356,7 @@ const serve = (p: number) =>
 		feedback,
 		webDir,
 		workspacePrefs,
-		onEnableRemote: () => enableRemote(),
-		onDisableRemote: () => disableRemote(),
+		remoteControl: remote,
 		// /restart rebuilds the web UI the server serves from disk, so only a source checkout has it.
 		...(!isCompiled && {
 			onRestart: async () => {
@@ -409,21 +399,20 @@ function phoneUrl() {
 	return { url, qr: qrCode(url) };
 }
 
-/** r / /rc: serve the page on the tailnet (onLive prints the Phone URL). Resolves to that URL; rejects with why it
- *  can't. Concurrent calls share one attempt. */
-async function enableRemote(): Promise<string> {
-	await remote.enable();
-	return server.remoteUrl!;
-}
-
-/** /rc off: stops serving the page on the tailnet. Idempotent; waits for an enable attempt in flight. */
-async function disableRemote(): Promise<void> {
-	if (await remote.disable()) printStatus("Remote control off.");
-}
+// Terminal output for remote control; the server's own subscription (startServer) updates the page.
+remote.subscribe((e) => {
+	if (e.type !== "live") return;
+	if (e.live) {
+		// At startup the "running" lines print it instead, below.
+		if (!starting) console.log(`\n${formatRemote(phoneUrl(), keyHints)}`);
+	} else if (e.unexpected) {
+		if (!quitting) printWarning("tailscale serve exited; the Phone URL no longer works.");
+	} else printStatus("Remote control off.");
+});
 
 if (tailscale) {
 	try {
-		await remote.enable(tailscale);
+		await remote.enable(server.port, tailscale);
 		starting = false;
 		printRunning(phoneUrl());
 	} catch (e) {
@@ -497,7 +486,7 @@ function onKey(data: string) {
 			if (remote.active) printStatus("Remote control is already on; send /rc off in the page to turn it off.");
 			else {
 				printStatus("Turning on remote control…");
-				enableRemote().catch((e) => printWarning(`remote control: ${(e as Error).message}`));
+				remote.enable(server.port).catch((e) => printWarning(`remote control: ${(e as Error).message}`));
 			}
 		}
 	}

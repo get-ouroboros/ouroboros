@@ -11,6 +11,7 @@ import { SessionManager } from "./sessions.ts";
 import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
 import { TerminalManager } from "./terminal.ts";
 import type { WakeLock } from "./wakelock.ts";
+import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
@@ -67,6 +68,10 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** Also serve the page at https://<hostname>:<port> (the server's own port), for a TLS-terminating reverse proxy
 	 *  in front of this loopback server, e.g. `tailscale serve`. The proxy must pass the Host header through. */
 	remote?: { hostname: string };
+	/** Tailscale remote control: the server follows its events (the tailnet name, whether the proxy is live) and answers
+	 *  { type: "enableRemote" } and { type: "disableRemote" } with it, so onEnableRemote/onDisableRemote aren't needed.
+	 *  server.stop() only unsubscribes; stopping the RemoteControl stays with the app. */
+	remoteControl?: RemoteControl;
 	/** Handles { type: "enableRemote" }: serves the page remotely, resolving to its URL. Without it, the request fails. */
 	onEnableRemote?: () => Promise<string>;
 	/** Handles { type: "disableRemote" }: stops serving the page remotely (a no-op when it is off). Without it, the request fails. */
@@ -122,7 +127,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, onEnableRemote, onDisableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -140,6 +145,17 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	let remoteLive = remoteHost !== undefined;
 	const remoteUrl = () => (remoteHost !== undefined ? `https://${remoteAuthority(server.port!)}/?token=${token}` : undefined);
 	const remoteMsg = () => JSON.stringify({ type: "remote", ...(remoteLive && { url: remoteUrl() }) });
+	const onEnableRemote = remoteControl
+		? async () => {
+				await remoteControl.enable(server.port!);
+				return remoteUrl()!;
+			}
+		: givenEnableRemote;
+	const onDisableRemote = remoteControl
+		? async () => {
+				await remoteControl.disable();
+			}
+		: givenDisableRemote;
 	const remoteAuthority = (p: number) => (p === 443 ? remoteHost : `${remoteHost}:${p}`);
 	const sessions = given ?? new SessionManager();
 	if (!given) {
@@ -373,6 +389,13 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		settings?.subscribe(publishSettings),
 		wakeLock?.subscribe(publishSettings),
 		updater?.subscribe((status) => server.publish(GLOBAL_TOPIC, JSON.stringify({ type: "update", status }))),
+		remoteControl?.subscribe((e) => {
+			if (e.type === "starting") remoteHost = checkRemoteHost(e.hostname);
+			else {
+				remoteLive = e.live && remoteHost !== undefined;
+				server.publish(GLOBAL_TOPIC, remoteMsg());
+			}
+		}),
 		feedback?.subscribe(() => {
 			const fm = feedbackMsg();
 			if (fm) server.publish(GLOBAL_TOPIC, fm);

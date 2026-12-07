@@ -7,6 +7,7 @@ import { WorkspacePrefsStore } from "../src/persist.ts";
 import { SettingsStore } from "../src/settings.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
+import { RemoteControl, type Tailnet } from "../src/tailscale.ts";
 import { Updater } from "../src/update.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
@@ -555,6 +556,36 @@ test("enableRemote: a server started without remote accepts the proxy's name onc
 		expect(page.headers.get("content-security-policy")).toContain(`wss://${name}`);
 	} finally {
 		later.stop();
+	}
+});
+
+test("remoteControl: enableRemote/disableRemote drive it, pages follow its events, and stop() leaves it active", async () => {
+	let exit!: () => void;
+	const tailnet: Tailnet = {
+		hostname: "mac.example.ts.net",
+		serve: async () => ({ stop: () => exit(), exited: new Promise<number>((r) => (exit = () => r(0))) }),
+	};
+	const rc = new RemoteControl({ find: async () => tailnet });
+	const srv = startServer({ session, port: 0, token: "secret", remoteControl: rc });
+	try {
+		const { sock, waitFor } = await connect(srv);
+		sock.send(JSON.stringify({ type: "enableRemote", id: "e1" }));
+		const url = `https://mac.example.ts.net:${srv.port}/?token=secret`;
+		expect((await waitFor((m) => m.type === "remoteEnabled" && m.id === "e1")).url).toBe(url);
+		expect((await waitFor((m) => m.type === "remote" && m.url !== undefined)).url).toBe(url);
+		expect(srv.remoteUrl).toBe(url);
+		sock.send(JSON.stringify({ type: "disableRemote", id: "d1" }));
+		expect((await waitFor((m) => m.type === "remoteDisabled" && m.id === "d1")).error).toBeUndefined();
+		await waitFor((m) => m.type === "remote" && m.url === undefined);
+		expect(rc.active).toBe(false);
+		sock.send(JSON.stringify({ type: "enableRemote", id: "e2" }));
+		await waitFor((m) => m.type === "remoteEnabled" && m.id === "e2");
+		sock.close();
+		srv.stop();
+		expect(rc.active).toBe(true);
+	} finally {
+		srv.stop();
+		await rc.stop();
 	}
 });
 

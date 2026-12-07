@@ -1,6 +1,6 @@
-// `ouroboros rc`: find the Tailscale CLI, check the tailnet can serve HTTPS, and run a foreground `tailscale serve`
-// that proxies https://<machine>.<tailnet>.ts.net:<port> to the loopback server. The proxy lives only as long as
-// the child process, so it never touches the user's saved serve config.
+// Remote control (`ouroboros rc`, the page's `/rc`): find the Tailscale CLI, check the tailnet can serve HTTPS, and run
+// a foreground `tailscale serve` that proxies https://<machine>.<tailnet>.ts.net:<port> to the loopback server. The
+// proxy lives only as long as the child process, so it never touches the user's saved serve config.
 
 import { existsSync } from "node:fs";
 
@@ -21,7 +21,8 @@ export interface TailnetProxy {
 /** A tailnet that can serve HTTPS: its MagicDNS name and a way to proxy a local port to it. */
 export interface Tailnet {
 	hostname: string;
-	serve(port: number): Promise<TailnetProxy>;
+	/** Aborting the signal kills a `serve` still starting; the promise then rejects once the child is gone. */
+	serve(port: number, signal?: AbortSignal): Promise<TailnetProxy>;
 }
 
 export class TailscaleError extends Error {}
@@ -78,7 +79,8 @@ export async function tailscaleHostname(bin: string, deps: TailscaleDeps = defau
 }
 
 /** Runs `tailscale serve` in the foreground; resolves once it prints the URL it serves. */
-export function startServe(bin: string, port: number, hostname: string, deps: TailscaleDeps = defaultDeps, timeoutMs = 15_000): Promise<TailnetProxy> {
+export function startServe(bin: string, port: number, hostname: string, deps: TailscaleDeps = defaultDeps, timeoutMs = 15_000, signal?: AbortSignal): Promise<TailnetProxy> {
+	if (signal?.aborted) return Promise.reject(new TailscaleError("`tailscale serve` was cancelled before it started"));
 	let output = "";
 	let stopped = false;
 	const detail = () => {
@@ -91,8 +93,10 @@ export function startServe(bin: string, port: number, hostname: string, deps: Ta
 			ready();
 		});
 		function ready() {
-			if (!output.includes(`https://${hostname}`)) return;
+			// Once stopped (aborted), the URL may still arrive before the exit: the exit handler rejects instead.
+			if (stopped || !output.includes(`https://${hostname}`)) return;
 			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
 			resolve({ stop, exited: child.exited });
 		}
 		const stop = () => {
@@ -100,12 +104,20 @@ export function startServe(bin: string, port: number, hostname: string, deps: Ta
 			stopped = true;
 			child.kill();
 		};
+		// Kills the child; the exit handler below rejects once it is gone.
+		const onAbort = () => {
+			clearTimeout(timer);
+			stop();
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
 		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
 			stop();
 			reject(new TailscaleError(`\`tailscale serve\` did not start within ${Math.round(timeoutMs / 1000)} s${detail()}`));
 		}, timeoutMs);
 		void child.exited.then((code) => {
 			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
 			reject(new TailscaleError(`\`tailscale serve\` exited (code ${code})${detail()}`));
 		});
 	});
@@ -115,19 +127,18 @@ export function startServe(bin: string, port: number, hostname: string, deps: Ta
 export async function findTailnet(deps: TailscaleDeps = defaultDeps): Promise<Tailnet> {
 	const bin = findTailscale(deps);
 	const hostname = await tailscaleHostname(bin, deps);
-	return { hostname, serve: (port) => startServe(bin, port, hostname, deps) };
+	return { hostname, serve: (port, signal) => startServe(bin, port, hostname, deps, undefined, signal) };
 }
+
+export type RemoteControlEvent =
+	/** The tailnet is known, before `tailscale serve` starts. */
+	| { type: "starting"; hostname: string }
+	/** The proxy came up (true) or went away (false). `unexpected` marks a death we didn't ask for. */
+	| { type: "live"; live: boolean; unexpected?: boolean };
 
 export interface RemoteControlOptions {
 	/** Finds the tailnet when enable() isn't given one. */
 	find?: () => Promise<Tailnet>;
-	port: () => number;
-	/** The tailnet is known, before `tailscale serve` starts. */
-	onStart(hostname: string): void;
-	/** The proxy came up (true) or went away (false). */
-	onLive(live: boolean): void;
-	/** The proxy died on its own; never called for a stop we asked for. */
-	onUnexpectedExit(): void;
 	/** How long to wait for a stopped `tailscale serve` to exit. */
 	stopTimeoutMs?: number;
 }
@@ -138,36 +149,57 @@ export class RemoteControl {
 	private proxy: TailnetProxy | undefined;
 	private enabling: Promise<void> | undefined;
 	private disabling: Promise<boolean> | undefined;
+	private stopping: Promise<void> | undefined;
+	private readonly listeners = new Set<(e: RemoteControlEvent) => void>();
 	// After stop(): an enable still in flight must not leave a child behind.
 	private closed = false;
+	private readonly abort = new AbortController();
 
-	constructor(private readonly o: RemoteControlOptions) {}
+	constructor(private readonly o: RemoteControlOptions = {}) {}
 
 	get active(): boolean {
 		return this.proxy !== undefined;
 	}
 
-	/** Starts the proxy; no-op when running. Concurrent calls share one attempt, which waits for a disable in flight.
-	 *  Rejects once stop() or kill() ran, even mid-attempt. */
-	enable(ts?: Tailnet): Promise<void> {
+	/** Calls fn for every event; returns the unsubscribe. */
+	subscribe(fn: (e: RemoteControlEvent) => void): () => void {
+		this.listeners.add(fn);
+		return () => this.listeners.delete(fn);
+	}
+
+	private emit(e: RemoteControlEvent) {
+		for (const fn of this.listeners) fn(e);
+	}
+
+	/** Proxies https://<tailnet name>:<port> to the loopback server on `port`; no-op when running. Concurrent calls share
+	 *  one attempt, which waits for a disable in flight. Rejects once stop() or kill() ran, even mid-attempt. */
+	enable(port: number, tailnet?: Tailnet): Promise<void> {
 		this.enabling ??= (async () => {
 			await this.disabling;
 			this.checkOpen();
 			if (this.proxy) return;
-			const tailnet = ts ?? (await (this.o.find ?? findTailnet)());
+			const tn = tailnet ?? (await (this.o.find ?? findTailnet)());
 			this.checkOpen();
-			this.o.onStart(tailnet.hostname);
-			const p = await tailnet.serve(this.o.port());
-			if (this.closed) p.stop();
-			this.checkOpen();
+			this.emit({ type: "starting", hostname: tn.hostname });
+			let p: TailnetProxy;
+			try {
+				p = await tn.serve(port, this.abort.signal);
+			} catch (e) {
+				this.checkOpen();
+				throw e;
+			}
+			if (this.closed) {
+				p.stop();
+				await this.waitExit(p);
+				this.checkOpen();
+			}
 			this.proxy = p;
-			this.o.onLive(true);
+			this.emit({ type: "live", live: true });
 			void p.exited.then(() => {
 				// Not the current proxy when it was stopped on purpose.
 				if (this.proxy !== p) return;
 				this.proxy = undefined;
-				this.o.onLive(false);
-				this.o.onUnexpectedExit();
+				this.emit({ type: "live", live: false, unexpected: true });
 			});
 		})().finally(() => {
 			this.enabling = undefined;
@@ -182,7 +214,7 @@ export class RemoteControl {
 			const p = this.proxy;
 			if (!p) return false;
 			this.proxy = undefined;
-			this.o.onLive(false);
+			this.emit({ type: "live", live: false });
 			p.stop();
 			await this.waitExit(p);
 			return true;
@@ -192,15 +224,22 @@ export class RemoteControl {
 		return this.disabling;
 	}
 
-	/** For quit and restart: stops the proxy now and never lets another start. Waits for the exit, bounded. */
-	async stop(): Promise<void> {
-		const p = this.kill();
-		await Promise.all([this.disabling, p && this.waitExit(p)]);
+	/** For quit and restart: stops the proxy now, cancels a `tailscale serve` still starting and never lets another
+	 *  start. Waits for every child to exit, bounded by stopTimeoutMs.
+	 *  Every call shares the first one's wait. */
+	stop(): Promise<void> {
+		this.stopping ??= (async () => {
+			const enabling = this.enabling;
+			const p = this.kill();
+			await this.bounded(Promise.all([this.disabling, p?.exited, enabling?.catch(() => {})]));
+		})();
+		return this.stopping;
 	}
 
 	/** Synchronous stop for the process "exit" hook. */
 	kill(): TailnetProxy | undefined {
 		this.closed = true;
+		this.abort.abort();
 		const p = this.proxy;
 		this.proxy = undefined;
 		p?.stop();
@@ -209,12 +248,16 @@ export class RemoteControl {
 
 	// After stop() or kill() an enable must fail rather than resolve with nothing serving.
 	private checkOpen() {
-		if (this.closed) throw new Error("ouroboros is shutting down.");
+		if (this.closed) throw new Error("Remote control is shutting down.");
 	}
 
-	private async waitExit(p: TailnetProxy) {
+	private async bounded(work: Promise<unknown>) {
 		let timer: ReturnType<typeof setTimeout>;
-		await Promise.race([p.exited, new Promise((r) => (timer = setTimeout(r, this.o.stopTimeoutMs ?? 5000)))]);
+		await Promise.race([work, new Promise((r) => (timer = setTimeout(r, this.o.stopTimeoutMs ?? 5000)))]);
 		clearTimeout(timer!);
+	}
+
+	private waitExit(p: TailnetProxy) {
+		return this.bounded(p.exited);
 	}
 }
