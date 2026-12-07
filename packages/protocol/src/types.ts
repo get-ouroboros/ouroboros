@@ -614,6 +614,8 @@ export interface SessionSummary {
 	tasks?: number;
 	/** Set while an agent waits on the user: an unanswered question (preferred) or permission request. */
 	waiting?: "question" | "permission";
+	/** Set while the session's agent is in wait_for_sessions, waiting for other sessions to go idle. */
+	peerWait?: true;
 	/** Set until the session's first turn starts. */
 	empty?: true;
 }

@@ -113,7 +113,7 @@ export class SessionManager {
 	}
 
 	list(): SessionSummary[] {
-		return this.all().map(({ id, session }) => ({ id, ...session.summary() }));
+		return this.all().map(({ id, session }) => ({ id, ...session.summary(), ...(this.waiting.has(id) && { peerWait: true as const }) }));
 	}
 
 	/** Closes a session's backends and drops it. Closing the last one first opens a fresh, empty session in its
@@ -201,8 +201,12 @@ export class SessionManager {
 				const finished = [...waitedOn].filter(([peer]) => !still.has(peer)).map(([, l]) => l);
 				resolve({ ended, finished, busy: now.blocking.map(label), waiting: now.waiting.map(label) });
 				const w = this.waiting.get(id)!;
-				if (--w.count === 0) this.waiting.delete(id);
-				this.recheckWaits();
+				if (--w.count > 0) return this.recheckWaits();
+				// The last of its waits: the session's sidebar entry stops showing it waiting (emit rechecks the others). A
+				// closed session has no entry left to change.
+				this.waiting.delete(id);
+				if (this.entries.has(id)) this.emit({ type: "changed", id });
+				else this.recheckWaits();
 			};
 			const sent = start.blocking.map(label);
 			let sentKey = sent.join("\n");
@@ -222,8 +226,10 @@ export class SessionManager {
 			signal.addEventListener("abort", onAbort);
 			this.rechecks.add(check);
 			tell(sent);
-			// This session now counts as waiting, which may be what an earlier wait was held up by.
-			this.recheckWaits();
+			// This session now counts as waiting, which may be what an earlier wait was held up by. Its first wait also
+			// changes its sidebar entry (emit rechecks the waits too).
+			if (entry) this.recheckWaits();
+			else this.emit({ type: "changed", id });
 		});
 	}
 

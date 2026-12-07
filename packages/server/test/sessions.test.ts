@@ -358,6 +358,45 @@ test("waitForPeers waits for a busy overlapping peer to go idle, and ignores non
 	await m.closeAll();
 });
 
+test("a session waiting for peers is marked peerWait in the list, with a change event as it starts and stops", async () => {
+	const { m, b, runs } = waitSetup();
+	const changed: string[] = [];
+	m.subscribe((e) => e.type === "changed" && changed.push(e.id));
+	const peerWait = (id: string) => m.list().find((s) => s.id === id)?.peerWait;
+	// Nothing busy: never marked.
+	await m.waitForPeers("a", 1000, new AbortController().signal);
+	expect(peerWait("a")).toBeUndefined();
+	await hang(b, "b", runs);
+	changed.length = 0;
+	const wait = m.waitForPeers("a", 5000, new AbortController().signal);
+	await Bun.sleep(10);
+	expect(peerWait("a")).toBe(true);
+	expect(peerWait("b")).toBeUndefined();
+	expect(changed).toContain("a");
+	changed.length = 0;
+	await b.session.stop();
+	await wait;
+	expect(peerWait("a")).toBeUndefined();
+	expect(changed).toContain("a");
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+test("closing a session while it waits for peers emits no change for it after its removal", async () => {
+	const { m, b, runs } = waitSetup();
+	await hang(b, "b", runs);
+	const wait = m.waitForPeers("a", 5000, new AbortController().signal);
+	await Bun.sleep(10);
+	const events: string[] = [];
+	m.subscribe((e) => e.id === "a" && events.push(e.type));
+	await m.close("a");
+	expect((await wait).ended).toBe("aborted");
+	expect(events).toEqual(["removed"]);
+	await b.session.stop();
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
 test("waitForPeers reports the pending peers through onPending, and again as they finish", async () => {
 	const { m, b, runs } = waitSetup();
 	const c = m.add("c", undefined, "/w/repo/c");
