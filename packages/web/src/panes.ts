@@ -1720,6 +1720,11 @@ function routeMessage(p: Pane, text: string, extra: Taken = {}, plain = false) {
 	const role = p.role;
 	const auto = !plain && role === primaryRole(); // Loop only takes the primary role's messages
 	pinLog(p);
+	// A bare reset command is always a chat: the server resets (or refuses) it, even during a loop.
+	if (/^\/(clear|clear-all|ca)$/.test(text.trim()) && !extra.images?.length && !extra.files?.length) {
+		send({ type: "chat", role, text });
+		return;
+	}
 	// During a loop a waiting role's message is queued for its next loop prompt.
 	if (store.state?.roles[role]?.turn != null || store.state?.loop) {
 		const v = p.viewing;
