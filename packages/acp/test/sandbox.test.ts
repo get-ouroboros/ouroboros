@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
-import { agySandboxAvailable, sandboxConfig, wrapAgy } from "../src/sandbox.ts";
+import { filterGithubRequest, GITHUB_HOSTS } from "../src/github.ts";
+import { agySandboxAvailable, githubSupported, sandboxConfig, wrapAgy } from "../src/sandbox.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "acp-sandbox-")));
 afterAll(async () => {
@@ -53,7 +54,7 @@ test("a symlinked workspace is protected by its real path too", () => {
 });
 
 test("writes go to agy's state and temp dirs only; a missing temp dir is kept as given", () => {
-	const paths = sandboxConfig(root, "/home/u", "/no/such/tmp").filesystem!.allowWrite;
+	const paths = sandboxConfig(root, { home: "/home/u", temp: "/no/such/tmp" }).filesystem!.allowWrite;
 	expect(paths).toContain("/home/u/.gemini/antigravity-cli");
 	expect(paths).toContain("/no/such/tmp");
 	expect(paths).not.toContain("/home/u");
@@ -64,18 +65,76 @@ test("the network is limited to Google's hosts for agy", () => {
 	const hosts = sandboxConfig(root).network.allowedDomains;
 	expect(hosts).toContain("*.googleapis.com");
 	expect(hosts.some((h) => h.includes("github"))).toBe(false);
+	const net = sandboxConfig(root).network;
+	expect(net.tlsTerminate).toBeUndefined();
+	expect(net.filterRequest).toBeUndefined();
+	expect(sandboxConfig(root).credentials).toBeUndefined();
+});
+
+test("GitHub needs a runtime that can terminate TLS: Bun 1.4 or later", () => {
+	for (const v of ["1.3.9", "1.3.13", "0.9.0"]) expect(githubSupported(v)).toBe(false);
+	for (const v of ["1.4.0", "1.4.5", "2.0.0", "1.10.0"]) expect(githubSupported(v)).toBe(true);
+});
+
+test("with GitHub on, its hosts are allowed through a filtering proxy that masks the token", () => {
+	const cfg = sandboxConfig(root, { github: true });
+	for (const h of ["*.googleapis.com", "accounts.google.com"]) expect(cfg.network.allowedDomains).toContain(h);
+	// GitHub on 443 only, so git's SSH (port 22), an opaque tunnel the filter never sees, can't push.
+	for (const h of GITHUB_HOSTS) {
+		expect(cfg.network.allowedDomains).toContain(`${h}:443`);
+		expect(cfg.network.allowedDomains).not.toContain(h);
+	}
+	expect(cfg.network.tlsTerminate).toEqual({ excludeDomains: ["*.googleapis.com", "accounts.google.com"] });
+	expect(cfg.network.filterRequest).toBe(filterGithubRequest);
+	expect(cfg.network.refuseOpaqueTunnels).toBeUndefined();
+	expect(cfg.credentials?.envVars).toEqual(["GH_TOKEN", "GITHUB_TOKEN"].map((name) => ({ name, mode: "mask", injectHosts: ["api.github.com", "github.com"] })));
+});
+
+const set = (k: "GH_CONFIG_DIR" | "XDG_CONFIG_HOME", v: string | undefined) => (v === undefined ? delete process.env[k] : (process.env[k] = v));
+const deny = (github: boolean) => sandboxConfig(root, { github, home: "/home/u" }).filesystem!.denyRead as string[];
+
+test("gh's plaintext token file is unreadable, wherever gh keeps it", () => {
+	const saved = { dir: process.env.GH_CONFIG_DIR, xdg: process.env.XDG_CONFIG_HOME };
+	try {
+		set("GH_CONFIG_DIR", undefined);
+		set("XDG_CONFIG_HOME", undefined);
+		for (const github of [false, true]) expect(deny(github)).toContain("/home/u/.config/gh/hosts.yml");
+		set("XDG_CONFIG_HOME", "/xdg");
+		for (const github of [false, true]) expect(deny(github)).toContain("/xdg/gh/hosts.yml");
+		set("GH_CONFIG_DIR", "/ghcfg");
+		for (const github of [false, true]) {
+			expect(deny(github)).toContain("/ghcfg/hosts.yml");
+			expect(deny(github)).not.toContain("/xdg/gh/hosts.yml");
+		}
+	} finally {
+		set("GH_CONFIG_DIR", saved.dir);
+		set("XDG_CONFIG_HOME", saved.xdg);
+	}
+});
+
+test("on macOS the keychains are unreadable, so the security server has nothing to hand out", () => {
+	for (const github of [false, true]) {
+		if (process.platform === "darwin") expect(deny(github)).toContain("/home/u/Library/Keychains");
+		else expect(deny(github)).not.toContain("/home/u/Library/Keychains");
+	}
 });
 
 test("the app's own files, which hold the page token, are unreadable", () => {
 	const saved = { home: process.env.OUROBOROS_HOME, sessions: process.env.OUROBOROS_SESSIONS_DIR };
+	const gh = { dir: process.env.GH_CONFIG_DIR, xdg: process.env.XDG_CONFIG_HOME };
+	delete process.env.GH_CONFIG_DIR;
+	delete process.env.XDG_CONFIG_HOME;
 	process.env.OUROBOROS_HOME = join(root, "app");
 	process.env.OUROBOROS_SESSIONS_DIR = join(root, "elsewhere");
 	try {
-		expect(sandboxConfig(root).filesystem!.denyRead).toEqual([join(root, "app"), join(root, "elsewhere"), join(root, "app", "settings.json")]);
+		expect(sandboxConfig(root, { home: "/home/u" }).filesystem!.denyRead).toEqual([join(root, "app"), join(root, "elsewhere"), join(root, "app", "settings.json"), "/home/u/.config/gh/hosts.yml", ...(process.platform === "darwin" ? ["/home/u/Library/Keychains"] : [])]);
 	} finally {
 		for (const [k, v] of [["OUROBOROS_HOME", saved.home], ["OUROBOROS_SESSIONS_DIR", saved.sessions]] as const) {
 			if (v === undefined) delete process.env[k];
 			else process.env[k] = v;
+		}
+		for (const [k, v] of [["GH_CONFIG_DIR", gh.dir], ["XDG_CONFIG_HOME", gh.xdg]] as const) {
+			if (v !== undefined) process.env[k] = v;
 		}
 	}
 });
@@ -89,8 +148,20 @@ test.skipIf(!agySandboxAvailable())("a wrapped command can't write the workspace
 	const repo = join(root, "wrapped");
 	mkdirSync(repo);
 	git(repo, "init", "-q");
-	const script = `touch ${repo}/x; echo "workspace=$?"; touch "$TMPDIR/ok-$$" && echo "tmp=0" && rm "$TMPDIR/ok-$$"; curl -s -m 5 -o /dev/null https://example.com; echo "net=$?"; exec sleep 30`;
-	const { argv, env, cleanup } = await wrapAgy(["/bin/sh", "-c", script], repo);
+	const script = `echo "ghcfg=$GH_CONFIG_DIR"; echo "token=$GH_TOKEN$GITHUB_TOKEN."; touch ${repo}/x; echo "workspace=$?"; touch "$TMPDIR/ok-$$" && echo "tmp=0" && rm "$TMPDIR/ok-$$"; curl -s -m 5 -o /dev/null https://example.com; echo "net=$?"; exec sleep 30`;
+	// A token in the host's environment stays out of the sandbox (masked where GitHub is on, absent where it is off).
+	const saved = process.env.GH_TOKEN;
+	process.env.GH_TOKEN = "host-secret-token";
+	let wrapped: Awaited<ReturnType<typeof wrapAgy>>;
+	try {
+		wrapped = await wrapAgy(["/bin/sh", "-c", script], repo);
+	} finally {
+		if (saved === undefined) delete process.env.GH_TOKEN;
+		else process.env.GH_TOKEN = saved;
+	}
+	const { argv, env, cleanup } = wrapped;
+	expect(env.GH_TOKEN).toBeUndefined();
+	expect(env.GITHUB_TOKEN).toBeUndefined();
 	const proc = Bun.spawn(argv, { cwd: repo, env, stdout: "pipe", stderr: "ignore" });
 	try {
 		const reader = proc.stdout.getReader();
@@ -101,6 +172,10 @@ test.skipIf(!agySandboxAvailable())("a wrapped command can't write the workspace
 			out += new TextDecoder().decode(value);
 		}
 		expect(out).toContain("tmp=0");
+		expect(out).toContain("token=");
+		expect(out).not.toContain("host-secret-token");
+		// gh, whose own config is read-denied, gets an empty one.
+		expect(out).toContain(`ghcfg=${join(tmpdir(), "ouroboros-agy-gh")}`);
 		expect(out).not.toContain("workspace=0");
 		expect(out).not.toContain("net=0");
 		expect(existsSync(join(repo, "x"))).toBe(false);

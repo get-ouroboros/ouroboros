@@ -342,6 +342,21 @@ test("yolo allows every permission request", async () => {
 	expect(await outcome(make({ yolo: true }), "PERM execute rm x")).toEqual(ALLOW);
 });
 
+test("setYolo turns permission requests on and off for later requests", async () => {
+	const asked: unknown[] = [];
+	const b = make({ askPermission: async (r) => (asked.push(r), false) });
+	expect(await outcome(b, "PERM execute rm x")).toEqual(REJECT);
+	b.setYolo(true);
+	expect(await outcome(b, "PERM execute rm x")).toEqual(ALLOW);
+	b.setYolo(false);
+	expect(await outcome(b, "PERM execute rm x")).toEqual(REJECT);
+	expect(asked).toHaveLength(2);
+	// Read-only still wins over a turned-on yolo.
+	const ro = make({ readOnly: true });
+	ro.setYolo(true);
+	expect((await ro.send("PERM execute rm x", () => {})).text).toStartWith(`perm: ${JSON.stringify(REJECT)}`);
+});
+
 test("a read-only agent may read and run read-only commands, nothing else", async () => {
 	const asked: unknown[] = [];
 	const b = make({ readOnly: true, askPermission: async (r) => (asked.push(r), true) });
@@ -375,11 +390,11 @@ async function withSandbox(sandbox: Partial<typeof acpSandbox>, fn: () => Promis
 }
 
 /** A sandbox that "wraps" agy as the mock agent, counting cleanups. */
-function mockSandbox() {
+function mockSandbox(github = false) {
 	const state = { cleanups: 0, wrapped: [] as string[][] };
 	const wrap = async (cmd: string[]) => {
 		state.wrapped.push(cmd);
-		return { argv: ["bun", `${import.meta.dir}/mock-acp-agent.ts`], env: process.env, cleanup: () => void state.cleanups++ };
+		return { argv: ["bun", `${import.meta.dir}/mock-acp-agent.ts`], env: process.env, github, cleanup: () => void state.cleanups++ };
 	};
 	return { state, wrap };
 }
@@ -397,6 +412,18 @@ test("a sandboxed read-only agent may run any command, but still not edit; the s
 		await b.close();
 		await Bun.sleep(50);
 		expect(state.cleanups).toBe(1);
+	});
+});
+
+test("a sandbox that can read GitHub says so, and that nothing can be written there", async () => {
+	const { wrap } = mockSandbox(true);
+	await withSandbox({ wrap }, async () => {
+		const b = make({ readOnly: true });
+		const text = (await b.send("PERM edit /x/a.txt", () => {})).text;
+		expect(text).toContain("it can read from GitHub");
+		expect(text).toContain("nothing can be written there");
+		expect(text).not.toContain("reach the network");
+		await b.close();
 	});
 });
 

@@ -80,9 +80,12 @@ interface Turn {
 const MAX_DENIAL_FOLLOWUPS = 3;
 
 /** The follow-up prompt after read-only refusals: agy stops on a refusal, Claude gets the reason and goes on. */
-function deniedPrompt(denied: string[], cwd: string, sandboxed: boolean): string {
+function deniedPrompt(denied: string[], cwd: string, sandboxed: boolean, github: boolean): string {
+	const sandbox = github
+		? "cannot write the project; it can read from GitHub (gh, git fetch, the GitHub API) but nothing can be written there, and other network access is blocked"
+		: "cannot write the project or reach the network";
 	const rules = sandboxed
-		? "as a read-only reviewer you may read and search files and run any command, but you may not edit files, and commands run in a sandbox that cannot write the project or reach the network (a test run that needs a cache outside the temp directory may fail)"
+		? `as a read-only reviewer you may read and search files and run any command, but you may not edit files, and commands run in a sandbox that ${sandbox} (a test run that needs a cache outside the temp directory may fail)`
 		: `as a read-only reviewer you may only read and search files and run ${readOnlyCommandPolicy(cwd)}; you may not edit files or run other commands`;
 	return `Ouroboros refused ${denied.map((d) => `\`${d}\``).join(", ")}: ${rules}. Do not retry or work around this. Continue with what you can do and finish your answer in the chat.`;
 }
@@ -99,6 +102,8 @@ export class AcpBackend implements Backend {
 	private proc?: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
 	/** Whether the running agy is inside the OS sandbox (read-only agents where the platform has one). */
 	private sandboxed = false;
+	/** Whether that sandbox lets agy read GitHub. */
+	private githubReadable = false;
 	/** Whether proc is a wrapper with agy among its descendants (the Linux sandbox) rather than agy itself. */
 	private wrapped = false;
 	/** Counts dropped connections, so a start() that was waiting on the sandbox knows it was closed meanwhile. */
@@ -123,11 +128,18 @@ export class AcpBackend implements Backend {
 	/** promptCapabilities.image from initialize. */
 	private canImage = false;
 	private canLoad = false;
+	/** YOLO, read at each permission request (see Backend.setYolo); read-only still wins. */
+	private yolo: boolean;
 
 	constructor(private readonly opts: BackendOptions) {
 		this.role = opts.role;
+		this.yolo = !!opts.yolo;
 		this.model = opts.model;
 		this.resumeId = opts.resumeSessionId;
+	}
+
+	setYolo(on: boolean) {
+		this.yolo = on;
 	}
 
 	usage(): Promise<Usage | undefined> {
@@ -261,7 +273,7 @@ export class AcpBackend implements Backend {
 				}, acpTimings.watchdogMs);
 			let res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
 			for (let n = 0; n < MAX_DENIAL_FOLLOWUPS && turn.denied.length && res.stopReason === "end_turn" && !turn.cancelled && !turn.ended; n++) {
-				const text = deniedPrompt(turn.denied.splice(0), this.opts.cwd, this.sandboxed);
+				const text = deniedPrompt(turn.denied.splice(0), this.opts.cwd, this.sandboxed, this.githubReadable);
 				turn.lastActivity = Date.now();
 				// The reply to the follow-up is a new message, even when no tool call came in between.
 				turn.afterTool = true;
@@ -408,11 +420,12 @@ export class AcpBackend implements Backend {
 		let argv = cmd;
 		let env: NodeJS.ProcessEnv = process.env;
 		let cleanup: () => void = noop;
+		let github = false;
 		const sandbox = !custom && this.opts.readOnly && acpSandbox.available();
 		if (sandbox) {
 			const drops = this.drops;
 			try {
-				({ argv, env, cleanup } = await acpSandbox.wrap(cmd, this.opts.cwd));
+				({ argv, env, cleanup, github = false } = await acpSandbox.wrap(cmd, this.opts.cwd));
 			} catch (e) {
 				throw new Error(`Could not set up the sandbox for the read-only agy agent (${errorText(e)}).`, { cause: e });
 			}
@@ -437,6 +450,7 @@ export class AcpBackend implements Backend {
 		}
 		this.proc = proc;
 		this.sandboxed = sandbox;
+		this.githubReadable = sandbox && github;
 		// macOS's sandbox-exec execs agy, so proc is agy; Linux's bwrap stays as its parent.
 		this.wrapped = sandbox && process.platform !== "darwin";
 		const toChild = new WritableStream<Uint8Array>({
@@ -733,7 +747,7 @@ export class AcpBackend implements Backend {
 						return refuse(`${toolName(tc)} ${toolSummary(tc, this.opts.cwd)}`);
 				}
 			}
-			if (this.opts.yolo) return pick(true);
+			if (this.yolo) return pick(true);
 			if (!this.opts.askPermission) return pick(false);
 			const detail = command || (tc.rawInput ? (typeof tc.rawInput === "string" ? tc.rawInput : JSON.stringify(tc.rawInput, null, 2)) : undefined);
 			const allow = await this.opts.askPermission({ tool: toolName(tc), summary: toolSummary(tc, this.opts.cwd), detail });

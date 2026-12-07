@@ -1,6 +1,8 @@
 // The OS sandbox for the read-only agy agent. agy runs its shell commands itself and has no ACP terminals, so single
 // commands can't be wrapped: the whole `agy acp` process is, and every command it starts inherits the sandbox. The
-// kernel then keeps the workspace write-protected, and a domain-filtering proxy leaves only agy's own model API.
+// kernel then keeps the workspace write-protected, and a domain-filtering proxy leaves only agy's own model API and,
+// where the runtime can terminate TLS (Bun 1.4 or later), read-only GitHub: the proxy's request filter lets only
+// reading requests through, and the GitHub token is masked, so the sandboxed process never sees the real one.
 
 import { mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -9,8 +11,10 @@ import { SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox
 import { sandboxAvailable } from "@get-ouroboros/ouroboros-server/backends/sandbox";
 import { appHome, sessionsDir } from "@get-ouroboros/ouroboros-server/persist";
 import { settingsPath } from "@get-ouroboros/ouroboros-server/settings";
+import { filterGithubRequest, GITHUB_HOSTS, GITHUB_TOKEN_HOSTS } from "./github.ts";
 
-/** The hosts agy needs: its model API and Google sign-in. Nothing else (no GitHub, no package registries). */
+/** The hosts agy needs: its model API and Google sign-in. GitHub is added separately, read-only, when the runtime
+ *  allows TLS termination; nothing else (no package registries). */
 const AGY_HOSTS = ["*.googleapis.com", "accounts.google.com"];
 
 /** macOS services agy's Go runtime reaches for certificate trust, without which TLS verification fails. */
@@ -51,22 +55,51 @@ function secretPaths(): string[] {
 	return [appHome(), sessionsDir(), settingsPath()];
 }
 
+/** gh's config file, which holds its token in plaintext (unless it uses the keyring). */
+function ghHostsFile(home: string): string {
+	const env = process.env;
+	if (env.GH_CONFIG_DIR) return join(env.GH_CONFIG_DIR, "hosts.yml");
+	if (env.XDG_CONFIG_HOME) return join(env.XDG_CONFIG_HOME, "gh", "hosts.yml");
+	return join(home, ".config", "gh", "hosts.yml");
+}
+
+/** Whether this runtime can terminate TLS in srt's proxy (Node, or Bun 1.4 or later), which GitHub filtering needs. */
+export function githubSupported(version: string = Bun.version): boolean {
+	const [major = 0, minor = 0] = version.split(".").map((n) => Number.parseInt(n, 10) || 0);
+	return major > 1 || (major === 1 && minor >= 4);
+}
+
+/** The user's macOS keychains. srt's profile always lets the sandbox reach the security server, and an item whose ACL
+ *  trusts /usr/bin/security (gh's token, among others) is then readable with `security find-generic-password -w`;
+ *  without the keychain files there is nothing to look up. agy keeps its own sign-in in a file. */
+const keychains = (home: string) => (process.platform === "darwin" ? [join(home, "Library", "Keychains")] : []);
+
+const GITHUB_TOKEN_VARS = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
+
 const unique = (paths: string[]) => [...new Set(paths)];
 
 /** The sandbox for an agy whose workspace is `cwd`. Only `filesystem` differs between workspaces; the rest (network,
  *  PTYs, mach services) is fixed when the sandbox is first set up. */
-export function sandboxConfig(cwd: string, home = homedir(), temp = tmpdir()): SandboxRuntimeConfig {
+export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: string; temp?: string } = {}): SandboxRuntimeConfig {
+	const { github = false, home = homedir(), temp = tmpdir() } = opts;
 	return {
 		allowPty: true, // agy runs each command in a PTY.
 		network: {
-			allowedDomains: AGY_HOSTS,
+			// GitHub on 443 only: an unported entry admits every port, and srt carries git's SSH (port 22) through the proxy
+			// as an opaque tunnel the request filter never sees, so a push over SSH would get through.
+			allowedDomains: github ? [...AGY_HOSTS, ...GITHUB_HOSTS.map((h) => `${h}:443`)] : AGY_HOSTS,
 			deniedDomains: [],
 			// agy's language server listens on 127.0.0.1 (macOS; Linux gives the sandbox its own loopback).
 			allowLocalBinding: true,
 			allowMachLookup: MACH_SERVICES,
+			// agy's Google traffic stays an opaque tunnel; only GitHub is terminated, so the filter sees its requests.
+			...(github ? { tlsTerminate: { excludeDomains: AGY_HOSTS }, filterRequest: filterGithubRequest } : {}),
 		},
+		// The real token is masked: the sandboxed process sees a sentinel that the proxy swaps back for GitHub hosts only.
+		// A variable absent from the host's environment is skipped by srt.
+		...(github ? { credentials: { envVars: GITHUB_TOKEN_VARS.map((name) => ({ name, mode: "mask" as const, injectHosts: GITHUB_TOKEN_HOSTS })) } } : {}),
 		filesystem: {
-			denyRead: unique(secretPaths().flatMap(both)),
+			denyRead: unique([...secretPaths(), ghHostsFile(home), ...keychains(home)].flatMap(both)),
 			allowWrite: unique(writablePaths(home, temp)),
 			// Wins over allowWrite, so a workspace in a temp dir stays protected.
 			denyWrite: unique([cwd, ...gitDirs(cwd)].flatMap(both)),
@@ -82,12 +115,34 @@ export function agySandboxAvailable(): boolean {
 }
 
 let ready: Promise<void> | undefined;
+/** The GitHub token found on the host when the sandbox was set up, if any. Never logged. */
+let githubToken: string | undefined;
+let githubOn = false;
+
+/** The host's GitHub token: GH_TOKEN, GITHUB_TOKEN, or what `gh auth token` prints. */
+function findGithubToken(): string | undefined {
+	const fromEnv = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+	if (fromEnv) return fromEnv;
+	if (!Bun.which("gh")) return undefined;
+	try {
+		const out = Bun.spawnSync(["gh", "auth", "token"], { stdout: "pipe", stderr: "ignore", timeout: 5000 });
+		return out.exitCode === 0 ? out.stdout.toString().trim() || undefined : undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 function initialize(cwd: string): Promise<void> {
-	return (ready ??= SandboxManager.initialize(sandboxConfig(cwd), async ({ host }) => {
-		if (process.env.OUROBOROS_DEBUG) console.error(`[agy sandbox] denied network access to ${host}`);
-		return false;
-	}).catch((e) => {
+	return (ready ??= (async () => {
+		const github = githubSupported();
+		if (!github && process.env.OUROBOROS_DEBUG) console.error(`[agy sandbox] GitHub stays blocked: TLS termination needs Bun 1.4 or later (this is Bun ${Bun.version})`);
+		if (github) githubToken = findGithubToken();
+		await SandboxManager.initialize(sandboxConfig(cwd, { github }), async ({ host }) => {
+			if (process.env.OUROBOROS_DEBUG) console.error(`[agy sandbox] denied network access to ${host}`);
+			return false;
+		});
+		githubOn = github;
+	})().catch((e) => {
 		ready = undefined;
 		throw e;
 	}));
@@ -95,23 +150,56 @@ function initialize(cwd: string): Promise<void> {
 
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
+/** Wraps run one at a time: srt reads the token from process.env while wrapping, which is borrowed meanwhile. */
+let wrapQueue: Promise<unknown> = Promise.resolve();
+
 /**
- * `cmd` (the agy argv) wrapped in the read-only sandbox for `cwd`, with the environment to run it in, and `cleanup`,
- * to call once when the process has exited or will not be started (on Linux it releases what bwrap left behind).
+ * `cmd` (the agy argv) wrapped in the read-only sandbox for `cwd`, with the environment to run it in, `github` (whether
+ * the sandbox can read GitHub), and `cleanup`, to call once when the process has exited or will not be started (on
+ * Linux it releases what bwrap left behind).
  */
-export async function wrapAgy(cmd: string[], cwd: string): Promise<{ argv: string[]; env: NodeJS.ProcessEnv; cleanup: () => void }> {
+export async function wrapAgy(cmd: string[], cwd: string): Promise<{ argv: string[]; env: NodeJS.ProcessEnv; github: boolean; cleanup: () => void }> {
 	// bwrap skips a read deny whose path doesn't exist yet, and the app creates these only when it first saves.
 	if (process.platform === "linux") for (const dir of [appHome(), sessionsDir()]) mkdirSync(dir, { recursive: true, mode: 0o700 });
 	await initialize(cwd);
-	const { filesystem } = sandboxConfig(cwd);
+	const github = githubOn;
+	const { filesystem } = sandboxConfig(cwd, { github });
 	// srt points TMPDIR at /tmp/claude, which may not exist; the usual temp dir is writable.
-	const command = `TMPDIR=${quote(tmpdir())} ${cmd.map(quote).join(" ")}`;
-	const { argv, env } = await SandboxManager.wrapWithSandboxArgv(command, undefined, { filesystem }, undefined, cwd);
+	// gh refuses to start when its config (hosts.yml, read-denied) can't be read, so inside the sandbox it gets an empty
+	// config dir of its own; it then takes the masked GH_TOKEN, or reads GitHub unauthenticated.
+	const ghConfig = join(tmpdir(), "ouroboros-agy-gh");
+	mkdirSync(ghConfig, { recursive: true, mode: 0o700 });
+	const command = `TMPDIR=${quote(tmpdir())} GH_CONFIG_DIR=${quote(ghConfig)} ${cmd.map(quote).join(" ")}`;
+	const token = github ? githubToken : undefined;
+	const result = wrapQueue.then(async () => {
+		// srt masks a token by reading its real value from process.env during the wrap, so lend it the one we found for
+		// the variables that are unset or empty, and restore them right after. Without a token an empty one is hidden, or
+		// srt would mask "" and gh would send nothing but the sentinel's empty value.
+		const saved = GITHUB_TOKEN_VARS.map((name) => [name, process.env[name]] as const);
+		for (const [name, value] of saved) {
+			if (token && !value) process.env[name] = token;
+			else if (!token && value === "") delete process.env[name];
+		}
+		try {
+			return await SandboxManager.wrapWithSandboxArgv(command, undefined, { filesystem }, undefined, cwd);
+		} finally {
+			for (const [name, value] of saved) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+		}
+	});
+	wrapQueue = result.catch(() => {});
+	const { argv, env } = await result;
+	const outer: NodeJS.ProcessEnv = { ...process.env, ...env };
+	// No real GitHub token reaches the sandbox: masked, srt's `env NAME=sentinel` in argv sets the names; otherwise
+	// (Bun < 1.4) GitHub is unreachable and the token has no business there.
+	for (const name of GITHUB_TOKEN_VARS) delete outer[name];
 	let done = false;
 	const cleanup = () => {
 		if (done) return;
 		done = true;
 		SandboxManager.cleanupAfterCommand();
 	};
-	return { argv, env: { ...process.env, ...env }, cleanup };
+	return { argv, env: outer, github, cleanup };
 }
