@@ -17,7 +17,9 @@
 /* the header button, like the Sessions one */
 .toggle { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 4px 10px; }
 .toggle[aria-expanded="true"] { color: var(--text); background: var(--raised); }
-.host { position: relative; flex: 1; min-height: 0; min-width: 0; padding: 0 0 6px 16px; overflow: hidden; }
+/* Inset with margin, not padding: the fit addon sizes the grid from this element's computed width and height, which
+   (border-box) include padding, so padding gave it columns that ran past the right edge on a narrow screen. */
+.host { position: relative; flex: 1; min-height: 0; min-width: 0; margin: 0 0 6px 16px; overflow: hidden; }
 /* Predicted (not yet echoed) input, over the xterm screen at the cursor: terminal foreground at half strength. */
 .predicted { position: absolute; z-index: 2; display: flex; overflow: hidden; white-space: pre; pointer-events: none; font-family: var(--mono); font-size: 13px; line-height: var(--cell-h); color: color-mix(in srgb, var(--text) 50%, transparent); }
 .predicted[hidden] { display: none; }
