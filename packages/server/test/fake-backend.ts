@@ -2,6 +2,7 @@
 
 import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ImplementerSettings, ModelInfo, Role, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
+import type { SessionEvent } from "../src/session.ts";
 
 export type Reply = string | TurnResult | "hang" | ((prompt: string, onEvent: (e: AgentEvent) => void) => Promise<TurnResult>);
 
@@ -95,4 +96,10 @@ export class FakeBackend implements Backend {
 	async close() {
 		this.closed = true;
 	}
+}
+
+/** The event without its timestamp, so tests can compare events exactly. */
+export function noTs(e: SessionEvent): SessionEvent {
+	const { ts: _ts, ...rest } = e;
+	return rest as SessionEvent;
 }

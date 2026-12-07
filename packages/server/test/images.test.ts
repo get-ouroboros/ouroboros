@@ -3,7 +3,7 @@ import { base64Bytes, parseImages } from "../src/images.ts";
 import { startServer } from "../src/server.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
 import { MAX_IMAGE_BYTES, MAX_IMAGES, type BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend, noTs } from "./fake-backend.ts";
 
 const PNG = { mimeType: "image/png" as const, data: "iVBORw0KGgo=" };
 const JPG = { mimeType: "image/jpeg" as const, data: "/9j/4AAQ" };
@@ -23,7 +23,7 @@ function setup() {
 		rounds: 1,
 	});
 	const events: SessionEvent[] = [];
-	session.subscribe((e) => events.push(e));
+	session.subscribe((e) => events.push(noTs(e)));
 	const [builder, simplifier] = created as [FakeBackend, FakeBackend];
 	return { session, builder, simplifier, events };
 }
@@ -119,3 +119,4 @@ test("images over the WebSocket reach the backend; invalid ones come back as rej
 		server.stop();
 	}
 });
+

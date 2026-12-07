@@ -58,8 +58,11 @@ export interface SessionState {
 	extra?: Record<string, unknown>;
 }
 
-/** Everything the page renders. JSON-serialisable. */
-export type SessionEvent =
+/** Everything the page renders. JSON-serialisable. ts: when the event happened (epoch ms), stamped by the session;
+ *  absent on events saved before it existed. */
+export type SessionEvent = SessionEventBody & { ts?: number };
+
+type SessionEventBody =
 	| { type: "state"; state: SessionState }
 	/** mid: set when the message can be edited (see the "edit" client message); checkpoint: the server's opaque
 	 *  rewind point for it (Backend.checkpoint). loop: set on a message that started a loop: editing it reruns the loop.

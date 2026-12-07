@@ -426,6 +426,7 @@ export class Session {
 	}
 
 	private emit(e: SessionEvent) {
+		if (e.type !== "state" && e.ts === undefined) e = { ...e, ts: Date.now() };
 		for (const fn of this.listeners) fn(e);
 		if (e.type === "state") return;
 		const last = this.log.at(-1);
@@ -904,7 +905,7 @@ export class Session {
 		// Live clients only: the log no longer holds the message, so a replay needs no marker. With other panes
 		// rewound too, or when the message was hidden (the page shows no bubble to cut from), the page can't tell where
 		// the rewound part began: it replays the history instead.
-		const rewound: SessionEvent = { type: "rewound", role, mid, ...((gone.size > 1 || old.hidden) && { events: this.history() }) };
+		const rewound: SessionEvent = { type: "rewound", ts: Date.now(), role, mid, ...((gone.size > 1 || old.hidden) && { events: this.history() }) };
 		for (const fn of this.listeners) fn(rewound);
 		this.emitState();
 		for (const [r, why] of failed) this.emit({ type: "info", role: r, text: `The ${r}'s part in the edited loop stays: ${why}` });

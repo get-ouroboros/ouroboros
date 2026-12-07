@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { FINISH_PROMPTS, formatAnswers, forwardNote, Session, type SessionEvent, type BtwEvent } from "../src/session.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend, noTs } from "./fake-backend.ts";
 
 const parseSpec = (spec: string) => {
 	const [kind, model] = spec.split(":") as [BackendKind, string];
@@ -25,7 +25,7 @@ function setup(historyLimit?: number, generateTitle?: (text: string, cwd: string
 		generateTitle,
 	});
 	const events: SessionEvent[] = [];
-	session.subscribe((e) => events.push(e));
+	session.subscribe((e) => events.push(noTs(e)));
 	const [builder, simplifier] = created as [FakeBackend, FakeBackend];
 	return { session, created, builder, simplifier, events };
 }
@@ -526,7 +526,7 @@ test("questions are broadcast, answerable, dismissable, and dismissed on stop", 
 	// The answers follow as a question-sourced user message (not a steer); a dismissal adds none.
 	const hist = session.history();
 	const at = hist.findIndex((e) => e.type === "question-resolved" && e.id === req.id);
-	expect(hist[at + 1]).toEqual({ type: "user", role: "builder", text: "**DB**: SQLite", source: "question", id: req.id });
+	expect(noTs(hist[at + 1]!)).toEqual({ type: "user", role: "builder", text: "**DB**: SQLite", source: "question", id: req.id });
 
 	const second = session.chat("builder", "again");
 	session.answerQuestion((events.filter((e) => e.type === "question").at(-1) as { id: string }).id, undefined);
@@ -940,3 +940,25 @@ test("a hidden /after is a hidden chat when idle, and a hidden queued steer when
 	await running;
 	expect(simplifier.prompts.at(-1)).toBe("later quietly\n\nlater loudly");
 });
+
+test("emitted events carry ts and merged deltas keep the first one", async () => {
+	const { session, builder } = setup();
+	const events: SessionEvent[] = [];
+	session.subscribe((e) => events.push(e));
+	builder.replies = [
+		async (_p, onEvent) => {
+			onEvent({ type: "text", text: "a" });
+			await Bun.sleep(5);
+			onEvent({ type: "text", text: "b" });
+			return { text: "ab", stopReason: "end_turn" };
+		},
+	];
+	await session.chat("builder", "hi");
+	expect(events.filter((e) => e.type !== "state").every((e) => typeof e.ts === "number")).toBe(true);
+	const live = events.filter((e) => e.type === "agent");
+	expect(live[1]!.ts).toBeGreaterThan(live[0]!.ts!);
+	const merged = session.history().filter((e) => e.type === "agent");
+	expect(merged.length).toBe(1);
+	expect(merged[0]!.ts).toBe(live[0]!.ts);
+});
+

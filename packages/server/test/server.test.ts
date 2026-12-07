@@ -494,7 +494,7 @@ test("resolveOutstanding resolves a block for every client; a malformed one is r
 	a.sock.send(JSON.stringify({ type: "resolveOutstanding", role: "builder", id: block.id, answered: "no" }));
 	expect((await a.waitFor((m) => m.type === "rejected")).message).toMatch(/Bad request/);
 	a.sock.send(JSON.stringify({ type: "resolveOutstanding", role: "builder", id: block.id, answered: false }));
-	expect(await b.waitFor((m) => m.type === "outstanding-resolved")).toEqual({ type: "outstanding-resolved", role: "builder", id: block.id, answered: false });
+	expect(await b.waitFor((m) => m.type === "outstanding-resolved")).toMatchObject({ type: "outstanding-resolved", role: "builder", id: block.id, answered: false });
 	a.sock.close();
 	b.sock.close();
 });

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { BackendKind, OutstandingQuestion } from "@get-ouroboros/ouroboros-protocol/types";
 import { QUEUED_TEXT, QUESTION_TOOL, questionTools } from "../src/backends/question-tool.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend, noTs } from "./fake-backend.ts";
 
 const hookCall = (tool_use_id: string, question: string) =>
 	({ hook_event_name: "PreToolUse", tool_name: QUESTION_TOOL, tool_use_id, tool_input: { question }, agent_id: "a1", agent_type: "implementer" }) as never;
@@ -64,7 +64,7 @@ function setup(o: { events?: SessionEvent[]; historyLimit?: number } = {}) {
 		...(o.historyLimit && { historyLimit: o.historyLimit }),
 	});
 	const events: SessionEvent[] = [];
-	session.subscribe((e) => events.push(e));
+	session.subscribe((e) => events.push(noTs(e)));
 	const [builder, simplifier] = created as [FakeBackend, FakeBackend];
 	return { session, builder, simplifier, events };
 }
@@ -82,7 +82,7 @@ test("questions asked in a plain turn are emitted when the turn ends, then clear
 	await session.chat("builder", "go");
 	const out = events.filter((e) => e.type === "outstanding-questions");
 	expect(out).toEqual([{ type: "outstanding-questions", role: "builder", questions: [{ question: "Which db?", role: "builder" }], id: "o1" }]);
-	expect(session.history()).toContainEqual(out[0]!);
+	expect(session.history().map(noTs)).toContainEqual(out[0]!);
 	await session.chat("builder", "more");
 	expect(events.filter((e) => e.type === "outstanding-questions").length).toBe(1);
 });
@@ -115,7 +115,7 @@ test("resolveOutstanding emits outstanding-resolved once and ignores unknown ids
 	session.resolveOutstanding("builder", "o1", false);
 	session.resolveOutstanding("builder", "o1", true);
 	expect(resolved()).toEqual([{ type: "outstanding-resolved", role: "builder", id: "o1", answered: false }]);
-	expect(session.history()).toContainEqual(resolved()[0]!);
+	expect(session.history().map(noTs)).toContainEqual(resolved()[0]!);
 });
 
 const outIds = (events: SessionEvent[]) => events.flatMap((e) => (e.type === "outstanding-questions" ? [e.id] : []));
@@ -147,7 +147,7 @@ test("editing a later message keeps the resolution of a block above it and drops
 	await session.edit("builder", msg.mid, "edited");
 	const h = session.history();
 	expect(outIds(h)).toEqual(["o1"]);
-	expect(h).toContainEqual({ type: "outstanding-resolved", role: "builder", id: "o1", answered: true });
+	expect(h.map(noTs)).toContainEqual({ type: "outstanding-resolved", role: "builder", id: "o1", answered: true });
 	// The dropped block can no longer be resolved.
 	session.resolveOutstanding("builder", "o2", false);
 	expect(session.history().some((e) => e.type === "outstanding-resolved" && e.id === "o2")).toBe(false);
@@ -179,3 +179,4 @@ test("/clear drops the questions its pane queued but couldn't show yet", async (
 	await side;
 	expect(events.some((e) => e.type === "outstanding-questions")).toBe(false);
 });
+

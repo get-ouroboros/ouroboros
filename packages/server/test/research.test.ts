@@ -7,7 +7,7 @@ import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { ClaudeBackend, subagentOnly, taskNoteFor, type ClaudeBackendOptions } from "../src/backends/claude.ts";
 import { loadSaved, SessionStore, trackChoices } from "../src/persist.ts";
 import { Session, type SessionEvent, type SessionOptions } from "../src/session.ts";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend, noTs } from "./fake-backend.ts";
 
 const parseSpec = (spec: string) => {
 	const [kind, model] = spec.split(":") as [BackendKind, string];
@@ -30,7 +30,7 @@ function setup(extra: Partial<SessionOptions> = {}) {
 		...extra,
 	});
 	const events: SessionEvent[] = [];
-	session.subscribe((e) => events.push(e));
+	session.subscribe((e) => events.push(noTs(e)));
 	const [builder, simplifier] = created as [FakeBackend, FakeBackend];
 	return { session, builder, simplifier, events, created };
 }
@@ -284,3 +284,4 @@ test("the research task note replaces the builder's, an explicit one still wins"
 	expect(taskNoteFor({ readOnly: false, research: true, taskNote: "mine" })).toBe("mine");
 	expect(taskNoteFor({ readOnly: false, research: true, taskNote: false })).toBe("");
 });
+
