@@ -2,7 +2,7 @@
 
 import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
-import { cap, el, icon, money, spinner, ui } from "./dom.ts";
+import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl, type Taken } from "./attachments.ts";
 import { type AgentCard, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
@@ -616,24 +616,7 @@ function replyMessage(id: string, text: string): HTMLElement {
 /** Hover actions under a message: Copy (its raw markdown) and, for the user's messages, Edit (in place). */
 function msgActions(text: () => string, onEdit?: (edit: HTMLButtonElement) => void, onResend?: (resend: HTMLButtonElement) => void): HTMLElement {
 	const bar = el("div", css.msgActions);
-	const copy = bar.appendChild(el("button", css.msgAction));
-	copy.type = "button";
-	copy.title = "Copy";
-	copy.setAttribute("aria-label", "Copy message");
-	copy.append(icon("copy"));
-	copy.addEventListener("click", () => {
-		void navigator.clipboard.writeText(text()).then(
-			() => {
-				copy.replaceChildren(icon("check"));
-				copy.title = "Copied";
-				setTimeout(() => {
-					copy.replaceChildren(icon("copy"));
-					copy.title = "Copy";
-				}, 1200);
-			},
-			() => {},
-		);
-	});
+	bar.append(copyButton(css.msgAction!, "Copy message", text));
 	if (onEdit) {
 		const edit = bar.appendChild(el("button", css.msgAction));
 		edit.type = "button";

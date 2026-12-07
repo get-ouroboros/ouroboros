@@ -94,6 +94,31 @@ export function icon(name: IconName | IconPath): SVGSVGElement {
 	return svg;
 }
 
+/** An icon Copy button: writes `text` to the clipboard and shows a check (title "Copied") for a moment once it has. */
+export function copyButton(cls: string, label: string, text: string | (() => string)): HTMLButtonElement {
+	const copy = el("button", cls);
+	copy.type = "button";
+	copy.title = "Copy";
+	copy.setAttribute("aria-label", label);
+	copy.append(icon("copy"));
+	let reset: ReturnType<typeof setTimeout> | undefined;
+	copy.addEventListener("click", () => {
+		void navigator.clipboard.writeText(typeof text === "string" ? text : text()).then(
+			() => {
+				copy.replaceChildren(icon("check"));
+				copy.title = "Copied";
+				clearTimeout(reset);
+				reset = setTimeout(() => {
+					copy.replaceChildren(icon("copy"));
+					copy.title = "Copy";
+				}, 1200);
+			},
+			() => {},
+		);
+	});
+	return copy;
+}
+
 /** Working mark: a small ouroboros, a snake chasing its tail around a faint ring. */
 export function spinner(): SVGSVGElement {
 	// Parsed once: a replay makes one per tool row.
