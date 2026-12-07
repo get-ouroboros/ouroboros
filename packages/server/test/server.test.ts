@@ -174,6 +174,30 @@ test("without onRestart the page is not told it is restartable and a restart req
 	expect(msgs.some((m) => m.type === "restartable")).toBe(false);
 });
 
+test("disableRemote replies remoteDisabled after onDisableRemote, with its error when it rejects, and is refused without it", async () => {
+	let fail = false;
+	let calls = 0;
+	const srv = startServer({ session, port: 0, token: "secret", onDisableRemote: async () => { calls++; if (fail) throw new Error("serve stuck"); } });
+	const bare = startServer({ session, port: 0, token: "secret" });
+	try {
+		const { sock, waitFor } = await connect(srv);
+		sock.send(JSON.stringify({ type: "disableRemote", id: "d1" }));
+		expect((await waitFor((m) => m.type === "remoteDisabled" && m.id === "d1")).error).toBeUndefined();
+		fail = true;
+		sock.send(JSON.stringify({ type: "disableRemote", id: "d2" }));
+		expect((await waitFor((m) => m.type === "remoteDisabled" && m.id === "d2")).error).toBe("serve stuck");
+		sock.close();
+		expect(calls).toBe(2);
+		const b = await connect(bare);
+		b.sock.send(JSON.stringify({ type: "disableRemote", id: "d3" }));
+		expect((await b.waitFor((m) => m.type === "rejected" && m.id === "d3")).message).toMatch(/not available/);
+		b.sock.close();
+	} finally {
+		srv.stop();
+		bare.stop();
+	}
+});
+
 /** Polls until `ok` holds, for up to a second. */
 const until = async (ok: () => boolean) => {
 	for (let i = 0; i < 100 && !ok(); i++) await Bun.sleep(10);

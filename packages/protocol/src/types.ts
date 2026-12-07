@@ -500,6 +500,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "btwClose"; role: Role }
 	/** Serve the page to the tailnet (like `ouroboros rc`); replies { type: "remoteEnabled", url } or { ..., error }. */
 	| { type: "enableRemote" }
+	/** Stop serving the page to the tailnet (/rc off); replies { type: "remoteDisabled" } or { ..., error }. */
+	| { type: "disableRemote" }
 	/** Whether this page is visible and focused; the server sends no phone notification (ntfy) while any page is. */
 	| { type: "active"; active: boolean }
 	/** Send a test notification; replies { type: "ntfyTested" } or { ..., error }. url/token: the Settings fields as

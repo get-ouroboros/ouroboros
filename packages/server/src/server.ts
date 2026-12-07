@@ -69,6 +69,8 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	remote?: { hostname: string };
 	/** Handles { type: "enableRemote" }: serves the page remotely, resolving to its URL. Without it, the request fails. */
 	onEnableRemote?: () => Promise<string>;
+	/** Handles { type: "disableRemote" }: stops serving the page remotely (a no-op when it is off). Without it, the request fails. */
+	onDisableRemote?: () => Promise<void>;
 	/** Handles { type: "restart" } (the composer's /restart): gets ready to restart (e.g. rebuilds the web UI) and resolves
 	 *  to the function that restarts the process (e.g. on the same host, port and token, so open pages reconnect). The
 	 *  server replies { type: "restarted" } first and calls it about 100 ms later. Rejecting replies
@@ -120,7 +122,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, onEnableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, onEnableRemote, onDisableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -325,7 +327,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, updater, onEnableRemote, requestRestart };
+	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, updater, onEnableRemote, onDisableRemote, requestRestart };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -433,12 +435,13 @@ interface HandleContext {
 	onMessage: ServerOptions<never>["onMessage"];
 	updater: Updater | undefined;
 	onEnableRemote: (() => Promise<string>) | undefined;
+	onDisableRemote: (() => Promise<void>) | undefined;
 	requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined;
 }
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, updater, onEnableRemote, requestRestart } = ctx;
+	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, updater, onEnableRemote, onDisableRemote, requestRestart } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	if (m.type === "active") {
@@ -559,6 +562,14 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 				return reply({ type: "remoteEnabled", url: await onEnableRemote() });
 			} catch (e) {
 				return reply({ type: "remoteEnabled", error: (e as Error).message });
+			}
+		case "disableRemote":
+			if (!onDisableRemote) throw new Error("Remote control is not available.");
+			try {
+				await onDisableRemote();
+				return reply({ type: "remoteDisabled" });
+			} catch (e) {
+				return reply({ type: "remoteDisabled", error: (e as Error).message });
 			}
 		case "resolveOutstanding":
 			if (typeof m.id !== "string" || typeof m.answered !== "boolean") throw new Error("Bad request.");
