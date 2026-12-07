@@ -4,6 +4,7 @@
 import { isReadOnlyCommand, readOnlyCommandPolicy } from "@get-ouroboros/ouroboros-server/backends/read-only";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-server/backends/tool-detail";
 import { homedir } from "node:os";
+import { agySandboxAvailable, wrapAgy } from "./sandbox.ts";
 import {
 	client,
 	methods,
@@ -31,6 +32,11 @@ import { parseAgyUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usa
 const MODEL_WAIT_MS = 5000;
 
 /** Timings for stuck agy turns (tests lower these). */
+const noop = () => {};
+
+/** How a read-only agy is sandboxed: replaceable in tests. */
+export const acpSandbox = { available: agySandboxAvailable, wrap: wrapAgy };
+
 export const acpTimings = { killGraceMs: 5000, idleFinishMs: 180_000, watchdogMs: 15_000, inactivityMs: 15 * 60_000, toolInactivityMs: 60 * 60_000 };
 
 const IDLE_NOTICE = "agy went quiet for 3 minutes after replying; ending its turn with that reply";
@@ -74,8 +80,11 @@ interface Turn {
 const MAX_DENIAL_FOLLOWUPS = 3;
 
 /** The follow-up prompt after read-only refusals: agy stops on a refusal, Claude gets the reason and goes on. */
-function deniedPrompt(denied: string[], cwd: string): string {
-	return `Ouroboros refused ${denied.map((d) => `\`${d}\``).join(", ")}: as a read-only reviewer you may only read and search files and run ${readOnlyCommandPolicy(cwd)}; you may not edit files or run other commands. Do not retry or work around this. Continue with what you can do and finish your answer in the chat.`;
+function deniedPrompt(denied: string[], cwd: string, sandboxed: boolean): string {
+	const rules = sandboxed
+		? "as a read-only reviewer you may read and search files and run any command, but you may not edit files, and commands run in a sandbox that cannot write the project or reach the network (a test run that needs a cache outside the temp directory may fail)"
+		: `as a read-only reviewer you may only read and search files and run ${readOnlyCommandPolicy(cwd)}; you may not edit files or run other commands`;
+	return `Ouroboros refused ${denied.map((d) => `\`${d}\``).join(", ")}: ${rules}. Do not retry or work around this. Continue with what you can do and finish your answer in the chat.`;
 }
 
 /** Plan mode pushes agy to put its answer in a plan document; the reader of a read-only agent is the chat. */
@@ -88,6 +97,12 @@ export class AcpBackend implements Backend {
 	readonly role: Role;
 	private model: string;
 	private proc?: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
+	/** Whether the running agy is inside the OS sandbox (read-only agents where the platform has one). */
+	private sandboxed = false;
+	/** Whether proc is a wrapper with agy among its descendants (the Linux sandbox) rather than agy itself. */
+	private wrapped = false;
+	/** Counts dropped connections, so a start() that was waiting on the sandbox knows it was closed meanwhile. */
+	private drops = 0;
 	private conn?: Promise<ClientConnection>;
 	private session?: Promise<string>;
 	private sessionId?: string;
@@ -246,7 +261,7 @@ export class AcpBackend implements Backend {
 				}, acpTimings.watchdogMs);
 			let res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
 			for (let n = 0; n < MAX_DENIAL_FOLLOWUPS && turn.denied.length && res.stopReason === "end_turn" && !turn.cancelled && !turn.ended; n++) {
-				const text = deniedPrompt(turn.denied.splice(0), this.opts.cwd);
+				const text = deniedPrompt(turn.denied.splice(0), this.opts.cwd, this.sandboxed);
 				turn.lastActivity = Date.now();
 				// The reply to the follow-up is a new message, even when no tool call came in between.
 				turn.afterTool = true;
@@ -331,9 +346,12 @@ export class AcpBackend implements Backend {
 		void (async () => {
 			await Bun.sleep(acpTimings.killGraceMs);
 			if (turn.settled || this.proc !== proc) return;
-			await killTree(proc.pid, false);
-			await Bun.sleep(acpTimings.killGraceMs);
-			if (turn.settled || this.proc !== proc) return;
+			// Under a wrapper agy is one of proc's descendants too, so its commands can't be killed alone: restart it.
+			if (!this.wrapped) {
+				await killTree(proc.pid, false);
+				await Bun.sleep(acpTimings.killGraceMs);
+				if (turn.settled || this.proc !== proc) return;
+			}
 			// Settle our state before awaiting the kill, which could otherwise tear down a newer connection. A session
 			// reset() meanwhile is not resumed.
 			const keepSession = this.sessionId === sessionId;
@@ -359,6 +377,8 @@ export class AcpBackend implements Backend {
 	async close(): Promise<void> {
 		const proc = this.proc;
 		this.dropConnection();
+		// End the commands agy started too, so none outlives it.
+		if (proc) await killTree(proc.pid, false);
 		proc?.kill();
 		await proc?.exited;
 	}
@@ -366,29 +386,59 @@ export class AcpBackend implements Backend {
 	// --- connection & session ---------------------------------------------------
 
 	private connect(): Promise<ClientConnection> {
-		return (this.conn ??= this.start().catch((e) => {
-			this.proc?.kill();
-			this.dropConnection();
-			throw e;
-		}));
+		if (!this.conn) {
+			const conn: Promise<ClientConnection> = this.start().catch((e) => {
+				// A stale start (closed while it waited) must not tear down a newer connection.
+				if (this.conn === conn) {
+					this.proc?.kill();
+					this.dropConnection();
+				}
+				throw e;
+			});
+			this.conn = conn;
+		}
+		return this.conn;
 	}
 
 	private async start(): Promise<ClientConnection> {
 		const custom = process.env.OUROBOROS_ACP_CMD?.trim();
 		const cmd = custom ? custom.split(/\s+/) : [process.env.AGY_BIN || Bun.which("agy") || "agy", "acp"];
+		// The whole agy process is sandboxed, as its commands can't be wrapped one by one (it has no ACP terminals).
+		// Unsupported platforms keep the allowlist; a sandbox that is supported but fails to set up is an error.
+		let argv = cmd;
+		let env: NodeJS.ProcessEnv = process.env;
+		let cleanup: () => void = noop;
+		const sandbox = !custom && this.opts.readOnly && acpSandbox.available();
+		if (sandbox) {
+			const drops = this.drops;
+			try {
+				({ argv, env, cleanup } = await acpSandbox.wrap(cmd, this.opts.cwd));
+			} catch (e) {
+				throw new Error(`Could not set up the sandbox for the read-only agy agent (${errorText(e)}).`, { cause: e });
+			}
+			// close() (or a restart) while the sandbox was set up: this start is stale and must not spawn agy.
+			if (this.drops !== drops) {
+				cleanup();
+				throw new Error("agy: the connection was closed while it started");
+			}
+		}
 		let proc: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
 		try {
-			proc = Bun.spawn(cmd, {
+			proc = Bun.spawn(argv, {
 				cwd: this.opts.cwd,
-				env: process.env,
+				env,
 				stdin: "pipe",
 				stdout: "pipe",
 				stderr: process.env.OUROBOROS_DEBUG ? "inherit" : "ignore",
 			});
 		} catch (e) {
+			cleanup();
 			throw new Error(`Could not start ${cmd.join(" ")} (${errorText(e)}). ${OLD_AGY}`, { cause: e });
 		}
 		this.proc = proc;
+		this.sandboxed = sandbox;
+		// macOS's sandbox-exec execs agy, so proc is agy; Linux's bwrap stays as its parent.
+		this.wrapped = sandbox && process.platform !== "darwin";
 		const toChild = new WritableStream<Uint8Array>({
 			write(chunk) {
 				proc.stdin.write(chunk);
@@ -404,6 +454,7 @@ export class AcpBackend implements Backend {
 			.onRequest(methods.client.elicitation.create, ({ params }) => this.onElicitation(params))
 			.connect(ndJsonStream(toChild, proc.stdout));
 		proc.exited.then(() => {
+			cleanup();
 			conn.close();
 			if (this.proc === proc) this.dropConnection();
 		});
@@ -426,6 +477,7 @@ export class AcpBackend implements Backend {
 	}
 
 	private dropConnection(): void {
+		this.drops++;
 		this.proc = undefined;
 		this.conn = undefined;
 		this.session = undefined;
@@ -674,7 +726,8 @@ export class AcpBackend implements Backend {
 					case "fetch":
 						return pick(true);
 					case "execute":
-						return command && isReadOnlyCommand(command, this.opts.cwd) ? pick(true) : refuse(command || toolSummary(tc, this.opts.cwd));
+						// Sandboxed, the kernel stops writes and the proxy stops the network, so any command may run.
+						return command && (this.sandboxed || isReadOnlyCommand(command, this.opts.cwd)) ? pick(true) : refuse(command || toolSummary(tc, this.opts.cwd));
 					default:
 						// Edits, deletes, moves, mode switches and unknown kinds.
 						return refuse(`${toolName(tc)} ${toolSummary(tc, this.opts.cwd)}`);

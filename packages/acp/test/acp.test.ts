@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AcpBackend, acpTimings, batchSummary, toolSummary } from "../src/backend.ts";
+import { AcpBackend, acpSandbox, acpTimings, batchSummary, toolSummary } from "../src/backend.ts";
 import { createBackend } from "@get-ouroboros/ouroboros-server";
 import { ACP_BACKENDS } from "../src/index.ts";
 import { type AgentEvent, type BackendOptions, type Question, type QuestionAnswer, parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
@@ -358,6 +358,82 @@ test("a read-only agent may read and run read-only commands, nothing else", asyn
 	await refused("PERM switch_mode auto", "Switch_mode auto");
 	await refused("PERM other x", "x x");
 	expect(asked).toEqual([]);
+});
+
+/** Runs fn with the real agy command (no OUROBOROS_ACP_CMD) and `sandbox` in place of the OS sandbox. */
+async function withSandbox(sandbox: Partial<typeof acpSandbox>, fn: () => Promise<void>) {
+	const saved = { ...acpSandbox };
+	const cmd = process.env.OUROBOROS_ACP_CMD;
+	delete process.env.OUROBOROS_ACP_CMD;
+	Object.assign(acpSandbox, { available: () => true }, sandbox);
+	try {
+		await fn();
+	} finally {
+		Object.assign(acpSandbox, saved);
+		process.env.OUROBOROS_ACP_CMD = cmd;
+	}
+}
+
+/** A sandbox that "wraps" agy as the mock agent, counting cleanups. */
+function mockSandbox() {
+	const state = { cleanups: 0, wrapped: [] as string[][] };
+	const wrap = async (cmd: string[]) => {
+		state.wrapped.push(cmd);
+		return { argv: ["bun", `${import.meta.dir}/mock-acp-agent.ts`], env: process.env, cleanup: () => void state.cleanups++ };
+	};
+	return { state, wrap };
+}
+
+test("a sandboxed read-only agent may run any command, but still not edit; the sandbox is released on exit", async () => {
+	const { state, wrap } = mockSandbox();
+	await withSandbox({ wrap }, async () => {
+		const b = make({ readOnly: true });
+		expect(await outcome(b, "PERM execute rm x")).toEqual(ALLOW);
+		expect(state.wrapped[0]?.at(-1)).toBe("acp");
+		const text = (await b.send("PERM edit /x/a.txt", () => {})).text;
+		expect(text).toStartWith(`perm: ${JSON.stringify(REJECT)}`);
+		expect(text).toContain("echo: Ouroboros refused `Edit /x/a.txt`: as a read-only reviewer you may read and search files and run any command");
+		expect(text).toContain("cannot write the project or reach the network");
+		await b.close();
+		await Bun.sleep(50);
+		expect(state.cleanups).toBe(1);
+	});
+});
+
+test("a builder is never sandboxed", async () => {
+	const { state, wrap } = mockSandbox();
+	await withSandbox({ wrap }, async () => {
+		// Without the mock command the builder would start the real agy; stop before it does.
+		const b = make({ readOnly: false });
+		process.env.AGY_BIN = "/nonexistent/agy";
+		try {
+			await expect(b.send("a", () => {})).rejects.toThrow();
+		} finally {
+			delete process.env.AGY_BIN;
+		}
+		expect(state.wrapped).toEqual([]);
+	});
+});
+
+test("a read-only agent whose sandbox can't be set up fails instead of running unsandboxed", async () => {
+	await withSandbox({ wrap: async () => Promise.reject(new Error("no bwrap")) }, async () => {
+		await expect(make({ readOnly: true }).send("a", () => {})).rejects.toThrow("Could not set up the sandbox for the read-only agy agent (no bwrap)");
+	});
+});
+
+test("close() while the sandbox is being set up starts no agy and releases the sandbox", async () => {
+	const { state, wrap } = mockSandbox();
+	const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+	await withSandbox({ wrap: async (cmd) => (await gate, wrap(cmd)) }, async () => {
+		const b = make({ readOnly: true });
+		const sent = b.send("a", () => {});
+		await Bun.sleep(20);
+		await b.close();
+		release();
+		await expect(sent).rejects.toThrow("closed while it started");
+		expect(state.cleanups).toBe(1);
+		expect((b as unknown as { proc?: unknown }).proc).toBeUndefined();
+	});
 });
 
 test("a read-only agent refuses writes even with yolo, and the reply to the refusal is its own paragraph", async () => {
