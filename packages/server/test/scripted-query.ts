@@ -15,13 +15,20 @@ export class ScriptedQuery {
 	private wake?: () => void;
 	private closed = false;
 	stopped: string[] = [];
-	constructor(private prompt: AsyncIterable<SDKUserMessage>) {}
+	private prompts: AsyncIterator<SDKUserMessage>;
+	constructor(prompt: AsyncIterable<SDKUserMessage>) {
+		this.prompts = prompt[Symbol.asyncIterator]();
+	}
+	/** The next message sent into the query after the prompt (a steer), as the CLI would read it. */
+	async nextPrompt(): Promise<SDKUserMessage> {
+		return (await this.prompts.next()).value;
+	}
 	push(...m: Record<string, unknown>[]) {
 		this.queue.push(...(m as unknown as SDKMessage[]));
 		this.wake?.();
 	}
 	async *gen(): AsyncGenerator<SDKMessage> {
-		const first = await this.prompt[Symbol.asyncIterator]().next();
+		const first = await this.prompts.next();
 		const uuid = first.value?.uuid;
 		while (!this.closed) {
 			const m = this.queue.shift();

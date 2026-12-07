@@ -502,9 +502,10 @@ export class ClaudeBackend implements Backend {
 		// wait_for_sessions call can keep it quiet for minutes before its result.
 		let working = false;
 		let waitUntil: number | undefined; // when waiting on tasks stops (taskWaitMs), from the first wait
-		/** How long to wait for the next message before the turn is over; undefined waits for it. */
+		/** How long to wait for the next message before the turn is over; undefined waits for it. A message the model has
+		 *  not answered yet (a steer, a stop message) keeps the turn open until its result. */
 		const settleAfter = (): number | undefined => {
-			if (!waiting) return undefined;
+			if (!waiting || input.hasPending()) return undefined;
 			if (tasks.running()) return waitUntil === undefined ? undefined : Math.max(0, waitUntil - Date.now());
 			return idle ? 0 : working ? undefined : this.taskSettleMs;
 		};
@@ -685,7 +686,11 @@ export class ClaudeBackend implements Backend {
 					const answered = input.answered(uuids, msg.queued_turn_count, replied);
 					replied = working = false;
 					if (msg.subtype === "success" && !msg.is_error) {
-						if (!answered) continue;
+						// A message still unanswered: the turn is not over, so it is not waiting on tasks either.
+						if (!answered) {
+							waiting = false;
+							continue;
+						}
 						// Background tasks still running: keep reading. When one settles the CLI wakes the model,
 						// which may reply (and take steers) before this turn is over.
 						waiting = tasks.running() > 0;
@@ -986,6 +991,11 @@ export class InputStream {
 		for (const u of uuids ?? []) this.pending.delete(u);
 		if (this.pending.size) return false;
 		return true;
+	}
+
+	/** A pushed message has not been answered by a result yet. */
+	hasPending(): boolean {
+		return this.pending.size > 0;
 	}
 
 	/** The model has taken these messages into its turn: report each watched one as delivered, once. */

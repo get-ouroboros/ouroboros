@@ -117,6 +117,26 @@ test("the CLI's running state keeps a woken turn open until it goes idle", async
 	expect((await turn).stopReason).toBe("end_turn");
 });
 
+test("a steer sent while the turn waits on its tasks keeps it open past idle until the steer is answered", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	let done = false;
+	const turn = b.send("build", () => {}).then((r) => ((done = true), r));
+	await b.ready;
+	b.q!.push(started("t1"), result);
+	await tick();
+	// The user stops the task with a message: the CLI goes idle before it reads the steer.
+	await b.stopTask("t1");
+	const steer = await b.steer("look at the tokens instead");
+	if (!steer) throw new Error("steer refused");
+	const sent = await b.q!.nextPrompt();
+	b.q!.push(notified("t1", "stopped"), sys({ subtype: "session_state_changed", state: "idle" }));
+	await new Promise((r) => setTimeout(r, 80));
+	expect(done).toBe(false);
+	b.q!.push({ ...text("on it"), user_message_uuid: sent.uuid }, { ...result, user_message_uuid: sent.uuid });
+	expect((await turn).text).toBe("on it");
+	expect(await steer.delivered).toBe(true);
+});
+
 test("an API retry before a woken model's first output keeps the turn open past the settle wait", async () => {
 	const b = new Scripted({ taskSettleMs: 20 });
 	let done = false;
