@@ -107,11 +107,13 @@ function turnBox(role: Role, turn: number): Turn {
 }
 
 /** Where text streams: a turn, or a subagent's window. */
-type StreamTarget = { box: HTMLElement; block: HTMLElement | null; kind: string | null };
+type StreamTarget = { box: HTMLElement; block: HTMLElement | null; kind: string | null; live?: HTMLElement };
 
 /** Thinking still streaming is marked data-live (animated); it ends when its target gets anything else. */
 function endThinking(t: StreamTarget | undefined) {
-	delete t?.box.querySelector<HTMLElement>(":scope > [data-live]")?.dataset.live;
+	if (!t?.live) return;
+	delete t.live.dataset.live;
+	t.live = undefined;
 }
 
 function streamInto(t: StreamTarget, kind: "text" | "thinking" | "narration", text: string) {
@@ -129,7 +131,10 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking" | "narration", te
 			const d = el("div", css.thinking);
 			t.block = d.appendChild(el("div", css.body));
 			t.box.append(enter(d));
-			if (!replaying) d.dataset.live = "";
+			if (!replaying) {
+				d.dataset.live = "";
+				t.live = d;
+			}
 		} else {
 			// Agent prose sits in a message wrapper that carries its hover actions (Copy).
 			const prose = el("div", css.text);

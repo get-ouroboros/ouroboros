@@ -96,10 +96,15 @@ export function icon(name: IconName | IconPath): SVGSVGElement {
 
 /** Working mark: a small ouroboros, a snake chasing its tail around a faint ring. */
 export function spinner(): SVGSVGElement {
-	const box = document.createElement("span");
-	box.innerHTML = `<svg class="${ui.spin}" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="8" cy="8" r="5.5" stroke-width="1" style="stroke: var(--line)"/><circle cx="8" cy="8" r="5.5" stroke-width="1" opacity="0.45" pathLength="100" stroke-dasharray="30 70"/><circle cx="8" cy="8" r="5.5" stroke-width="1.8" pathLength="100" stroke-dasharray="56 44" stroke-dashoffset="-28"/><circle cx="11.68" cy="3.91" r="1.5" fill="currentColor" stroke="none"/></svg>`;
-	return box.firstElementChild as SVGSVGElement;
+	// Parsed once: a replay makes one per tool row.
+	if (!spinnerTemplate) {
+		const box = document.createElement("span");
+		box.innerHTML = `<svg class="${ui.spin}" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="8" cy="8" r="5.5" stroke-width="1" style="stroke: var(--line)"/><circle cx="8" cy="8" r="5.5" stroke-width="1" opacity="0.45" pathLength="100" stroke-dasharray="30 70"/><circle cx="8" cy="8" r="5.5" stroke-width="1.8" pathLength="100" stroke-dasharray="56 44" stroke-dashoffset="-28"/><circle cx="11.68" cy="3.91" r="1.5" fill="currentColor" stroke="none"/></svg>`;
+		spinnerTemplate = box.firstElementChild as SVGSVGElement;
+	}
+	return spinnerTemplate.cloneNode(true) as SVGSVGElement;
 }
+let spinnerTemplate: SVGSVGElement | undefined;
 
 export const money = (n?: number) => (n == null ? "" : `$${n.toFixed(n < 1 ? 4 : 2)}`);
 export const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
