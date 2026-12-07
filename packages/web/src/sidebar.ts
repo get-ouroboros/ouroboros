@@ -276,7 +276,7 @@ function sessionItem(x: SessionSummary, current: string | undefined, index: numb
 	pick.type = "button";
 	pick.title = name;
 	if (x.id === current) pick.setAttribute("aria-current", "true");
-	const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}`);
+	const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}${x.busy && x.peerWait ? ` ${s.peerWait}` : ""}`);
 	dot.setAttribute("aria-hidden", "true");
 	if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
 	pick.append(dot, el("span", s.name, name));
@@ -286,7 +286,7 @@ function sessionItem(x: SessionSummary, current: string | undefined, index: numb
 		n.setAttribute("aria-label", n.title);
 		pick.append(n);
 	}
-	if (x.busy) pick.append(el("span", s.srOnly, " (working)"));
+	if (x.busy) pick.append(el("span", s.srOnly, x.peerWait ? " (waiting for other sessions)" : " (working)"));
 	if (index < 9) {
 		const key = el("kbd", s.key, String(index + 1));
 		key.setAttribute("aria-hidden", "true");

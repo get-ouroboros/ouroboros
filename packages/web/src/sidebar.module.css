@@ -32,6 +32,8 @@
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line-strong); }
 .dot.busy { background: var(--clay); animation: breathe 1.6s ease-in-out infinite; }
 .dot.busy[data-secondary] { background: var(--simplifier); }
+/* Waiting (wait_for_sessions) for other sessions to go idle: a blinking gray dot instead of the working one. */
+.dot.busy.peerWait { background: var(--muted); animation: blink 1.2s ease-in-out infinite; }
 .rowAction { flex: none; padding: 4px; border-radius: 6px; color: var(--muted); display: grid; place-items: center; opacity: 0; }
 .row:hover .rowAction, .rowAction:focus-visible, .rowAction[aria-expanded="true"] { opacity: 1; }
 .menuWrap { position: relative; flex: none; display: grid; }
@@ -54,6 +56,7 @@
 .agents[data-both="false"] .roleLabel { display: none; }
 .toggle { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 4px 10px; position: relative; }
 @keyframes breathe { 50% { transform: scale(1.5); opacity: 0.55; } }
+@keyframes blink { 50% { opacity: 0.15; } }
 
 @media (hover: none) {
 	.rowAction { opacity: 1; }
@@ -67,7 +70,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
 	.sidebar.ready, .sidebar.ready.collapsed { transition: none; }
-	.dot.busy { animation: none; }
+	.dot.busy, .dot.busy.peerWait { animation: none; }
 }
 /* A session's hotkey number: shown only while the hotkey modifier is held (.keys on the sidebar), in place of the task count */
 .key { display: none; flex: none; margin-left: auto; min-width: 16px; padding: 0 5px; border-radius: 4px; font: 11px/16px var(--mono); text-align: center; color: var(--muted); border: 1px solid var(--line); background: color-mix(in srgb, currentColor 8%, transparent); }
