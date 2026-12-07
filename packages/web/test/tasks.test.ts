@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import type { BackgroundTask, Role } from "@get-ouroboros/ouroboros-protocol";
+
+// A minimal DOM for tasks.ts: elements with children, classes, a dataset, ".class" queries and containment.
+class Elem {
+	parent: Elem | null = null;
+	children: Elem[] = [];
+	attrs: Record<string, string> = {};
+	dataset: Record<string, string> = {};
+	listeners: Record<string, ((ev: unknown) => void)[]> = {};
+	className = "";
+	title = "";
+	hidden = false;
+	disabled = false;
+	type = "";
+	attached = false;
+	own = "";
+	constructor(public tag: string) {}
+	get classList() {
+		return { add: (c: string) => (this.className = `${this.className} ${c}`.trim()) };
+	}
+	get isConnected(): boolean {
+		return this.attached || (this.parent?.isConnected ?? false);
+	}
+	get textContent(): string {
+		return this.own + this.children.map((c) => c.textContent).join("");
+	}
+	set textContent(v: string) {
+		this.children = [];
+		this.own = v;
+	}
+	setAttribute(k: string, v: string) {
+		this.attrs[k] = v;
+	}
+	addEventListener(t: string, f: (ev: unknown) => void) {
+		(this.listeners[t] ??= []).push(f);
+	}
+	append(...ns: Elem[]) {
+		for (const n of ns) {
+			n.remove();
+			n.parent = this;
+			this.children.push(n);
+		}
+	}
+	appendChild<T extends Elem>(n: T): T {
+		this.append(n);
+		return n;
+	}
+	replaceChildren(...ns: Elem[]) {
+		for (const c of this.children) c.parent = null;
+		this.children = [];
+		this.own = "";
+		this.append(...ns);
+	}
+	before(n: Elem) {
+		n.remove();
+		n.parent = this.parent;
+		this.parent!.children.splice(this.parent!.children.indexOf(this), 0, n);
+	}
+	remove() {
+		this.parent?.children.splice(this.parent.children.indexOf(this), 1);
+		this.parent = null;
+	}
+	contains(n: Elem | null): boolean {
+		for (let x = n; x; x = x.parent) if (x === this) return true;
+		return false;
+	}
+	querySelector(sel: string): Elem | null {
+		const cls = sel.slice(1);
+		for (const c of this.children) {
+			if (c.className.split(" ").includes(cls)) return c;
+			const f = c.querySelector(sel);
+			if (f) return f;
+		}
+		return null;
+	}
+	click() {
+		for (const f of this.listeners.click ?? []) f({ preventDefault() {} });
+	}
+}
+
+// The fake document is installed per test and the previous one restored, so other test files' documents are untouched.
+const g = globalThis as Record<string, unknown>;
+let savedDocument: unknown;
+beforeEach(() => {
+	savedDocument = g.document;
+	g.document = { title: "Ouroboros", createElement: (tag: string) => new Elem(tag) };
+});
+const sent: unknown[] = [];
+mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: (m: unknown) => sent.push(m) }));
+// CSS modules are file paths under bun test; make each class name its own key.
+mock.module("../src/tasks.module.css", () => ({ default: new Proxy({}, { get: (_t, k) => String(k) }) }));
+mock.module("../src/controls.module.css", () => ({ default: new Proxy({}, { get: (_t, k) => String(k) }) }));
+const { clearTasks, endTasks, removeTask, taskEvent } = await import("../src/tasks.ts");
+
+let n = 0;
+function makePane() {
+	const top = new Elem("div");
+	top.attached = true;
+	const log = top.appendChild(new Elem("div"));
+	const busy = top.appendChild(new Elem("div"));
+	return { role: `r${n++}` as Role, busy: busy as unknown as HTMLElement, log: log as unknown as HTMLElement, top, logEl: log };
+}
+const task = (over: Partial<BackgroundTask> = {}): BackgroundTask => ({ id: "t1", status: "running", kind: "local_bash", description: "sleep", startedAt: 1000, ...over });
+const rows = (p: ReturnType<typeof makePane>) => p.top.children.filter((c) => c.className === "strip");
+const stripOf = (p: ReturnType<typeof makePane>) => rows(p)[0]!;
+const stopBtn = (e: Elem) => e.querySelector(".stop");
+const placer = (p: ReturnType<typeof makePane>) => {
+	const placed: Elem[] = [];
+	return { placed, place: (c: HTMLElement) => (p.logEl.append(c as unknown as Elem), placed.push(c as unknown as Elem)) };
+};
+
+const panes: ReturnType<typeof makePane>[] = [];
+const mk = () => panes[panes.push(makePane()) - 1]!;
+afterEach(() => {
+	for (const p of panes) clearTasks(p);
+	panes.length = 0;
+	sent.length = 0;
+	g.document = savedDocument;
+});
+
+describe("background task strip and chat cards", () => {
+	test("a running task is a strip row with a Stop button, and the strip shows", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task(), place);
+		const s = stripOf(p);
+		expect(s.hidden).toBe(false);
+		expect(s.textContent).toContain("1 background task running");
+		const stop = stopBtn(s)!;
+		expect(stop).not.toBeNull();
+		stop.click();
+		expect(sent).toEqual([{ type: "stopTask", role: p.role, taskId: "t1" }]);
+		expect(placed).toHaveLength(0);
+	});
+
+	test("a finished event drops the strip row and places a collapsed card without Stop", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task(), place);
+		taskEvent(p, task({ status: "completed", endedAt: 6000, output: "done" }), place);
+		const s = stripOf(p);
+		expect(s.hidden).toBe(true);
+		expect(s.querySelector(".task")).toBeNull();
+		expect(placed).toHaveLength(1);
+		const card = placed[0]!;
+		expect(stopBtn(card)).toBeNull();
+		expect(card.dataset.status).toBe("completed");
+		expect((card as unknown as { open?: boolean }).open).toBeUndefined();
+		expect(card.querySelector(".time")!.textContent).toBe("Completed · 5s");
+		expect(card.textContent).toContain("done");
+	});
+
+	test("a finished event without a strip makes no strip", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task({ status: "failed", endedAt: 2000 }), place);
+		expect(rows(p)).toHaveLength(0);
+		expect(placed).toHaveLength(1);
+	});
+
+	test("a second final event updates the card in place", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task({ status: "completed", endedAt: 2000 }), place);
+		taskEvent(p, task({ status: "completed", endedAt: 2000, output: "late output" }), place);
+		expect(placed).toHaveLength(1);
+		expect(placed[0]!.textContent).toContain("late output");
+	});
+
+	test("endTasks live stamps endedAt and places stopped cards", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task(), place);
+		endTasks(p, place, false);
+		expect(placed).toHaveLength(1);
+		expect(placed[0]!.dataset.status).toBe("stopped");
+		expect(placed[0]!.querySelector(".time")!.textContent).toMatch(/^Stopped · /);
+		expect(stripOf(p).hidden).toBe(true);
+		expect(stripOf(p).querySelector(".task")).toBeNull();
+	});
+
+	test("endTasks while replaying invents no duration", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task(), place);
+		endTasks(p, place, true);
+		expect(placed).toHaveLength(1);
+		expect(placed[0]!.querySelector(".time")!.textContent).toBe("Stopped");
+	});
+
+	test("removeTask removes the strip row and the chat card", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task({ id: "a" }), place);
+		taskEvent(p, task({ id: "b", status: "completed", endedAt: 2000 }), place);
+		removeTask(p, "a");
+		removeTask(p, "b");
+		expect(stripOf(p).querySelector(".task")).toBeNull();
+		expect(p.logEl.children).toHaveLength(0);
+		// a later final event for it makes a fresh card
+		taskEvent(p, task({ id: "b", status: "completed", endedAt: 2000 }), place);
+		expect(placed).toHaveLength(2);
+	});
+
+	test("a card the log lost is made again", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task({ status: "completed", endedAt: 2000 }), place);
+		p.logEl.replaceChildren();
+		taskEvent(p, task({ status: "completed", endedAt: 2000 }), place);
+		expect(placed).toHaveLength(2);
+	});
+
+	test("clearTasks empties the strip and forgets the cards", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task({ id: "a" }), place);
+		taskEvent(p, task({ id: "b", status: "completed", endedAt: 2000 }), place);
+		clearTasks(p);
+		expect(stripOf(p).hidden).toBe(true);
+		expect(stripOf(p).querySelector(".task")).toBeNull();
+		taskEvent(p, task({ id: "b", status: "completed", endedAt: 2000 }), place);
+		expect(placed).toHaveLength(2);
+	});
+});
