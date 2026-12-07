@@ -80,6 +80,56 @@ test("a turn closes once its tasks settled and the CLI is idle, without a later 
 	expect((await turn).stopReason).toBe("end_turn");
 });
 
+const messageStart = { type: "stream_event", parent_tool_use_id: null, session_id: "s", event: { type: "message_start", message: { id: "m2" } } };
+
+test("a turn closes when the model does not wake within the settle wait after its tasks finish", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	const turn = b.send("build", () => {});
+	await b.ready;
+	b.q!.push(started("t1"), result, notified("t1"), sys({ subtype: "background_tasks_changed", tasks: [] }));
+	expect((await turn).stopReason).toBe("end_turn");
+});
+
+test("a model woken by its tasks keeps the turn open while a foreground tool runs past the settle wait", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	let done = false;
+	const turn = b.send("build", () => {}).then((r) => ((done = true), r));
+	await b.ready;
+	b.q!.push(text("delegating"), started("t1"), result);
+	// The task ends and the model wakes, then runs a long foreground command (a test run) that sends nothing.
+	b.q!.push(notified("t1"), sys({ subtype: "background_tasks_changed", tasks: [] }), messageStart);
+	await new Promise((r) => setTimeout(r, 80));
+	expect(done).toBe(false);
+	b.q!.push(text(" all green"), result);
+	const r = await turn;
+	expect(r.text).toBe("delegating all green");
+});
+
+test("the CLI's running state keeps a woken turn open until it goes idle", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	let done = false;
+	const turn = b.send("build", () => {}).then((r) => ((done = true), r));
+	await b.ready;
+	b.q!.push(started("t1"), result, notified("t1"), sys({ subtype: "session_state_changed", state: "running" }));
+	await new Promise((r) => setTimeout(r, 80));
+	expect(done).toBe(false);
+	b.q!.push(sys({ subtype: "session_state_changed", state: "idle" }));
+	expect((await turn).stopReason).toBe("end_turn");
+});
+
+test("an API retry before a woken model's first output keeps the turn open past the settle wait", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	let done = false;
+	const turn = b.send("build", () => {}).then((r) => ((done = true), r));
+	await b.ready;
+	b.q!.push(started("t1"), result, notified("t1"), sys({ subtype: "background_tasks_changed", tasks: [] }));
+	b.q!.push(sys({ subtype: "api_retry", attempt: 1, max_retries: 10, retry_delay_ms: 20000, error_status: 529, error: "overloaded" }));
+	await new Promise((r) => setTimeout(r, 80));
+	expect(done).toBe(false);
+	b.q!.push(text("done"), result);
+	expect((await turn).text).toBe("done");
+});
+
 /** A session over fake backends, and its builder's backend. */
 function newSession() {
 	const created: FakeBackend[] = [];

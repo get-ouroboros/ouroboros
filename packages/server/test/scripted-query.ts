@@ -50,11 +50,13 @@ export class Scripted extends ClaudeBackend {
 	q?: ScriptedQuery;
 	ready!: Promise<void>;
 	private onReady!: () => void;
+	/** `taskSettleMs` shortens the wait for a woken model (TASK_SETTLE_MS). */
 	constructor(
-		extra: Partial<ClaudeBackendOptions> = {},
+		{ taskSettleMs, ...extra }: Partial<ClaudeBackendOptions> & { taskSettleMs?: number } = {},
 		private scripts: Record<string, unknown>[][] = [],
 	) {
 		super({ role: "builder", cwd: import.meta.dir, model: "claude-opus-5-5", readOnly: false, yolo: true, ...extra });
+		if (taskSettleMs !== undefined) this.taskSettleMs = taskSettleMs;
 		this.ready = new Promise((r) => (this.onReady = r));
 	}
 	protected override startQuery(prompt: AsyncIterable<SDKUserMessage>, _options: Options): Query {

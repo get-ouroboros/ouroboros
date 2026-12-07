@@ -34,7 +34,8 @@ export { isReadOnlyCommand };
 /** How long an interrupted turn may take to stop before its query is aborted. */
 const INTERRUPT_GRACE_MS = 3000;
 /** After the last background task of a finished turn settles, how long to wait for the model to wake up and reply
- *  to its notification before the turn is closed anyway (a turn also closes when the CLI reports it is idle). */
+ *  to its notification before the turn is closed anyway (a turn also closes when the CLI reports it is idle). Once
+ *  the model is working again the wait ends only with its next result, however long its tools take. */
 const TASK_SETTLE_MS = 15000;
 
 type UUID = ReturnType<typeof crypto.randomUUID>;
@@ -297,6 +298,9 @@ export class ClaudeBackend implements Backend {
 	 *  SendMessage in a later turn still reports under its original call, at its original effort. */
 	private subCalls = new Map<string, { type: string; effort?: Effort }>();
 
+	/** TASK_SETTLE_MS; tests shorten it. */
+	protected taskSettleMs = TASK_SETTLE_MS;
+
 	constructor(protected opts: ClaudeBackendOptions) {
 		this.role = opts.role;
 		this.model = opts.model;
@@ -493,7 +497,17 @@ export class ClaudeBackend implements Backend {
 		let waiting = false;
 		let replied = false; // the model produced top-level output since the last result
 		let idle = false; // the CLI said it is idle since the last result
+		// The model is in the middle of a turn (it produced top-level output, retried or compacted, or the CLI said it is running, since the
+		// last result or idle): no settle wait applies, since a foreground tool, a permission prompt or a
+		// wait_for_sessions call can keep it quiet for minutes before its result.
+		let working = false;
 		let waitUntil: number | undefined; // when waiting on tasks stops (taskWaitMs), from the first wait
+		/** How long to wait for the next message before the turn is over; undefined waits for it. */
+		const settleAfter = (): number | undefined => {
+			if (!waiting) return undefined;
+			if (tasks.running()) return waitUntil === undefined ? undefined : Math.max(0, waitUntil - Date.now());
+			return idle ? 0 : working ? undefined : this.taskSettleMs;
+		};
 		const emitContext = (used: number) => {
 			this.contextUsed = used;
 			onEvent({ type: "context", used, size: this.window ?? contextWindow(this.model), ...(tokens && { tokens }), ...(categories && { categories }) });
@@ -508,12 +522,12 @@ export class ClaudeBackend implements Backend {
 		try {
 			const it = q[Symbol.asyncIterator]();
 			while (true) {
-				const cap = waitUntil === undefined ? undefined : Math.max(0, waitUntil - Date.now());
-				const next: IteratorResult<SDKMessage> | "settled" = await nextMessage(it, !waiting ? undefined : tasks.running() ? cap : idle ? 0 : TASK_SETTLE_MS);
+				const next: IteratorResult<SDKMessage> | "settled" = await nextMessage(it, settleAfter());
 				if (next === "settled") return { text, stopReason: "end_turn", costUsd };
 				if (next.done) break;
 				const msg: SDKMessage = next.value;
 				idle = msg.type === "system" && msg.subtype === "session_state_changed" && msg.state === "idle";
+				if (msg.type === "system" && msg.subtype === "session_state_changed") working = msg.state !== "idle";
 				// Frames name the user messages their turn has consumed: a steer listed there reached the model.
 				const consumed = msg as { user_message_uuid?: string; user_message_uuids?: string[] };
 				input.consumed([...(consumed.user_message_uuids ?? []), ...(consumed.user_message_uuid ? [consumed.user_message_uuid] : [])]);
@@ -531,7 +545,7 @@ export class ClaudeBackend implements Backend {
 					if (ev.type === "message_start") {
 						flushAllThinking();
 						streamed.add(ev.message.id);
-						replied = true;
+						replied = working = true;
 					}
 					else if (ev.type === "content_block_start" && ev.content_block.type === "text") newBlock = true;
 					else if (ev.type === "content_block_start" && ev.content_block.type === "thinking" && this.opts.narration !== "live") thinking.set(ev.index, { text: "" });
@@ -548,7 +562,7 @@ export class ClaudeBackend implements Backend {
 					} else if (ev.type === "content_block_stop") flushThinking(ev.index);
 					else if (ev.type === "message_stop") flushAllThinking();
 				} else if (msg.type === "assistant") {
-					if (top) replied = true;
+					if (top) replied = working = true;
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
 					// Only the main agent's requests fill this conversation's context; subagents have their own.
 					if (top) {
@@ -637,6 +651,9 @@ export class ClaudeBackend implements Backend {
 					if (msg.summary.trim()) onEvent({ type: "tool-summary", summary: msg.summary.trim(), toolIds: msg.preceding_tool_use_ids });
 				} else if (msg.type === "system") {
 					for (const ev of tasks.handle(msg)) onEvent(ev);
+					// The model retrying or compacting before its first output: it is working. With tasks running these may be
+					// theirs, so they only count once none is.
+					if (!tasks.running() && (msg.subtype === "api_retry" || msg.subtype === "compact_boundary" || (msg.subtype === "status" && msg.status !== null))) working = true;
 					if (msg.subtype === "compact_boundary") {
 						tokens = categories = undefined;
 						emitContext(msg.compact_metadata.post_tokens ?? 0);
@@ -666,7 +683,7 @@ export class ClaudeBackend implements Backend {
 					// turn with its own result. Keep reading until every message we sent has been answered.
 					const uuids = msg.user_message_uuids ?? (msg.user_message_uuid ? [msg.user_message_uuid] : undefined);
 					const answered = input.answered(uuids, msg.queued_turn_count, replied);
-					replied = false;
+					replied = working = false;
 					if (msg.subtype === "success" && !msg.is_error) {
 						if (!answered) continue;
 						// Background tasks still running: keep reading. When one settles the CLI wakes the model,
