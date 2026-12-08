@@ -36,11 +36,12 @@ import {
 	type WorkspacePrefs,
 	WorkspacePrefsStore,
 	trackChoices,
+	qrCode,
 } from "@get-ouroboros/ouroboros-server";
 import { webDir } from "@get-ouroboros/ouroboros-web";
 import { join } from "node:path";
 import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
-import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning, qrCode } from "./banner.ts";
+import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
 import { isCompiled, PACKAGE_VERSION, REPO, VERSION } from "./version.ts";
 

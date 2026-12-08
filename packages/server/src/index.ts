@@ -56,3 +56,4 @@ export { compiled, claudeExecutable, type CompiledAssets } from "./compiled.ts";
 export { Updater, type UpdaterOptions, type GitRunner } from "./update.ts";
 export { runUpdateCommand, type UpdateCommandOptions, type UpdateCommandOutput } from "./update-command.ts";
 export { RemoteControl, findTailnet, TailscaleError, type RemoteControlOptions, type RemoteControlEvent, type Tailnet, type TailnetProxy } from "./tailscale.ts";
+export { qrCode, type QrStream } from "./qr.ts";

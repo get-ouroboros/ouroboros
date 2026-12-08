@@ -1,8 +1,6 @@
 // Startup banner: an Ouroboros, the snake that eats its own tail, in the richest colors this
 // terminal supports.
 
-import { renderUnicodeCompact } from "uqr";
-
 // The Ouroboros every color variant shares: the snake is rasterized into a square grid of
 // pixels, and each variant's painter colors them for what its terminal can show. Two pixels
 // stack in each character cell (the upper half block "▀"), so pixels come out square.
@@ -320,18 +318,6 @@ export function printBanner(): void {
 	if (!process.stdout.isTTY) return;
 	const size = Math.min(DEFAULT_SIZE, (process.stdout.columns ?? 80) - 4);
 	console.log(`${render(detectColors(), size)}\n`);
-}
-
-/**
- * A QR code of the URL as half-block text, or undefined when stdout is not a terminal or the code would not fit.
- * Blocks are the code's light modules; with colors on, it is pinned to white on black so the terminal theme can't invert it.
- */
-export function qrCode(url: string): string | undefined {
-	if (!process.stdout.isTTY) return undefined;
-	const lines = renderUnicodeCompact(url, { ecc: "L", border: 2 }).split("\n");
-	if ((lines[0]?.length ?? 0) > (process.stdout.columns || 80) - 4) return undefined;
-	if (detectColors() === mono) return lines.join("\n");
-	return lines.map((l) => `\x1b[97;40m${l}\x1b[0m`).join("\n");
 }
 
 /** The key presses the terminal handles: none (stdin is not a terminal), or r/b/c, plus R (reload) in a source checkout. */
