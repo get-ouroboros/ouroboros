@@ -353,6 +353,10 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .outstandingAnswer { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; resize: vertical; field-sizing: content; }
 /* an empty disabled answer (kept, or skipped once resolved) reads as inactive; global CSS doesn't dim textareas */
 .outstandingAnswer:disabled:placeholder-shown { opacity: 0.45; cursor: default; }
+/* a question the agent withdrew: muted and struck through, with a small label */
+.withdrawn > .outstandingQ { color: var(--muted); text-decoration: line-through; }
+.withdrawn .outstandingContext, .withdrawn .outstandingOptions { display: none; }
+.outstandingWithdrawn { color: var(--muted); font-size: 12px; font-style: italic; }
 .outstanding .permActions { margin-top: 12px; }
 /* the time of a message or turn end: quiet, with the actions row or the turn-end line */
 .time { padding: 0 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }

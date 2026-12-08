@@ -978,6 +978,7 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string
 	const list = box.appendChild(el("ol", css.outstandingList));
 	const answers = qs.map((q) => {
 		const li = list.appendChild(el("li"));
+		if (q.id) li.dataset.qid = q.id;
 		renderRich(li.appendChild(el("div", css.outstandingQ)), q.question);
 		li.append(el("div", css.outstandingWho, `Asked by ${q.subagent ? `${q.subagent} (subagent of the ${q.role})` : `the ${q.role}`}`));
 		if (q.context) renderRich(li.appendChild(el("div", css.outstandingContext)), q.context);
@@ -1008,7 +1009,7 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string
 		}
 		ul.appendChild(el("li")).append(keep);
 		li.append(ul, answer);
-		return { answer, keep };
+		return { li, answer, keep };
 	});
 	const actions = box.appendChild(el("div", css.permActions));
 	const submit = actions.appendChild(el("button", ui.primary, "Send answers"));
@@ -1023,11 +1024,13 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string
 	};
 	box.onsubmit = (ev) => {
 		ev.preventDefault();
+		// A withdrawn question is neither sent nor counted.
+		const live = (i: number) => !answers[i]!.li.classList.contains(css.withdrawn);
 		const parts = qs.flatMap((q, i) => {
-			const a = answers[i]!.answer.value.trim();
+			const a = live(i) ? answers[i]!.answer.value.trim() : "";
 			return a ? [`> ${q.question.replace(/\n/g, "\n> ")}\n\n${a}`] : [];
 		});
-		const kept = answers.some((a) => a.keep.getAttribute("aria-pressed") === "true");
+		const kept = answers.some((a, i) => live(i) && a.keep.getAttribute("aria-pressed") === "true");
 		if (!parts.length && !kept) return flash("Type an answer or keep the assumption for at least one question.");
 		// Only kept questions: nothing to tell the agent, so just resolve the block.
 		if (parts.length) {
@@ -1049,6 +1052,21 @@ function resolveOutstandingBlock(box: HTMLElement, ok: boolean) {
 	for (const f of box.querySelectorAll<HTMLTextAreaElement | HTMLButtonElement>("textarea, button")) f.disabled = true;
 	if (!ok) box.querySelector(`.${css.outstandingList}`)?.remove();
 	box.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", ok ? css.allowed : css.denied, ok ? "Answered" : "Dismissed"));
+}
+
+/** The agent withdrew a question of the block: mute it and disable its controls; when none is left the block closes. */
+function withdrawOutstandingQuestion(box: HTMLElement, qid: string) {
+	const items = [...box.querySelectorAll<HTMLElement>(`.${css.outstandingList} > li`)];
+	const li = items.find((i) => i.dataset.qid === qid);
+	if (!li || li.classList.contains(css.withdrawn)) return;
+	li.classList.add(css.withdrawn);
+	for (const f of li.querySelectorAll<HTMLTextAreaElement | HTMLButtonElement>("textarea, button")) f.disabled = true;
+	li.querySelector<HTMLTextAreaElement>("textarea")!.placeholder = "";
+	li.querySelector(`.${css.outstandingWho}`)?.after(el("div", css.outstandingWithdrawn, "Withdrawn by the agent"));
+	if (!items.every((i) => i.classList.contains(css.withdrawn))) return;
+	box.classList.add(css.resolved);
+	for (const b of box.querySelectorAll<HTMLButtonElement>("button")) b.disabled = true;
+	box.querySelector(`.${css.permActions}`)?.replaceChildren(el("span", css.denied, "Withdrawn"));
 }
 
 /** Chips naming the files attached to a user message (the full path in the tooltip). */
@@ -1453,6 +1471,11 @@ export function renderEvent(e: SessionEvent): void {
 		case "outstanding-resolved": {
 			const box = document.getElementById(`outstanding-${e.id}`);
 			if (box) resolveOutstandingBlock(box, e.answered);
+			break;
+		}
+		case "outstanding-withdrawn": {
+			const box = document.getElementById(`outstanding-${e.id}`);
+			if (box) withdrawOutstandingQuestion(box, e.question);
 			break;
 		}
 		case "permission":
