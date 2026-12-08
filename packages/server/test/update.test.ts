@@ -194,7 +194,12 @@ test("Updater.install downloads, replaces the target and restarts; a failure set
 	const bad = make({ ...asset, sha256: "0".repeat(64) });
 	await bad.check();
 	expect(bad.get().available?.installable).toBe(true);
+	// A subscriber told of the failure can already check or retry.
+	let installingOnFailure: boolean | undefined;
+	bad.subscribe((s) => s.error && (installingOnFailure = bad.installing));
 	await bad.install();
+	expect(installingOnFailure).toBe(false);
+	expect(bad.installing).toBe(false);
 	expect(bad.get().installing).toBeUndefined();
 	expect(bad.get().error).toContain("Update failed");
 	expect(bad.get().available).toBeDefined();
@@ -244,6 +249,82 @@ test("Updater.check during an install leaves the status and asset alone and rest
 	await installing;
 	expect(restarted).toBe("9.9.9");
 	expect(readFileSync(target, "utf8")).toContain("ouroboros 9.9.9");
+});
+
+test("Updater.installing is true while install waits for a check, and restart runs only after restartDelayMs", async () => {
+	const { target, asset } = await setup();
+	const json = releaseJson({ tag_name: "v9.9.9", assets: [{ name: `ouroboros-v9.9.9-${process.platform}-${process.arch}.tar.gz`, browser_download_url: asset.url, size: asset.size, digest: `sha256:${asset.sha256}` }] });
+	let api = 0;
+	let gate!: () => void;
+	const hold = new Promise<void>((r) => (gate = r));
+	const events: string[] = [];
+	const u = new Updater({
+		repo: REPO,
+		asset: "ouroboros",
+		mode: "binary",
+		current: "0.20.0",
+		restartDelayMs: 50,
+		restart: async () => {
+			restartAt = Date.now();
+			events.push("restart");
+		},
+		target,
+		fetch: (async (url: string) => {
+			if (!url.includes("api.github.com")) return fetch(url);
+			if (++api === 2) await hold;
+			return Response.json(json);
+		}) as unknown as typeof fetch,
+	});
+	let restartingAt = 0;
+	let restartAt = 0;
+	u.subscribe((s) => {
+		if (s.installing?.phase !== "restarting" || restartingAt) return;
+		restartingAt = Date.now();
+		expect(events).toEqual([]);
+		events.push("restarting");
+	});
+	await u.check();
+	expect(u.installing).toBe(false);
+	const checking = u.check();
+	const installing = u.install();
+	expect(u.installing).toBe(true);
+	gate();
+	await checking;
+	await installing;
+	expect(events).toEqual(["restarting", "restart"]);
+	expect(restartAt - restartingAt).toBeGreaterThanOrEqual(45);
+	expect(u.installing).toBe(true);
+});
+
+test("Updater.installing is false again when install rejects after waiting for a check", async () => {
+	const { target, asset } = await setup();
+	const json = (tag: string) => releaseJson({ tag_name: tag, assets: [{ name: `ouroboros-${tag}-${process.platform}-${process.arch}.tar.gz`, browser_download_url: asset.url, size: asset.size, digest: `sha256:${asset.sha256}` }] });
+	let api = 0;
+	let gate!: () => void;
+	const hold = new Promise<void>((r) => (gate = r));
+	const u = new Updater({
+		repo: REPO,
+		asset: "ouroboros",
+		mode: "binary",
+		current: "0.20.0",
+		restartDelayMs: 0,
+		restart: async () => {},
+		target,
+		fetch: (async (url: string) => {
+			if (!url.includes("api.github.com")) return fetch(url);
+			// The second check finds nothing newer than the running version.
+			if (++api === 2) await hold;
+			return Response.json(json(api === 1 ? "v9.9.9" : "v0.20.0"));
+		}) as unknown as typeof fetch,
+	});
+	await u.check();
+	const checking = u.check();
+	const installing = u.install();
+	expect(u.installing).toBe(true);
+	gate();
+	await checking;
+	await expect(installing).rejects.toThrow(/no update/);
+	expect(u.installing).toBe(false);
 });
 
 test("autoCheckEnabled", () => {

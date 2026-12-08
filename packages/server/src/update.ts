@@ -264,6 +264,9 @@ export interface UpdaterOptions {
 	current: string;
 	/** Relaunches into the installed executable; resolves once that has started. */
 	restart: (version: string) => Promise<void>;
+	/** How long the "restarting" status gets to reach pages before `restart` is called, in ms (default 100, like the
+	 *  delay startServer uses after `{ type: "restarted" }`). */
+	restartDelayMs?: number;
 	fetch?: typeof fetch;
 	git?: GitRunner;
 	/** The executable to replace (default: this process's). */
@@ -278,7 +281,7 @@ export class Updater {
 	private status: UpdateStatus;
 	private listeners = new Set<(s: UpdateStatus) => void>();
 	private checking?: Promise<void>;
-	private installing = false;
+	private busy = false;
 	private asset?: ReleaseAsset;
 	private timers: Timer[] = [];
 
@@ -318,7 +321,7 @@ export class Updater {
 	/** Checks now; concurrent calls share one check. Never rejects: a failure is the status's `error`. */
 	check(): Promise<void> {
 		// A check mid-install (or while restarting into it) would overwrite the asset being installed.
-		if (this.installing || this.status.installing) return Promise.resolve();
+		if (this.installing) return Promise.resolve();
 		this.checking ??= this.run().finally(() => {
 			this.checking = undefined;
 		});
@@ -343,37 +346,48 @@ export class Updater {
 		}
 	}
 
+	/** Whether an install has begun: from when `install()` passes its guards (even while it waits for a check in
+	 *  flight) until it fails; after a successful install it stays true, as the status stays at "restarting". */
+	get installing(): boolean {
+		return this.busy || !!this.status.installing;
+	}
+
 	/** Downloads and installs the available update, then restarts. Rejects when it can't start; a failure while
 	 *  installing is the status's `error` instead. */
 	async install(): Promise<void> {
 		if (this.opts.mode !== "binary") throw new Error("This is a source checkout; update it with git.");
-		if (this.installing || this.status.installing) throw new Error("An update is already being installed.");
-		this.installing = true;
+		if (this.installing) throw new Error("An update is already being installed.");
+		// `busy` covers only the wait for a check in flight; from "downloading" on, `status.installing` does, so it is
+		// already clear when a failure is published.
+		this.busy = true;
+		let available: NonNullable<UpdateStatus["available"]>, asset: ReleaseAsset;
 		try {
 			// A check already in flight would replace the asset mid-download: let it finish, then install what it found.
 			await this.checking;
-			const { available } = this.status;
-			const { asset } = this;
-			if (!available?.installable || !asset) throw new Error(available?.hint ?? "There is no update to install.");
+			const found = this.status.available;
+			if (!found?.installable || !this.asset) throw new Error(found?.hint ?? "There is no update to install.");
+			available = found;
+			asset = this.asset;
 			this.set({ error: undefined, installing: { phase: "downloading", received: 0, total: asset.size } });
-			try {
-				await downloadAndReplace({
-					asset,
-					version: available.version,
-					target: this.opts.target ?? process.execPath,
-					executable: this.opts.asset,
-					product: this.opts.product,
-					fetch: this.opts.fetch,
-					onProgress: (received, total) => this.set({ installing: { phase: "downloading", received, total } }),
-					onVerifying: () => this.set({ installing: { phase: "verifying" } }),
-				});
-				this.set({ installing: { phase: "restarting" } });
-				await this.opts.restart(available.version);
-			} catch (e) {
-				this.set({ installing: undefined, error: `Update failed: ${(e as Error).message}` });
-			}
 		} finally {
-			this.installing = false;
+			this.busy = false;
+		}
+		try {
+			await downloadAndReplace({
+				asset,
+				version: available.version,
+				target: this.opts.target ?? process.execPath,
+				executable: this.opts.asset,
+				product: this.opts.product,
+				fetch: this.opts.fetch,
+				onProgress: (received, total) => this.set({ installing: { phase: "downloading", received, total } }),
+				onVerifying: () => this.set({ installing: { phase: "verifying" } }),
+			});
+			this.set({ installing: { phase: "restarting" } });
+			await new Promise((r) => setTimeout(r, this.opts.restartDelayMs ?? 100));
+			await this.opts.restart(available.version);
+		} catch (e) {
+			this.set({ installing: undefined, error: `Update failed: ${(e as Error).message}` });
 		}
 	}
 }

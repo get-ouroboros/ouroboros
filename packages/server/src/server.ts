@@ -78,7 +78,8 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	onDisableRemote?: () => Promise<void>;
 	/** Handles { type: "restart" } (the composer's /restart): gets ready to restart (e.g. rebuilds the web UI) and resolves
 	 *  to the function that restarts the process (e.g. on the same host, port and token, so open pages reconnect). The
-	 *  server replies { type: "restarted" } first and calls it about 100 ms later. Rejecting replies
+	 *  server replies { type: "restarted" } first and calls it about 100 ms later. It refuses (with an error) while
+	 *  `updater` is installing an update. Rejecting replies
 	 *  { type: "restarted", error: message }. Without it the page doesn't offer /restart and the request goes to `onMessage`. */
 	onRestart?: () => Promise<() => unknown>;
 	/** argv of the terminal's shell instead of $SHELL -l (tests). */
@@ -316,8 +317,10 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	let restarting = false;
 	let stopped = false;
 	let restartTimer: ReturnType<typeof setTimeout> | undefined;
-	/** Handles { type: "restart" } with onRestart: replies { type: "restarted" }, then restarts ~100 ms later. */
+	/** Handles { type: "restart" } with onRestart: replies { type: "restarted" }, then restarts ~100 ms later. Refused
+	 *  while the updater is installing an update. */
 	const requestRestart = onRestart && (async (reply: (msg: unknown) => void) => {
+		if (updater?.installing) return reply({ type: "restarted", error: "An update is being installed." });
 		if (restarting) return reply({ type: "restarted", error: "Already restarting." });
 		restarting = true;
 		let restart: () => unknown;
@@ -328,6 +331,11 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			return reply({ type: "restarted", error: (e instanceof Error ? e.message || e.name : String(e)) || "Restart failed." });
 		}
 		if (stopped) return;
+		// An install that began while onRestart ran would be cut short by relaunching the old executable.
+		if (updater?.installing) {
+			restarting = false;
+			return reply({ type: "restarted", error: "An update is being installed." });
+		}
 		reply({ type: "restarted" });
 		restartTimer = setTimeout(async () => {
 			try {
@@ -337,13 +345,18 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			}
 		}, 100);
 	});
+	/** Handles { type: "installUpdate" }: refused once a restart is under way, which would relaunch mid-install. */
+	const installUpdate = updater && (() => {
+		if (restarting) throw new Error("Already restarting.");
+		return updater.install();
+	});
 	/** The page's address for a session in a notification: only while `tailscale serve` serves it (a dead link would
 	 *  only leak the token). */
 	const clickUrl = (id?: string) => {
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, updater, onEnableRemote, onDisableRemote, requestRestart };
+	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, updater, onEnableRemote, onDisableRemote, requestRestart, installUpdate };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -460,11 +473,12 @@ interface HandleContext {
 	onEnableRemote: (() => Promise<string>) | undefined;
 	onDisableRemote: (() => Promise<void>) | undefined;
 	requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined;
+	installUpdate: (() => Promise<void>) | undefined;
 }
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, updater, onEnableRemote, onDisableRemote, requestRestart } = ctx;
+	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, updater, onEnableRemote, onDisableRemote, requestRestart, installUpdate } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	if (m.type === "active") {
@@ -632,7 +646,7 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		default: {
 			const type = (m as { type?: unknown }).type;
 			if (updater && type === "checkUpdate") return updater.check();
-			if (updater && type === "installUpdate") return updater.install();
+			if (installUpdate && type === "installUpdate") return installUpdate();
 			if (typeof type === "string" && onMessage && (await onMessage(m as never, {
 						sessionId: id,
 						session,

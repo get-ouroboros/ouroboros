@@ -225,6 +225,84 @@ test("with onRestart the page is told it is restartable, and a restart replies f
 	}
 });
 
+test("a restart request is refused while the updater is installing an update", async () => {
+	let restarted = 0;
+	const updater = { installing: true, get: () => ({}), subscribe: () => () => {} } as unknown as Updater;
+	const srv = startServer({ session, port: 0, token: "secret", updater, onRestart: async () => () => void restarted++ });
+	try {
+		const { sock, waitFor } = await connect(srv);
+		await waitFor((m) => m.type === "restartable");
+		sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+		expect((await waitFor((m) => m.type === "restarted" && m.id === "r1")).error).toBe("An update is being installed.");
+		await Bun.sleep(150);
+		sock.close();
+		expect(restarted).toBe(0);
+	} finally {
+		srv.stop();
+	}
+});
+
+test("an update install is refused once a restart is under way", async () => {
+	let installs = 0;
+	let release!: () => void;
+	const updater = { installing: false, install: async () => void installs++, get: () => ({}), subscribe: () => () => {} } as unknown as Updater;
+	const srv = startServer({
+		session,
+		port: 0,
+		token: "secret",
+		updater,
+		onRestart: async () => {
+			await new Promise<void>((r) => (release = r));
+			return () => {};
+		},
+	});
+	try {
+		const { sock, waitFor } = await connect(srv);
+		await waitFor((m) => m.type === "restartable");
+		sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+		await until(() => release !== undefined);
+		sock.send(JSON.stringify({ type: "installUpdate", id: "u1" }));
+		expect((await waitFor((m) => m.type === "rejected" && m.id === "u1")).message).toBe("Already restarting.");
+		release();
+		await waitFor((m) => m.type === "restarted" && m.id === "r1");
+		sock.close();
+		expect(installs).toBe(0);
+	} finally {
+		srv.stop();
+	}
+});
+
+test("a restart is refused when an update install began while onRestart ran", async () => {
+	let restarted = 0;
+	let prepared = 0;
+	const updater = { installing: false, get: () => ({}), subscribe: () => () => {} } as unknown as { installing: boolean } & Updater;
+	const srv = startServer({
+		session,
+		port: 0,
+		token: "secret",
+		updater,
+		onRestart: async () => {
+			if (++prepared === 1) updater.installing = true;
+			return () => void restarted++;
+		},
+	});
+	try {
+		const { sock, waitFor } = await connect(srv);
+		await waitFor((m) => m.type === "restartable");
+		sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+		expect((await waitFor((m) => m.type === "restarted" && m.id === "r1")).error).toBe("An update is being installed.");
+		// The refusal leaves no restart pending, so one can go ahead once the install is over (here, failed).
+		updater.installing = false;
+		sock.send(JSON.stringify({ type: "restart", id: "r2" }));
+		expect((await waitFor((m) => m.type === "restarted" && m.id === "r2")).error).toBeUndefined();
+		await until(() => restarted === 1);
+		sock.close();
+		expect(prepared).toBe(2);
+	} finally {
+		srv.stop();
+	}
+});
+
 test("a rejecting onRestart replies with the error, and a later restart can be retried", async () => {
 	const errors = [new Error("build failed"), new Error()];
 	let calls = 0;
