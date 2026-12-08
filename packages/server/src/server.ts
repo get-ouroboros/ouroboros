@@ -82,6 +82,10 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  `updater` is installing an update. Rejecting replies
 	 *  { type: "restarted", error: message }. Without it the page doesn't offer /restart and the request goes to `onMessage`. */
 	onRestart?: () => Promise<() => unknown>;
+	/** Whether the page offers /restart right now (default: always, when `onRestart` is set). Re-evaluated on connect and
+	 *  whenever `updater`'s status changes, e.g. a binary that restarts only into a downloaded update. `onRestart` still
+	 *  makes the final call (it can reject). */
+	canRestart?: () => boolean;
 	/** argv of the terminal's shell instead of $SHELL -l (tests). */
 	terminalShell?: string[];
 }
@@ -128,7 +132,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, version, terminalShell }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, terminalShell }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -262,7 +266,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
 				ws.send(sessionsMsg());
 				if (version) ws.send(JSON.stringify({ type: "version", version, boot }));
-				if (onRestart) ws.send(JSON.stringify({ type: "restartable", boot }));
+				if (onRestart) ws.send(restartableMsg());
 				const sm = settingsMsg();
 				if (sm) ws.send(sm);
 				const fm = feedbackMsg();
@@ -345,6 +349,16 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			}
 		}, 100);
 	});
+	/** { type: "restartable" }: whether the page offers /restart (not while an update installs) and the downloaded version
+	 *  a restart switches to. */
+	const restartableState = () => ({ available: (canRestart?.() ?? true) && !updater?.installing, version: updater?.get().downloaded });
+	const restartableMsg = () => JSON.stringify({ type: "restartable", boot, ...restartableState() });
+	let lastRestartable = restartableMsg();
+	/** Handles { type: "checkUpdate" }: refused once a restart is under way, like installUpdate. */
+	const checkUpdate = updater && (() => {
+		if (restarting) throw new Error("Already restarting.");
+		return updater.check();
+	});
 	/** Handles { type: "installUpdate" }: refused once a restart is under way, which would relaunch mid-install. */
 	const installUpdate = updater && (() => {
 		if (restarting) throw new Error("Already restarting.");
@@ -356,7 +370,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, updater, onEnableRemote, onDisableRemote, requestRestart, installUpdate };
+	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -401,7 +415,14 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		}),
 		settings?.subscribe(publishSettings),
 		wakeLock?.subscribe(publishSettings),
-		updater?.subscribe((status) => server.publish(GLOBAL_TOPIC, JSON.stringify({ type: "update", status }))),
+		updater?.subscribe((status) => {
+			server.publish(GLOBAL_TOPIC, JSON.stringify({ type: "update", status }));
+			if (!onRestart) return;
+			const msg = restartableMsg();
+			if (msg === lastRestartable) return;
+			lastRestartable = msg;
+			server.publish(GLOBAL_TOPIC, msg);
+		}),
 		remoteControl?.subscribe((e) => {
 			if (e.type === "starting") remoteHost = checkRemoteHost(e.hostname);
 			else {
@@ -469,16 +490,16 @@ interface HandleContext {
 	feedback: FeedbackStore | undefined;
 	workspacePrefs: WorkspacePrefsStore | undefined;
 	onMessage: ServerOptions<never>["onMessage"];
-	updater: Updater | undefined;
 	onEnableRemote: (() => Promise<string>) | undefined;
 	onDisableRemote: (() => Promise<void>) | undefined;
 	requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined;
 	installUpdate: (() => Promise<void>) | undefined;
+	checkUpdate: (() => Promise<void>) | undefined;
 }
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, updater, onEnableRemote, onDisableRemote, requestRestart, installUpdate } = ctx;
+	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	if (m.type === "active") {
@@ -645,7 +666,7 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		// falls through
 		default: {
 			const type = (m as { type?: unknown }).type;
-			if (updater && type === "checkUpdate") return updater.check();
+			if (checkUpdate && type === "checkUpdate") return checkUpdate();
 			if (installUpdate && type === "installUpdate") return installUpdate();
 			if (typeof type === "string" && onMessage && (await onMessage(m as never, {
 						sessionId: id,

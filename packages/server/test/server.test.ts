@@ -242,6 +242,63 @@ test("a restart request is refused while the updater is installing an update", a
 	}
 });
 
+test("restartable carries available and the downloaded version, and follows canRestart and the updater", async () => {
+	const listeners = new Set<(s: unknown) => void>();
+	const fake = { installing: false, status: {} as { downloaded?: string }, get() { return this.status; }, subscribe: (fn: (s: unknown) => void) => (listeners.add(fn), () => listeners.delete(fn)) };
+	const change = () => { for (const fn of listeners) fn(fake.status); };
+	let allowed = false;
+	const srv = startServer({ session, port: 0, token: "secret", updater: fake as unknown as Updater, canRestart: () => allowed, onRestart: async () => () => {} });
+	try {
+		const a = await connect(srv);
+		const first = await a.waitFor((m) => m.type === "restartable");
+		expect(first.available).toBe(false);
+		expect(first.version).toBeUndefined();
+		const seen = () => a.msgs.filter((m) => m.type === "restartable");
+		// No change, no new message.
+		change();
+		await Bun.sleep(20);
+		expect(seen().length).toBe(1);
+		allowed = true;
+		fake.status = { downloaded: "2.0.0" };
+		change();
+		await until(() => seen().length === 2);
+		expect(seen()[1]).toMatchObject({ available: true, version: "2.0.0", boot: first.boot });
+		// A newer download running: not available.
+		fake.installing = true;
+		change();
+		await until(() => seen().length === 3);
+		expect(seen()[2]).toMatchObject({ available: false, version: "2.0.0" });
+		// A new connection gets the current value.
+		const b = await connect(srv);
+		expect((await b.waitFor((m) => m.type === "restartable")).available).toBe(false);
+		a.sock.close();
+		b.sock.close();
+	} finally {
+		srv.stop();
+	}
+});
+
+test("restartable is available by default, and a check is refused once a restart is under way", async () => {
+	let checks = 0;
+	let release!: () => void;
+	const updater = { installing: false, check: async () => void checks++, get: () => ({}), subscribe: () => () => {} } as unknown as Updater;
+	const srv = startServer({ session, port: 0, token: "secret", updater, onRestart: async () => { await new Promise<void>((r) => (release = r)); return () => {}; } });
+	try {
+		const { sock, waitFor } = await connect(srv);
+		expect((await waitFor((m) => m.type === "restartable")).available).toBe(true);
+		sock.send(JSON.stringify({ type: "restart", id: "r1" }));
+		await until(() => release !== undefined);
+		sock.send(JSON.stringify({ type: "checkUpdate", id: "c1" }));
+		expect((await waitFor((m) => m.type === "rejected" && m.id === "c1")).message).toBe("Already restarting.");
+		release();
+		await waitFor((m) => m.type === "restarted" && m.id === "r1");
+		sock.close();
+		expect(checks).toBe(0);
+	} finally {
+		srv.stop();
+	}
+});
+
 test("an update install is refused once a restart is under way", async () => {
 	let installs = 0;
 	let release!: () => void;
