@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { autoCheckEnabled, availableFrom, compareVersions, downloadAndReplace, noUpdateCheckVar, parseRelease, sourceUpdate, Updater, type GitRunner, type Release } from "../src/update.ts";
 
 const REPO = "get-ouroboros/ouroboros";
@@ -327,6 +327,194 @@ test("Updater.installing is false again when install rejects after waiting for a
 	expect(u.installing).toBe(false);
 });
 
+const assetJson = (v: string, a: { url: string; size: number; sha256: string }, withAsset = true) =>
+	releaseJson({ tag_name: `v${v}`, assets: withAsset ? [{ name: `ouroboros-v${v}-${process.platform}-${process.arch}.tar.gz`, browser_download_url: a.url, size: a.size, digest: `sha256:${a.sha256}` }] : [] });
+
+async function autoSetup(over: { autoDownload?: boolean; mode?: "binary" | "source"; badDigest?: boolean; noAsset?: boolean; hold?: Promise<void>; apiHold?: Promise<void> } = {}) {
+	const { target, asset } = await setup();
+	const state = { release: "9.9.9", api: 0, downloads: 0, restarted: 0 };
+	const a = over.badDigest ? { ...asset, sha256: "0".repeat(64) } : asset;
+	const u = new Updater({
+		repo: REPO,
+		asset: "ouroboros",
+		mode: over.mode ?? "binary",
+		current: "0.20.0",
+		restartDelayMs: 0,
+		restart: async () => void state.restarted++,
+		target,
+		autoDownload: over.autoDownload ?? true,
+		git: async () => ({ code: 1, out: "", err: "" }),
+		fetch: (async (url: string, init?: RequestInit) => {
+			if (url.includes("api.github.com")) {
+				state.api++;
+				await over.apiHold;
+				return Response.json(assetJson(state.release, a, !over.noAsset));
+			}
+			state.downloads++;
+			await over.hold;
+			return fetch(url, { signal: init?.signal });
+		}) as unknown as typeof fetch,
+	});
+	return { u, target, state };
+}
+
+test("autoDownload off: a check does not download", async () => {
+	const { u, target, state } = await autoSetup({ autoDownload: false });
+	await u.check();
+	expect(state.downloads).toBe(0);
+	expect(readFileSync(target, "utf8")).toBe("old");
+	expect(u.get().downloaded).toBeUndefined();
+	expect(u.get().available?.version).toBe("9.9.9");
+});
+
+test("autoDownload: a check downloads in the background, replaces the target and does not restart", async () => {
+	let gate!: () => void;
+	const hold = new Promise<void>((r) => (gate = r));
+	const { u, target, state } = await autoSetup({ hold });
+	const seen: string[] = [];
+	u.subscribe((s) => s.installing && seen.push(s.installing.phase));
+	await u.check();
+	// check() is done while the download is still held open.
+	expect(u.get().checking).toBeUndefined();
+	expect(u.installing).toBe(true);
+	expect(u.get().installing?.phase).toBe("downloading");
+	expect(u.get().available?.version).toBe("9.9.9");
+	// A check or install meanwhile is refused.
+	const api = state.api;
+	await u.check();
+	expect(state.api).toBe(api);
+	await expect(u.install()).rejects.toThrow(/already/);
+	gate();
+	while (u.installing) await Bun.sleep(10);
+	const s = u.get();
+	expect(s.downloaded).toBe("9.9.9");
+	expect(s.available).toBeUndefined();
+	expect(s.installing).toBeUndefined();
+	expect(s.error).toBeUndefined();
+	expect(seen).toContain("downloading");
+	expect(seen).toContain("verifying");
+	expect(state.restarted).toBe(0);
+	expect(readFileSync(target, "utf8")).toContain("ouroboros 9.9.9");
+	// The same release is not downloaded again; a newer one is.
+	await u.check();
+	await Bun.sleep(50);
+	expect(state.downloads).toBe(1);
+	expect(u.get().downloaded).toBe("9.9.9");
+	expect(u.get().available).toBeUndefined();
+	await expect(u.install()).rejects.toThrow(/no update/i);
+});
+
+test("autoDownload: a newer release replaces the downloaded one; a failed check keeps it", async () => {
+	const { u, state } = await autoSetup();
+	await u.check();
+	while (u.installing) await Bun.sleep(10);
+	expect(u.get().downloaded).toBe("9.9.9");
+	state.release = "10.0.0";
+	// The fake archive reports 9.9.9, so the newer download fails its version check: downloaded stays.
+	await u.check();
+	while (u.installing) await Bun.sleep(10);
+	expect(state.downloads).toBe(2);
+	expect(u.get().downloaded).toBe("9.9.9");
+	expect(u.get().available?.version).toBe("10.0.0");
+	expect(u.get().error).toContain("Update failed");
+});
+
+test("autoDownload: a newer release downloads and becomes `downloaded`", async () => {
+	const { target, asset } = await setup("10.0.0");
+	let release = "9.9.9";
+	let downloads = 0;
+	let apiDown = false;
+	const first = await setup("9.9.9");
+	const u = new Updater({
+		repo: REPO,
+		asset: "ouroboros",
+		mode: "binary",
+		current: "0.20.0",
+		restart: async () => {},
+		target: first.target,
+		autoDownload: true,
+		fetch: (async (url: string) => {
+			if (url.includes("api.github.com")) return apiDown ? new Response("no", { status: 500 }) : Response.json(assetJson(release, release === "9.9.9" ? first.asset : asset));
+			downloads++;
+			return fetch(url);
+		}) as unknown as typeof fetch,
+	});
+	await u.check();
+	while (u.installing) await Bun.sleep(10);
+	expect(u.get().downloaded).toBe("9.9.9");
+	release = "10.0.0";
+	await u.check();
+	while (u.installing) await Bun.sleep(10);
+	expect(downloads).toBe(2);
+	expect(u.get().downloaded).toBe("10.0.0");
+	expect(readFileSync(first.target, "utf8")).toContain("ouroboros 10.0.0");
+	expect(readFileSync(target, "utf8")).toBe("old");
+	// A failed check does not clear it.
+	apiDown = true;
+	await u.check();
+	expect(u.get().error).toContain("500");
+	expect(u.get().downloaded).toBe("10.0.0");
+});
+
+test("autoDownload: a failed download sets error, keeps available and downloaded, and clears installing", async () => {
+	const { u, target, state } = await autoSetup({ badDigest: true });
+	await u.check();
+	while (u.installing) await Bun.sleep(10);
+	const s = u.get();
+	expect(s.error).toContain("Update failed");
+	expect(s.available?.version).toBe("9.9.9");
+	expect(s.installing).toBeUndefined();
+	expect(s.downloaded).toBeUndefined();
+	expect(state.restarted).toBe(0);
+	expect(readFileSync(target, "utf8")).toBe("old");
+});
+
+test("autoDownload: an install requested during a check downloads once and restarts", async () => {
+	let gate!: () => void;
+	const apiHold = new Promise<void>((r) => (gate = r));
+	const { u, state } = await autoSetup({ apiHold });
+	const checking = u.check();
+	const installing = u.install();
+	gate();
+	await Promise.all([checking, installing]);
+	expect(state.downloads).toBe(1);
+	expect(state.restarted).toBe(1);
+	expect(u.get().downloaded).toBeUndefined();
+});
+
+test("dispose: a check in flight neither publishes nor downloads, and later calls do nothing", async () => {
+	let gate!: () => void;
+	const apiHold = new Promise<void>((r) => (gate = r));
+	const { u, state } = await autoSetup({ apiHold });
+	const seen: unknown[] = [];
+	u.subscribe((s) => seen.push(s));
+	const checking = u.check();
+	const before = seen.length;
+	u.dispose();
+	gate();
+	await checking;
+	expect(seen.length).toBe(before);
+	expect(state.downloads).toBe(0);
+	expect(u.get().installing).toBeUndefined();
+	const api = state.api;
+	await u.check();
+	u.start();
+	expect(state.api).toBe(api);
+	await expect(u.install()).rejects.toThrow();
+});
+
+test("autoDownload: nothing is downloaded without an installable asset, nor in source mode", async () => {
+	const none = await autoSetup({ noAsset: true });
+	await none.u.check();
+	expect(none.state.downloads).toBe(0);
+	expect(none.u.get().available?.installable).toBe(false);
+	expect(none.u.get().installing).toBeUndefined();
+	const src = await autoSetup({ mode: "source" });
+	await src.u.check();
+	expect(src.state.api + src.state.downloads).toBe(0);
+	expect(src.u.get().downloaded).toBeUndefined();
+});
+
 test("autoCheckEnabled", () => {
 	expect(autoCheckEnabled("ouroboros", {})).toBe(true);
 	expect(autoCheckEnabled("ouroboros", { OUROBOROS_NO_UPDATE_CHECK: "" })).toBe(true);
@@ -438,4 +626,45 @@ test("downloadAndReplace unpacks the asset's executable and names the scratch di
 	writeFileSync(other, "old");
 	await expect(downloadAndReplace({ asset, version: "3.0.0", target: other, executable: "ouroboros", fetch: fetchFn })).rejects.toThrow("no ouroboros executable");
 	expect(readdirSync(bin).toSorted()).toEqual(["metalearn", "ouroboros"]);
+});
+
+test("dispose: an install waiting on a check in flight fetches nothing, does not restart and rejects", async () => {
+	let gate!: () => void;
+	const apiHold = new Promise<void>((r) => (gate = r));
+	const { u, state } = await autoSetup({ apiHold, autoDownload: false });
+	const checking = u.check();
+	const installing = u.install();
+	const outcome = installing.then(() => undefined, (e: Error) => e);
+	u.dispose();
+	gate();
+	await checking;
+	expect((await outcome)?.message).toMatch(/shut down/);
+	expect(state.downloads).toBe(0);
+	expect(state.restarted).toBe(0);
+});
+
+test("dispose: an automatic download in flight is cancelled, leaves the target and no scratch dir, and publishes nothing", async () => {
+	let gate!: () => void;
+	const hold = new Promise<void>((r) => (gate = r));
+	const { u, target, state } = await autoSetup({ hold });
+	await u.check();
+	expect(state.downloads).toBe(1);
+	const seen: unknown[] = [];
+	u.subscribe((s) => seen.push(s));
+	u.dispose();
+	gate();
+	await new Promise((r) => setTimeout(r, 200));
+	expect(readFileSync(target, "utf8")).toBe("old");
+	expect(readdirSync(dirname(target)).filter((n) => n.startsWith(".ouroboros-update-"))).toEqual([]);
+	expect(seen).toEqual([]);
+	expect(state.restarted).toBe(0);
+});
+
+test("downloadAndReplace with an aborted signal rejects as cancelled and leaves the target alone", async () => {
+	const { bin, target, asset } = await setup();
+	const ctl = new AbortController();
+	ctl.abort();
+	await expect(downloadAndReplace({ executable: "ouroboros", asset, version: "9.9.9", target, signal: ctl.signal })).rejects.toThrow(/cancelled/);
+	expect(readFileSync(target, "utf8")).toBe("old");
+	expect(readdirSync(bin)).toEqual(["ouroboros"]);
 });

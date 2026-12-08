@@ -168,7 +168,11 @@ export interface InstallOptions {
 	onVerifying?: () => void;
 	/** How long the download may go without receiving data before it fails (default 60 s). */
 	stallTimeoutMs?: number;
+	/** Aborting cancels the download; the target is then left untouched and the call rejects. */
+	signal?: AbortSignal;
 }
+
+const CANCELLED = "the update was cancelled";
 
 const runVersion = async (exe: string) => {
 	const p = Bun.spawn([exe, "--version"], { stdout: "pipe", stderr: "pipe", stdin: "ignore", timeout: VERSION_TIMEOUT_MS });
@@ -179,10 +183,13 @@ const runVersion = async (exe: string) => {
 /** Downloads `asset`, checks its size and SHA-256, unpacks it, runs it with --version and renames it over
  *  `target`. The scratch directory sits next to `target` (the rename stays on one filesystem, so it is atomic) and is
  *  always removed; on any failure `target` is untouched. */
-export async function downloadAndReplace({ asset, version, target, executable, product = executable, fetch: fetchFn = fetch, onProgress, onVerifying, stallTimeoutMs = STALL_TIMEOUT_MS }: InstallOptions): Promise<void> {
+export async function downloadAndReplace({ asset, version, target, executable, product = executable, fetch: fetchFn = fetch, onProgress, onVerifying, stallTimeoutMs = STALL_TIMEOUT_MS, signal }: InstallOptions): Promise<void> {
 	if (!asset.sha256) throw new Error("the release build has no SHA-256 digest");
+	if (signal?.aborted) throw new Error(CANCELLED);
 	const tmp = mkdtempSync(join(dirname(target), `.${executable}-update-`));
 	const ctl = new AbortController();
+	const cancel = () => ctl.abort();
+	signal?.addEventListener("abort", cancel, { once: true });
 	let timer: Timer | undefined;
 	const arm = () => {
 		clearTimeout(timer);
@@ -227,11 +234,15 @@ export async function downloadAndReplace({ asset, version, target, executable, p
 		chmodSync(exe, 0o755);
 		const ran = await runVersion(exe).catch((e: Error) => ({ out: "", code: -1, error: e.message }));
 		if (ran.code !== 0 || !ran.out.includes(version)) throw new Error(`the downloaded executable did not report version ${version}`);
+		// Unpacking and --version run outside the fetch, so a cancel can arrive after the download.
+		if (signal?.aborted) throw new Error(CANCELLED);
 		renameSync(exe, target);
 	} catch (e) {
+		if (signal?.aborted) throw new Error(CANCELLED, { cause: e });
 		if (ctl.signal.aborted) throw new Error("the download stalled", { cause: e });
 		throw e;
 	} finally {
+		signal?.removeEventListener("abort", cancel);
 		clearTimeout(timer);
 		rmSync(tmp, { recursive: true, force: true });
 	}
@@ -274,6 +285,10 @@ export interface UpdaterOptions {
 	/** A source checkout's root: any directory inside it (default: the directory of the running script). */
 	root?: string;
 	env?: Record<string, string | undefined>;
+	/** Binary mode only: download an installable update as soon as a check finds it, in the background and without
+	 *  restarting (default false). The status's `downloaded` then names the version that runs from the next restart,
+	 *  and later checks compare releases against it rather than `current`. */
+	autoDownload?: boolean;
 }
 
 /** Holds the update status, checks for updates and installs them; subscribers see every status change. */
@@ -284,6 +299,8 @@ export class Updater {
 	private busy = false;
 	private asset?: ReleaseAsset;
 	private timers: Timer[] = [];
+	private disposed = false;
+	private lifetime = new AbortController();
 
 	constructor(private opts: UpdaterOptions) {
 		this.status = { current: opts.current, mode: opts.mode };
@@ -299,6 +316,7 @@ export class Updater {
 	}
 
 	private set(patch: Partial<UpdateStatus>) {
+		if (this.disposed) return;
 		this.status = { ...this.status, ...patch };
 		for (const key of Object.keys(patch) as (keyof UpdateStatus)[]) if (patch[key] === undefined) delete this.status[key];
 		for (const fn of this.listeners) fn(this.status);
@@ -307,7 +325,7 @@ export class Updater {
 	/** First check shortly after now, then every 6 hours (unless disabled by the environment). Does nothing while
 	 *  the automatic checks already run, so the Settings toggle can call it on every change. */
 	start() {
-		if (this.timers.length || !autoCheckEnabled(this.opts.asset, this.opts.env)) return;
+		if (this.disposed || this.timers.length || !autoCheckEnabled(this.opts.asset, this.opts.env)) return;
 		const run = () => void this.check();
 		this.timers = [setTimeout(run, CHECK_DELAY_MS), setInterval(run, CHECK_INTERVAL_MS)];
 		for (const t of this.timers) t.unref();
@@ -318,10 +336,21 @@ export class Updater {
 		this.timers = [];
 	}
 
-	/** Checks now; concurrent calls share one check. Never rejects: a failure is the status's `error`. */
+	/** Permanent teardown for an app that is restarting or quitting (unlike stop(), start() can't undo it): stops the
+	 *  timers, cancels a download in flight and makes the updater inert. A check in flight neither publishes its result
+	 *  nor starts a download, later check() and start() do nothing and install() rejects. */
+	dispose() {
+		this.disposed = true;
+		this.stop();
+		this.lifetime.abort();
+	}
+
+	/** Checks now; concurrent calls share one check. Never rejects: a failure is the status's `error`. With
+	 *  `autoDownload`, it resolves once the check is done: a download it starts continues in the background (see the
+	 *  status's `installing`, and `downloaded` when it is done). */
 	check(): Promise<void> {
 		// A check mid-install (or while restarting into it) would overwrite the asset being installed.
-		if (this.installing) return Promise.resolve();
+		if (this.disposed || this.installing) return Promise.resolve();
 		this.checking ??= this.run().finally(() => {
 			this.checking = undefined;
 		});
@@ -332,17 +361,48 @@ export class Updater {
 		this.set({ checking: true, error: undefined });
 		try {
 			let available: UpdateStatus["available"];
+			let download: { available: NonNullable<UpdateStatus["available"]>; asset: ReleaseAsset } | undefined;
 			if (this.opts.mode === "source") {
 				available = await sourceUpdate(this.opts.root ?? dirname(Bun.main), this.opts.repo, this.opts.sourceHint ?? `git pull, reinstall and rebuild, then restart ${this.opts.asset}`, this.opts.git);
 			} else {
 				const target = this.opts.target ?? process.execPath;
 				const release = await fetchLatestRelease(this.opts.repo, this.opts.asset, this.opts.current, this.opts.fetch, this.opts.product);
-				available = availableFrom(release, this.opts.current, dirname(target), this.opts.repo);
+				// What is already downloaded is the baseline: the same release isn't found (and fetched) again.
+				available = availableFrom(release, this.status.downloaded ?? this.opts.current, dirname(target), this.opts.repo);
 				this.asset = available ? release?.asset : undefined;
+				if (this.opts.autoDownload && available?.installable && this.asset) download = { available, asset: this.asset };
 			}
-			this.set({ available, checking: undefined, checkedAt: Date.now(), error: undefined });
+			// `installing` is set in the same update as the result, so nothing can interleave before the download starts.
+			this.set({ available, checking: undefined, checkedAt: Date.now(), error: undefined, ...(download && !this.busy && { installing: { phase: "downloading", received: 0, total: download.asset.size } }) });
+			// A waiting install() takes over the download, and a disposed updater downloads nothing.
+			if (download && !this.busy && !this.disposed) void this.autoDownload(download.available, download.asset);
 		} catch (e) {
 			this.set({ checking: undefined, checkedAt: Date.now(), error: `Couldn't check for updates: ${(e as Error).message}` });
+		}
+	}
+
+	/** Downloads `asset` over the executable and publishes its progress as `installing`. */
+	private fetchAndReplace(available: NonNullable<UpdateStatus["available"]>, asset: ReleaseAsset) {
+		return downloadAndReplace({
+			asset,
+			version: available.version,
+			target: this.opts.target ?? process.execPath,
+			executable: this.opts.asset,
+			product: this.opts.product,
+			fetch: this.opts.fetch,
+			onProgress: (received, total) => this.set({ installing: { phase: "downloading", received, total } }),
+			onVerifying: () => this.set({ installing: { phase: "verifying" } }),
+			signal: this.lifetime.signal,
+		});
+	}
+
+	/** The background download after a check (`installing` is already set); never rejects. */
+	private async autoDownload(available: NonNullable<UpdateStatus["available"]>, asset: ReleaseAsset) {
+		try {
+			await this.fetchAndReplace(available, asset);
+			this.set({ installing: undefined, available: undefined, downloaded: available.version, error: undefined });
+		} catch (e) {
+			this.set({ installing: undefined, error: `Update failed: ${(e as Error).message}` });
 		}
 	}
 
@@ -355,6 +415,7 @@ export class Updater {
 	/** Downloads and installs the available update, then restarts. Rejects when it can't start; a failure while
 	 *  installing is the status's `error` instead. */
 	async install(): Promise<void> {
+		if (this.disposed) throw new Error("The updater has been shut down.");
 		if (this.opts.mode !== "binary") throw new Error("This is a source checkout; update it with git.");
 		if (this.installing) throw new Error("An update is already being installed.");
 		// `busy` covers only the wait for a check in flight; from "downloading" on, `status.installing` does, so it is
@@ -364,6 +425,7 @@ export class Updater {
 		try {
 			// A check already in flight would replace the asset mid-download: let it finish, then install what it found.
 			await this.checking;
+			if (this.disposed) throw new Error("The updater has been shut down.");
 			const found = this.status.available;
 			if (!found?.installable || !this.asset) throw new Error(found?.hint ?? "There is no update to install.");
 			available = found;
@@ -373,18 +435,10 @@ export class Updater {
 			this.busy = false;
 		}
 		try {
-			await downloadAndReplace({
-				asset,
-				version: available.version,
-				target: this.opts.target ?? process.execPath,
-				executable: this.opts.asset,
-				product: this.opts.product,
-				fetch: this.opts.fetch,
-				onProgress: (received, total) => this.set({ installing: { phase: "downloading", received, total } }),
-				onVerifying: () => this.set({ installing: { phase: "verifying" } }),
-			});
+			await this.fetchAndReplace(available, asset);
 			this.set({ installing: { phase: "restarting" } });
 			await new Promise((r) => setTimeout(r, this.opts.restartDelayMs ?? 100));
+			if (this.disposed) return;
 			await this.opts.restart(available.version);
 		} catch (e) {
 			this.set({ installing: undefined, error: `Update failed: ${(e as Error).message}` });

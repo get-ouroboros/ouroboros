@@ -599,8 +599,12 @@ export interface UpdateStatus {
 		/** What to do instead when it can't be installed from the page (e.g. a command to run). */
 		hint?: string;
 	};
-	/** Set while installUpdate runs. received/total: bytes downloaded so far and in all, during "downloading". */
+	/** Set while an update installs (installUpdate, or an automatic download). received/total: bytes downloaded so
+	 *  far and in all, during "downloading"; "restarting" only after installUpdate. */
 	installing?: { phase: "downloading" | "verifying" | "restarting"; received?: number; total?: number };
+	/** A newer version installed in place of the running executable (an automatic download, see
+	 *  UpdaterOptions.autoDownload): it runs from the next restart, e.g. the composer's /restart. */
+	downloaded?: string;
 }
 
 /** Server -> client messages of a working directory's terminal, shared by all sessions in it; sent only to the clients attached to it (termOpen), whichever of those sessions they show. */
