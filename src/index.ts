@@ -77,8 +77,9 @@ if (cfg.version) {
 	console.log(`ouroboros ${VERSION}`);
 	process.exit(0);
 }
-/** Binary: installs new releases. Source checkout: only reports new upstream commits. */
-function createUpdater(onInstalled: (version: string) => Promise<void>) {
+/** Binary: installs new releases. Source checkout: only reports new upstream commits. `autoDownload`: install a found
+ *  release in the background, to run from the next /restart. */
+function createUpdater(onInstalled: (version: string) => Promise<void>, autoDownload = false) {
 	return new Updater({
 		repo: REPO,
 		asset: "ouroboros",
@@ -87,6 +88,7 @@ function createUpdater(onInstalled: (version: string) => Promise<void>) {
 		mode: isCompiled ? "binary" : "source",
 		current: PACKAGE_VERSION,
 		restart: onInstalled,
+		autoDownload,
 	});
 }
 // `ouroboros update`: no server or sessions, and nothing to relaunch afterwards.
@@ -351,8 +353,11 @@ const remote = new RemoteControl();
 // While `ouroboros rc` brings remote control up before the "running" lines are out.
 let starting = cfg.remote;
 process.on("exit", () => remote.kill());
-// The page can install a new release (or report new upstream commits) and restart into it.
-const updater = createUpdater((version) => restart(`Restarting into v${version}…`));
+// The binary downloads new releases in the background for /restart to switch to (a source checkout only reports new
+// upstream commits).
+const updater = createUpdater((version) => restart(`Restarting into v${version}…`), true);
+// /restart is offered in a source checkout always; in the binary only once an update is downloaded to restart into.
+const canRestart = () => !isCompiled || !!updater.get().downloaded;
 const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUSE";
 const serve = (p: number) =>
 	startServer({
@@ -367,13 +372,17 @@ const serve = (p: number) =>
 		webDir,
 		workspacePrefs,
 		remoteControl: remote,
-		// /restart rebuilds the web UI the server serves from disk, so only a source checkout has it.
-		...(!isCompiled && {
-			onRestart: async () => {
-				await rebuildWeb();
-				return () => restart("Restarting…").catch((e) => printError((e as Error).message));
-			},
-		}),
+		// /restart: a source checkout rebuilds the web UI the server serves from disk; the binary only restarts into an
+		// update downloaded in the background (the page offers /restart only then).
+		canRestart,
+		onRestart: async () => {
+			let status = "Restarting…";
+			if (isCompiled) {
+				if (!canRestart()) throw new Error("No update has been downloaded yet.");
+				status = `Restarting into v${updater.get().downloaded}…`;
+			} else await rebuildWeb();
+			return () => restart(status).catch((e) => printError((e as Error).message));
+		},
 		updater,
 		onFirstConnect: () => {
 			if (task) first.session.startLoop(task).catch((e) => printError((e as Error).message));
@@ -432,14 +441,25 @@ if (tailscale) {
 		fail(`remote control: ${(e as Error).message}`);
 	}
 } else printRunning();
-// The terminal gets one line when a new version is first found (the server tells every page).
+// The terminal gets one line when a new version is first found or downloaded, and when its download fails (the server
+// tells every page). An installable release is downloaded at once, so it is announced once downloaded.
 let announced: string | undefined;
+let downloaded: string | undefined;
+let failed: string | undefined;
 updater.subscribe((status) => {
+	if (quitting) return;
 	const a = status.available;
-	if (!a || a.version === announced) return;
+	if (status.downloaded && status.downloaded !== downloaded) {
+		downloaded = status.downloaded;
+		printStatus(`Downloaded v${downloaded} — send /restart in the page to switch to it.`);
+	}
+	if (status.error?.startsWith("Update failed") && status.error !== failed) {
+		failed = status.error;
+		printWarning(failed);
+	}
+	if (!a || a.installable || a.version === announced) return;
 	announced = a.version;
-	if (a.installable) printStatus(`Update available: v${a.version} — open Settings in the page to install it.`);
-	else printStatus(status.mode === "source" ? `${a.version} has new commits: ${a.hint}` : `Update available: v${a.version}. ${a.hint ?? ""}`.trim());
+	printStatus(status.mode === "source" ? `${a.version} has new commits: ${a.hint}` : `Update available: v${a.version}. ${a.hint ?? ""}`.trim());
 });
 // Automatic checks follow the Settings toggle; "Check now" in the page works either way.
 const syncAutoCheck = (s: { checkUpdates: boolean }) => (s.checkUpdates ? updater.start() : updater.stop());
@@ -548,7 +568,7 @@ function rebuildWeb() {
 async function restart(status: string) {
 	if (quitting) throw new Error("ouroboros is shutting down.");
 	quitting = true;
-	updater.stop();
+	updater.dispose();
 	console.log();
 	printStatus(status);
 	server.stop();
@@ -590,6 +610,7 @@ async function quit() {
 	if (keys) process.stdin.setRawMode(false);
 	console.log();
 	printStatus("Shutting down…");
+	updater.dispose();
 	server.stop();
 	remote.kill();
 	await sessions.closeAll();

@@ -568,10 +568,10 @@ export type ClientMessage = { id?: string } & (
 	 *  stopped and the new version resumes the workspace on the same URL, so pages reconnect on their own. */
 	| { type: "installUpdate" }
 	/** The composer's /restart: restarts the server process (the agents are stopped), typically on the same URL so open
-	 *  pages reconnect. Handled by ServerOptions.onRestart; the ouroboros CLI provides it only when running from a
-	 *  source checkout, where it rebuilds the web UI first. Replies { type: "restarted" } just before it restarts, or
-	 *  { type: "restarted", error } when it can't (build failure, already restarting); { type: "rejected" } when the
-	 *  server has no onRestart. */
+	 *  pages reconnect. Handled by ServerOptions.onRestart. In the ouroboros CLI, a source checkout rebuilds the web
+	 *  UI first; the compiled binary restarts only into a downloaded update (UpdateStatus.downloaded). Replies
+	 *  { type: "restarted" } just before it restarts, or { type: "restarted", error } when it can't (build failure,
+	 *  already restarting); { type: "rejected" } when the server has no onRestart. */
 	| { type: "restart" }
 );
 
