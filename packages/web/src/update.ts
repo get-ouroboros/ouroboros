@@ -39,7 +39,8 @@ go.addEventListener("click", () => latest && void install(latest));
 const row = el("div", s.row);
 row.append(link, go);
 const hint = el("p", s.hint);
-section.append(head, status, bar, row, hint);
+const ready = el("p", s.ready);
+section.append(head, status, bar, ready, row, hint);
 
 /** The section's element, for the Settings dialog to place. */
 export const updateSection = () => section;
@@ -81,6 +82,10 @@ export function renderUpdate(m: UpdateMessage) {
 			bar.value = i.received;
 		} else bar.removeAttribute("value"); // indeterminate
 	}
+
+	// Stays while a newer download runs (the bar above it); there is no button, /restart is the way in.
+	ready.hidden = !u.downloaded;
+	ready.textContent = u.downloaded ? `v${u.downloaded} downloaded${u.installing ? "" : " — send /restart to switch to it."}` : "";
 
 	const a = i ? undefined : u.available;
 	row.hidden = !a || !(a.url || a.installable);

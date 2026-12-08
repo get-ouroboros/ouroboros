@@ -153,7 +153,8 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			setVersion(m.version);
 			break;
 		case "restartable":
-			store.restartable = true;
+			store.restartable = m.available !== false;
+			store.restartVersion = m.version;
 			checkBoot(m.boot);
 			break;
 		case "update":
@@ -254,6 +255,7 @@ if (token) {
 		open: () => {
 			// The server may have restarted without onRestart; a restartable one says so again right away.
 			store.restartable = false;
+			store.restartVersion = undefined;
 			// A live server sends the remote message right after; without it the badge from before is stale.
 			renderRemote(undefined);
 			send({ type: "listModels" });

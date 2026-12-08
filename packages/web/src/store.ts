@@ -24,8 +24,10 @@ export type ServerMessage =
 	| { type: "remoteEnabled"; url?: string; error?: string; id?: string }
 	| { type: "remoteDisabled"; error?: string; id?: string }
 	| { type: "restarted"; error?: string; id?: string }
-	/** Sent on connect when the server handles /restart (ServerOptions.onRestart); boot is the process's id. */
-	| { type: "restartable"; boot: string }
+	/** Sent on connect when the server handles /restart (ServerOptions.onRestart), and again whenever `available` or
+	 *  `version` changes; boot is the process's id. `available`: whether to offer /restart now (an older server omits it:
+	 *  treat as true). `version`: the downloaded update a restart switches to. */
+	| { type: "restartable"; boot: string; available?: boolean; version?: string }
 	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. */
 	| { type: "remote"; url?: string }
 	| SettingsMessage
@@ -41,8 +43,10 @@ export const store = {
 	settings: null as Settings | null,
 	/** How many sessions were working in the last "sessions" message. */
 	busySessions: 0,
-	/** The server handles /restart (from its last "restartable" message). */
+	/** The page offers /restart: the server handles it and says it is available now (from its last "restartable" message). */
 	restartable: false,
+	/** The downloaded update version a restart switches to (the last "restartable" message's `version`), if any. */
+	restartVersion: undefined as string | undefined,
 };
 
 /** A role's label from the session state (e.g. "Builder"), else its id capitalised. */

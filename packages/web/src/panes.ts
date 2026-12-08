@@ -1922,7 +1922,7 @@ function failNote(note: HTMLElement, text: string) {
 
 /** /restart: the server restarts; the socket then reconnects to the new process and the page reloads. */
 async function restartHarness(log: HTMLElement, command: string) {
-	const { note, error } = await runCommand<Extract<ServerMessage, { type: "restarted" }>>(log, command, "Restarting…", { type: "restart" }, 300_000);
+	const { note, error } = await runCommand<Extract<ServerMessage, { type: "restarted" }>>(log, command, store.restartVersion ? `Restarting into v${store.restartVersion}…` : "Restarting…", { type: "restart" }, 300_000);
 	if (error) failNote(note, `Restart failed: ${error}`);
 }
 

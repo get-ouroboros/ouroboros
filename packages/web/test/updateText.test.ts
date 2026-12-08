@@ -30,3 +30,12 @@ test("badgeLabel", () => {
 	expect(badgeLabel({ ...base, available: { version: "1.1.0", installable: true } })).toBe("Update available");
 	expect(badgeLabel({ ...base, installing: { phase: "verifying" } })).toBe("Updating…");
 });
+
+test("a downloaded update shows as ready, in the status line and the badge", () => {
+	const now = 1_000_000;
+	const u = { current: "0.21.0", mode: "binary" as const, downloaded: "0.22.0", checkedAt: now - 300_000 };
+	expect(statusText(u, now)).toBe("v0.22.0 ready · checked 5 minutes ago");
+	expect(badgeLabel(u)).toBe("Update ready");
+	expect(badgeLabel({ ...u, installing: { phase: "downloading" } })).toBe("Updating…");
+	expect(badgeLabel({ ...u, downloaded: undefined, available: { version: "0.23.0", installable: true } })).toBe("Update available");
+});

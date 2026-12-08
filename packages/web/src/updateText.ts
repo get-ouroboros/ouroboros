@@ -34,11 +34,13 @@ export function statusText(u: UpdateStatus, now = Date.now()): string {
 	if (u.checking) return "Checking…";
 	if (u.error) return u.error;
 	if (u.available) return u.mode === "source" ? `${u.available.version} has new commits` : `v${u.available.version} is available`;
+	if (u.downloaded) return `v${u.downloaded} ready${u.checkedAt ? ` · checked ${relativeTime(u.checkedAt, now)}` : ""}`;
 	return u.checkedAt ? `Up to date · checked ${relativeTime(u.checkedAt, now)}` : "Not checked yet";
 }
 
-/** The sidebar pill's label: shown while an update is installing or available. */
+/** The sidebar pill's label: shown while an update is installing, downloaded (waiting for /restart) or available. */
 export function badgeLabel(u: UpdateStatus): string | undefined {
 	if (u.installing) return "Updating…";
+	if (u.downloaded) return "Update ready";
 	return u.available ? "Update available" : undefined;
 }
