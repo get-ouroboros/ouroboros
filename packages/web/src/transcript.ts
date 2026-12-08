@@ -139,7 +139,7 @@ function streamInto(t: StreamTarget, kind: "text" | "thinking" | "narration", te
 		} else {
 			// Agent prose sits in a message wrapper that carries its hover actions (Copy).
 			const prose = el("div", css.text);
-			const node = el("div", css.msg);
+			const node = el("div", `${css.msg} ${css.prose}`);
 			node.append(prose, msgActions(() => streamedText(prose)));
 			t.box.append(enter(node));
 			t.block = prose;
