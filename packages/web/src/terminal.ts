@@ -389,7 +389,8 @@ export function initTerminal() {
 			if (!isToggleKey(ev) || ev.isComposing || document.querySelector("dialog[open]")) return;
 			ev.preventDefault();
 			ev.stopPropagation();
-			void setOpen(!isOpen);
+			// A held key repeats: one toggle per press (the repeats are still swallowed, so the browser doesn't act on them).
+			if (!ev.repeat) void setOpen(!isOpen);
 		},
 		true,
 	);
