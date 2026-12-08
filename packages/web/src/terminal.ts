@@ -10,6 +10,7 @@ import { primaryPane } from "./panes.ts";
 import { pref, storageKey } from "./store.ts";
 import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
 import s from "./terminal.module.css";
+import { isClearKey, isToggleKey } from "./terminalKeys.ts";
 
 const openPref = pref("ouroboros.terminal", "closed", ["open", "closed"]);
 const HEIGHT_KEY = storageKey("ouroboros.terminalHeight");
@@ -157,7 +158,7 @@ function ensureTerm(): Promise<void> {
 		x.loadAddon(f);
 		x.open(host);
 		x.attachCustomKeyEventHandler((ev) => {
-			// Ctrl+` toggles the panel (see initTerminal); keep it from reaching the shell as a NUL byte.
+			// Ctrl+` and Cmd+J toggle the panel (see initTerminal); keep them from reaching the shell (Ctrl+` as a NUL byte).
 			if (isToggleKey(ev)) return false;
 			// Cmd+K clears the screen and scrollback as in Terminal.app and VS Code, keeping the prompt line; the browser
 			// would otherwise take it (Firefox focuses its search bar). Local to this view: the shell isn't told, and the
@@ -282,11 +283,6 @@ export async function runInTerminal(command: string, submit = true) {
 	term.focus();
 }
 
-const isToggleKey = (ev: KeyboardEvent) => ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && (ev.key === "`" || ev.code === "Backquote");
-/** Cmd+K. ev.key follows the layout (AZERTY, Dvorak); off Latin layouts (Cyrillic, Greek) fall back to the physical key. */
-const isClearKey = (ev: KeyboardEvent) =>
-	ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.isComposing && (ev.key.toLowerCase() === "k" || (!/^[a-z]$/i.test(ev.key) && ev.code === "KeyK"));
-
 /** Drag the top edge to resize; arrow keys on the focused handle too. */
 function initResize(handle: HTMLElement) {
 	handle.addEventListener("pointerdown", (ev) => {
@@ -375,7 +371,8 @@ export function initTerminal() {
 
 	toggle = el("button", `${ui.ghost} ${s.toggle}`);
 	toggle.type = "button";
-	toggle.title = "Terminal (Ctrl+`)";
+	toggle.title = "Terminal (Ctrl+` or Cmd+J)";
+	toggle.setAttribute("aria-keyshortcuts", "Control+` Meta+J");
 	toggle.setAttribute("aria-controls", "terminal");
 	toggle.setAttribute("aria-expanded", "false");
 	toggle.append(icon({ d: "M2.5 3.5h11v9h-11zM5 6.5l2 1.5-2 1.5M8.5 10h2.5" }), el("span", null, "Terminal"));
@@ -386,7 +383,7 @@ export function initTerminal() {
 	document.addEventListener(
 		"keydown",
 		(ev) => {
-			if (!isToggleKey(ev) || ev.isComposing || document.querySelector("dialog[open]")) return;
+			if (!isToggleKey(ev) || document.querySelector("dialog[open]")) return;
 			ev.preventDefault();
 			ev.stopPropagation();
 			// A held key repeats: one toggle per press (the repeats are still swallowed, so the browser doesn't act on them).
