@@ -391,7 +391,7 @@ test("outstandingQuestions wires submit_question and cancel_question: server, ho
 		askPermission: async () => {
 			throw new Error("must not ask");
 		},
-		outstandingQuestions: { submit: () => "oq_abc", cancel: (id) => (cancelled.push(id), true) },
+		outstandingQuestions: { submit: () => "oq_abc", cancel: (id) => (cancelled.push(id), "queued" as const) },
 	}).options();
 	type Tools = Record<string, { handler: (a: unknown, e: unknown) => Promise<unknown> }>;
 	const tools = (o.mcpServers![QUESTION_SERVER] as unknown as { instance: Record<string, Tools> }).instance["_registeredTools"]!;

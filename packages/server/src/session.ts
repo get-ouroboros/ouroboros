@@ -242,6 +242,9 @@ export class Session {
 	/** "Outstanding questions" blocks not yet answered or dismissed, by event id. Kept apart from the log, so a block
 	 *  trimmed from it (historyLimit) can still be resolved from a tab that shows it. */
 	private openOutstanding = new Map<string, Role>();
+	/** The ids of the not yet withdrawn questions of each open block (those that have one), by block id. Apart from the
+	 *  log like openOutstanding; a block whose set empties (every question withdrawn) is closed. */
+	private openQuestionIds = new Map<string, Set<string>>();
 	private modelCache: Partial<Record<BackendKind, ModelInfo[]>> = {};
 	private listeners = new Set<(e: SessionEvent) => void>();
 	private log: SessionEvent[] = [];
@@ -389,11 +392,12 @@ export class Session {
 			} else if (e.type === "permission-resolved" || e.type === "question-resolved") pending.delete(e.id);
 			else if (e.type === "outstanding-questions" && e.id) {
 				this.openOutstanding.set(e.id, e.role);
+				this.openQuestionIds.set(e.id, new Set(e.questions.flatMap((q) => (q.id ? [q.id] : []))));
 				this.outstandingSeq = Math.max(this.outstandingSeq, idNumber(e.id));
 			} else if (e.type === "outstanding-resolved") {
-				this.openOutstanding.delete(e.id);
+				this.closeOutstanding(e.id);
 				this.outstandingSeq = Math.max(this.outstandingSeq, idNumber(e.id));
-			}
+			} else if (e.type === "outstanding-withdrawn") this.dropQuestionId(e.id, e.question);
 			else if (e.type === "user" && e.source === "steer") this.steerSeq = Math.max(this.steerSeq, idNumber(e.id));
 			else if (e.type === "user" && e.source === "chat" && e.mid) this.msgSeq = Math.max(this.msgSeq, idNumber(e.mid));
 			else if (e.type === "agent" && e.event.type === "tool") {
@@ -589,9 +593,17 @@ export class Session {
 				},
 				cancel: (id) => {
 					const i = this.outstanding.findIndex((e) => e.id === id && e.q.role === role);
-					if (i < 0) return false;
-					this.outstanding.splice(i, 1);
-					return true;
+					if (i >= 0) {
+						this.outstanding.splice(i, 1);
+						return "queued";
+					}
+					for (const [block, ids] of this.openQuestionIds) {
+						if (this.openOutstanding.get(block) !== role || !ids.has(id)) continue;
+						this.emit({ type: "outstanding-withdrawn", role, id: block, question: id });
+						this.dropQuestionId(block, id);
+						return "shown";
+					}
+					return false;
 				},
 			},
 			suggestSessions: true,
@@ -802,19 +814,32 @@ export class Session {
 	private flushQuestions(): void {
 		if (this.busy || !this.outstanding.length) return;
 		const byPane = new Map<Role, OutstandingQuestion[]>();
-		for (const { q } of this.outstanding.splice(0)) byPane.set(q.role, [...(byPane.get(q.role) ?? []), q]);
+		for (const { id, q } of this.outstanding.splice(0)) byPane.set(q.role, [...(byPane.get(q.role) ?? []), { ...q, id }]);
 		for (const [role, questions] of byPane) {
 			const id = `o${++this.outstandingSeq}`;
 			this.openOutstanding.set(id, role);
+			this.openQuestionIds.set(id, new Set(questions.flatMap((q) => (q.id ? [q.id] : []))));
 			this.emit({ type: "outstanding-questions", role, questions, id });
 		}
+	}
+
+	private closeOutstanding(id: string): void {
+		this.openOutstanding.delete(id);
+		this.openQuestionIds.delete(id);
+	}
+
+	/** A question of an open block was withdrawn: the block closes when none is left. */
+	private dropQuestionId(block: string, question: string): void {
+		const ids = this.openQuestionIds.get(block);
+		if (!ids?.delete(question) || ids.size) return;
+		this.closeOutstanding(block);
 	}
 
 	/** Mark an "Outstanding questions" block answered or dismissed. A no-op when it is unknown, belongs to another pane
 	 *  or is already resolved, so a second tab's click does nothing. */
 	resolveOutstanding(role: Role, id: string, answered: boolean): void {
 		if (this.openOutstanding.get(id) !== role) return;
-		this.openOutstanding.delete(id);
+		this.closeOutstanding(id);
 		this.emit({ type: "outstanding-resolved", role, id, answered });
 	}
 
@@ -917,8 +942,8 @@ export class Session {
 		const before = this.log.slice(0, i);
 		const kept = new Set(before.flatMap((e) => (e.type === "outstanding-questions" && e.id ? [e.id] : [])));
 		const keep = (e: SessionEvent) =>
-			e.type === "outstanding-resolved" && gone.has(e.role) ? kept.has(e.id) : "role" in e && e.role !== undefined ? !gone.has(e.role) : e.type === "permission-resolved" || e.type === "question-resolved";
-		for (const e of this.log.slice(i + 1)) if (e.type === "outstanding-questions" && gone.has(e.role) && e.id) this.openOutstanding.delete(e.id);
+			(e.type === "outstanding-resolved" || e.type === "outstanding-withdrawn") && gone.has(e.role) ? kept.has(e.id) : "role" in e && e.role !== undefined ? !gone.has(e.role) : e.type === "permission-resolved" || e.type === "question-resolved";
+		for (const e of this.log.slice(i + 1)) if (e.type === "outstanding-questions" && gone.has(e.role) && e.id) this.closeOutstanding(e.id);
 		this.log = [...before, ...this.log.slice(i + 1).filter(keep)];
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));
 		for (const r of gone) {
@@ -1444,7 +1469,7 @@ export class Session {
 			const { checkpoints: _old, ...base } = e;
 			return Object.keys(rest).length ? { ...base, checkpoints: rest } : base;
 		});
-		for (const [id, role] of this.openOutstanding) if (role === r) this.openOutstanding.delete(id);
+		for (const [id, role] of this.openOutstanding) if (role === r) this.closeOutstanding(id);
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));
 		this.emit({ type: "cleared", role: r });
 		this.emit({ type: "info", role: r, text: FRESH_CONVERSATION_TEXT });

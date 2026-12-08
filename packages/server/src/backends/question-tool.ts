@@ -31,22 +31,23 @@ const shape = {
 };
 
 const CANCEL_DESCRIPTION =
-	"Withdraw a question you queued with submit_question, by the id it returned. It only works on a question the user " +
-	"has not been shown yet (they see queued questions once the loop or turn finishes); use it when you found the " +
-	"answer yourself.";
+	"Withdraw a question you queued with submit_question, by the id it returned. It works on a queued question " +
+	"and on one the user is already shown that they have not answered or dismissed yet (it is then marked withdrawn); " +
+	"use it when you found the answer yourself.";
 
 export const QUEUED_TEXT = (id: string) =>
 	`Question queued (id: ${id}); the user will see it when the work finishes. Continue with your best judgment. ` +
 	"If you later no longer need the answer, withdraw it with cancel_question.";
 export const CANCELLED_TEXT = "Question withdrawn; the user will not see it.";
-export const NOT_CANCELLED_TEXT = "Question not withdrawn: no queued question has that id, or it was already shown to the user.";
+export const CANCELLED_SHOWN_TEXT = "Question withdrawn; it is marked withdrawn where the user sees it.";
+export const NOT_CANCELLED_TEXT = "Question not withdrawn: no question has that id, or the user already answered or dismissed it.";
 
 /** The question key a call is matched by when the CLI sent no tool_use id: the trimmed question. */
 const keyOf = (i: unknown) => String((i as { question?: unknown } | null)?.question ?? "").trim();
 
 /** The tool for one backend: `hook` (register with matcher QUESTION_TOOL; notes which subagent calls) and `server()`
  *  (a fresh in-process MCP server per query). Each queued question goes to `onQuestion` with its subagent, if any. */
-export function questionTools(onQuestion: (q: Omit<OutstandingQuestion, "role">) => string, onCancel: (id: string) => boolean) {
+export function questionTools(onQuestion: (q: Omit<OutstandingQuestion, "role">) => string, onCancel: (id: string) => "queued" | "shown" | false) {
 	const callers = new ToolCallers(QUESTION_TOOL, keyOf);
 	const submit = tool("submit_question", DESCRIPTION, shape, async (args, extra) => {
 		const question = keyOf(args);
@@ -68,8 +69,9 @@ export function questionTools(onQuestion: (q: Omit<OutstandingQuestion, "role">)
 	});
 	const cancel = tool("cancel_question", CANCEL_DESCRIPTION, { id: z.string().describe("The id submit_question returned") }, async (args) => {
 		const id = args.id.trim();
-		if (!id || !onCancel(id)) return { content: [{ type: "text", text: NOT_CANCELLED_TEXT }], isError: true };
-		return { content: [{ type: "text", text: CANCELLED_TEXT }] };
+		const result = id ? onCancel(id) : false;
+		if (!result) return { content: [{ type: "text", text: NOT_CANCELLED_TEXT }], isError: true };
+		return { content: [{ type: "text", text: result === "shown" ? CANCELLED_SHOWN_TEXT : CANCELLED_TEXT }] };
 	});
 	return {
 		hook: callers.hook,

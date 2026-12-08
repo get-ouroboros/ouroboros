@@ -97,6 +97,9 @@ type SessionEventBody =
 	 *  finished; one event per pane. id: set on events emitted since blocks could be resolved (older history lacks
 	 *  it), matched by outstanding-resolved. */
 	| { type: "outstanding-questions"; role: Role; questions: OutstandingQuestion[]; id?: string }
+	/** The agent withdrew the question with this id (OutstandingQuestion.id) from the open block `id` with
+	 *  cancel_question. When every question of a block is withdrawn the block is closed (no outstanding-resolved). */
+	| { type: "outstanding-withdrawn"; role: Role; id: string; question: string }
 	/** The user answered (answered: true) or dismissed the outstanding-questions block with this id. */
 	| { type: "outstanding-resolved"; role: Role; id: string; answered: boolean }
 	| { type: "permission"; id: string; role: Role; tool: string; summary: string; detail?: string; agent?: PermissionAgent }

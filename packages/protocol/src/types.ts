@@ -245,6 +245,8 @@ export interface FeedbackEntry extends FeedbackReport {
 
 /** A question an agent left for the user with the submit_question tool; shown once the loop (or turn) finishes. */
 export interface OutstandingQuestion {
+	/** The id submit_question returned (what cancel_question takes); absent in sessions saved before withdrawing. */
+	id?: string;
 	question: string;
 	/** Why the agent asks, or what it assumed meanwhile. */
 	context?: string;
@@ -319,9 +321,9 @@ export interface BackendOptions {
 	listFeedback?: () => FeedbackEntry[] | Promise<FeedbackEntry[]>;
 	/** Turns on the submit_question and cancel_question tools (Claude only). `submit` is called when the agent (or a
 	 *  subagent) queues a question and returns the id it was queued under; `cancel` is called when the agent withdraws
-	 *  one by that id, and returns false when the id is unknown, belongs to another pane or the question was already
-	 *  shown to the user. */
-	outstandingQuestions?: { submit: (q: OutstandingQuestion) => string; cancel: (id: string) => boolean };
+	 *  one by that id: "queued" when it had not been shown yet, "shown" when it was withdrawn from an open block, false
+	 *  when the id is unknown, belongs to another pane or the user already answered or dismissed it. */
+	outstandingQuestions?: { submit: (q: OutstandingQuestion) => string; cancel: (id: string) => "queued" | "shown" | false };
 	/** Turns on the suggest_new_session tool (Claude only): the agent can offer the user a new session with a prompt
 	 *  of its writing as the first message. Each call comes back as a `suggestion` event in the turn's stream. */
 	suggestSessions?: boolean;
