@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "packages/web/test/markdown.test.ts"
+        ],
+        "createdAt": "2026-12-08T14:54:59.751Z",
+        "reason": "agent triage: '<img>' appears only in a unit-test title asserting the markdown renderer never emits <img>; no markup is shipped"
+      }
+    ]
+  }
+}
