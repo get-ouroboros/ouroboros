@@ -84,7 +84,7 @@ describe("inline code spans", () => {
 		const md =
 			'Have `storageKey` strip a leading `"ouroboros."` for non-default apps (`APP_ID === "ouroboros" ? key : `${APP_ID}.${key.replace(/^ouroboros\\./, "")}``), drop the `APP_ID` and `DEFAULT_APP` exports from `store.ts`.';
 		expect(render(md)).toBe(
-			'<p>Have <code>storageKey</code> strip a leading <code>"ouroboros."</code> for non-default apps (<code>APP_ID === "ouroboros" ? key : </code>${APP_ID}.${key.replace(/^ouroboros\\./, "")}``), drop the <code>APP_ID</code> and <code>DEFAULT_APP</code> exports from <code>store.ts</code>.</p>',
+			'<p>Have <code>storageKey</code> strip a leading <code>"ouroboros."</code> for non-default apps (<code>APP_ID === "ouroboros" ? key : </code>${APP_ID}.${key.replace(/^ouroboros./, "")}``), drop the <code>APP_ID</code> and <code>DEFAULT_APP</code> exports from <code>store.ts</code>.</p>',
 		);
 	});
 
@@ -113,6 +113,17 @@ describe("inline code spans", () => {
 	test("an escaped span still streaming renders as CommonMark until it closes", () => {
 		expect(render("a `x = \\`y")).toBe("<p>a <code>x = \\</code>y</p>");
 		expect(render("a `x = \\`y\\``")).toBe("<p>a <code>x = `y`</code></p>");
+	});
+
+	test("an escaped backtick outside a span is a literal backtick, not an opener", () => {
+		const md = "the terminal already toggles with Ctrl+\\` in `packages/web/src/terminal.ts`, so I'll make that toggle respond to Cmd+J.";
+		expect(render(md)).toBe(
+			"<p>the terminal already toggles with Ctrl+` in <code>packages/web/src/terminal.ts</code>, so I'll make that toggle respond to Cmd+J.</p>",
+		);
+		expect(render("press \\` then `x`")).toBe("<p>press ` then <code>x</code></p>");
+		// An escaped backslash leaves the backtick unescaped; CommonMark shows one backslash.
+		expect(render("a \\\\`b` c")).toBe("<p>a \\<code>b</code> c</p>");
+		expect(render("| key | file |\n| --- | --- |\n| Ctrl+\\` | `a|b` |")).toContain("<td>Ctrl+`</td><td><code>a|b</code></td>");
 	});
 
 	test("other inline markup still works around code", () => {
@@ -201,5 +212,170 @@ describe("shell code blocks", () => {
 			setCommandRunner(undefined);
 		}
 		expect(render("```bash\necho hi\n```")).toBe("<pre>echo hi</pre>");
+	});
+});
+
+/** A rendered table from its <tbody> on. */
+const tableBody = (md: string) => {
+	const out = render(md);
+	return out.slice(out.indexOf("<tbody>"));
+};
+
+describe("markdown-it rendering", () => {
+	test("backslash escapes give literal * and _", () => {
+		expect(render("a \\*b\\* and \\_c\\_")).toBe("<p>a *b* and _c_</p>");
+	});
+
+	test("emphasis nests", () => {
+		expect(render("**bold *and italic***")).toBe("<p><strong>bold <em>and italic</em></strong></p>");
+		expect(render("*a **b** c*")).toBe("<p><em>a <strong>b</strong> c</em></p>");
+		expect(render("~~gone~~")).toBe("<p><del>gone</del></p>");
+	});
+
+	test("link targets may hold parentheses", () => {
+		const tree = renderTree("[x](https://en.wikipedia.org/wiki/Foo_(bar))");
+		const a = (tree.children[0] as Elem).children[0] as Elem;
+		expect(a).toBeInstanceOf(Anchor);
+		expect((a as unknown as { href: string }).href).toBe("https://en.wikipedia.org/wiki/Foo_(bar)");
+		expect(a.out).toBe("<a>x</a>");
+	});
+
+	test("only http(s) links are anchors; file links are spans; bare URLs autolink", () => {
+		expect(render("[x.ts](file:///x.ts)")).toBe("<p><span>x.ts</span></p>");
+		expect(render("see https://example.com/a?b=1.")).toBe("<p>see <a>https://example.com/a?b=1</a>.</p>");
+		expect(render("[**b** `c`](https://e.com)")).toBe("<p><a><strong>b</strong> <code>c</code></a></p>");
+	});
+
+	test("file names are not linkified", () => {
+		expect(render("edit README.md and markdown.ts or www.example.com")).toBe("<p>edit README.md and markdown.ts or www.example.com</p>");
+	});
+
+	test("images render as links, never <img>", () => {
+		expect(render("![a cat](https://e.com/c.png)")).toBe("<p><a>a cat</a></p>");
+		expect(render("![local](file:///c.png)")).toBe("<p><span>local</span></p>");
+	});
+
+	test("raw HTML is shown as text", () => {
+		expect(render("<b>x</b> <script>alert(1)</script>")).toBe("<p><b>x</b> <script>alert(1)</script></p>");
+		expect(render("<div>\nhi\n</div>")).toBe("<p><div><br></br>hi<br></br></div></p>");
+	});
+
+	test("no setext headings; a rule follows a paragraph", () => {
+		expect(render("a\n-")).toBe("<p>a<br></br>-</p>");
+		expect(render("text\n---")).toBe("<p>text</p><hr></hr>");
+	});
+
+	test("headings render two levels lower, capped at h6", () => {
+		expect(render("# a\n## b\n###### c")).toBe("<h3>a</h3><h4>b</h4><h6>c</h6>");
+	});
+
+	test("indented text is a paragraph, not code", () => {
+		expect(render("    four spaces")).toBe("<p>four spaces</p>");
+	});
+
+	test("a bullet character starts a list item, except inside a fence", () => {
+		expect(render("Intro:\n• one\n  • two\n• three")).toBe("<p>Intro:</p><ul><li>one<ul><li>two</li></ul></li><li>three</li></ul>");
+		expect(render("```\n• keep\n```\n• x")).toBe("<pre>• keep</pre><ul><li>x</li></ul>");
+	});
+
+	test("a code span with a pipe stays in its table cell", () => {
+		expect(render("| a | b |\n|---|---|\n| `string | null` | x |")).toBe(
+			"<div><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><code>string | null</code></td><td>x</td></tr></tbody></table></div>",
+		);
+	});
+
+	test("table alignment", () => {
+		const th = ((renderTree("| a | b |\n|:-:|--:|\n| 1 | 2 |").children[0] as Elem).children[0] as Elem).children[0] as Elem;
+		const cells = (th.children[0] as Elem).children as Elem[];
+		expect(cells.map((c) => c.style.textAlign)).toEqual(["center", "right"]);
+	});
+
+	test("hex colour code spans get a swatch", () => {
+		const code = ((renderTree("`#fa0`").children[0] as Elem).children[0] as Elem).children as Elem[];
+		expect(code).toHaveLength(2);
+		expect((code[0] as Elem).style.backgroundColor).toBe("#fa0");
+	});
+
+	test("blockquotes and hard breaks", () => {
+		expect(render("> a\n> b")).toBe("<blockquote><p>a<br></br>b</p></blockquote>");
+	});
+
+	test("an ordered list keeps its start", () => {
+		const ol = renderTree("3. a\n4. b").children[0] as unknown as OList & { start: number };
+		expect(ol.start).toBe(3);
+	});
+
+	test("a closed shell fence inside a list item still gets buttons", () => {
+		setCommandRunner(() => {});
+		try {
+			expect(render("1. Run:\n   ```bash\n   ls\n   ```\n2. Done")).toBe(
+				"<ol><li>Run:<div><pre>ls</pre><div><button>Paste</button><button>Run</button></div></div></li><li>Done</li></ol>",
+			);
+			expect(render("1. Run:\n   ```bash\n   ls")).toBe("<ol><li>Run:<pre>ls</pre></li></ol>");
+			expect(render("> ```sh\n> ls\n> ```")).toContain("<button>");
+			expect(render("```sh\nls\n``")).toBe("<pre>ls\n``</pre>");
+		} finally {
+			setCommandRunner(undefined);
+		}
+	});
+
+	test("a fence stays unclosed until a real closing fence", () => {
+		setCommandRunner(() => {});
+		try {
+			expect(render("```bash\necho hi\n> ```")).toBe("<pre>echo hi\n> ```</pre>");
+			expect(render("```bash\necho hi\n    ```")).toBe("<pre>echo hi\n    ```</pre>");
+			expect(render("```bash\r\necho hi\r\n```")).toContain("<button>");
+		} finally {
+			setCommandRunner(undefined);
+		}
+	});
+
+	test("bullets follow markdown-it's fences, and work in quotes", () => {
+		expect(render("```markdown\n> ```\n```\n• after")).toBe("<pre>> ```</pre><ul><li>after</li></ul>");
+		expect(render("> ```\n> code\n\n• after")).toBe("<blockquote><pre>code</pre></blockquote><ul><li>after</li></ul>");
+		expect(render("    ```\n• after")).toBe("<p>```</p><ul><li>after</li></ul>");
+		expect(render("> • one\n> • two")).toBe("<blockquote><ul><li>one</li><li>two</li></ul></blockquote>");
+	});
+
+	test("table code-span pipes: CRLF, unmatched runs, escapes and template literals", () => {
+		expect(tableBody("| a | b |\r\n|---|---|\r\n| `x | y` | z |")).toBe("<tbody><tr><td><code>x | y</code></td><td>z</td></tr></tbody></table></div>");
+		// An unmatched run is literal as a whole: its second backtick doesn't open a span across the cell separator.
+		expect(tableBody("| a | b |\n|---|---|\n| ``x | `y` |")).toBe("<tbody><tr><td>``x</td><td><code>y</code></td></tr></tbody></table></div>");
+		expect(tableBody("| a | b |\n|---|---|\n| \\\\`x|y` | ok |")).toBe("<tbody><tr><td>\\<code>x|y</code></td><td>ok</td></tr></tbody></table></div>");
+		expect(tableBody("| a | b |\n|---|---|\n| `s = \\`x|y\\`` | ok |")).toBe("<tbody><tr><td><code>s = `x|y`</code></td><td>ok</td></tr></tbody></table></div>");
+		expect(tableBody("- list\n\n  | a | b |\n  |---|---|\n  | `x | y` | z |")).toBe(
+			"<tbody><tr><td><code>x | y</code></td><td>z</td></tr></tbody></table></div></li></ul>",
+		);
+	});
+
+	test("fences inside • lists are found after the bullets become list items", () => {
+		expect(render("• One:\n    ```bash\n    • keep me\n    ```")).toBe("<ul><li>One:<pre>• keep me</pre></li></ul>");
+		expect(render("• One:\n  • Two:\n    ```md\n    | a | b |\n    |---|---|\n    | `x|y` | z |\n    ```")).toBe(
+			"<ul><li>One:<ul><li>Two:<pre>| a | b |\n|---|---|\n| `x|y` | z |</pre></li></ul></li></ul>",
+		);
+		expect(render("• ```bash\n  • keep\n  ```")).toBe("<ul><li><pre>• keep</pre></li></ul>");
+	});
+
+	test("only markdown-it's table rows get code-span pipes escaped", () => {
+		expect(render("| a | b |\n|---|---|\n| 1 | 2 |\n- type `string | null`")).toContain("<ul><li>type <code>string | null</code></li></ul>");
+		expect(render("| a | b |\n|---|---|\n# Heading `a | b`")).toContain("<h3>Heading <code>a | b</code></h3>");
+		expect(render("| a | b | c |\n|---|---|\n| `x | y` | z |")).toContain("<code>x | y</code>");
+		expect(render("| `a | b` | c |\n|---|---|\n| 1 | 2 |")).toContain("<th><code>a | b</code></th><th>c</th>");
+		// A rule (or one still streaming) under a code-span pipe is not a table divider.
+		expect(render("returns `string | null`\n---")).toBe("<p>returns <code>string | null</code></p><hr></hr>");
+		expect(render("returns `string | null`\n--")).toBe("<p>returns <code>string | null</code><br></br>--</p>");
+	});
+
+	test("images inside links don't nest links; an image without alt text shows its URL", () => {
+		expect(render("[![badge](https://img.com/a.png)](https://example.com)")).toBe("<p><a>badge</a></p>");
+		expect(render("![](https://img.com/a.png)")).toBe("<p><a>https://img.com/a.png</a></p>");
+	});
+
+	test("an escaped backtick right before a template-literal span", () => {
+		expect(render("a \\``x = \\`y\\`` c")).toBe("<p>a `<code>x = `y`</code> c</p>");
+	});
+
+	test("a loose list item keeps its first paragraph bare, later ones as <p>", () => {
+		expect(render("- a\n\n  b\n\n- c")).toBe("<ul><li>a<p>b</p></li><li>c</li></ul>");
 	});
 });
