@@ -14,6 +14,7 @@
     "test": "bun test",
     "prestart": "bun run build",
     "start": "bun src/index.ts",
+    "install-dev": "bun scripts/install-dev.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p packages/web",
     "version:set": "bun scripts/set-version.ts",
     "publish:packages": "bun scripts/publish-packages.ts",

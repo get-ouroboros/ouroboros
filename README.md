@@ -33,6 +33,7 @@ Full documentation is at <https://get-ouroboros.github.io/>:
 bun install
 bun run build
 bun run test
+bun run install-dev   # put a dev `ouroboros` on PATH
 bun run docs:dev   # the documentation site
 ```
 
