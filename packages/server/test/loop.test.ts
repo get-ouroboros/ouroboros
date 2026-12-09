@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { isNoSuggestions, NO_SUGGESTIONS, runLoop } from "../src/loop.ts";
+import { isNoSuggestions, NO_SUGGESTIONS, reviewPrompt, runLoop } from "../src/loop.ts";
+import { DESIGN_CHECK } from "../src/review-criteria.ts";
 import type { AgentEvent, Role } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -130,6 +131,10 @@ test("isNoSuggestions is tolerant but not fooled by long replies", () => {
 	expect(isNoSuggestions("Looks good. NO_SUGGESTIONS")).toBe(true);
 	expect(isNoSuggestions(`1. ${"a".repeat(400)}\nOtherwise NO_SUGGESTIONS`)).toBe(false);
 	expect(isNoSuggestions("1. Remove foo")).toBe(false);
+});
+
+test("every review round asks about layer boundaries and illegal states", () => {
+	for (const round of [1, 2]) expect(reviewPrompt(round, "task", "done")).toContain(DESIGN_CHECK);
 });
 
 describe("runLoop after the reviewer was cleared", () => {

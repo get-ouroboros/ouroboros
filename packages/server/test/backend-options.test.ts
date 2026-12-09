@@ -10,6 +10,7 @@ import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_TOOL } 
 import { SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL } from "../src/backends/suggest-tool.ts";
 import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER } from "../src/backends/question-tool.ts";
 import { WAIT_NOTE } from "../src/backends/wait-tool.ts";
+import { DESIGN_CHECK } from "../src/review-criteria.ts";
 import { createBackend } from "../src/backends/index.ts";
 import { compileEntrySource } from "../src/compile-entry.ts";
 
@@ -79,6 +80,7 @@ test("the read-only simplifier may spawn read-only reviewer subagents; a side ch
 	const reviewer = simplifier.agents!.reviewer!.prompt;
 	expect(reviewer).toMatch(/correctness[\s\S]*simplifications/);
 	expect(reviewer).toMatch(/Never edit files/);
+	expect(reviewer).toContain(DESIGN_CHECK);
 	expect(simplifier.hooks?.PreToolUse?.find((m) => m.matcher === "^(Agent|Task)$")?.hooks).toEqual([reviewerOnly]);
 	const side = new Probe({ ...base, readOnly: true, side: true }).options();
 	expect(side.tools).not.toContain("Agent");

@@ -3,7 +3,7 @@
 
 import { NO_SUGGESTIONS } from "@get-ouroboros/ouroboros-protocol/events";
 import type { AgentEvent, Backend, Role, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
-import { CORRECTNESS_CHECK } from "./review-criteria.ts";
+import { CORRECTNESS_CHECK, DESIGN_CHECK } from "./review-criteria.ts";
 
 export { NO_SUGGESTIONS };
 
@@ -89,7 +89,7 @@ export function reviewPrompt(round: number, task: string | undefined, builderMes
 			message,
 			`Don't rely on that summary. Inspect the actual files and the diff (git status / git diff, if this is a git repository) yourself.`,
 		];
-	return [...head, correctness, criteria, structure, format].join("\n\n");
+	return [...head, correctness, criteria, structure, DESIGN_CHECK, format].join("\n\n");
 }
 
 export function applyPrompt(suggestions: string): string {

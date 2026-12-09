@@ -19,7 +19,7 @@ import { parseClaudeUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/
 import { runWithFallback } from "./fallback.ts";
 import { isReadOnlyCommand, readOnlyCommandPolicy } from "./read-only.ts";
 import { type ReadOnlySandbox, readOnlySandbox, sandboxAvailable } from "./sandbox.ts";
-import { CORRECTNESS_CHECK } from "../review-criteria.ts";
+import { CORRECTNESS_CHECK, DESIGN_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { type SessionSuggestion, SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL, suggestHook, suggestServer } from "./suggest-tool.ts";
@@ -73,7 +73,8 @@ const REVIEWER: AgentDefinition = {
 		`Pass 1, correctness: ${CORRECTNESS_CHECK}\n\n` +
 		"Pass 2, only after pass 1: look for simplifications that keep the behaviour the same: duplication, dead code, " +
 		"needless indirection, code that could reuse an existing helper. Report each with its file and line and the " +
-		"change to make. Don't suggest simplifying code that pass 1 found wrong; the bug gets fixed first.\n\n" +
+		"change to make. Don't suggest simplifying code that pass 1 found wrong; the bug gets fixed first. " +
+		`${DESIGN_CHECK}\n\n` +
 		"Report in two sections, Correctness first, then Simplifications; write \"none\" for an empty section. " +
 		"Never edit files. Stay within your slice.",
 	tools: READ_ONLY_TOOLS_WITH_BASH,
