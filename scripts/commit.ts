@@ -2,4 +2,4 @@
 
 import { gitCommit } from "../src/version.ts";
 
-console.log(JSON.stringify(process.env.OUROBOROS_COMMIT || (gitCommit() ?? "")));
+console.log(JSON.stringify(gitCommit() ?? ""));

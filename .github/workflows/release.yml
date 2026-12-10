@@ -30,9 +30,6 @@ jobs:
       - run: bun run lint
       - run: bun run test
 
-      - name: Record the clean commit (version:set dirties the tree)
-        run: echo "OUROBOROS_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
-
       - name: Set package versions from the tag
         if: github.ref_type == 'tag'
         run: bun run version:set "${GITHUB_REF_NAME#v}"
@@ -58,7 +55,7 @@ jobs:
           ./ouroboros --help
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             v="$(./ouroboros --version)"
-            # The executable must report the tag's version, built from a clean tree.
+            # The executable must report the tag's version and no "(dev)" marker.
             [[ "$v" == *"${GITHUB_REF_NAME#v}"* && "$v" != *"(dev)"* ]] || { echo "unexpected --version: $v"; exit 1; }
           fi
           ./ouroboros --port 4391 > server.log 2>&1 &
