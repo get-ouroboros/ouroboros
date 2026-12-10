@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { ImageStore } from "./image-store.ts";
 import type { Session, SessionEvent, SessionState } from "./session.ts";
 import { parseModelSpec } from "./backends/index.ts";
-import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseImplementer, type Role } from "@get-ouroboros/ouroboros-protocol/types";
+import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseAgyEffort, parseImplementer, type Role } from "@get-ouroboros/ouroboros-protocol/types";
 
 export interface SavedRole {
 	/** `kind:model`. */
@@ -413,14 +413,48 @@ export function trackChoices(session: Session, store: SessionStore, onChange: (p
 		store.setResearch(!!initial.research);
 		store.setYolo(initial.yolo);
 	});
+	// A backend can change its own model (e.g. an automatic fallback). The store follows the actual specs, but the
+	// workspace preferences only take a role's spec or effort once the user has chosen it.
+	const prefRoles: Partial<Record<Role, { spec: string; effort?: Effort }>> = {};
+	for (const [role, r] of Object.entries(initial.roles)) if (r) prefRoles[role] = { spec: r.spec, effort: r.effort };
+	let lastPrefs = JSON.stringify([prefRoles, initial.rounds, initial.finish, initial.implementer]);
+	const chosen = { model: new Set<string>(), effort: new Set<string>() };
 	return session.subscribe((e) => {
+		if (e.type === "info" && e.setting) {
+			const [what, role] = e.setting.split(":");
+			if (role && (what === "model" || what === "effort")) chosen[what].add(role);
+		}
 		if (e.type !== "state") return;
 		const [roles, rounds, finish, implementer] = choices(e.state);
+		const picked = { model: [...chosen.model], effort: [...chosen.effort] };
+		chosen.model.clear();
+		chosen.effort.clear();
+		for (const [role, r] of Object.entries(roles)) {
+			if (!r) continue;
+			const cur = (prefRoles[role] ??= { spec: r.spec, effort: r.effort });
+			if (picked.model.includes(role)) {
+				cur.spec = r.spec;
+				cur.effort = r.effort;
+			} else if (picked.effort.includes(role)) {
+				cur.effort = r.effort;
+				// agy keeps the effort in the model id: the preferred model at the new effort (even after a fallback hop).
+				const agy = cur.spec.startsWith("agy:") ? parseAgyEffort(cur.spec.slice(4)) : undefined;
+				if (agy && r.effort) cur.spec = `agy:${agy.base}-${r.effort}`;
+			}
+		}
 		guard(() => {
 			// Research mode belongs to the session only: it is saved, but is not a workspace preference.
 			store.setResearch(!!e.state.research);
 			store.setYolo(e.state.yolo);
-			if (store.update(roles, rounds, finish, implementer)) onChange({ roles, rounds, finish, implementer });
+			store.update(roles, rounds, finish, implementer);
+			// Compared on their own: a pick of the model a backend already moved to changes the prefs, not the store.
+			const prefCopy: typeof prefRoles = {};
+			for (const [k, v] of Object.entries(prefRoles)) if (v) prefCopy[k] = { ...v };
+			const prefs = { roles: prefCopy, rounds, finish, implementer };
+			const key = JSON.stringify([prefs.roles, rounds, finish, implementer]);
+			if (key === lastPrefs) return;
+			lastPrefs = key;
+			onChange(prefs);
 		});
 	});
 }

@@ -766,12 +766,12 @@ test("a role's own fallback chain applies to its configured model only; an expli
 	// A model picked later (a new backend) gets no fallback chain, even the configured one.
 	await session.setModel("builder", "agy:gemini");
 	await session.setModel("builder", "claude:claude-mythos-5-2");
-	expect(created.at(-1)!.opts?.fallbackModels).toBeUndefined();
+	expect(created.at(-1)!.opts?.fallbackModels).toEqual([]);
 	await session.close();
 
 	created.length = 0;
 	const other = make(true);
-	expect(created[0]!.opts?.fallbackModels).toBeUndefined();
+	expect(created[0]!.opts?.fallbackModels).toEqual([]);
 	await other.close();
 });
 
@@ -1153,4 +1153,55 @@ test("a simplifier reset still in flight when the loop ends gets no /after turn"
 	await clearing;
 	await new Promise((r) => setTimeout(r, 20));
 	expect(simplifier.prompts).toHaveLength(2);
+});
+
+test("a backend made for a model picked on the page gets an explicit empty fallback chain", async () => {
+	const { session, created } = setup();
+	await session.setModel("builder", "agy:gemini-pro");
+	expect(created[created.length - 1]!.opts?.fallbackModels).toEqual([]);
+	expect(created[0]!.opts?.fallbackModels).toBeUndefined();
+});
+
+test("a backend that changed its own model drops the old usage reading after the turn", async () => {
+	const { session, builder } = setup();
+	const u = { windows: [], fetchedAt: 0 } as unknown as import("@get-ouroboros/ouroboros-protocol/usage").Usage;
+	builder.usageValue = u;
+	session.startUsagePolling(1e9);
+	await new Promise((r) => setTimeout(r, 10));
+	expect(session.snapshot().roles.builder!.usage).toBeDefined();
+	builder.usageValue = undefined;
+	builder.replies = [async () => (builder.hop("other"), { text: "ok", stopReason: "end_turn" })];
+	await session.chat("builder", "go");
+	await new Promise((r) => setTimeout(r, 10));
+	expect(session.snapshot().roles.builder!.usage).toBeUndefined();
+	session.stopUsagePolling();
+});
+
+test("a hop to a new conversation mid-turn gives the simplifier's next review the task again; the interrupted state is kept", async () => {
+	const { session, builder, simplifier } = setup();
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	builder.replies = ["built", () => gate.then(() => ({ text: "applied", stopReason: "end_turn" }))];
+	simplifier.replies = ["1. a.ts: inline foo.", "NO_SUGGESTIONS"];
+	const loop = session.startLoop("make it");
+	while (builder.prompts.length < 2) await new Promise((r) => setTimeout(r, 5));
+	simplifier.hop("other", true);
+	release();
+	await loop;
+	expect(simplifier.prompts).toHaveLength(2);
+	expect(simplifier.prompts[1]).toContain("make it");
+});
+
+test("setModel on the same kind that starts a new conversation does the new-backend cleanup", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = [{ text: "stopped", stopReason: "cancelled" }];
+	await session.chat("builder", "go");
+	expect(session.snapshot().roles.builder!.canContinue).toBe(true);
+	builder.newConversationOnSetModel = true;
+	await session.setModel("builder", "claude:sonnet");
+	expect(session.snapshot().roles.builder!.canContinue).toBeUndefined();
+	expect(events.some((e) => e.type === "info" && /Model set to claude:sonnet\..*conversation was lost/.test(e.text))).toBe(true);
+	builder.newConversationOnSetModel = false;
+	await session.setModel("builder", "claude:opus");
+	expect(events.filter((e) => e.type === "info" && /conversation was lost/.test(e.text))).toHaveLength(1);
 });

@@ -130,3 +130,72 @@ test("SessionStore saves implementer and loadSaved ignores a malformed one", () 
 	writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), implementer: { model: "", effort: "low" } }));
 	expect(loadSaved("s2", dir).implementer).toBeUndefined();
 });
+
+test("trackChoices: a backend changing its own model updates the store but not the workspace preferences", async () => {
+	const created: FakeBackend[] = [];
+	const session = new Session({
+		create: (kind, o) => {
+			const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+			created.push(b);
+			return b;
+		},
+		parseSpec: (spec) => {
+			const [kind, model] = spec.split(":") as [BackendKind, string];
+			return { kind, model };
+		},
+		cwd: "/tmp/x",
+		builder: { spec: "claude:opus", effort: "low" },
+		simplifier: { spec: "agy:gemini-4-neon-medium" },
+		rounds: 2,
+		finish: "multi",
+	});
+	const dir = tmp();
+	const store = new SessionStore({ id: "s9", cwd: "/tmp/x", rounds: 2, finish: "multi", roles: { builder: { spec: "claude:opus", effort: "low", sessionId: "x" }, simplifier: { spec: "agy:gemini-4-neon-medium" } } }, dir);
+	const writes: WorkspacePrefs[] = [];
+	trackChoices(session, store, (p) => writes.push(p));
+	const simplifier = created[1]!;
+	simplifier.replies = [async () => (simplifier.hop("gemini-4-neon-high"), { text: "ok", stopReason: "end_turn" })];
+	await session.chat("simplifier", "hi");
+	expect(loadSaved("s9", dir).roles?.simplifier?.spec).toBe("agy:gemini-4-neon-high");
+	expect(writes).toEqual([]);
+	await session.setModel("builder", "claude:sonnet");
+	expect(writes).toHaveLength(1);
+	expect(writes[0]!.roles?.builder?.spec).toBe("claude:sonnet");
+	expect(writes[0]!.roles?.simplifier?.spec).toBe("agy:gemini-4-neon-medium");
+});
+
+test("trackChoices: an agy effort pick moves the preferred model id, and picking the model a backend moved to is a change", async () => {
+	const created: FakeBackend[] = [];
+	const session = new Session({
+		create: (kind, o) => {
+			const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+			created.push(b);
+			return b;
+		},
+		parseSpec: (spec) => {
+			const [kind, model] = spec.split(":") as [BackendKind, string];
+			return { kind, model };
+		},
+		cwd: "/tmp/x",
+		builder: { spec: "claude:opus", effort: "low" },
+		simplifier: { spec: "agy:gemini-4-neon-medium" },
+		rounds: 2,
+		finish: "multi",
+	});
+	const store = new SessionStore({ id: "s10", cwd: "/tmp/x", rounds: 2, finish: "multi", roles: { builder: { spec: "claude:opus", effort: "low" }, simplifier: { spec: "agy:gemini-4-neon-medium" } } }, tmp());
+	const writes: WorkspacePrefs[] = [];
+	trackChoices(session, store, (p) => writes.push(p));
+	await session.setEffort("simplifier", "high");
+	expect(writes.at(-1)!.roles?.simplifier).toEqual({ spec: "agy:gemini-4-neon-high", effort: "high" });
+	// After a fallback hop, an effort pick still applies to the preferred model, not the one moved to.
+	const simplifier = created[1]!;
+	simplifier.replies = [async () => (simplifier.hop("gemini-4-carbon-low"), { text: "ok", stopReason: "end_turn" })];
+	await session.chat("simplifier", "hi");
+	await session.setEffort("simplifier", "xhigh");
+	expect(writes.at(-1)!.roles?.simplifier).toEqual({ spec: "agy:gemini-4-neon-xhigh", effort: "xhigh" });
+	// Picking the model the backend is already on changes the preference though the saved session already has it.
+	const n = writes.length;
+	await session.setModel("simplifier", "agy:gemini-4-carbon-xhigh");
+	expect(writes).toHaveLength(n + 1);
+	expect(writes.at(-1)!.roles?.simplifier?.spec).toBe("agy:gemini-4-carbon-xhigh");
+});

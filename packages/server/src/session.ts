@@ -75,7 +75,7 @@ const RESEARCH_LOOP_ERROR = "Research mode is on: send /research to turn it off 
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "yolo" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "outstandingQuestions" | "suggestSessions">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "yolo" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onNewConversation" | "outstandingQuestions" | "suggestSessions">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -268,6 +268,10 @@ export class Session {
 	/** Absolute paths of image files an agent read this session: the only files the server serves as previews. */
 	private readImages = new Set<string>();
 	private usage: Partial<Record<Role, Usage>> = {};
+	/** The backend's model when its running turn began, to notice a change the backend made by itself. */
+	private turnModel: Partial<Record<Role, string>> = {};
+	/** Roles whose backend started a new conversation by itself (reported by onNewConversation) since the flag was last cleared. */
+	private newConversation = new Set<Role>();
 	private usageTimer?: ReturnType<typeof setInterval>;
 	private usageSeq: Record<string, number> = {};
 	rounds: number;
@@ -575,12 +579,17 @@ export class Session {
 	/** fallbacks: false for an explicitly chosen model, which gets no fallback chain. */
 	private make(role: Role, kind: BackendKind, model: string, effort?: Effort, fallbacks = true): Backend {
 		const own = this.roleDefs.find((r) => r.id === role)?.fallbacks;
-		const fallbackModels = fallbacks && own ? [...own] : undefined;
+		// An explicit [] keeps the creator from attaching its own default chain.
+		const fallbackModels = fallbacks ? (own ? [...own] : undefined) : [];
 		return this.o.create(kind, {
 			role,
 			model,
 			yolo: this.yolo,
 			...(fallbackModels && { fallbackModels }),
+			onNewConversation: () => {
+				this.newConversation.add(role);
+				if (role === SIMPLIFIER) this.reviewerCleared = true;
+			},
 			effort: kind === "claude" ? effort : undefined,
 			...(role === this.primary && { implementer: { ...this.implementer }, ...(this.research && { research: true }) }),
 			askPermission: (req) => this.askPermission(role, req),
@@ -615,6 +624,7 @@ export class Session {
 		const turn = ++this.turnSeq;
 		this.running[role] = turn;
 		this.continuable[role] = false;
+		this.turnModel[role] = this.backends[role]?.getModel();
 		this.lastTurn[role] = turn;
 		this.emit({ type: "turn-start", role, turn });
 		this.emitState();
@@ -627,6 +637,9 @@ export class Session {
 		const turn = this.running[role];
 		if (turn === undefined) return;
 		this.running[role] = undefined;
+		// A model the backend moved to by itself has no reading yet, and the old one is not the new model's.
+		const b = this.backends[role];
+		if (b && this.turnModel[role] !== undefined && b.getModel() !== this.turnModel[role]) this.usage[role] = undefined;
 		const canContinue = result.stopReason === "cancelled" && continuable;
 		if (canContinue) this.continuable[role] = true;
 		for (const [id, t] of this.bgTasks) if (t.role === role) this.bgTasks.delete(id);
@@ -1312,27 +1325,37 @@ export class Session {
 		const old = this.backends[role]!;
 		let text: string;
 		let researchOff = false;
+		const lost = " This is a new backend, so the conversation was lost.";
 		if (kind === old.kind) {
+			this.newConversation.delete(role);
 			await old.setModel(model);
-			text = `Model set to ${kind}:${model}.`;
+			if (this.newConversation.delete(role)) {
+				this.forgetConversation(role);
+				text = `Model set to ${kind}:${model}. It runs in another agent, so the conversation was lost.`;
+			} else text = `Model set to ${kind}:${model}.`;
 		} else {
 			const effort = kind !== "claude" || role === SIMPLIFIER ? undefined : cfg.effort ?? DEFAULTS.builder.effort;
 			this.backends[role] = this.make(role, kind, model, effort, false);
-			if (role === SIMPLIFIER) this.reviewerCleared = true;
 			if (role === this.primary && this.research && !this.backends[role].setResearch) {
 				this.research = false;
 				researchOff = true;
 			}
-			this.interrupted = undefined;
-			this.continuable[role] = false;
-			if (role === this.primary) this.lastBuilderText = undefined;
+			this.forgetConversation(role);
 			await old.close().catch(() => {});
-			text = `Switched to ${kind}:${model}. This is a new backend, so the conversation was lost.${researchOff ? " It has no research mode, so research mode was turned off." : ""}`;
+			text = `Switched to ${kind}:${model}.${lost}${researchOff ? " It has no research mode, so research mode was turned off." : ""}`;
 		}
 		this.emit({ type: "info", role, text, setting: `model:${role}` });
 		this.usage[role] = undefined;
 		this.emitState();
 		if (this.usageTimer) void this.refreshUsage(role);
+	}
+
+	/** Bookkeeping for a role whose conversation is gone (a new backend, or one that moved to another agent). */
+	private forgetConversation(role: Role) {
+		if (role === SIMPLIFIER) this.reviewerCleared = true;
+		this.interrupted = undefined;
+		this.continuable[role] = false;
+		if (role === this.primary) this.lastBuilderText = undefined;
 	}
 
 	async setEffort(role: Role, effort: Effort): Promise<void> {

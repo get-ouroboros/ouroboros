@@ -2,6 +2,7 @@
 
 import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ImplementerSettings, ModelInfo, Role, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
+import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import type { SessionEvent } from "../src/session.ts";
 
 export type Reply = string | TurnResult | "hang" | ((prompt: string, onEvent: (e: AgentEvent) => void) => Promise<TurnResult>);
@@ -54,6 +55,19 @@ export class FakeBackend implements Backend {
 		}
 	}
 
+	/** What usage() returns. */
+	usageValue?: Usage;
+	async usage() {
+		return this.usageValue;
+	}
+	/** The backend changes its own model (like a fallback hop), starting a new conversation when `newConversation`. */
+	hop(model: string, newConversation = false) {
+		this.model = model;
+		if (newConversation) this.opts?.onNewConversation?.();
+	}
+	/** setModel() starts a new conversation (a hop to another agent). */
+	newConversationOnSetModel = false;
+
 	async listModels(): Promise<ModelInfo[]> {
 		return [{ id: `${this.kind}-a`, name: "A" }];
 	}
@@ -62,6 +76,7 @@ export class FakeBackend implements Backend {
 	}
 	async setModel(id: string) {
 		this.model = id;
+		if (this.newConversationOnSetModel) this.opts?.onNewConversation?.();
 	}
 	getEffort() {
 		return this.kind === "agy" ? parseAgyEffort(this.model)?.effort : this.effort;
