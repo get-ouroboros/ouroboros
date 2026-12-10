@@ -167,6 +167,29 @@ test("a path that arrives in an update without the kind is still shown relative 
 	expect(summaries.at(-1)).toBe("src/a.ts");
 });
 
+test("agy: a backgrounded command becomes a detached task and manage_task rows name the task, though updates omit the input", async () => {
+	const b = make();
+	const events: AgentEvent[] = [];
+	await b.send("BGTASK", (e) => events.push(e));
+	const task = events.find((e) => e.type === "task");
+	expect(task).toMatchObject({ id: "x1", status: "running", command: "pnpm test", description: "Run tests", detached: true });
+	const x1 = events.filter((e) => e.type === "tool" && e.id === "x1").at(-1);
+	expect(x1).toMatchObject({ status: "completed", output: "Continues in the background as a task." });
+	const m1 = events.filter((e) => e.type === "tool" && e.id === "m1") as { name: string; summary: string }[];
+	expect(m1.length).toBeGreaterThan(1);
+	for (const e of m1) expect(e).toMatchObject({ name: "manage_task", summary: "Check task-3" });
+	await b.close();
+	expect(events.filter((e) => e.type === "task").at(-1)).toMatchObject({ id: "x1", status: "stopped" });
+});
+
+test("OpenCode: a command whose output is a fenced block is not taken for an agy background task", async () => {
+	const b = make({ model: "opencode:prov/fake-large" });
+	const events: AgentEvent[] = [];
+	await b.send("BGTASK", (e) => events.push(e));
+	expect(events.some((e) => e.type === "task")).toBe(false);
+	expect(events.filter((e) => e.type === "tool" && e.id === "x1").at(-1)).toMatchObject({ output: "```\npnpm test\n```" });
+});
+
 test("resumeSessionId: loads the session when the agent supports session/load", async () => {
 	process.env.MOCK_ACP_LOAD = "1";
 	try {

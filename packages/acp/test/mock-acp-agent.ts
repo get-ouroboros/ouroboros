@@ -295,6 +295,15 @@ const conn = agent({ name: "mock" })
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `elicit: ${JSON.stringify(res)}` } });
 			return { stopReason: "end_turn" };
 		}
+		if (text.includes("BGTASK")) {
+			// agy's backgrounded command and a manage_task call, their input only on the first update (later ones are deltas).
+			await update({ sessionUpdate: "tool_call", toolCallId: "x1", title: "Run tests", kind: "execute", status: "pending", rawInput: { CommandLine: "pnpm test", WaitMsBeforeAsync: 100 } });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "x1", status: "completed", content: [{ type: "content", content: { type: "text", text: "```\npnpm test\n```" } }] });
+			await update({ sessionUpdate: "tool_call", toolCallId: "m1", title: "manage_task", kind: "other", status: "pending", rawInput: { Action: "status", TaskId: "c/task-3" } });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "m1", title: "manage_task", status: "in_progress" });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "m1", status: "completed", content: [{ type: "content", content: { type: "text", text: "Task: c/task-3\nStatus: RUNNING" } }] });
+			return { stopReason: "end_turn" };
+		}
 		if (text.startsWith("LATEPATH ")) {
 			// An edit whose path arrives in a later update that leaves out the kind.
 			await update({ sessionUpdate: "tool_call", toolCallId: "e1", title: "edit", kind: "edit", status: "pending" });

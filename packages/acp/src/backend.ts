@@ -2,6 +2,7 @@
 // or any ACP agent given by $OUROBOROS_ACP_CMD.
 
 import { isReadOnlyCommand, readOnlyCommandPolicy } from "@get-ouroboros/ouroboros-server/backends/read-only";
+import { AgyTaskTracker } from "./agyTasks.ts";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-server/backends/tool-detail";
 import { homedir } from "node:os";
 import { isModelUnavailable } from "@get-ouroboros/ouroboros-server/backends/fallback";
@@ -168,6 +169,8 @@ export class AcpBackend implements Backend {
 	private session?: Promise<string>;
 	private sessionId?: string;
 	private options: SessionConfigOption[] = [];
+	/** agy's background shell commands, which outlive the turn that started them. */
+	private agyTasks = new AgyTaskTracker(() => this.sessionId);
 	private optionsChanged = () => {};
 	private waitedForModels = false;
 	private turn?: Turn;
@@ -301,6 +304,7 @@ export class AcpBackend implements Backend {
 		const ended = Promise.withResolvers<TurnResult>();
 		// Events that arrive after send() returned belong to no turn the caller still tracks.
 		const emit = (e: AgentEvent) => void (turn.ended || onEvent(e));
+		this.agyTasks.setEmit(onEvent);
 		const turn: Turn = {
 			onEvent: emit,
 			text: "",
@@ -657,6 +661,7 @@ export class AcpBackend implements Backend {
 	}
 
 	async reset(): Promise<void> {
+		this.agyTasks.stopAll();
 		this.session = undefined;
 		this.sessionId = undefined;
 		this.resumeId = undefined;
@@ -781,6 +786,8 @@ export class AcpBackend implements Backend {
 	}
 
 	private dropConnection(): void {
+		// agy's background commands end with the process (a restart or close kills its tree).
+		this.agyTasks.stopAll();
 		this.drops++;
 		this.proc = undefined;
 		this.conn = undefined;
@@ -931,17 +938,23 @@ export class AcpBackend implements Backend {
 		const id = u.toolCallId;
 		turn.afterTool = true;
 		let tool = turn.tools.get(id);
+		// agy's background commands and manage_task calls (not OpenCode's, which runs through this backend too).
+		const agy = this.agentName === "agy" ? this.agyTasks : undefined;
 		for (const loc of u.locations ?? []) if (PLAN_FILE.test(loc.path)) turn.planFiles.add(loc.path);
 		if (!tool) {
 			const json = agyToolJson(u.rawInput);
 			tool = { name: toolName(u), summary: json ? toolSummary({ toolCallId: id, title: String(json.toolSummary) }) : toolSummary(u, this.opts.cwd), done: false, kind: u.kind };
+			if (agy) Object.assign(tool, agy.onToolUpdate(id, u.rawInput));
 			turn.tools.set(id, tool);
 			turn.batch.push({ id, kind: u.kind ?? undefined });
 			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: toolInput(u.rawInput) });
 		} else {
 			if (u.kind) tool.kind = u.kind;
-			// agy refines a call's title as it learns more (e.g. once the path is known): show the latest one.
-			const summary = u.title && !agyToolJson(u.rawInput) ? toolSummary({ ...u, kind: u.kind ?? tool.kind }, this.opts.cwd) : undefined;
+			const patch = agy?.onToolUpdate(id, u.rawInput);
+			if (patch?.name) tool.name = patch.name;
+			// agy refines a call's title as it learns more (e.g. once the path is known): show the latest one. A
+			// manage_task call keeps the summary naming its task.
+			const summary = patch?.summary ?? (u.title && !agyToolJson(u.rawInput) ? toolSummary({ ...u, kind: u.kind ?? tool.kind }, this.opts.cwd) : undefined);
 			if (summary !== undefined && summary !== tool.summary) {
 				tool.summary = summary;
 				if (!tool.done && u.status !== "completed" && u.status !== "failed") {
@@ -956,7 +969,14 @@ export class AcpBackend implements Backend {
 			const outJson = agyToolJson(raw);
 			const json = outJson ?? agyToolJson(u.rawInput);
 			if (json) tool.summary = toolSummary({ toolCallId: id, title: String(json.toolSummary) });
-			const output = (outJson && agyToolOutput(outJson)) ?? toolOutput(raw);
+			let output = (outJson && agyToolOutput(outJson)) ?? toolOutput(raw);
+			if (agy) {
+				agy.onToolUpdate(id, u.rawInput);
+				const patch = agy.onToolDone(id, tool.kind, u.status, tool.summary, output);
+				tool.name = patch?.name ?? tool.name;
+				tool.summary = patch?.summary ?? tool.summary;
+				output = patch?.output ?? output;
+			}
 			for (const c of u.content ?? []) {
 				if (c.type === "content" && c.content.type === "image") turn.onEvent({ type: "image", mimeType: c.content.mimeType, data: c.content.data, parentId: id });
 			}
