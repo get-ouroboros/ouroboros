@@ -121,13 +121,13 @@
 	/* taps pick rather than select text or zoom; vertical swipes still scroll */
 	user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: pan-y;
 	background: var(--raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-focus);
-	/* names and hints in two shared columns, so every hint starts at the same x */
-	display: grid; grid-template-columns: max-content 1fr;
+	/* names and hints in two shared columns, so every hint starts at the same x; a long name (a model spec) wraps */
+	display: grid; grid-template-columns: fit-content(65%) minmax(0, 1fr); overflow-x: hidden;
 }
 .cmd { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; column-gap: 12px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
 .cmd[aria-selected="true"] { background: var(--sunken); }
-.cmdName { color: var(--clay); font-weight: 500; }
-.cmdHint { color: var(--muted); font-size: 12.5px; }
+.cmdName { color: var(--clay); font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.cmdHint { color: var(--muted); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
 .loopToggle { display: flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 11px 4px 8px; color: var(--muted); border-color: var(--line); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .loopToggle.iconOnly { padding-inline: 8px; }
 .loopToggle.iconOnly > span { display: none; }
