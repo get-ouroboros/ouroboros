@@ -16,6 +16,7 @@ import {
 	type ContentBlock,
 	type CreateElicitationRequest,
 	type CreateElicitationResponse,
+	type PromptResponse,
 	type RequestPermissionRequest,
 	type RequestPermissionResponse,
 	type SessionConfigOption,
@@ -94,8 +95,10 @@ interface Turn {
 	settled: boolean;
 	lastActivity: number;
 	last: "text" | "other";
-	/** Session id while the session/prompt request is in flight. */
-	prompting?: string;
+	/** While the turn's session/prompt requests are in flight: the session, its connection and the latest request.
+	 *  agy hands its running turn to the newest request (the earlier ones resolve at once), so the turn's result is
+	 *  the latest one's. */
+	active?: { sessionId: string; conn: ClientConnection; request: Promise<PromptResponse> };
 	/** kind: the call's ACP kind, kept because later updates may omit it. */
 	tools: Map<string, { name: string; summary: string; done: boolean; kind?: ToolCallUpdate["kind"] }>;
 	/** Tool calls since the last text, summarised as one tool-summary event when text resumes or the turn ends. */
@@ -109,6 +112,22 @@ interface Turn {
 	/** Calls a read-only agent was refused since its last prompt. agy ends its turn at once on a refusal, so the
 	 *  turn continues with a prompt that explains the refusal. */
 	denied: string[];
+	/** Steers sent as prompt requests, kept across attempts so a retry on another model still carries the taken ones. */
+	steers: Steer[];
+	/** Bumped by every session update and every steer sent, so a refused steer can tell whether anything else
+	 *  touched the message state since it was sent. */
+	marks: number;
+	/** Steers waiting for agy to stop asking us something before they are sent. */
+	held: Steer[];
+}
+
+/** A mid-turn user message sent to agy as a further session/prompt request. */
+interface Steer {
+	text: string;
+	images?: ImageAttachment[];
+	delivered: PromiseWithResolvers<boolean>;
+	/** agy took it (its delivered resolved true). */
+	taken?: boolean;
 }
 
 /** How many times one turn is continued after read-only refusals. */
@@ -307,6 +326,9 @@ export class AcpBackend implements Backend {
 			openRequests: 0,
 			cancelWaiters: new Set(),
 			denied: [],
+			steers: [],
+			held: [],
+			marks: 0,
 		};
 		this.turn = turn;
 		const own = this.turns;
@@ -417,6 +439,13 @@ export class AcpBackend implements Backend {
 	}
 
 	private async runTurn(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
+		// Steers agy took during an earlier attempt go with the prompt (a retry or fallback starts the turn over).
+		// Ones it never took were reported undelivered, so the user resends them if they want.
+		const taken = turn.steers.filter((s) => s.taken);
+		if (taken.length) {
+			prompt = [prompt, ...taken.map((s) => s.text)].join("\n\n");
+			images = [...(images ?? []), ...taken.flatMap((s) => s.images ?? [])];
+		}
 		const stopped = () => ({ text: turn.text, stopReason: "cancelled" });
 		if (turn.cancelled) return stopped();
 		if (images?.length && !(await this.supportsImages())) throw new Error("agy: this agent does not accept images (promptCapabilities.image is off)");
@@ -428,23 +457,26 @@ export class AcpBackend implements Backend {
 		const proc = this.proc;
 		let watchdog: ReturnType<typeof setInterval> | undefined;
 		try {
-			const blocks: ContentBlock[] = (images ?? []).map((img) => ({ type: "image", mimeType: img.mimeType, data: img.data }));
-			blocks.push({ type: "text", text: this.opts.readOnly ? `${prompt}\n\n${CHAT_ONLY}` : prompt });
-			turn.prompting = sessionId;
+			const active = (turn.active = { sessionId, conn, request: conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: this.promptBlocks(prompt, images) }) });
+			active.request.catch(noop);
 			turn.lastActivity = Date.now();
 			this.live = turn;
 			watchdog = setInterval(() => {
 					if (this.opts.readOnly) this.checkIdle(turn);
 					this.checkInactive(turn);
 				}, acpTimings.watchdogMs);
-			let res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: blocks });
+			let res = await latest(turn);
 			for (let n = 0; n < MAX_DENIAL_FOLLOWUPS && turn.denied.length && res.stopReason === "end_turn" && !turn.cancelled && !turn.ended; n++) {
 				const text = deniedPrompt(turn.denied.splice(0), this.opts.cwd, this.sandboxed, this.githubReadable);
 				turn.lastActivity = Date.now();
 				// The reply to the follow-up is a new message, even when no tool call came in between.
 				turn.afterTool = true;
-				res = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] });
+				active.request = conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] });
+				active.request.catch(noop);
+				res = await latest(turn);
 			}
+			// The request chain is over: a steer from now on would start a turn of its own.
+			turn.active = undefined;
 			const reason = turn.ended ? "end_turn" : await this.settle(turn);
 			if (turn.cancelled) return stopped();
 			return { text: turn.text, stopReason: res.stopReason === "end_turn" ? reason : res.stopReason };
@@ -455,8 +487,89 @@ export class AcpBackend implements Backend {
 			throw new Error(typeof code === "number" ? `${this.agentName}: ACP server exited with code ${code}` : `${this.agentName}: ${errorText(e)}`, { cause: e });
 		} finally {
 			clearInterval(watchdog);
-			turn.prompting = undefined;
+			turn.active = undefined;
+			dropSteers(turn);
 			if (this.live === turn) this.live = undefined;
+		}
+	}
+
+	/** The prompt's content blocks: images, then the text. */
+	private promptBlocks(text: string, images?: ImageAttachment[]): ContentBlock[] {
+		const blocks: ContentBlock[] = (images ?? []).map((img) => ({ type: "image", mimeType: img.mimeType, data: img.data }));
+		blocks.push({ type: "text", text: this.opts.readOnly ? `${text}\n\n${CHAT_ONLY}` : text });
+		return blocks;
+	}
+
+	/**
+	 * Mid-turn message. agy hands its running turn over to a newer session/prompt on the same session (the earlier
+	 * request resolves at once, the new one when agy is done), so a steer is just another prompt request. Other
+	 * agents' behaviour is unverified, so they queue the message for the next prompt (false).
+	 */
+	async steer(text: string, images?: ImageAttachment[]): Promise<false | { delivered: Promise<boolean> }> {
+		const turn = this.live;
+		if (this.agentName !== "agy" || !turn?.active || turn.cancelled || turn.ended) return false;
+		if (images?.length && !this.canImage) return false;
+		const steer: Steer = { text, images, delivered: Promise.withResolvers<boolean>() };
+		// agy waiting on one of our requests (permission, question) is not taking input: send once it is answered.
+		// Behind steers already held too, so they keep their order.
+		if (turn.openRequests > 0 || turn.held.length) turn.held.push(steer);
+		else this.sendSteer(turn, steer);
+		return { delivered: steer.delivered.promise };
+	}
+
+	private sendSteer(turn: Turn, steer: Steer): void {
+		const active = turn.active;
+		if (!active) return void steer.delivered.resolve(false);
+		const prev = active.request;
+		turn.lastActivity = Date.now();
+		turn.steers.push(steer);
+		let refused = false;
+		let prevSettled = false;
+		// What agy writes next is a new message, and what it wrote before is not the final reply. Set now, as the
+		// reply's chunks can arrive before the previous request's response does; a refusal puts it back.
+		const before = { afterTool: turn.afterTool, last: turn.last };
+		turn.afterTool = true;
+		turn.last = "other";
+		const mark = ++turn.marks;
+		const take = () => {
+			if (refused || steer.taken !== undefined) return;
+			steer.taken = !turn.cancelled;
+			steer.delivered.resolve(steer.taken);
+		};
+		const raw = active.conn.agent.request(methods.agent.session.prompt, { sessionId: active.sessionId, prompt: this.promptBlocks(steer.text, steer.images) });
+		// An agent that takes the steer ends the previous request; one that refuses concurrent prompts rejects it
+		// while the previous one is still running, and the turn carries on on that one as if nothing happened.
+		active.request = (async () => {
+			try {
+				const res = await raw;
+				take();
+				return res;
+			} catch (e) {
+				steer.delivered.resolve(false);
+				if (prevSettled) throw e;
+				refused = true;
+				if (turn.marks === mark) ({ afterTool: turn.afterTool, last: turn.last } = before);
+				turn.steers.splice(turn.steers.indexOf(steer), 1);
+				return await prev;
+			}
+		})();
+		active.request.catch(noop);
+		// The previous request ending (even in error, if this one is still running) means agy moved on to this one.
+		void prev.then(() => {
+			prevSettled = true;
+			take();
+		}, () => {
+			prevSettled = true;
+		});
+	}
+
+	/** Sends the steers held back while agy was asking, once nothing is open (or drops them when the turn is over). */
+	private flushHeld(turn: Turn): void {
+		if (turn.openRequests > 0 || !turn.held.length) return;
+		const held = turn.held.splice(0);
+		for (const steer of held) {
+			if (turn.cancelled || turn.ended || !turn.active) steer.delivered.resolve(false);
+			else this.sendSteer(turn, steer);
 		}
 	}
 
@@ -464,6 +577,7 @@ export class AcpBackend implements Backend {
 		const turn = this.turn;
 		if (!turn || turn.cancelled) return;
 		turn.cancelled = true;
+		dropSteers(turn);
 		for (const cancel of turn.cancelWaiters) cancel();
 		this.flushToolSummary(turn);
 		turn.end({ text: turn.text, stopReason: "cancelled" });
@@ -475,7 +589,7 @@ export class AcpBackend implements Backend {
 	/** Idle finish for read-only turns: agy replied, then went silent without ending its turn. */
 	private checkIdle(turn: Turn): void {
 		// An open request means agy is waiting on the user, not stuck.
-		if (turn.cancelled || turn.ended || !turn.prompting || turn.openRequests > 0) return;
+		if (turn.cancelled || turn.ended || !turn.active || turn.openRequests > 0) return;
 		if (!turn.text.trim() || turn.last !== "text") return;
 		for (const t of turn.tools.values()) if (!t.done) return;
 		if (Date.now() - turn.lastActivity < acpTimings.idleFinishMs) return;
@@ -490,7 +604,7 @@ export class AcpBackend implements Backend {
 	/** Inactivity watchdog for every turn: agy sent nothing (and waits on no one) for too long, so it is stuck.
 	 *  End the turn, kill agy and resume the conversation in a fresh process on the next send. */
 	private checkInactive(turn: Turn): void {
-		if (turn.cancelled || turn.ended || !turn.prompting || turn.openRequests > 0) return;
+		if (turn.cancelled || turn.ended || !turn.active || turn.openRequests > 0) return;
 		let toolRunning = false;
 		for (const t of turn.tools.values()) if (!t.done) toolRunning = true;
 		const limit = toolRunning ? acpTimings.toolInactivityMs : acpTimings.inactivityMs;
@@ -516,7 +630,7 @@ export class AcpBackend implements Backend {
 	 * (the server's children), and after another, restart the server.
 	 */
 	private forceStop(turn: Turn): void {
-		const sessionId = turn.prompting;
+		const sessionId = turn.active?.sessionId;
 		if (!sessionId) return;
 		if (this.conn) void this.conn.then((c) => c.agent.notify(methods.agent.session.cancel, { sessionId })).catch(() => {});
 		const proc = this.proc;
@@ -785,6 +899,7 @@ export class AcpBackend implements Backend {
 		const turn = this.live;
 		if (!turn) return;
 		turn.lastActivity = Date.now();
+		turn.marks++;
 		if (u.sessionUpdate === "available_commands_update") return;
 		turn.last = u.sessionUpdate === "agent_message_chunk" && u.content.type === "text" ? "text" : "other";
 		switch (u.sessionUpdate) {
@@ -893,6 +1008,8 @@ export class AcpBackend implements Backend {
 			turn.cancelWaiters.delete(cancel);
 			turn.openRequests--;
 			turn.lastActivity = Date.now();
+			// Not at once: the SDK sends our reply to agy after this handler returns, and a steer must follow it.
+			if (turn.held.length) setTimeout(() => this.flushHeld(turn), 0);
 		}
 	}
 
@@ -1150,6 +1267,26 @@ type Outcome = { ok: true; result: TurnResult } | { ok: false; error: unknown };
 function surface(f: Outcome): TurnResult {
 	if (!f.ok) throw f.error;
 	return f.result;
+}
+
+/** The turn's result: its latest prompt request's. A superseded request may end or fail on its own; only the
+ *  newest one decides the turn. */
+async function latest(turn: Turn): Promise<PromptResponse> {
+	for (;;) {
+		const request = turn.active!.request;
+		try {
+			const res = await request;
+			if (turn.active!.request === request) return res;
+		} catch (e) {
+			if (turn.active!.request === request) throw e;
+		}
+	}
+}
+
+/** The turn is over: steers still waiting (held back or not yet taken) are not delivered. */
+function dropSteers(turn: Turn): void {
+	for (const steer of [...turn.held, ...turn.steers]) steer.delivered.resolve(false);
+	turn.held = [];
 }
 
 /** Clears what a failed attempt left on the turn, for the next attempt. */

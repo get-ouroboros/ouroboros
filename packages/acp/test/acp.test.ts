@@ -322,7 +322,7 @@ test("agy backend from createBackend is an AcpBackend that answers sync getters 
 	expect(b.kind).toBe("agy");
 	expect(b.getModel()).toBe("gemini-4-neon-medium");
 	expect(b.getEffort()).toBe("medium");
-	expect("steer" in b).toBe(false);
+	expect("steer" in b).toBe(true);
 	await b.close();
 });
 
@@ -894,4 +894,221 @@ test("listModels under OpenCode labels the efforts after the provider note", asy
 	} finally {
 		delete process.env.AGY_BIN;
 	}
+});
+
+// --- steering --------------------------------------------------------------
+
+/** Starts a STEERME turn and waits until agy is working on it. */
+async function steerable(b: AcpBackend, prompt = "STEERME") {
+	const events: AgentEvent[] = [];
+	const started = Promise.withResolvers<void>();
+	const turn = b.send(prompt, (e) => {
+		events.push(e);
+		if (e.type === "text" && e.text === "working") started.resolve();
+	});
+	await started.promise;
+	return { turn, events };
+}
+
+const textOf = (events: AgentEvent[]) => events.flatMap((e) => (e.type === "text" ? [e.text] : []));
+
+test("a steer mid-turn is taken over by agy: send() ends with its reply, as a new message", async () => {
+	const b = make();
+	const { turn, events } = await steerable(b);
+	const steer = await b.steer("ANSWER banana");
+	expect(steer).not.toBe(false);
+	const res = await turn;
+	expect(res).toEqual({ text: "working\n\nanswer: ANSWER banana", stopReason: "end_turn" });
+	expect(textOf(events)).toEqual(["working", "\n\nanswer: ANSWER banana"]);
+	expect(await (steer as { delivered: Promise<boolean> }).delivered).toBe(true);
+});
+
+test("a steer with no running turn is not taken", async () => {
+	const b = make();
+	expect(await b.steer("hello")).toBe(false);
+	await b.send("hi", () => {});
+	expect(await b.steer("hello")).toBe(false);
+});
+
+test("a steer under OpenCode is not taken", async () => {
+	const b = make({ model: "opencode:prov/fake-large" });
+	const started = Promise.withResolvers<void>();
+	const turn = b.send("SLOW", (e) => e.type === "text" && started.resolve());
+	await started.promise;
+	expect(await b.steer("ANSWER x")).toBe(false);
+	await b.interrupt();
+	await turn;
+});
+
+test("a steer with images is not taken when the agent takes no images", async () => {
+	const b = make();
+	const { turn } = await steerable(b);
+	expect(await b.steer("ANSWER x", [{ mimeType: "image/png", data: "AAAA" }])).toBe(false);
+	await b.interrupt();
+	await turn;
+});
+
+test("interrupt after a steer resolves the turn as cancelled", async () => {
+	const b = make();
+	const { turn } = await steerable(b);
+	const steer = (await b.steer("STEERME again")) as { delivered: Promise<boolean> };
+	await b.interrupt();
+	expect((await turn).stopReason).toBe("cancelled");
+	expect(await steer.delivered).toBe(false);
+	expect(await b.steer("ANSWER late")).toBe(false);
+});
+
+test("a steer during an open permission request is held until it is answered", async () => {
+	const answer = Promise.withResolvers<boolean>();
+	const asked = Promise.withResolvers<void>();
+	const b = make({ askPermission: () => (asked.resolve(), answer.promise) });
+	const { turn, events } = await steerable(b, "STEERME STEERPERM");
+	await asked.promise;
+	const steer = (await b.steer("ANSWER banana")) as { delivered: Promise<boolean> };
+	let delivered: boolean | undefined;
+	void steer.delivered.then((d) => (delivered = d));
+	await Bun.sleep(150);
+	// Not sent yet: agy still waits on the permission and has replied to nothing.
+	expect(delivered).toBeUndefined();
+	expect(textOf(events).join("")).not.toContain("answer:");
+	answer.resolve(true);
+	const res = await turn;
+	expect(res.text).toStartWith("working");
+	expect(res.text).toContain("perm: selected");
+	expect(res.text).toContain("answer: ANSWER banana");
+	// The steer went out after agy had our permission reply, not ahead of it.
+	expect(res.text).not.toContain("before the permission reply");
+	expect(await steer.delivered).toBe(true);
+});
+
+test("a held steer is dropped when the turn is interrupted while agy asks", async () => {
+	const answer = Promise.withResolvers<boolean>();
+	const asked = Promise.withResolvers<void>();
+	const b = make({ askPermission: () => (asked.resolve(), answer.promise) });
+	const { turn } = await steerable(b, "STEERME STEERPERM");
+	await asked.promise;
+	const steer = (await b.steer("ANSWER banana")) as { delivered: Promise<boolean> };
+	await b.interrupt();
+	expect((await turn).stopReason).toBe("cancelled");
+	expect(await steer.delivered).toBe(false);
+});
+
+test("a steer the agent refuses is not delivered and the turn carries on with the original request", async () => {
+	const b = make();
+	const { turn, events } = await steerable(b);
+	const steer = (await b.steer("REFUSE this")) as { delivered: Promise<boolean> };
+	expect(await steer.delivered).toBe(false);
+	// The original request is still running: only a cancel (or a later steer) ends it.
+	await Bun.sleep(100);
+	const second = (await b.steer("ANSWER banana")) as { delivered: Promise<boolean> };
+	const res = await turn;
+	expect(res).toEqual({ text: "working\n\nanswer: ANSWER banana", stopReason: "end_turn" });
+	expect(await second.delivered).toBe(true);
+	expect(textOf(events).join("")).not.toContain("REFUSE");
+});
+
+test("a refused steer leaves the turn's original reply when it ends by itself", async () => {
+	const b = make();
+	const { turn } = await steerable(b);
+	const steer = (await b.steer("REFUSE this")) as { delivered: Promise<boolean> };
+	expect(await steer.delivered).toBe(false);
+	await b.interrupt();
+	expect(await turn).toEqual({ text: "working", stopReason: "cancelled" });
+});
+
+test("a steer sent after another is held behind it while agy asks", async () => {
+	const answer = Promise.withResolvers<boolean>();
+	const asked = Promise.withResolvers<void>();
+	const b = make({ askPermission: () => (asked.resolve(), answer.promise) });
+	const { turn } = await steerable(b, "STEERME STEERPERM");
+	await asked.promise;
+	const first = (await b.steer("ANSWER one")) as { delivered: Promise<boolean> };
+	const second = (await b.steer("ANSWER two")) as { delivered: Promise<boolean> };
+	answer.resolve(true);
+	const res = await turn;
+	expect(res.text).toContain("answer: ANSWER two");
+	expect(await first.delivered).toBe(true);
+	expect(await second.delivered).toBe(true);
+});
+
+test("a refused steer does not split the reply that carries on", async () => {
+	const b = make();
+	const { turn, events } = await steerable(b, "STEERME CONTINUE");
+	const steer = (await b.steer("REFUSE this")) as { delivered: Promise<boolean> };
+	expect(await steer.delivered).toBe(false);
+	expect(await turn).toEqual({ text: "working more", stopReason: "end_turn" });
+	expect(textOf(events)).toEqual(["working", " more"]);
+});
+
+test("a refused steer leaves the message state alone when the turn made a tool call meanwhile", async () => {
+	const b = make();
+	const { turn, events } = await steerable(b, "STEERME CONTINUE TOOLAFTER");
+	const steer = (await b.steer("REFUSE this")) as { delivered: Promise<boolean> };
+	expect(await steer.delivered).toBe(false);
+	await turn;
+	// Text after a tool call is a new message, refused steer or not.
+	expect(textOf(events)).toEqual(["working", "\n\n more"]);
+});
+
+test("a steer can be taken while the turn has said nothing yet", async () => {
+	const b = make();
+	const turn = b.send("STEERME NOREPLY", () => {});
+	await Bun.sleep(300);
+	const steer = (await b.steer("ANSWER banana")) as { delivered: Promise<boolean> };
+	expect(await turn).toEqual({ text: "answer: ANSWER banana", stopReason: "end_turn" });
+	expect(await steer.delivered).toBe(true);
+});
+
+test("a superseded request that fails does not end the turn while the steer runs", async () => {
+	const b = make();
+	const turn = b.send("STEERME NOREPLY HANDOVERERR", () => {});
+	await Bun.sleep(300);
+	// The steer replaces the first request, which the mock then fails (as agy can when it hands over); the steer's reply stands.
+	const steer = (await b.steer("ANSWER banana")) as { delivered: Promise<boolean> };
+	const res = await turn;
+	expect(res.text).toBe("answer: ANSWER banana");
+	expect(await steer.delivered).toBe(true);
+});
+
+test("steers agy took, with their images, go to the fallback model", async () => {
+	process.env.MOCK_ACP_IMAGE = "1";
+	try {
+		const b = make({ model: "fake-large", fallbackModels: ["opencode:prov/fake-small"] });
+		const events: AgentEvent[] = [];
+		const turn = b.send("STEERME NOREPLY", (e) => events.push(e));
+		await Bun.sleep(300);
+		await b.steer("QUOTA please", [PNG]);
+		const res = await turn;
+		expect(b.getModel()).toBe("opencode:prov/fake-small");
+		expect(res.text).toContain("echo: STEERME NOREPLY\n\nQUOTA please");
+		// Once under agy (the steer's own request), once under the fallback (the retried prompt).
+		expect(events.filter((e) => e.type === "image")).toHaveLength(2);
+	} finally {
+		delete process.env.MOCK_ACP_IMAGE;
+	}
+});
+
+test("steers survive an unknown-model retry followed by a fallback hop", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:prov/fake-small"] });
+	const turn = b.send("STEERME NOREPLY", () => {});
+	await Bun.sleep(300);
+	await b.steer("UNKNOWN QUOTA please");
+	const res = await turn;
+	expect(b.getModel()).toBe("opencode:prov/fake-small");
+	expect(res.text).toContain("echo: STEERME NOREPLY\n\nUNKNOWN QUOTA please");
+});
+
+test("a steer agy never took is not carried to the fallback model", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:prov/fake-small"] });
+	const turn = b.send("STEERME NOREPLY", () => {});
+	await Bun.sleep(300);
+	const refused = await b.steer("REFUSE me");
+	expect(refused).not.toBe(false);
+	expect(await (refused as { delivered: Promise<boolean> }).delivered).toBe(false);
+	const taken = (await b.steer("QUOTA please")) as { delivered: Promise<boolean> };
+	const res = await turn;
+	expect(await taken.delivered).toBe(true);
+	expect(b.getModel()).toBe("opencode:prov/fake-small");
+	expect(res.text).toContain("echo: STEERME NOREPLY\n\nQUOTA please");
+	expect(res.text).not.toContain("REFUSE");
 });

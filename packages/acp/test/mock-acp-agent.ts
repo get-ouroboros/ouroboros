@@ -5,6 +5,9 @@
 // SILENT never replies at all and ignores cancel (a stuck agy),
 // PERM <kind> <command or path> asks session/request_permission and reports the outcome,
 // INTERACT asks a single-choice question as an interaction_ permission request,
+// STEERME replies, then waits (like agy mid-turn) until a newer session/prompt on the session takes the turn over,
+// which ends this request with end_turn (STEERPERM asks a permission first; a steer containing REFUSE is rejected
+// instead, as by an agent that does not take concurrent prompts); ANSWER replies with plain text only,
 // ELICIT asks questions with elicitation/create and reports the reply (SAY ELICIT writes text first).
 
 import {
@@ -21,6 +24,14 @@ interface MockSession {
 	mode: string;
 	thought: string;
 	cancel?: () => void;
+	/** Ends the request that is waiting for a handover (STEERME). */
+	handover?: () => void;
+	/** A STEERME prompt waits for our permission reply. */
+	asking?: boolean;
+	unknownSeen?: boolean;
+	/** Called when a steer is refused: CONTINUE turns carry on and finish. */
+	refused?: () => void;
+	toolOnRefuse?: boolean;
 }
 
 const sessions = new Map<string, MockSession>();
@@ -144,9 +155,24 @@ const conn = agent({ name: "mock" })
 		const text = params.prompt.map((b) => (b.type === "text" ? b.text : "")).join("");
 		const update = (u: SessionUpdate) => client.notify(methods.client.session.update, { sessionId, update: u });
 
+		// A new prompt while a STEERME one waits takes the turn over: agy ends the earlier request at once.
+		if (s.handover) {
+			if (text.includes("REFUSE")) {
+				s.refused?.();
+				if (s.toolOnRefuse) await update({ sessionUpdate: "tool_call", toolCallId: "r1", title: "Read x", kind: "read", status: "completed" });
+				throw RequestError.internalError(undefined, "a turn is already running");
+			}
+			s.handover();
+			s.handover = undefined;
+		}
 		for (const b of params.prompt) if (b.type === "image") await update({ sessionUpdate: "agent_message_chunk", content: b });
 		if (text.includes("DIE")) process.exit(3);
 		// QUOTABOTH: out of quota under either agent.
+		// UNKNOWN: agy's transient catalog failure, once per session.
+		if (text.includes("UNKNOWN") && !s.unknownSeen) {
+			s.unknownSeen = true;
+			throw RequestError.internalError(undefined, "model x is not recognized as a known model");
+		}
 		if (text.includes("QUOTABOTH")) {
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model." } });
 			return { stopReason: "end_turn" };
@@ -186,6 +212,38 @@ const conn = agent({ name: "mock" })
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } });
 			await new Promise<void>((resolve) => (s.cancel = resolve));
 			return { stopReason: "cancelled" };
+		}
+		// A STEERME prompt that already carries a steer (a retry or fallback joins them with a blank line) just answers.
+		if (text.includes("STEERME") && !text.includes("\n\n") && process.env.MOCK_AGENT !== "opencode") {
+			// NOREPLY: no reply text before the handover.
+			if (!text.includes("NOREPLY")) await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } });
+			if (text.includes("STEERPERM")) {
+				s.asking = true;
+				const res = await client.request(methods.client.session.requestPermission, {
+					sessionId,
+					toolCall: { toolCallId: "p1", title: "ls", kind: "execute", rawInput: { CommandLine: "ls" } },
+					options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+				});
+				s.asking = false;
+				await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: ` perm: ${res.outcome.outcome}` } });
+			}
+			// Ready to be taken over only once nothing is pending, as a steer must come after the permission answer.
+			const how = await new Promise<string>((resolve) => {
+				s.handover = () => resolve("handover");
+				s.cancel = () => resolve("cancelled");
+				// CONTINUE: a refused steer leaves the turn going; it writes more (after TOOLAFTER, a tool call first) and ends.
+				s.toolOnRefuse = text.includes("TOOLAFTER");
+				s.refused = text.includes("CONTINUE") ? () => void setTimeout(() => resolve("continue"), 100) : undefined;
+				setTimeout(() => resolve("timeout"), 10_000);
+			});
+			// HANDOVERERR: the superseded request ends in an error instead.
+			if (how === "handover" && text.includes("HANDOVERERR")) throw RequestError.internalError(undefined, "superseded");
+			if (how === "continue") await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " more" } });
+			return { stopReason: how === "cancelled" ? "cancelled" : "end_turn" };
+		}
+		if (text.includes("ANSWER")) {
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `answer${s.asking ? " (before the permission reply)" : ""}: ${text.replace(/\s*Write your complete.*$/s, "")}` } });
+			return { stopReason: "end_turn" };
 		}
 		if (text.includes("SILENT")) await new Promise<never>(() => {});
 		if (text.startsWith("PERM ")) {
