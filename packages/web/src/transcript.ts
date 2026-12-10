@@ -103,6 +103,7 @@ function turnBox(role: Role, turn: number): Turn {
 	if (!t) {
 		t = { box: append(role, el("div", css.turn)), block: null, kind: null };
 		p.turns.set(turn, t);
+		openTurns.add(t);
 	}
 	return t;
 }
@@ -953,6 +954,20 @@ function openResend(role: Role, text: string, attachments: Taken, actions: HTMLE
 const ANSWERS_HEAD = "Answers to your outstanding question";
 /** Non-primary roles (the reviewer) the user just answered: their reply to the answers gets a "Send to builder" button. */
 const answered = new Set<Role>();
+/** Each pending permission card's turn, if that turn was open when it asked; a turn leaves `openTurns` at its
+ *  turn-end. Weak, so a card cleared or rewound away (or left behind by a session switch) lets its turn go. */
+const permTurns = new WeakMap<Element, Turn>();
+const openTurns = new WeakSet<Turn>();
+
+/** Puts a card at the end of a turn and ends the turn's current text, thinking or tool run, so the turn's later
+ *  output follows the card rather than growing the block above it. */
+function insertInTurn(t: Turn, node: Element) {
+	t.box.append(node);
+	endThinking(t);
+	t.block = null;
+	t.kind = null;
+	touched();
+}
 
 /** Under a reviewer's reply to the user's answers: forward that reply to the primary role (the builder). */
 function forwardButton(role: Role, reply: string): HTMLElement {
@@ -1452,6 +1467,8 @@ export function renderEvent(e: SessionEvent): void {
 				const reply = streamedText(t.block).trim();
 				if (reply) t.box.append(forwardButton(e.role, reply));
 			}
+			const ended = panes[e.role].turns.get(e.turn);
+			if (ended) openTurns.delete(ended);
 			touched();
 			break;
 		}
@@ -1477,14 +1494,24 @@ export function renderEvent(e: SessionEvent): void {
 			if (box) withdrawOutstandingQuestion(box, e.question);
 			break;
 		}
-		case "permission":
-			append(e.role, permissionCard(e));
+		case "permission": {
+			// Pending, the card waits at the foot of the log, under the turn that asked.
+			const card = append(e.role, permissionCard(e));
+			const t = [...panes[e.role].turns.values()].at(-1);
+			if (t && openTurns.has(t)) permTurns.set(card, t);
 			break;
+		}
 		case "permission-resolved": {
 			const card = document.getElementById(`perm-${e.id}`);
 			if (card) {
 				card.classList.add(css.resolved);
 				card.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", e.allow ? css.allowed : css.denied, e.allow ? "Allowed" : "Denied"));
+				// Answered, it moves into its turn, so the output the agent goes on with follows it rather than
+				// streaming into the turn above and leaving the card stranded below. A turn that has ended (or was
+				// cleared or rewound away) keeps the card where it is, after that turn and before any later one.
+				const t = permTurns.get(card);
+				permTurns.delete(card);
+				if (t && openTurns.has(t) && t.box.isConnected) insertInTurn(t, card);
 			}
 			break;
 		}
@@ -1492,14 +1519,8 @@ export function renderEvent(e: SessionEvent): void {
 			// The question is asked mid-turn: put it in that turn's box, so the turn's later output follows it rather
 			// than sitting above it.
 			const t = [...panes[e.role].turns.values()].at(-1);
-			if (t) {
-				t.box.append(enter(questionCard(e)));
-				// Later text starts a new block after the card instead of growing the one above it.
-				endThinking(t);
-				t.block = null;
-				t.kind = null;
-				touched();
-			} else append(e.role, questionCard(e));
+			if (t) insertInTurn(t, enter(questionCard(e)));
+			else append(e.role, questionCard(e));
 			break;
 		}
 		case "question-resolved": {
