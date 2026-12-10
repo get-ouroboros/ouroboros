@@ -118,6 +118,14 @@ export class AgyTaskTracker {
 		return desc ? `${stop ? "Stop" : "Check on"} ${desc}` : `${stop ? "Stop" : "Check"} ${shortRef(m.taskId)}`;
 	}
 
+	/** A permission request's name and summary for a manage_task call ("Stop <task>"), so the prompt and its
+	 *  notification say why agy asks; undefined for any other tool. The request may leave out the input the call's
+	 *  tool_call already sent. */
+	permissionRow(id: string, rawInput: unknown): RowPatch | undefined {
+		const m = manageInput(rawInput) ?? this.calls.get(id)?.manage;
+		return m && { name: "manage_task", summary: this.manageSummary(m) };
+	}
+
 	/** A tool_call or tool_call_update of agy: remembers the input's command or manage_task arguments (later updates
 	 *  may omit the input). Returns the row's name and summary for a manage_task call, which win over agy's titles. */
 	onToolUpdate(id: string, rawInput: unknown): RowPatch | undefined {

@@ -249,10 +249,13 @@ const conn = agent({ name: "mock" })
 		if (text.startsWith("PERM ")) {
 			const [, kind, ...rest] = text.split(/\s+/);
 			const arg = rest.join(" ").replace(/Write your complete.*$/s, "").trim();
-			const rawInput = kind === "execute" ? { CommandLine: arg } : { Path: arg };
+			// manage_task <action> <task id>: agy's task management, titled with the bare tool name.
+			const [action, taskId] = arg.split(" ");
+			const manage = kind === "manage_task";
+			const rawInput = manage ? { Action: action, TaskId: taskId } : kind === "execute" ? { CommandLine: arg } : { Path: arg };
 			const res = await client.request(methods.client.session.requestPermission, {
 				sessionId,
-				toolCall: { toolCallId: "p1", title: arg, kind: kind as "execute", rawInput },
+				toolCall: { toolCallId: "p1", title: manage ? "manage_task" : arg, kind: (manage ? "other" : kind) as "execute", rawInput },
 				options: [
 					{ optionId: "allow", name: "Allow", kind: "allow_once" },
 					{ optionId: "allow-always", name: "Allow always", kind: "allow_always" },

@@ -94,6 +94,16 @@ test("onToolUpdate/onToolDone: remembered input starts a task; manage_task rows 
 	t.stopAll();
 });
 
+test("permissionRow: a manage_task request gets the row's name and summary; other tools none", () => {
+	const { t } = setup();
+	expect(t.permissionRow("m1", { Action: "status", TaskId: "c/task-3" })).toEqual({ name: "manage_task", summary: "Check task-3" });
+	expect(t.permissionRow("x1", { CommandLine: "ls" })).toBeUndefined();
+	expect(t.permissionRow("x2", undefined)).toBeUndefined();
+	// A request that leaves out the input the tool_call sent.
+	t.onToolUpdate("m2", { Action: "Kill", TaskId: "c/task-4" });
+	expect(t.permissionRow("m2", undefined)).toEqual({ name: "manage_task", summary: "Stop task-4" });
+});
+
 test("stopAll ends running tasks", () => {
 	const { events, t } = setup();
 	t.start("call_1", "A", undefined);

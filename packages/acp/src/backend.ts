@@ -1070,7 +1070,9 @@ export class AcpBackend implements Backend {
 			if (this.yolo) return pick(true);
 			if (!this.opts.askPermission) return pick(false);
 			const detail = command || (tc.rawInput ? (typeof tc.rawInput === "string" ? tc.rawInput : JSON.stringify(tc.rawInput, null, 2)) : undefined);
-			const allow = await this.opts.askPermission({ tool: toolName(tc), summary: toolSummary(tc, this.opts.cwd), detail });
+			// agy titles a manage_task request with the bare tool name: name the task and the action instead.
+			const row = this.agentName === "agy" ? this.agyTasks.permissionRow(tc.toolCallId, tc.rawInput) : undefined;
+			const allow = await this.opts.askPermission({ tool: row?.name ?? toolName(tc), summary: row?.summary ?? toolSummary(tc, this.opts.cwd), detail });
 			return pick(allow);
 		});
 	}

@@ -400,6 +400,13 @@ test("yolo allows every permission request", async () => {
 	expect(await outcome(make({ yolo: true }), "PERM execute rm x")).toEqual(ALLOW);
 });
 
+test("agy: a manage_task permission request names the action and the task", async () => {
+	const asked: { tool: string; summary: string }[] = [];
+	const b = make({ askPermission: async (r) => (asked.push(r), true) });
+	expect(await outcome(b, "PERM manage_task kill c/task-3")).toEqual(ALLOW);
+	expect(asked[0]).toMatchObject({ tool: "manage_task", summary: "Stop task-3" });
+});
+
 test("setYolo turns permission requests on and off for later requests", async () => {
 	const asked: unknown[] = [];
 	const b = make({ askPermission: async (r) => (asked.push(r), false) });
