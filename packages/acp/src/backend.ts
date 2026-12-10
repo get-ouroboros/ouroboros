@@ -26,7 +26,7 @@ import {
 import type { Subprocess } from "bun";
 import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, Question, QuestionAnswer, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { OTHER_OPTION } from "@get-ouroboros/ouroboros-protocol/types";
-import { inputPath, parseAgyEffort, relativePath } from "@get-ouroboros/ouroboros-protocol/types";
+import { inputPath, parseAgyEffort, reachesGoogleOnly, relativePath } from "@get-ouroboros/ouroboros-protocol/types";
 import { parseAgyUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 
 /** How long to wait for a model list the server discovers after session/new. */
@@ -246,24 +246,27 @@ export class AcpBackend implements Backend {
 		if (parsed.effort !== effort) await this.setModel(`${parsed.base}-${effort}`);
 	}
 
+	/** agy's models followed by every OpenCode model (as `opencode:` ids), whichever agent is running. */
 	async listModels(): Promise<ModelInfo[]> {
 		await this.ensureSession();
-		if (this.agentName === "opencode") return this.openCodeModels();
-		if (this.availableModels?.length) return this.availableModels.map((m) => ({ id: m.modelId, name: m.name }));
-		const opt = await this.modelOption();
-		return opt ? choices(opt).map((o) => ({ id: o.value, name: o.name })) : agyModels();
-	}
-
-	/** Under OpenCode its session lists every provider's models: show agy's own list plus its google-ai-plan ones. */
-	private async openCodeModels(): Promise<ModelInfo[]> {
-		const opt = await this.modelOption();
-		const own: ModelInfo[] = [];
-		for (const o of opt ? choices(opt) : []) {
-			if (!o.value.startsWith(`${GOOGLE_PLAN}/`)) continue;
-			for (const e of OPENCODE_EFFORTS) own.push({ id: `${OPENCODE_PREFIX}${o.value}-${e}`, name: `${o.name} via OpenCode (${e})` });
+		const underOpenCode = this.agentName === "opencode";
+		// The CLI listing needs no session, so it runs alongside the agy one.
+		const cliIds = underOpenCode ? undefined : openCodeCliModels().catch(() => [] as string[]);
+		let agy: ModelInfo[];
+		if (underOpenCode) agy = await agyModels().catch(() => []);
+		else if (this.availableModels?.length) agy = this.availableModels.map((m) => ({ id: m.modelId, name: m.name }));
+		else {
+			const opt = await this.modelOption();
+			agy = opt ? choices(opt).map((o) => ({ id: o.value, name: o.name })) : await agyModels().catch(() => []);
 		}
-		const agy = await agyModels().catch(() => []);
-		const all = [...agy, ...own];
+		let ids: string[];
+		if (cliIds) ids = await cliIds;
+		else {
+			const opt = await this.modelOption();
+			// Some entries come without a value; they cannot be selected.
+			ids = (opt ? choices(opt) : []).map((o) => o.value).filter((v): v is string => typeof v === "string" && v.includes("/"));
+		}
+		const all = [...agy, ...openCodeModelInfos(ids)];
 		if (!all.some((m) => m.id === this.model)) all.push({ id: this.model, name: this.model });
 		return all;
 	}
@@ -575,6 +578,12 @@ export class AcpBackend implements Backend {
 		return this.conn;
 	}
 
+	/** The read-only sandbox lets only Google's APIs through, which OpenCode's other providers can't work with. */
+	private assertSandboxCanRun(): void {
+		if (!reachesGoogleOnly(this.model))
+			throw new Error(`${this.model} can't run for the read-only ${this.role}: its sandbox reaches only Google's APIs, so of OpenCode's models only the Google ones (providers google-ai-plan, google, google-vertex) work here.`);
+	}
+
 	private async start(): Promise<ClientConnection> {
 		const agent = this.agentName;
 		// $OUROBOROS_ACP_CMD replaces the agy command only.
@@ -588,6 +597,7 @@ export class AcpBackend implements Backend {
 		let cleanup: () => void = noop;
 		let github = false;
 		const sandbox = !custom && this.opts.readOnly && acpSandbox.available();
+		if (sandbox) this.assertSandboxCanRun();
 		if (sandbox) {
 			const drops = this.drops;
 			try {
@@ -706,6 +716,8 @@ export class AcpBackend implements Backend {
 
 	/** Bring the session's model, thought level and mode in line with ours. No-op when they match. */
 	private async applyConfig(sessionId: string): Promise<void> {
+		// A model switch within a running sandboxed OpenCode doesn't pass through start().
+		if (this.sandboxed) this.assertSandboxCanRun();
 		const opt = await this.modelOption();
 		const model = agentModel(this.model);
 		if (opt?.type === "select") {
@@ -1098,15 +1110,20 @@ function errorText(e: unknown): string {
 /** `agy usage --json` for the current model's group; undefined when agy is missing or fails. */
 async function agyUsage(model: string): Promise<Usage | undefined> {
 	try {
-		const proc = Bun.spawn([process.env.AGY_BIN || "agy", "usage", "--json"], { stdout: "pipe", stderr: "ignore" });
-		const timer = setTimeout(() => proc.kill(), 15_000);
-		const out = await new Response(proc.stdout).text();
-		clearTimeout(timer);
-		if ((await proc.exited) !== 0) return undefined;
-		return parseAgyUsage(JSON.parse(out), model);
+		return parseAgyUsage(JSON.parse(await runCli([process.env.AGY_BIN || "agy", "usage", "--json"])), model);
 	} catch {
 		return undefined;
 	}
+}
+
+/** A CLI's stdout. Throws when it can't start, exits non-zero, or stalls (killed after 15 s, e.g. offline or hung). */
+async function runCli(cmd: string[]): Promise<string> {
+	const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+	const timer = setTimeout(() => proc.kill(), 15_000);
+	const out = await new Response(proc.stdout).text().finally(() => clearTimeout(timer));
+	const code = await proc.exited;
+	if (code !== 0) throw new Error(`${cmd.slice(0, 2).join(" ")} ${proc.signalCode ? "timed out" : `exited with code ${code}`}`);
+	return out;
 }
 
 /** The line agy writes into its reply when a model call fails ("⚠ NOT_FOUND (code 404): Requested entity was not
@@ -1156,12 +1173,7 @@ const UNKNOWN_MODEL = /is not recognized as a known model/;
 
 /** Fallback model list from `agy models` (lines of `<id>\t<name>`). */
 async function agyModels(): Promise<ModelInfo[]> {
-	const proc = Bun.spawn([process.env.AGY_BIN || "agy", "models"], { stdout: "pipe", stderr: "ignore" });
-	// A stalled agy (offline, hung) must not hang the model listing.
-	const timer = setTimeout(() => proc.kill(), 15_000);
-	const out = await new Response(proc.stdout).text().finally(() => clearTimeout(timer));
-	const code = await proc.exited;
-	if (code !== 0) throw new Error(`agy models ${proc.signalCode ? "timed out" : `exited with code ${code}`}`);
+	const out = await runCli([process.env.AGY_BIN || "agy", "models"]);
 	return out
 		.split("\n")
 		.filter((l) => l.includes("\t"))
@@ -1169,4 +1181,37 @@ async function agyModels(): Promise<ModelInfo[]> {
 			const [id, name] = l.split("\t") as [string, string];
 			return { id: id.trim(), name: name.trim() || id.trim() };
 		});
+}
+
+/** `opencode models`: one `<provider>/<model>` per line. Throws when opencode is missing, fails or stalls. */
+async function openCodeCliModels(): Promise<string[]> {
+	const out = await runCli([process.env.OPENCODE_BIN || Bun.which("opencode") || "opencode", "models"]);
+	return out
+		.split("\n")
+		.map((l) => l.trim())
+		.filter((l) => l.includes("/"));
+}
+
+/** "gemini-4-neon" -> "Gemini 4 Neon"; slashes inside a model id become " / ". */
+function titleCase(id: string): string {
+	return id
+		.split("/")
+		.map((part) => part.split(/[-_\s]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" "))
+		.join(" / ");
+}
+
+/** OpenCode model ids as picker entries: google-ai-plan models get an effort variant each, the rest are listed once.
+ *  Names are always derived from the id (so the CLI and the ACP session agree). */
+function openCodeModelInfos(ids: string[]): ModelInfo[] {
+	const unique = [...new Set(ids)];
+	const plan: ModelInfo[] = [];
+	const rest: ModelInfo[] = [];
+	for (const id of unique) {
+		const slash = id.indexOf("/");
+		const provider = id.slice(0, slash);
+		const title = titleCase(id.slice(slash + 1));
+		if (provider === GOOGLE_PLAN) for (const e of OPENCODE_EFFORTS) plan.push({ id: `${OPENCODE_PREFIX}${id}-${e}`, name: `${title} via OpenCode (${e})` });
+		else rest.push({ id: `${OPENCODE_PREFIX}${id}`, name: `${title} via OpenCode (${provider})` });
+	}
+	return [...plan, ...rest];
 }

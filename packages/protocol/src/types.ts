@@ -24,8 +24,23 @@ export interface SessionFeatures {
 }
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
+/** The OpenCode models listed with effort variants (`-low` ... `-xhigh`): the Google AI plan's. Other OpenCode ids are
+ *  used as they are, even when they end in an effort word (`opencode:openrouter/qwen/qwen3-max`). */
+export const OPENCODE_EFFORT_PREFIX = "opencode:google-ai-plan/";
+
+/** OpenCode providers that reach only Google's APIs (*.googleapis.com): the Google AI plan, a Gemini API key, Vertex AI.
+ *  The only ones a read-only agent's sandbox lets through. */
+const OPENCODE_GOOGLE_PROVIDERS = ["google-ai-plan", "google", "google-vertex"];
+
+/** Whether a model id (an agy id or `opencode:<provider>/<model>`) talks only to Google's APIs. */
+export function reachesGoogleOnly(id: string): boolean {
+	if (!id.startsWith("opencode:")) return true;
+	return OPENCODE_GOOGLE_PROVIDERS.includes(id.slice("opencode:".length).split("/")[0]!);
+}
+
 /** Splits an agy model id like "gemini-4-neon-high" into its base and effort suffix. */
 export function parseAgyEffort(id: string): { base: string; effort: Effort } | undefined {
+	if (id.startsWith("opencode:") && !id.startsWith(OPENCODE_EFFORT_PREFIX)) return undefined;
 	const m = /^(.+)-([a-z]+)$/.exec(id);
 	if (!m || !(EFFORTS as readonly string[]).includes(m[2]!)) return undefined;
 	return { base: m[1]!, effort: m[2] as Effort };

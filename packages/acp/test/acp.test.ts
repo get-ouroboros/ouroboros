@@ -10,7 +10,7 @@ import { type AgentEvent, type BackendOptions, type Question, type QuestionAnswe
 process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
 // `opencode acp` is the same mock, told it is the other agent.
 const opencodeBin = `${tmpdir()}/fake-opencode-${process.pid}.sh`;
-writeFileSync(opencodeBin, `#!/bin/sh\nMOCK_AGENT=opencode exec bun ${import.meta.dir}/mock-acp-agent.ts\n`, { mode: 0o755 });
+writeFileSync(opencodeBin, `#!/bin/sh\nif [ "$1" = models ]; then printf 'prov/fake-small\\ngoogle-ai-plan/gemini-4-neon\\nopenrouter/anthropic/claude-opus-5.5\\n'; exit 0; fi\nMOCK_AGENT=opencode exec bun ${import.meta.dir}/mock-acp-agent.ts\n`, { mode: 0o755 });
 process.env.OPENCODE_BIN = opencodeBin;
 afterAll(() => rmSync(opencodeBin, { force: true }));
 
@@ -74,15 +74,46 @@ test("interrupt resolves the turn as cancelled", async () => {
 	expect(await turn).toEqual({ text: "working", stopReason: "cancelled" });
 });
 
-test("listModels reports the models the session lists, with their effort suffix", async () => {
-	expect(await make().listModels()).toEqual([
-		{ id: "fake-small", name: "Fake Small" },
-		{ id: "fake-large", name: "Fake Large" },
-		{ id: "gemini-4-neon-low", name: "Gemini 4 Neon (low)" },
-		{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (medium)" },
-		{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)" },
-	]);
-});
+/** Runs fn with the real agy CLI stubbed out (and optionally opencode replaced). */
+async function withStubs<T>(fn: () => Promise<T>, opencode?: string): Promise<T> {
+	const saved = process.env.OPENCODE_BIN;
+	process.env.AGY_BIN = "/nonexistent/agy";
+	if (opencode) process.env.OPENCODE_BIN = opencode;
+	try {
+		return await fn();
+	} finally {
+		delete process.env.AGY_BIN;
+		process.env.OPENCODE_BIN = saved;
+	}
+}
+
+test("listModels reports agy's models with their effort suffix, then OpenCode's from the CLI", () =>
+	withStubs(async () => {
+		expect(await make().listModels()).toEqual([
+			{ id: "fake-small", name: "Fake Small" },
+			{ id: "fake-large", name: "Fake Large" },
+			{ id: "gemini-4-neon-low", name: "Gemini 4 Neon (low)" },
+			{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (medium)" },
+			{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)" },
+			...["low", "medium", "high", "xhigh"].map((e) => ({ id: `opencode:google-ai-plan/gemini-4-neon-${e}`, name: `Gemini 4 Neon via OpenCode (${e})` })),
+			{ id: "opencode:prov/fake-small", name: "Fake Small via OpenCode (prov)" },
+			{ id: "opencode:openrouter/anthropic/claude-opus-5.5", name: "Anthropic / Claude Opus 5.5 via OpenCode (openrouter)" },
+		]);
+	}));
+
+test("listModels without opencode lists agy's models only", () =>
+	withStubs(async () => {
+		const ids = (await make().listModels()).map((m) => m.id);
+		expect(ids).toEqual(["fake-small", "fake-large", "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high"]);
+	}, "/nonexistent/opencode"));
+
+test("a bare opencode model id can be selected and used for a turn", () =>
+	withStubs(async () => {
+		const b = make();
+		await b.setModel("opencode:prov/fake-large");
+		expect(b.getModel()).toBe("opencode:prov/fake-large");
+		expect((await b.send("hi", () => {})).text).toContain("model=prov/fake-large");
+	}));
 
 test("a model id without an effort suffix has no effort", async () => {
 	const b = make();
@@ -394,6 +425,9 @@ async function withSandbox(sandbox: Partial<typeof acpSandbox>, fn: () => Promis
 	}
 }
 
+/** A sandbox that "wraps" opencode as the mock in its OpenCode role (models google-ai-plan/gemini-4-neon, prov/fake-*). */
+const openCodeSandbox = async () => ({ argv: ["bun", `${import.meta.dir}/mock-acp-agent.ts`], env: { ...process.env, MOCK_AGENT: "opencode" }, github: false, cleanup: () => {} });
+
 /** A sandbox that "wraps" agy as the mock agent, counting cleanups. */
 function mockSandbox(github = false) {
 	const state = { cleanups: 0, wrapped: [] as string[][] };
@@ -403,6 +437,26 @@ function mockSandbox(github = false) {
 	};
 	return { state, wrap };
 }
+
+test("a sandboxed read-only agent refuses OpenCode models outside the Google AI plan, which its sandbox can't reach", async () => {
+	const { state, wrap } = mockSandbox();
+	await withSandbox({ wrap }, async () => {
+		const b = make({ readOnly: true, model: "opencode:openrouter/qwen/qwen3-max" });
+		expect(await b.send("hi", () => {}).catch((e: Error) => e.message)).toMatch(/can't run for the read-only simplifier: its sandbox reaches only Google's APIs/);
+		expect(state.wrapped).toEqual([]);
+		// A non-plan id ending in an effort word is a model of its own, not an effort variant.
+		expect(b.getEffort()).toBeUndefined();
+	});
+});
+
+test("a running sandboxed OpenCode refuses a switch to a non-Google model, and accepts a Google one", async () => {
+	await withSandbox({ wrap: openCodeSandbox }, async () => {
+		const b = make({ readOnly: true, model: "opencode:google-ai-plan/gemini-4-neon" });
+		expect((await b.send("hi", () => {})).stopReason).toBe("end_turn");
+		expect(await b.setModel("opencode:prov/fake-small").catch((e: Error) => e.message)).toMatch(/can't run for the read-only simplifier/);
+		expect(b.getModel()).toBe("opencode:google-ai-plan/gemini-4-neon");
+	});
+});
 
 test("a sandboxed read-only agent may run any command, but still not edit; the sandbox is released on exit", async () => {
 	const { state, wrap } = mockSandbox();
@@ -833,6 +887,8 @@ test("listModels under OpenCode labels the efforts after the provider note", asy
 		const b = make({ model: "opencode:prov/fake-small" });
 		const models = await b.listModels();
 		expect(models.find((m) => m.id === "opencode:prov/fake-small")).toBeDefined();
+		// The session's own options: every provider's model, ones without a value left out.
+		expect(models.find((m) => m.id === "opencode:prov/fake-large")?.name).toBe("Fake Large via OpenCode (prov)");
 		const effort = models.filter((o) => o.id.startsWith("opencode:google-ai-plan/"));
 		expect(effort.map((o) => o.name)).toContain("Gemini 4 Neon via OpenCode (high)");
 		for (const o of effort) expect(o.name).toMatch(/ via OpenCode \((low|medium|high|xhigh)\)$/);
