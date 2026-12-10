@@ -273,4 +273,33 @@ describe("background task strip and chat cards", () => {
 		taskEvent(p, task({ id: "b", status: "completed", endedAt: 2000 }), place);
 		expect(placed).toHaveLength(2);
 	});
+
+	test("a detached task has no Stop button, shows its short ref and a hint, and survives endTasks", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task({ id: "d", detached: true, ref: "conv-1/task-25" }), place);
+		taskEvent(p, task({ id: "n" }), place);
+		const s = stripOf(p);
+		expect(s.textContent).toContain("task-25");
+		expect(s.textContent).toContain("keeps going after the turn ends");
+		expect(s.children[1]!.children[0]!.querySelector(".stop")).toBeNull();
+		endTasks(p, place, false);
+		expect(placed).toHaveLength(1);
+		expect(placed[0]!.dataset.status).toBe("stopped");
+		expect(s.hidden).toBe(false);
+		expect(s.textContent).toContain("1 background task running");
+		// its final event, after the turn ended, moves it into the chat
+		taskEvent(p, task({ id: "d", detached: true, ref: "conv-1/task-25", status: "completed", endedAt: 9000, output: "ok" }), place);
+		expect(placed).toHaveLength(2);
+		expect(placed[1]!.dataset.status).toBe("completed");
+		expect(s.hidden).toBe(true);
+	});
+
+	test("clearTasks clears detached tasks too", () => {
+		const p = mk();
+		const { place } = placer(p);
+		taskEvent(p, task({ detached: true }), place);
+		clearTasks(p);
+		expect(stripOf(p).hidden).toBe(true);
+	});
 });

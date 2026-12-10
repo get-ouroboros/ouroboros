@@ -35,6 +35,7 @@
 .copy:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
 .copy svg { width: 14px; height: 14px; }
 .command::before { content: "$ "; color: var(--muted); }
+.hint { color: var(--muted); font-size: 12px; margin: 0 0 4px; }
 .empty { color: var(--muted); font-size: 12px; }
 @keyframes pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {

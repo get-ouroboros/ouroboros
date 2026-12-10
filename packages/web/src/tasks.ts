@@ -195,12 +195,12 @@ export function removeTask(p: TaskPane, id: string) {
 }
 
 /** The role's turn ended: whatever the strip still showed as running was stopped with it, and goes into the chat.
- *  Live it ends now; a replayed one has no known end time. */
+ *  Live it ends now; a replayed one has no known end time. Detached tasks outlive the turn and stay in the strip
+ *  until their own final event arrives. */
 export function endTasks(p: TaskPane, place: (card: HTMLElement) => void, replaying: boolean) {
 	const s = strips.get(p.role);
 	if (!s) return;
-	const ended = [...s.tasks.values()];
-	emptyStrip(s);
+	const ended = [...s.tasks.values()].filter((t) => !t.detached);
 	for (const t of ended) finishTask(p, { ...t, status: "stopped", endedAt: t.endedAt ?? (replaying ? undefined : Date.now()) }, place);
 }
 
@@ -248,7 +248,9 @@ function fillRow(row: HTMLDetailsElement, t: BackgroundTask) {
 	row.dataset.status = t.status;
 	const q = (c: string) => row.querySelector<HTMLElement>(`.${c}`)!;
 	q(css.dot).title = t.status;
-	q(css.kind).textContent = t.subagentType ? `${kindLabel(t.kind)} · ${t.subagentType}` : kindLabel(t.kind);
+	const ref = t.ref ? t.ref.slice(t.ref.lastIndexOf("/") + 1) : undefined;
+	q(css.kind).textContent = [kindLabel(t.kind), t.subagentType, ref].filter(Boolean).join(" · ");
+	q(css.kind).title = t.ref ?? "";
 	q(css.desc).textContent = t.description || t.id;
 	q(css.desc).title = t.description;
 	q(css.time).textContent = elapsed(t);
@@ -259,6 +261,7 @@ function fillRow(row: HTMLDetailsElement, t: BackgroundTask) {
 	if (t.command) body.append(copyable(css.command!, t.command, "Copy command"));
 	if (t.summary) body.append(el("p", css.summary, t.summary));
 	if (t.output) body.append(copyable(css.output!, t.output, "Copy output"));
+	if (t.detached && t.status === "running") body.append(el("p", css.hint, "Runs in agy's background; it keeps going after the turn ends."));
 	if (!t.summary && !t.output) body.append(el("span", css.empty, t.status === "running" ? "Running…" : `${statusText(t)}; no output.`));
 }
 
@@ -266,7 +269,7 @@ function renderRow(role: Role, s: Strip, id: string) {
 	const t = s.tasks.get(id)!;
 	let row = s.rows.get(id);
 	if (!row) {
-		row = buildRow(() => send({ type: "stopTask", role, taskId: id }));
+		row = buildRow(t.detached ? undefined : () => send({ type: "stopTask", role, taskId: id }));
 		s.rows.set(id, row);
 		s.list.append(row);
 	}
