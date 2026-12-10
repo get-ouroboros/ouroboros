@@ -478,6 +478,28 @@ test("readOnlySandbox: false keeps the allowlist, and a builder or a Bash-less b
 	expect(new Probe({ ...base, readOnly: true, readOnlySandbox: true, readOnlyBash: false }).options().sandbox).toBeUndefined();
 });
 
+test("a read-only backend's Bash returns to the working directory after each call; the builder's keeps its cd", () => {
+	const keep = { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1" };
+	for (const opts of [{ readOnly: true, readOnlySandbox: true }, { readOnly: true, readOnlySandbox: false }, { side: true }, { research: true }]) {
+		// In the flag settings, whose env the CLI applies after the settings files', so none of them can undo it.
+		expect(new Probe({ ...base, ...opts }).options().settings).toEqual({ env: keep });
+		expect(new Probe({ ...base, ...opts }).options().env).toBeUndefined();
+	}
+	// Merged with the cleanup period when that is set too; an empty config dir, so the user's own settings don't count.
+	const prev = process.env.CLAUDE_CONFIG_DIR;
+	const cfg = mkdtempSync(join(tmpdir(), "no-settings-"));
+	process.env.CLAUDE_CONFIG_DIR = cfg;
+	try {
+		expect(new Probe({ ...base, readOnly: true, cleanupPeriodDays: () => 365 }).options().settings).toEqual({ cleanupPeriodDays: 365, env: keep });
+	} finally {
+		if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+		else process.env.CLAUDE_CONFIG_DIR = prev;
+		rmSync(cfg, { recursive: true, force: true });
+	}
+	expect(new Probe(base).options().settings).toBeUndefined();
+	expect(new Probe({ ...base, readOnly: true, readOnlyBash: false }).options().settings).toBeUndefined();
+});
+
 test("a sandboxed gate denies commands that settings let run outside the sandbox, unless they pass the allowlist", async () => {
 	const cfg = mkdtempSync(join(tmpdir(), "cfg-"));
 	const prev = process.env.CLAUDE_CONFIG_DIR;

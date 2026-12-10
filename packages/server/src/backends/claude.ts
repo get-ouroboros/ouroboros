@@ -881,7 +881,12 @@ export class ClaudeBackend implements Backend {
 			systemPrompt: { type: "preset", preset: "claude_code", append },
 		};
 		const cleanup = cleanupSettings(this.opts.cleanupPeriodDays?.(), cwd);
-		if (cleanup) options.settings = cleanup;
+		// Each Bash call of a read-only agent starts in the working directory, as the gate assumes, and a `cd` never
+		// persists: the sandboxed CLI makes a `.claude/.cc-writes` staging folder in the shell's current directory, so
+		// a persisted `cd` would leave one in the tree under review. Flag settings, not options.env, so that a settings
+		// file's env can't turn it off: the CLI applies the flag settings' env after the user, project and local files'.
+		const keepCwd = bash && { env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1" } };
+		if (cleanup || keepCwd) options.settings = { ...cleanup, ...keepCwd };
 		const readTools = bash ? READ_ONLY_TOOLS_WITH_BASH : READ_ONLY_TOOLS;
 		if (sandbox) options.sandbox = sandbox.options;
 		if (research) {
