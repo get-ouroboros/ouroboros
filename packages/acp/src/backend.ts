@@ -975,12 +975,16 @@ export class AcpBackend implements Backend {
 		}
 		if ((u.status === "completed" || u.status === "failed") && !tool.done) {
 			tool.done = true;
-			const raw = u.rawOutput ?? (u.content?.length ? u.content : undefined);
-			// agy's results may be JSON with a `toolSummary`: show that instead of the raw command.
-			const outJson = agyToolJson(raw);
-			const json = outJson ?? agyToolJson(u.rawInput);
-			if (json) tool.summary = toolSummary({ toolCallId: id, title: String(json.toolSummary) });
-			let output = (outJson && agyToolOutput(outJson)) ?? toolOutput(raw);
+			let output: string | undefined;
+			if (this.agentName === "opencode") output = openCodeOutput(u);
+			else {
+				const raw = u.rawOutput ?? (u.content?.length ? u.content : undefined);
+				// agy's results may be JSON with a `toolSummary`: show that instead of the raw command.
+				const outJson = agyToolJson(raw);
+				const json = outJson ?? agyToolJson(u.rawInput);
+				if (json) tool.summary = toolSummary({ toolCallId: id, title: String(json.toolSummary) });
+				output = (outJson && agyToolOutput(outJson)) ?? toolOutput(raw);
+			}
 			if (agy) {
 				agy.onToolUpdate(id, u.rawInput);
 				const patch = agy.onToolDone(id, tool.kind, u.status, tool.summary, output);
@@ -1351,6 +1355,13 @@ async function agyModels(): Promise<ModelInfo[]> {
 			const [id, name] = l.split("\t") as [string, string];
 			return { id: id.trim(), name: name.trim() || id.trim() };
 		});
+}
+
+/** An OpenCode call's output: OpenCode sends the text (and any diffs) as `content`, and in rawOutput only the call's
+ *  metadata (`{status, truncated, exit}`) plus, on failure, the `error`. Images are left out: they're shown apart. */
+function openCodeOutput(u: ToolCallUpdate): string | undefined {
+	const content = (u.content ?? []).filter((c) => !(c.type === "content" && c.content.type === "image"));
+	return toolOutput(content) ?? toolOutput((u.rawOutput as { error?: unknown } | undefined)?.error);
 }
 
 /** `opencode models`: one `<provider>/<model>` per line. Throws when opencode is missing, fails or stalls. */

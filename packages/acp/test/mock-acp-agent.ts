@@ -298,6 +298,22 @@ const conn = agent({ name: "mock" })
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `elicit: ${JSON.stringify(res)}` } });
 			return { stopReason: "end_turn" };
 		}
+		if (text.includes("OCTOOLS")) {
+			// OpenCode's shape: the result in content, only metadata (and a failure's error) in rawOutput.
+			await update({ sessionUpdate: "tool_call", toolCallId: "o1", title: "git status", kind: "execute", status: "pending", rawInput: { command: "git status" } });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "o1", status: "completed", content: [{ type: "content", content: { type: "text", text: "On branch main" } }], rawOutput: { metadata: { status: "completed", truncated: false, exit: 0 } } });
+			await update({ sessionUpdate: "tool_call", toolCallId: "o2", title: "read", kind: "read", status: "pending", rawInput: { filePath: "/x/missing.ts" } });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "o2", status: "failed", content: [{ type: "content", content: { type: "text", text: "" } }], rawOutput: { metadata: { truncated: false }, error: "File not found: /x/missing.ts" } });
+			const meta = { metadata: { status: "completed", truncated: false, exit: 0 } };
+			await update({ sessionUpdate: "tool_call", toolCallId: "o3", title: "true", kind: "execute", status: "pending", rawInput: { command: "true" } });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "o3", status: "completed", content: [], rawOutput: meta });
+			await update({ sessionUpdate: "tool_call", toolCallId: "o4", title: "read", kind: "read", status: "pending", rawInput: { filePath: "/x/a.png" } });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "o4", status: "completed", content: [{ type: "content", content: { type: "text", text: "Image read" } }, { type: "content", content: { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" } }], rawOutput: meta });
+			// Text that looks like agy's tool JSON is OpenCode's plain output, not a summary.
+			await update({ sessionUpdate: "tool_call", toolCallId: "o5", title: "cat summary.json", kind: "execute", status: "pending", rawInput: { command: "cat summary.json" } });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "o5", status: "completed", content: [{ type: "content", content: { type: "text", text: '{"toolSummary": "List files", "output": "a.ts"}' } }], rawOutput: meta });
+			return { stopReason: "end_turn" };
+		}
 		if (text.includes("BGTASK")) {
 			// agy's backgrounded command and a manage_task call, their input only on the first update (later ones are deltas).
 			await update({ sessionUpdate: "tool_call", toolCallId: "x1", title: "Run tests", kind: "execute", status: "pending", rawInput: { CommandLine: "pnpm test", WaitMsBeforeAsync: 100 } });

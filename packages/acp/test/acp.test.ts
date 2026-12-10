@@ -114,6 +114,22 @@ test("a bare opencode model id can be selected and used for a turn", () =>
 		expect((await b.send("hi", () => {})).text).toContain("model=prov/fake-large");
 	}));
 
+test("an OpenCode call shows its content as output, not rawOutput's metadata", () =>
+	withStubs(async () => {
+		const b = make({ model: "opencode:prov/fake-large" });
+		const events: AgentEvent[] = [];
+		await b.send("OCTOOLS", (e) => events.push(e));
+		const last = (id: string) => events.filter((e) => e.type === "tool" && e.id === id).at(-1) as Extract<AgentEvent, { type: "tool" }> | undefined;
+		expect(last("o1")).toMatchObject({ status: "completed", output: "On branch main" });
+		expect(last("o2")).toMatchObject({ status: "failed", output: "File not found: /x/missing.ts" });
+		expect(last("o3")).toMatchObject({ status: "completed" });
+		expect(last("o3")?.output).toBeUndefined();
+		expect(last("o4")).toMatchObject({ status: "completed", output: "Image read" });
+		expect(events.find((e) => e.type === "image")).toMatchObject({ mimeType: "image/png", parentId: "o4" });
+		expect(last("o5")).toMatchObject({ summary: "cat summary.json" });
+		expect(last("o5")?.output).toContain("toolSummary");
+	}));
+
 test("a model id without an effort suffix has no effort", async () => {
 	const b = make();
 	expect(b.getEffort()).toBeUndefined();
