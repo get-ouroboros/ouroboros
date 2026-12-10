@@ -259,6 +259,16 @@ export interface ClaudeBackendOptions extends BackendOptions {
 	 * Messages that arrive whole (subagents') have their narration emitted as `narration` events either way.
 	 */
 	narration?: "separate" | "live";
+	/**
+	 * How the main agent's text written before a tool call in the same API response reaches `onEvent`. It often
+	 * arrives as ordinary text blocks, and nothing says a tool call follows until it does.
+	 * - "text" (default): text deltas are emitted as `text` events as they stream.
+	 * - "narration": the text of each response is held until it is known whether the response calls a tool. If it
+	 *   does, the text is emitted as one `narration` event (and is not part of the turn's text); otherwise it is
+	 *   emitted as `text`, a response at a time rather than delta by delta.
+	 * Subagents' text is not affected.
+	 */
+	preToolText?: "text" | "narration";
 }
 
 /** The note put in front of each prompt for these options; "" for none. */
@@ -511,6 +521,22 @@ export class ClaudeBackend implements Backend {
 		const flushAllThinking = () => {
 			for (const i of thinking.keys()) flushThinking(i);
 		};
+		// With preToolText "narration": the top-level text of the response being streamed, held until it is known
+		// whether the response calls a tool.
+		const holdText = this.opts.preToolText === "narration";
+		let held = "";
+		let heldNewBlock = false;
+		const flushHeld = (as: "text" | "narration") => {
+			const t = held;
+			held = "";
+			heldNewBlock = false;
+			if (as === "narration") {
+				if (t.trim()) onEvent({ type: "narration", text: t });
+			} else if (t) {
+				newBlock = true;
+				emitText(t);
+			}
+		};
 		let tokens: ContextTokens | undefined; // the last main-agent response's counts
 		let categories: ContextCategory[] | undefined; // the SDK's /context categories, as of the last turn end
 		const agentReports = new Map<string, string>(); // subagent agent_id -> its SubagentHandback message
@@ -551,7 +577,11 @@ export class ClaudeBackend implements Backend {
 			const it = q[Symbol.asyncIterator]();
 			while (true) {
 				const next: IteratorResult<SDKMessage> | "settled" = await nextMessage(it, settleAfter());
-				if (next === "settled") return { text, stopReason: "end_turn", costUsd };
+				if (next === "settled") {
+					flushAllThinking();
+					flushHeld("text");
+					return { text, stopReason: "end_turn", costUsd };
+				}
 				if (next.done) break;
 				const msg: SDKMessage = next.value;
 				idle = msg.type === "system" && msg.subtype === "session_state_changed" && msg.state === "idle";
@@ -572,13 +602,27 @@ export class ClaudeBackend implements Backend {
 					const ev = msg.event;
 					if (ev.type === "message_start") {
 						flushAllThinking();
+						flushHeld("text");
 						streamed.add(ev.message.id);
 						replied = working = true;
 					}
-					else if (ev.type === "content_block_start" && ev.content_block.type === "text") newBlock = true;
+					else if (ev.type === "content_block_start" && ev.content_block.type === "text") {
+						if (holdText) heldNewBlock = true;
+						else newBlock = true;
+					} else if (holdText && ev.type === "content_block_start" && ev.content_block.type.endsWith("tool_use")) flushHeld("narration");
+					else if (holdText && ev.type === "message_delta") {
+						// Text after a server tool's result can be the answer; text in a response that stops for a tool is not.
+						if (ev.delta.stop_reason === "tool_use") flushHeld("narration");
+					}
 					else if (ev.type === "content_block_start" && ev.content_block.type === "thinking" && this.opts.narration !== "live") thinking.set(ev.index, { text: "" });
 					else if (ev.type === "content_block_delta") {
-						if (ev.delta.type === "text_delta") emitText(ev.delta.text);
+						if (ev.delta.type === "text_delta") {
+							if (holdText) {
+								if (heldNewBlock && held) held += "\n\n";
+								heldNewBlock = false;
+								held += ev.delta.text;
+							} else emitText(ev.delta.text);
+						}
 						else if (ev.delta.type === "thinking_delta") {
 							const b = thinking.get(ev.index);
 							if (b) b.text += ev.delta.thinking;
@@ -588,7 +632,10 @@ export class ClaudeBackend implements Backend {
 							if (b) b.signature = (b.signature ?? "") + ev.delta.signature;
 						}
 					} else if (ev.type === "content_block_stop") flushThinking(ev.index);
-					else if (ev.type === "message_stop") flushAllThinking();
+					else if (ev.type === "message_stop") {
+						flushAllThinking();
+						flushHeld("text");
+					}
 				} else if (msg.type === "assistant") {
 					if (top) replied = working = true;
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
@@ -607,7 +654,14 @@ export class ClaudeBackend implements Backend {
 						const ev = subagentContext(msg.parent_tool_use_id, msg.message.model, msg.message.usage, subContext, call ? call.effort : this.effort);
 						if (ev) onEvent(ev);
 					}
-					for (const block of msg.message.content) {
+					// Top-level text written before a tool call (with preToolText "narration"): all of it when the response stopped
+					// for a tool, else what comes before its last tool block (a server tool's result can be followed by the answer).
+					const content = msg.message.content;
+					const lastTool = holdText && top ? content.findLastIndex((b) => b.type.endsWith("tool_use")) : -1;
+					const stoppedForTool = holdText && top && msg.message.stop_reason === "tool_use";
+					// A tool call in a streamed response after the text held so far: that text came before it.
+					if (streamed.has(msg.message.id) && (stoppedForTool || (lastTool >= 0 && lastTool > content.findLastIndex((b) => b.type === "text")))) flushHeld("narration");
+					for (const [i, block] of content.entries()) {
 						if (block.type === "tool_use") {
 							const args = (block.input ?? {}) as Record<string, unknown>;
 							if (typeof args.command === "string") commands.set(block.id, args.command);
@@ -640,8 +694,12 @@ export class ClaudeBackend implements Backend {
 							if (block.text.trim()) onEvent({ type: "text", text: block.text, parentId: msg.parent_tool_use_id ?? undefined });
 						} else if (block.type === "text" && top && !streamed.has(msg.message.id)) {
 							// Not streamed (e.g. a synthetic error message): emit it whole.
-							newBlock = true;
-							emitText(block.text);
+							if (stoppedForTool || i < lastTool) {
+								if (block.text.trim()) onEvent({ type: "narration", text: block.text });
+							} else {
+								newBlock = true;
+								emitText(block.text);
+							}
 						}
 					}
 				} else if (msg.type === "user") {
@@ -690,6 +748,8 @@ export class ClaudeBackend implements Backend {
 					if (notice) onEvent({ type: "notice", text: notice });
 				} else if (msg.type === "result") {
 					if (run.cancelled) break;
+					flushAllThinking();
+					flushHeld("text");
 					// A crashed or failed run's result may carry a zeroed total, not the session's: it says nothing about cost.
 					const zeroed = msg.total_cost_usd === 0 && (msg.is_error || msg.subtype !== "success");
 					if (!zeroed) {
@@ -742,6 +802,7 @@ export class ClaudeBackend implements Backend {
 			if (this.running === run) this.running = undefined;
 			// A block cut off by the end of the turn: keep what it said.
 			flushAllThinking();
+			flushHeld("text");
 			for (const ev of tasks.abandon()) onEvent(ev);
 			input.end();
 			q.close();
