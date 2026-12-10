@@ -13,9 +13,13 @@ import { appHome, sessionsDir } from "@get-ouroboros/ouroboros-server/persist";
 import { settingsPath } from "@get-ouroboros/ouroboros-server/settings";
 import { filterGithubRequest, GITHUB_HOSTS, GITHUB_TOKEN_HOSTS } from "./github.ts";
 
-/** The hosts agy needs: its model API and Google sign-in. GitHub is added separately, read-only, when the runtime
+/** The hosts agy needs: its model API and Google sign-in. OpenCode's google-ai-plan provider needs the same (checked
+ *  empirically: nothing else was requested, and models.dev is not contacted). GitHub is added separately, read-only, when the runtime
  *  allows TLS termination; nothing else (no package registries). */
 const AGY_HOSTS = ["*.googleapis.com", "accounts.google.com"];
+
+/** The ACP agent a model runs under: Google's `agy acp`, or the OpenCode fallback. */
+export type AcpAgent = "agy" | "opencode";
 
 /** macOS services agy's Go runtime reaches for certificate trust, without which TLS verification fails. */
 const MACH_SERVICES = ["com.apple.trustd", "com.apple.trustd.agent"];
@@ -34,8 +38,18 @@ function real(p: string): string {
 const both = (p: string) => [p, real(p)];
 
 /** Where the sandbox may write: agy's state, and scratch space for the commands it runs. The workspace is not here. */
-function writablePaths(home: string, temp: string): string[] {
+function writablePaths(home: string, temp: string, agent: AcpAgent = "agy"): string[] {
+	if (agent === "opencode") return [...opencodeDirs(home), temp, "/tmp", "/private/tmp", real(temp)];
 	return [join(home, ".gemini", "antigravity-cli"), temp, "/tmp", "/private/tmp", real(temp)];
+}
+
+/** OpenCode's data, state and cache dirs (xdg-basedir, as OpenCode resolves them): its database, logs, auth refreshes and
+ *  snapshots. Its config dir is deliberately not here: it holds plugins OpenCode loads and runs outside any sandbox, so
+ *  a writable one would let a read-only agent plant code for the next run. */
+function opencodeDirs(home: string): string[] {
+	const env = process.env;
+	const xdg = (v: string | undefined, fallback: string) => join(v?.startsWith("/") ? v : join(home, fallback), "opencode");
+	return [xdg(env.XDG_DATA_HOME, ".local/share"), xdg(env.XDG_STATE_HOME, ".local/state"), xdg(env.XDG_CACHE_HOME, ".cache")];
 }
 
 /** The directories of cwd's git repository: its git dir and, in a linked worktree, the shared common dir outside cwd. */
@@ -80,8 +94,8 @@ const unique = (paths: string[]) => [...new Set(paths)];
 
 /** The sandbox for an agy whose workspace is `cwd`. Only `filesystem` differs between workspaces; the rest (network,
  *  PTYs, mach services) is fixed when the sandbox is first set up. */
-export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: string; temp?: string } = {}): SandboxRuntimeConfig {
-	const { github = false, home = homedir(), temp = tmpdir() } = opts;
+export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: string; temp?: string; agent?: AcpAgent } = {}): SandboxRuntimeConfig {
+	const { github = false, home = homedir(), temp = tmpdir(), agent = "agy" } = opts;
 	return {
 		allowPty: true, // agy runs each command in a PTY.
 		network: {
@@ -100,7 +114,7 @@ export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: stri
 		...(github ? { credentials: { envVars: GITHUB_TOKEN_VARS.map((name) => ({ name, mode: "mask" as const, injectHosts: GITHUB_TOKEN_HOSTS })) } } : {}),
 		filesystem: {
 			denyRead: unique([...secretPaths(), ghHostsFile(home), ...keychains(home)].flatMap(both)),
-			allowWrite: unique(writablePaths(home, temp)),
+			allowWrite: unique(writablePaths(home, temp, agent)),
 			// Wins over allowWrite, so a workspace in a temp dir stays protected.
 			denyWrite: unique([cwd, ...gitDirs(cwd)].flatMap(both)),
 		},
@@ -158,12 +172,12 @@ let wrapQueue: Promise<unknown> = Promise.resolve();
  * the sandbox can read GitHub), and `cleanup`, to call once when the process has exited or will not be started (on
  * Linux it releases what bwrap left behind).
  */
-export async function wrapAgy(cmd: string[], cwd: string): Promise<{ argv: string[]; env: NodeJS.ProcessEnv; github: boolean; cleanup: () => void }> {
+export async function wrapAgy(cmd: string[], cwd: string, agent: AcpAgent = "agy"): Promise<{ argv: string[]; env: NodeJS.ProcessEnv; github: boolean; cleanup: () => void }> {
 	// bwrap skips a read deny whose path doesn't exist yet, and the app creates these only when it first saves.
 	if (process.platform === "linux") for (const dir of [appHome(), sessionsDir()]) mkdirSync(dir, { recursive: true, mode: 0o700 });
 	await initialize(cwd);
 	const github = githubOn;
-	const { filesystem } = sandboxConfig(cwd, { github });
+	const { filesystem } = sandboxConfig(cwd, { github, agent });
 	// srt points TMPDIR at /tmp/claude, which may not exist; the usual temp dir is writable.
 	// gh refuses to start when its config (hosts.yml, read-denied) can't be read, so inside the sandbox it gets an empty
 	// config dir of its own; it then takes the masked GH_TOKEN, or reads GitHub unauthenticated.

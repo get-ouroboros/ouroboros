@@ -61,6 +61,27 @@ test("writes go to agy's state and temp dirs only; a missing temp dir is kept as
 	expect(paths).not.toContain("/home/u/.gemini");
 });
 
+test("for OpenCode, writes go to its data, state and cache dirs and temp, not its config dir or agy's state", () => {
+	const saved = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"].map((k) => [k, process.env[k]] as const);
+	for (const [k] of saved) delete process.env[k];
+	try {
+		const paths = sandboxConfig(root, { home: "/home/u", temp: "/no/such/tmp", agent: "opencode" }).filesystem!.allowWrite;
+		expect(paths).toEqual(expect.arrayContaining(["/home/u/.local/share/opencode", "/home/u/.local/state/opencode", "/home/u/.cache/opencode", "/no/such/tmp"]));
+		expect(paths).not.toContain("/home/u/.config/opencode");
+		expect(paths).not.toContain("/home/u/.gemini/antigravity-cli");
+		process.env.XDG_DATA_HOME = "/x/data";
+		expect(sandboxConfig(root, { home: "/home/u", agent: "opencode" }).filesystem!.allowWrite).toContain("/x/data/opencode");
+		expect(sandboxConfig(root, { home: "/home/u", agent: "opencode" }).filesystem!.denyWrite).toContain(root);
+	} finally {
+		for (const [k, v] of saved) if (v === undefined) delete process.env[k];
+		else process.env[k] = v;
+	}
+});
+
+test("OpenCode reaches the same Google hosts as agy, and nothing else", () => {
+	expect(sandboxConfig(root, { agent: "opencode" }).network.allowedDomains).toEqual(sandboxConfig(root).network.allowedDomains);
+});
+
 test("the network is limited to Google's hosts for agy", () => {
 	const hosts = sandboxConfig(root).network.allowedDomains;
 	expect(hosts).toContain("*.googleapis.com");
