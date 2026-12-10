@@ -24,10 +24,16 @@ export function eventNotification(e: SessionEvent, inLoop: boolean): EventNotifi
 	if (e.type === "loop-end") {
 		return { title: e.stopped === "error" ? "Task failed" : "Task done", detail: `${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`, urgent: false };
 	}
-	if (e.type === "permission" || e.type === "question") {
-		return { title: `${cap(e.role)} needs you`, detail: e.type === "permission" ? `Permission: ${e.tool}` : "Has a question for you", urgent: true };
-	}
+	if (e.type === "permission") return { title: `${cap(e.role)} needs you`, detail: permissionDetail(e.tool, e.summary), urgent: true };
+	if (e.type === "question") return { title: `${cap(e.role)} needs you`, detail: "Has a question for you", urgent: true };
 	return undefined;
+}
+
+/** A permission prompt's notification line: what the tool would do, not just which tool ("manage_task" alone doesn't
+ *  tell why it asks). The summary is left out when it only repeats the tool's name. */
+export function permissionDetail(tool: string, summary: string | undefined): string {
+	const what = notificationTask(summary);
+	return what && what.toLowerCase() !== tool.toLowerCase() ? `Permission: ${tool} · ${what}` : `Permission: ${tool}`;
 }
 
 /** The first non-empty line of a conversation's title or task, at most `max` characters: a notification's first line
