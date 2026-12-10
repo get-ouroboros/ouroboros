@@ -57,6 +57,17 @@ export function connect(h: ConnectionHandlers) {
 	};
 }
 
+// Back/Forward across a session switch: show the session the URL names, so the page and the address bar agree.
+// An entry without ?session= (the URL the CLI prints) goes back to the server's default session. The URL is already
+// right, so this doesn't rewrite it.
+addEventListener("popstate", () => {
+	const id = new URLSearchParams(location.search).get("session") ?? undefined;
+	if (id === sessionId) return;
+	sessionId = id;
+	handlers?.switched?.();
+	reconnect();
+});
+
 /** Shows another session: records it in the URL and reconnects, so its replay and state load. */
 export function switchSession(id: string) {
 	if (id === sessionId && isOnline()) return;
@@ -65,7 +76,13 @@ export function switchSession(id: string) {
 	if (changed) handlers?.switched?.();
 	const url = new URL(location.href);
 	url.searchParams.set("session", id);
-	history.replaceState(null, "", url);
+	// Keep the entry's state (the settings page tags the entry it pushed).
+	history.replaceState(history.state, "", url);
+	reconnect();
+}
+
+/** Drops the socket (without its reconnect-on-close) and connects again for `sessionId`. */
+function reconnect() {
 	const old = ws;
 	if (old) {
 		old.onclose = null;
