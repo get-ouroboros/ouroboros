@@ -188,6 +188,21 @@ test("the session counts running background tasks, forwards stops and drops them
 	expect(session.runningTasks).toBe(0);
 });
 
+test("a detached task (agy's background command) stays counted after its turn ends until its own final event", async () => {
+	const { session, builder } = newSession();
+	let emit!: (e: AgentEvent) => void;
+	builder.replies.push(async (_p, onEvent) => {
+		emit = onEvent;
+		onEvent({ type: "task", id: "d1", status: "running", description: "pnpm test", detached: true });
+		onEvent({ type: "task", id: "t1", status: "running", description: "sleep" });
+		return { text: "ok", stopReason: "end_turn" };
+	});
+	await session.chat("builder", "go");
+	expect(session.runningTasks).toBe(1);
+	emit({ type: "task", id: "d1", status: "completed", description: "pnpm test", detached: true });
+	expect(session.runningTasks).toBe(0);
+});
+
 test("stopTask with a message stops the subagent first, then sends the message to the main agent behind a note", async () => {
 	const { session, builder } = newSession();
 	const stopped: string[] = [];

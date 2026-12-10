@@ -225,7 +225,7 @@ export class Session {
 	private running: Record<string, number | undefined> = {};
 	private lastTurn: Record<string, number> = {};
 	/** Background tasks running now (task id -> its pane role and description); a turn's tasks end with it. */
-	private bgTasks = new Map<string, { role: Role; description: string }>();
+	private bgTasks = new Map<string, { role: Role; description: string; detached?: boolean }>();
 	private turnSeq = 0;
 	private loopCtl?: AbortController;
 	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
@@ -642,7 +642,8 @@ export class Session {
 		if (b && this.turnModel[role] !== undefined && b.getModel() !== this.turnModel[role]) this.usage[role] = undefined;
 		const canContinue = result.stopReason === "cancelled" && continuable;
 		if (canContinue) this.continuable[role] = true;
-		for (const [id, t] of this.bgTasks) if (t.role === role) this.bgTasks.delete(id);
+		// A detached task (agy's background command) outlives the turn; its own final event removes it.
+		for (const [id, t] of this.bgTasks) if (t.role === role && !t.detached) this.bgTasks.delete(id);
 		// A failed turn's text ends in its error, which is no builder message to show a reviewer.
 		if (role === this.primary && result.stopReason !== "error" && result.text.trim()) this.lastBuilderText = result.text;
 		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd, ...(canContinue && { canContinue }) });
@@ -685,7 +686,7 @@ export class Session {
 		this.emit({ type: "agent", role, turn: this.running[role] ?? this.lastTurn[role], event });
 		if (event.type === "task") {
 			const had = this.bgTasks.size;
-			if (event.status === "running") this.bgTasks.set(event.id, { role, description: event.description });
+			if (event.status === "running") this.bgTasks.set(event.id, { role, description: event.description, detached: event.detached });
 			else this.bgTasks.delete(event.id);
 			if (this.bgTasks.size !== had) this.emitState();
 		}
@@ -1468,6 +1469,7 @@ export class Session {
 			}
 		}
 		await this.backends[r]!.reset();
+		for (const [id, t] of this.bgTasks) if (t.role === r) this.bgTasks.delete(id);
 		this.steerQueue[r] = [];
 		this.afterQueue[r] = [];
 		delete this.peersSeen[r];

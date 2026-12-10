@@ -188,6 +188,12 @@ export interface BackgroundTask {
 	summary?: string;
 	/** The end of its output, once it has ended (a shell command's output; truncated). */
 	output?: string;
+	/** The id the agent itself uses for the task, when that differs from `id` (agy: "<conversation>/task-N", as its
+	 *  manage_task calls name it). */
+	ref?: string;
+	/** The task outlives the turn that started it and can't be stopped from here (agy's background commands): it stays
+	 *  listed when the turn ends, and its later events arrive between turns. */
+	detached?: boolean;
 }
 
 export interface TurnResult {
