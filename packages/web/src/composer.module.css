@@ -55,12 +55,13 @@
 .picker[aria-expanded="true"]::after { rotate: 180deg; }
 .pickerPop, .loopPop {
 	position: absolute; bottom: calc(100% + 6px); z-index: 6;
-	width: max-content; max-height: min(24rem, 60vh); overflow-y: auto;
+	width: max-content; max-height: min(24rem, var(--room, 60vh)); overflow-y: auto;
 	background: var(--raised); color: var(--text);
 	border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-focus);
 }
-.pickerPop { left: 0; min-width: min(20rem, 100%); max-width: min(24rem, 100%); padding: 4px; }
-.pickStep { display: flex; flex-direction: column; }
+/* a column whose model list (.acList) shrinks and scrolls when --room is short, keeping the search box and footer in view */
+.pickerPop { left: 0; min-width: min(20rem, 100%); max-width: min(24rem, 100%); padding: 4px; display: flex; flex-direction: column; }
+.pickStep { display: flex; flex-direction: column; min-height: 0; }
 .pickStep2 { animation: pickIn 0.18s var(--ease) both; }
 @keyframes pickIn { from { opacity: 0; translate: 12px 0; } }
 .pickLabel { font-weight: 500; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 10px 2px; }
@@ -69,10 +70,10 @@
 .pickOption[aria-pressed="true"] { color: var(--clay); font-weight: 500; }
 .pickFoot { margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; padding-top: 8px; color: var(--muted); }
 /* model autocomplete: a search input over a scrolling, grouped listbox */
-.acBox { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.acBox { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
 .acInput { width: 100%; min-width: 0; box-sizing: border-box; font-size: 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); }
 .acInput:focus-visible { outline: 2px solid var(--clay); outline-offset: -1px; }
-.acList { margin: 0; padding: 0; list-style: none; max-height: min(18rem, 45dvh); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-touch-callout: none; }
+.acList { margin: 0; padding: 0; list-style: none; min-height: 0; max-height: min(18rem, 45dvh); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-touch-callout: none; }
 .acInline .acList { max-height: 11rem; border: 1px solid var(--line); border-radius: 8px; }
 .acRow { display: flex; flex-direction: column; gap: 1px; padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; min-width: 0; }
 .acRow[aria-selected="true"] { background: var(--sunken); }

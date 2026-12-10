@@ -685,7 +685,8 @@ function createPane(role: Role) {
 			routeMessage(p, text, att);
 		});
 		initCommandHighlight(input, q("mirror"));
-		const menu = initCommandMenu(p, q("menu"));
+		const menuList = q<HTMLUListElement>("menu");
+		const menu = initCommandMenu(p, menuList);
 		p.input.addEventListener("keydown", (ev) => {
 			if (menu(ev)) return;
 			if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
@@ -701,9 +702,14 @@ function createPane(role: Role) {
 			if (!p.pickerPop.hidden) return closePicker(p);
 			p.pickerPop.hidden = false;
 			p.picker.setAttribute("aria-expanded", "true");
+			sizeRooms(p, menuList);
 			showPaneModels();
 		});
 		bindPopoverDismiss(p.picker, p.pickerPop);
+		// The pane shrinks when the iPhone keyboard opens (keyboard.ts), and the composer grows with its text.
+		const roomWatch = new ResizeObserver(() => sizeRooms(p, menuList));
+		roomWatch.observe(p.root);
+		roomWatch.observe(p.form);
 	}
 }
 
@@ -879,6 +885,17 @@ function targetRow(t: EventTarget | null): Element | null {
 	return (t instanceof Element ? t : t instanceof Node ? t.parentElement : null)?.closest("li") ?? null;
 }
 
+/**
+ * The pane clips the composer's popovers, so caps the open ones (the command menu, the model picker) to the room
+ * above them, less an 8px margin: sets --room, which their max-height reads.
+ */
+function sizeRooms(p: Pane, menu: HTMLElement) {
+	const top = p.root.getBoundingClientRect().top + 8;
+	// the menu opens 6px above the composer
+	if (!menu.hidden) menu.style.setProperty("--room", `${Math.max(0, p.form.getBoundingClientRect().top - 6 - top)}px`);
+	if (!p.pickerPop.hidden) p.pickerPop.style.setProperty("--room", `${Math.max(0, p.pickerPop.getBoundingClientRect().bottom - top)}px`);
+}
+
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
 function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) => boolean {
 	let matches: { name: string; hint: string; value: string }[] = [];
@@ -906,16 +923,6 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		if (scroll) list.children[i]?.scrollIntoView({ block: "nearest" });
 		ownScrollTop = list.scrollTop;
 	};
-	// The pane clips the menu, so cap it to the room above the composer (less the 6px gap and a margin).
-	const sizeRoom = () => {
-		const room = Math.max(0, p.form.getBoundingClientRect().top - p.root.getBoundingClientRect().top - 14);
-		list.style.setProperty("--room", `${room}px`);
-	};
-	// The pane shrinks when the iPhone keyboard opens (keyboard.ts), and the composer grows with its text.
-	const resized = new ResizeObserver(() => list.hidden || sizeRoom());
-	resized.observe(p.root);
-	resized.observe(p.form);
-
 	// A press on the menu keeps it open even if the textarea blurs before the click lands. Every press
 	// resets it, and a press that never becomes a click (long press, drag away) clears it once released.
 	let pressing = false;
@@ -1043,7 +1050,7 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 		}
 		active = 0;
 		list.hidden = !matches.length;
-		if (matches.length) sizeRoom();
+		if (matches.length) sizeRooms(p, list);
 		render();
 	};
 	p.input.addEventListener("input", update);
