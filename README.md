@@ -8,7 +8,7 @@ A small coding-agent harness with a local web UI. Its main feature is the builde
 curl -fsSL https://get-ouroboros.github.io/install.sh | sh
 ```
 
-macOS on Apple Silicon. To run from source, see [Getting started](https://get-ouroboros.github.io/guide/getting-started).
+macOS on Apple Silicon and Linux x64 (glibc). To run from source, see [Getting started](https://get-ouroboros.github.io/guide/getting-started).
 
 ## Quick start
 
