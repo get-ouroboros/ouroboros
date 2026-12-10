@@ -1,4 +1,4 @@
-// "Updates" section of the Settings dialog: the version, the last check and, when a newer one exists, a button that
+// "Updates" section of the Settings page: the version, the last check and, when a newer one exists, a button that
 // has the server download it and restart. Hidden until the server sends its first { type: "update" } message.
 
 import type { UpdateStatus } from "@get-ouroboros/ouroboros-protocol";

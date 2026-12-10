@@ -57,6 +57,8 @@ function show(title: string, detail: string, other?: SessionSummary) {
 		if (registration) {
 			const url = new URL(location.href);
 			if (other) url.searchParams.set("session", other.id);
+			// Open the session, not the settings page this tab may be on.
+			url.searchParams.delete("view");
 			void registration.showNotification(title, { body, icon, tag, data: { url: url.href } }).catch(() => {});
 			return;
 		}

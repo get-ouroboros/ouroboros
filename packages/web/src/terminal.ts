@@ -321,7 +321,14 @@ function initResize(handle: HTMLElement) {
 }
 
 /** Builds the panel and the header button; restores the last open/closed state. */
-export function initTerminal() {
+/** `onShow`: the user opened or toggled the terminal; leaves a page covering it, returning whether there was one. */
+export function initTerminal(opts: { onShow: () => boolean }) {
+	// Over a page that hides the terminal, the toggle shows it (open) rather than closing it unseen.
+	const toggleOpen = () => {
+		if (!opts.onShow()) void setOpen(!isOpen);
+		else if (isOpen) term?.focus();
+		else void setOpen(true);
+	};
 	const stored = Number(localStorage.getItem(HEIGHT_KEY));
 	if (Number.isFinite(stored) && stored > 0) height = stored;
 
@@ -376,7 +383,7 @@ export function initTerminal() {
 	toggle.setAttribute("aria-controls", "terminal");
 	toggle.setAttribute("aria-expanded", "false");
 	toggle.append(icon({ d: "M2.5 3.5h11v9h-11zM5 6.5l2 1.5-2 1.5M8.5 10h2.5" }), el("span", null, "Terminal"));
-	toggle.addEventListener("click", () => void setOpen(!isOpen));
+	toggle.addEventListener("click", toggleOpen);
 	$("top").append(toggle);
 
 	// Capture phase, so it works from inside the terminal too (xterm would otherwise take the key).
@@ -387,7 +394,7 @@ export function initTerminal() {
 			ev.preventDefault();
 			ev.stopPropagation();
 			// A held key repeats: one toggle per press (the repeats are still swallowed, so the browser doesn't act on them).
-			if (!ev.repeat) void setOpen(!isOpen);
+			if (!ev.repeat) toggleOpen();
 		},
 		true,
 	);
