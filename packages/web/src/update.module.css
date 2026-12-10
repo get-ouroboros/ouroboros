@@ -1,4 +1,4 @@
-/* Updates section of the Settings dialog. */
+/* Updates section of the Settings page. */
 .section { padding: 10px 0 0; margin-top: 10px; border-top: 1px solid var(--line); }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .name { font-weight: 500; }

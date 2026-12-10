@@ -7,7 +7,7 @@ button.primary:hover:not(:disabled) { background: var(--clay-hover); }
 button.round { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; flex: none; }
 .icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .icon.solid { fill: currentColor; stroke: none; }
-/* modal dialog card shared by settings, open-folder and confirm dialogs */
+/* modal dialog card shared by the open-folder and confirm dialogs */
 .dialog { border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; background: var(--raised); color: var(--text); box-shadow: var(--shadow-focus); width: min(440px, calc(100vw - 32px)); }
 .dialog::backdrop { background: rgba(31, 30, 29, 0.25); }
 .dialog h2 { margin: 0 0 4px; font: 500 17px/1.3 var(--serif); }

@@ -37,6 +37,8 @@ const seenFolders = new Set<string>();
 export const openFolder = (name: string) => [root, ...seenFolders].find((d) => d?.split("/").filter(Boolean).at(-1) === name);
 const collapsedPref = pref("sidebar", "open", ["open", "collapsed"]);
 const narrow = matchMedia("(max-width: 640px)");
+/** Called when the user picks a session (even the current one); true when that closed a page covering the panes. */
+let onPickSession: () => boolean = () => false;
 /** The open session menu (at most one), with its trigger. */
 let openMenu: { trigger: HTMLButtonElement; menu: HTMLElement } | null = null;
 
@@ -187,6 +189,8 @@ function initSessionHotkeys() {
 			}
 			ev.preventDefault();
 			ev.stopPropagation();
+			// Even the session on show: the hotkey brings it back from a page covering the panes.
+			onPickSession();
 			if (pick.switch) {
 				// As a click on the session does: show the new session's subagents, even if the last one's were folded.
 				agents.hidden = false;
@@ -211,7 +215,10 @@ function initSessionHotkeys() {
 	});
 }
 
-export function initSidebar(opts: { onOpenUpdate: () => void }) {
+/** `onPickSession`: the user chose a session (even the current one), so a page covering the panes should close;
+ *  returns whether one did. */
+export function initSidebar(opts: { onOpenUpdate: () => void; onPickSession: () => boolean }) {
+	onPickSession = opts.onPickSession;
 	updatePill.addEventListener("click", opts.onOpenUpdate);
 	nav = $("sessions");
 	nav.className = s.sidebar;
@@ -237,6 +244,15 @@ export function initSidebar(opts: { onOpenUpdate: () => void }) {
 	toggle.append(icon("sidebar"), el("span", null, "Sessions"));
 	toggle.addEventListener("click", () => setShown(!isShown()));
 	$("top").prepend(toggle);
+	// A subagent shows in its pane: leave a page covering the panes first (capture, before the row's own handler), so
+	// the panes are laid out when it restores the subagent's scroll position.
+	nav.addEventListener(
+		"click",
+		(e) => {
+			if ((e.target as HTMLElement).closest(`.${s.agents} button`)) onPickSession();
+		},
+		true,
+	);
 	nav.addEventListener("click", (e) => {
 		// Picking another session or a subagent closes the drawer (re-clicking the current one only folds its list).
 		const t = e.target as HTMLElement;
@@ -295,8 +311,12 @@ function sessionItem(x: SessionSummary, current: string | undefined, index: numb
 	}
 	// Re-clicking the current session folds or unfolds its subagent list.
 	pick.addEventListener("click", () => {
-		agents.hidden = x.id === current ? !agents.hidden : false;
+		// Leaving the settings page for the current session shows it as it was, rather than folding its subagents.
+		const left = onPickSession();
+		agents.hidden = x.id === current ? (left ? agents.hidden : !agents.hidden) : false;
 		syncCurrentPick();
+		// Back to the current session from a page: the drawer would cover it.
+		if (left) closeDrawer();
 		if (x.id !== current) switchSession(x.id);
 	});
 	row.append(pick, sessionMenu(x, name));

@@ -1,8 +1,8 @@
-// Settings dialog: keep-awake and update-check options that apply to every session and launch (saved in ~/.ouroboros/settings.json).
+// Settings page: keep-awake and update-check options that apply to every session and launch (saved in ~/.ouroboros/settings.json).
 
 import type { GlobalSettings, NtfyTestedMessage, Settings, WakeLockStatus } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
-import { $, el, ui } from "./dom.ts";
+import { $, el, icon, ui } from "./dom.ts";
 import s from "./settings.module.css";
 import { APP_NAME } from "./store.ts";
 import { refreshUpdate, updateSection } from "./update.ts";
@@ -32,12 +32,25 @@ const boxes = {} as Record<keyof GlobalSettings, HTMLInputElement>;
 let statusLine: HTMLParagraphElement;
 let noticeLine: HTMLParagraphElement;
 let button: HTMLButtonElement;
-let dialogEl: HTMLDialogElement;
+let page: HTMLElement;
+let hooks: SettingsHooks;
+/** The history entry openSettings pushed (it survives Back/Forward and reloads; a typed ?view=settings link has none),
+ *  so closing can pop it instead of leaving a stale ?view=settings entry behind. */
+const isPushedEntry = () => (history.state as { view?: string } | null)?.view === "settings";
+const urlShowsSettings = () => new URL(location.href).searchParams.get("view") === "settings";
 /** The controls backed by the server's settings store: hidden until it sends { type: "settings" }, since a server
  *  started with an updater but no settings store still shows the Updates section. */
 const settingsOnly: HTMLElement[] = [];
 
-export function initSettings() {
+export interface SettingsHooks {
+	/** The page opened (or was asked to while open): e.g. close the sessions drawer. */
+	onOpen: () => void;
+	/** The user closed the page with focus on it: focus the session again; false to fall back to the Settings button. */
+	onReturn: () => boolean;
+}
+
+export function initSettings(opts: SettingsHooks) {
+	hooks = opts;
 	button = el("button", `${ui.ghost} ${s.open}`, "Settings");
 	button.type = "button";
 	button.disabled = true;
@@ -45,31 +58,39 @@ export function initSettings() {
 	button.title = "Global settings";
 	$("sessions").append(button); // after initSidebar, so it sits below the session list
 
-	const dialog = el("dialog", ui.dialog);
-	dialog.setAttribute("aria-labelledby", "settings-title");
-	const h = el("h2", null, "Settings");
+	page = el("section", s.page);
+	page.id = "settings";
+	page.setAttribute("aria-labelledby", "settings-title");
+	page.hidden = true;
+	const back = el("button", `${ui.ghost} ${s.back}`);
+	back.type = "button";
+	back.setAttribute("aria-label", "Back to session");
+	back.append(icon({ d: "M10 3.5L5.5 8l4.5 4.5" }), el("span", null, "Back"));
+	back.addEventListener("click", () => hide("close"));
+	const h = el("h2", s.title, "Settings");
 	h.id = "settings-title";
-	dialog.append(h, el("p", s.sub, "Apply to every session."));
-	for (const o of OPTIONS) settingsOnly.push(dialog.appendChild(checkboxRow(o)));
-	statusLine = dialog.appendChild(el("p", s.status));
-	noticeLine = dialog.appendChild(el("p", s.notice));
+	h.tabIndex = -1;
+	const head = el("div", s.head);
+	head.append(back, h);
+	page.append(head, el("p", s.sub, "Apply to every session."));
+	for (const o of OPTIONS) settingsOnly.push(page.appendChild(checkboxRow(o)));
+	statusLine = page.appendChild(el("p", s.status));
+	noticeLine = page.appendChild(el("p", s.notice));
 	noticeLine.setAttribute("role", "status");
 	const updates = updateSection();
 	settingsOnly.push(updates.appendChild(checkboxRow(CHECK_UPDATES)));
-	dialog.append(updates);
-	settingsOnly.push(dialog.appendChild(sessionsSection()), dialog.appendChild(phoneSection()), statusLine, noticeLine);
+	page.append(updates);
+	settingsOnly.push(page.appendChild(sessionsSection()), page.appendChild(phoneSection()), statusLine, noticeLine);
 	for (const node of settingsOnly) node.hidden = true;
-	const actions = dialog.appendChild(el("div", s.actions));
-	const close = actions.appendChild(el("button", null, "Done"));
-	close.type = "button";
-	close.addEventListener("click", () => dialog.close());
-	// Done, Escape: save what was typed. Safari doesn't move focus to a clicked button, so no change event fired.
-	dialog.addEventListener("close", () => {
-		saveNtfy();
-		saveCleanup();
+	// On the document, not the page: a click on text (or, in Safari, on a button) leaves focus on the body.
+	document.addEventListener("keydown", (e) => {
+		if (page.hidden || e.key !== "Escape" || e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
+		hide("close");
 	});
-	document.body.append(dialog);
-	dialogEl = dialog;
+	document.body.append(page);
+	// Back/forward between the session and ?view=settings entries.
+	window.addEventListener("popstate", () => (urlShowsSettings() ? show() : hide("popstate")));
+	if (urlShowsSettings()) show();
 	button.addEventListener("click", () => openSettings());
 }
 
@@ -94,7 +115,7 @@ let testResult: HTMLSpanElement;
 const savedNtfy: Record<NtfyKey, string> = { ntfyUrl: "", ntfyToken: "" };
 
 /** Saves the field of `key` if it differs from the saved value. A rejection (an invalid value) comes back with an
- *  "ntfy-" id and is shown in the dialog (showNtfyRejected). */
+ *  "ntfy-" id and is shown on the page (showNtfyRejected). */
 function saveField(key: NtfyKey) {
 	const value = (key === "ntfyUrl" ? ntfyUrl : ntfyToken).value.trim();
 	if (value !== savedNtfy[key]) send({ type: "setSettings", settings: { [key]: value }, id: `ntfy-${key}` });
@@ -106,8 +127,8 @@ function saveNtfy() {
 
 /** A labelled text field that saves `key` with setSettings when committed: on change (blur) or Enter. `action`, if
  *  given, sits at the end of the label line, so the input keeps the full width on a phone. A "secret" field is a text
- *  input masked with CSS, not type="password": a password field makes browsers treat the dialog as a login or sign-up
- *  form, autofilling a saved login (which closing the dialog would then save) or offering a generated password or an
+ *  input masked with CSS, not type="password": a password field makes browsers treat the page as a login or sign-up
+ *  form, autofilling a saved login (which leaving the page would then save) or offering a generated password or an
  *  email alias in the topic URL field. */
 function textField(key: NtfyKey, label: string, type: "url" | "secret", placeholder?: string, action?: HTMLElement) {
 	const wrap = el("div", s.field);
@@ -145,7 +166,7 @@ function saveCleanup() {
 	send({ type: "setSettings", settings: { cleanupPeriodDays: text === "" ? NaN : Number(text) }, id: "cleanup-days" });
 }
 
-/** A rejected "keep sessions" value: shown under the field, since the page's flash line is behind the dialog. */
+/** A rejected "keep sessions" value: shown under the field, since the header's flash line is easy to miss from here. */
 function showCleanupRejected(message: string) {
 	if (!cleanupError) return;
 	cleanupError.textContent = message;
@@ -238,8 +259,8 @@ export function showNtfyTested(m: NtfyTestedMessage) {
 	testResult.classList.toggle(s.bad!, !!m.error);
 }
 
-/** Shows a rejected setting (by its request id: "ntfy-*" or "cleanup-days") in the dialog, since the page's flash
- *  line is behind it. Returns whether the id was one of this dialog's. */
+/** Shows a rejected setting (by its request id: "ntfy-*" or "cleanup-days") next to its field on the settings page.
+ *  Returns whether the id was one of this page's. */
 export function handleSettingsRejected(id: string | undefined, message: string): boolean {
 	if (id?.startsWith("ntfy-")) showNtfyTested({ type: "ntfyTested", error: message });
 	else if (id === "cleanup-days") showCleanupRejected(message);
@@ -247,14 +268,63 @@ export function handleSettingsRejected(id: string | undefined, message: string):
 	return true;
 }
 
-/** Opens the dialog (the sidebar's "Update available" pill does). */
+/** Opens the settings page (the sidebar's "Update available" pill does) and adds a history entry for ?view=settings. */
 export function openSettings() {
-	if (!dialogEl || dialogEl.open) return;
-	refreshUpdate();
-	dialogEl.showModal();
+	if (!page) return;
+	// Already open: still close the drawer it was opened from.
+	if (!page.hidden) return hooks.onOpen();
+	const url = new URL(location.href);
+	url.searchParams.set("view", "settings");
+	history.pushState({ view: "settings" }, "", url);
+	show();
 }
 
-/** Lets the dialog open; the server sent settings or update status, so it has something to show. */
+/** Shows the page for the current URL, without touching history. */
+function show() {
+	if (!page || !page.hidden) return;
+	refreshUpdate();
+	hooks.onOpen();
+	page.hidden = false;
+	document.body.dataset.view = "settings";
+	button.setAttribute("aria-current", "page");
+	page.scrollTop = 0;
+	$("settings-title").focus();
+}
+
+/**
+ * Hides the page and saves what was typed: the replacement for a dialog's close event, since Safari doesn't move
+ * focus to a clicked button, so no change event fired.
+ * - "close": Back or Escape; pops the entry openSettings pushed (else drops ?view) and focuses the session.
+ * - "popstate": the URL already changed (the browser's Back); focuses the session.
+ * - "navigate": the user went to a session (or the terminal), which takes focus and may rewrite the URL: drop ?view
+ *   from this entry rather than going back, which would race with that.
+ */
+function hide(reason: "close" | "popstate" | "navigate") {
+	if (!page || page.hidden) return;
+	saveNtfy();
+	saveCleanup();
+	const hadFocus = page.contains(document.activeElement) || document.activeElement === document.body;
+	page.hidden = true;
+	delete document.body.dataset.view;
+	button.removeAttribute("aria-current");
+	if (reason === "close" && isPushedEntry()) history.back();
+	else if (reason !== "popstate") {
+		const url = new URL(location.href);
+		url.searchParams.delete("view");
+		history.replaceState(null, "", url);
+	}
+	// Back (the page's or the browser's) or Escape returns focus to the session; a navigation moves it itself.
+	if (reason !== "navigate" && hadFocus && !hooks.onReturn()) button.focus();
+}
+
+/** Leaves the page because the user went to a session or the terminal. Returns whether the page was open. */
+export function leaveSettings(): boolean {
+	if (!page || page.hidden) return false;
+	hide("navigate");
+	return true;
+}
+
+/** Lets the page open; the server sent settings or update status, so it has something to show. */
 export function enableSettings() {
 	button.disabled = false;
 }

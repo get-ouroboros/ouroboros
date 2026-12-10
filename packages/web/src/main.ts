@@ -14,7 +14,7 @@ import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, obse
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
-import { enableSettings, initSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
+import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
 import { setCommandRunner } from "./markdown.ts";
@@ -167,7 +167,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "rejected":
 			if (handleSettingsRejected(m.id, m.message)) {
-				// Shown in the settings dialog.
+				// Shown on the settings page.
 			} else if (isUnknownTypeRejection(m.message)) showOutdated(store.restartable);
 			else flash(m.message);
 			renderState();
@@ -238,16 +238,19 @@ trackKeyboard();
 if (navigator.maxTouchPoints > 0) {
 	for (const type of ["gesturestart", "gesturechange"]) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
 }
-initSidebar({ onOpenUpdate: openSettings });
-initSettings();
-initTerminal();
+initSidebar({ onOpenUpdate: openSettings, onPickSession: leaveSettings });
+initSettings({ onOpen: closeDrawer, onReturn: focusPrimaryPane });
+initTerminal({ onShow: leaveSettings });
 setCommandRunner((cmd, submit) => void runInTerminal(cmd, submit));
 renderState();
 initNotify();
 
 if (token) {
 	connect({
-		switched: detachBtw,
+		switched: () => {
+			leaveSettings();
+			detachBtw();
+		},
 		message: (m) => {
 			// Extensions observe after the page has handled the message.
 			if (!handle(m)) observeMessage(m as CustomMessage);

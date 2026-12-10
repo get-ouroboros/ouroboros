@@ -159,6 +159,8 @@ summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 #flash, #conn, #outdated { color: var(--danger); font-size: 12.5px; }
 #outdated { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cwd { font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The settings page (settings.ts) takes the panes' place. */
+body[data-view="settings"] :is(#panes, #terminal) { display: none; }
 @media (max-width: 640px) {
 	#panes, #terminal { grid-column: 1 / -1; }
 	#top { padding-inline: 12px; gap: 10px; }
