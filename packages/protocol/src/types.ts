@@ -639,6 +639,9 @@ export type TerminalMessage =
 	 *  starts a fresh shell. A termRestart does not send this. */
 	| { type: "termExit"; code: number | null; signal?: string };
 
+/** What a session's agents wait on the user for (SessionSummary.waiting). */
+export type SessionWaiting = { kind: "question" } | { kind: "permission"; detail: string };
+
 /** One session in the sidebar list: { type: "sessions", sessions, root?, folders? } is broadcast to every client on connect and
  *  whenever a session is added, removed, retitled or starts or stops working. root is present when the server has a
  *  workspace root (sessions can then run in directories inside it). folders, present with root, lists the folders that
@@ -655,8 +658,9 @@ export interface SessionSummary {
 	busyPrimary?: boolean;
 	/** How many background tasks are running. */
 	tasks?: number;
-	/** Set while an agent waits on the user: an unanswered question (preferred) or permission request. */
-	waiting?: "question" | "permission";
+	/** Set while an agent waits on the user: an unanswered question (preferred) or permission request, with the
+	 *  newest pending permission's notification line (permissionDetail). */
+	waiting?: SessionWaiting;
 	/** Set while the session's agent is in wait_for_sessions, waiting for other sessions to go idle. */
 	peerWait?: true;
 	/** Set until the session's first turn starts. */

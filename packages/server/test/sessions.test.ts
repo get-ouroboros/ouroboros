@@ -182,20 +182,20 @@ test("the session list reports a session waiting on a permission answer, and bro
 	const { id, session } = manager.create();
 	const b = builders.get(id)!;
 	const waiting = () => manager.list().find((s) => s.id === id)?.waiting;
-	const seen: (string | undefined)[] = [];
+	const seen: unknown[] = [];
 	const unsub = manager.subscribe((e) => {
 		if (e.type === "changed" && e.id === id) seen.push(waiting());
 	});
 	b.replies = [async () => ({ text: String(await b.opts!.askPermission!({ tool: "Bash", summary: "ls" })), stopReason: "end_turn" })];
 	const turn = session.chat("builder", "go");
 	for (let i = 0; i < 50 && !waiting(); i++) await Bun.sleep(1);
-	expect(waiting()).toBe("permission");
+	expect(waiting()).toEqual({ kind: "permission", detail: "Permission: Bash · ls" });
 	const req = session.history().find((e) => e.type === "permission") as { id: string };
 	session.answerPermission(req.id, true);
 	await turn;
 	expect(waiting()).toBeUndefined();
 	// Both transitions reached subscribers (the server broadcasts the list on "changed").
-	expect(seen).toContain("permission");
+	expect(seen).toContainEqual({ kind: "permission", detail: "Permission: Bash · ls" });
 	expect(seen.at(-1)).toBeUndefined();
 	unsub();
 	await manager.close(id);

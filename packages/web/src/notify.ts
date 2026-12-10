@@ -1,4 +1,4 @@
-import { eventNotification, notificationTask, type SessionEvent, type SessionSummary } from "@get-ouroboros/ouroboros-protocol";
+import { eventNotification, notificationTask, type SessionEvent, type SessionSummary, type SessionWaiting } from "@get-ouroboros/ouroboros-protocol";
 import { isOnline, send, sessionId, switchSession } from "./connection.ts";
 import { pref, store } from "./store.ts";
 
@@ -74,6 +74,8 @@ function show(title: string, detail: string, other?: SessionSummary) {
 /** The previous session list, by id; undefined until the first list arrives (that one only seeds it). */
 let lastSummaries: Map<string, SessionSummary> | undefined;
 
+const waitingText = (w: SessionWaiting | undefined) => w && (w.kind === "permission" ? w.detail : "Has a question for you");
+
 /** Notify about sessions not on show (the shown one notifies from its events): an agent started waiting on the
  *  user. */
 export function notifySessions(next: SessionSummary[]) {
@@ -84,7 +86,9 @@ export function notifySessions(next: SessionSummary[]) {
 	for (const x of next) {
 		const before = prev.get(x.id);
 		if (!before || x.id === current) continue;
-		if (x.waiting && x.waiting !== before.waiting) show("Needs you", x.waiting === "permission" ? "Waiting for your permission" : "Has a question for you", x);
+		// By what it says: the list is rebroadcast for unrelated changes, and a newer permission prompt says something else.
+		const text = waitingText(x.waiting);
+		if (text && text !== waitingText(before.waiting)) show("Needs you", text, x);
 	}
 }
 

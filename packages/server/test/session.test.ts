@@ -228,9 +228,9 @@ test("waiting reports an unanswered question or permission request", async () =>
 	expect(session.waiting).toBeUndefined();
 	const turn = session.chat("builder", "go");
 	for (let i = 0; i < 50 && !events.some((e) => e.type === "permission"); i++) await Bun.sleep(1);
-	expect(session.waiting).toBe("question");
+	expect(session.waiting).toEqual({ kind: "question" });
 	session.answerQuestion((events.find((e) => e.type === "question") as { id: string }).id, undefined);
-	expect(session.waiting).toBe("permission");
+	expect(session.waiting).toEqual({ kind: "permission", detail: "Permission: Bash · ls" });
 	session.answerPermission((events.find((e) => e.type === "permission") as { id: string }).id, true);
 	expect(session.waiting).toBeUndefined();
 	await turn;

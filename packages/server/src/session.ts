@@ -5,8 +5,9 @@ import { runLoop, type LoopResume } from "./loop.ts";
 import { parseFiles, saveFiles, withFileNote } from "./files.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
+import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -234,7 +235,7 @@ export class Session {
 	private reviewerCleared = false;
 	/** Resets in flight per role: the loop waits for one before starting that role's turn. */
 	private resetting: Partial<Record<Role, Promise<void>>> = {};
-	private permissions = new Map<string, { role: Role; resolve: (allow: boolean) => void }>();
+	private permissions = new Map<string, { role: Role; req: PermissionRequest; resolve: (allow: boolean) => void }>();
 	private permSeq = 0;
 	private questions = new Map<string, { role: Role; questions: Question[]; resolve: (answers: QuestionAnswer[] | undefined) => void }>();
 	private questionSeq = 0;
@@ -564,9 +565,12 @@ export class Session {
 		this.emit({ type: "state", state: this.snapshot() });
 	}
 
-	/** What the agents wait on the user for: an unanswered question (shown first) or permission request. */
-	get waiting(): "question" | "permission" | undefined {
-		return this.questions.size ? "question" : this.permissions.size ? "permission" : undefined;
+	/** What the agents wait on the user for: an unanswered question (shown first) or permission request, with the
+	 *  newest pending permission's notification line, so a session not on show can say why it asks. */
+	get waiting(): SessionWaiting | undefined {
+		if (this.questions.size) return { kind: "question" };
+		const req = [...this.permissions.values()].at(-1)?.req;
+		return req && { kind: "permission", detail: permissionDetail(req.tool, req.summary) };
 	}
 
 	get busy(): boolean {
@@ -1282,7 +1286,7 @@ export class Session {
 	private askPermission(role: Role, req: PermissionRequest): Promise<boolean> {
 		const id = `p${++this.permSeq}`;
 		return new Promise((resolve) => {
-			this.permissions.set(id, { role, resolve });
+			this.permissions.set(id, { role, req, resolve });
 			this.emit({ type: "permission", id, role, ...req });
 		});
 	}
