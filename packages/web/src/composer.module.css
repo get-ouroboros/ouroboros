@@ -37,10 +37,12 @@
 .composer textarea.hasCmd { color: transparent; caret-color: var(--text); }
 .cmdMark { color: var(--clay); background: color-mix(in srgb, var(--clay) 12%, transparent); border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--clay) 12%, transparent); }
 .composer textarea::placeholder { color: var(--muted); }
-/* One row: Send and Stop never wrap; the pickers, toggles and select shrink (ellipsis) instead. */
-.bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; margin-left: -6px; }
+/* One row: Send and Stop never wrap; the pickers, toggles and select shrink (ellipsis) instead.
+   The model and loop popovers are anchored to the bar, not their buttons, so they size to it (100%) and stay
+   within the pane: a split pane can be far narrower than the viewport. */
+.bar { position: relative; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; margin-left: -6px; }
 /* model + effort picker: a summary button over a two-step popover (models, then an effort slider) */
-.pickerWrap, .loopWrap { position: relative; flex: 0 1 auto; min-width: 0; display: flex; }
+.pickerWrap, .loopWrap { flex: 0 1 auto; min-width: 0; display: flex; }
 /* never narrower than the icon-only toggle (8px padding either side of a 14px icon, plus its border), so the icon stays inside its pill */
 .loopWrap { min-width: 32px; }
 .picker {
@@ -57,7 +59,7 @@
 	background: var(--raised); color: var(--text);
 	border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-focus);
 }
-.pickerPop { left: 0; min-width: min(20rem, calc(100vw - 32px)); max-width: min(24rem, calc(100vw - 32px)); padding: 4px; }
+.pickerPop { left: 0; min-width: min(20rem, 100%); max-width: min(24rem, 100%); padding: 4px; }
 .pickStep { display: flex; flex-direction: column; }
 .pickStep2 { animation: pickIn 0.18s var(--ease) both; }
 @keyframes pickIn { from { opacity: 0; translate: 12px 0; } }
@@ -133,7 +135,7 @@
 .loopToggle[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--clay) 15%, transparent); }
 .loopPop {
 	right: 0; display: flex; flex-direction: column; gap: 2px;
-	min-width: min(13rem, calc(100vw - 32px)); max-width: calc(100vw - 32px); padding: 6px;
+	min-width: min(13rem, 100%); max-width: 100%; padding: 6px;
 }
 .loopRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 6px; font-size: 13px; color: var(--text-soft); }
 .loopSwitch { width: 16px; height: 16px; }
@@ -177,7 +179,6 @@
 @media (max-width: 640px) {
 	.composer { margin-inline: 12px; width: calc(100% - 24px); }
 	.picker { max-width: 12em; }
-	.pickerPop { max-width: calc(100vw - 24px); }
 }
 
 /* context budget: a small ring plus the percentage of the context window used; colour shifts as it fills */
