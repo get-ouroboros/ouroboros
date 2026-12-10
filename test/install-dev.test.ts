@@ -49,6 +49,7 @@ test("install writes an executable shim that runs the checkout", async () => {
 	const result = Bun.spawnSync([dest, "--version"], { env: { ...process.env, PATH: process.env.PATH } });
 	expect(result.exitCode).toBe(0);
 	expect(result.stdout.toString().toLowerCase()).toContain("ouroboros");
+	expect(result.stdout.toString()).toContain("(dev)");
 });
 
 test("reinstall replaces an existing shim", async () => {
