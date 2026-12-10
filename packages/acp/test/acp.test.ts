@@ -1,13 +1,18 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AcpBackend, acpSandbox, acpTimings, batchSummary, toolSummary } from "../src/backend.ts";
+import { AcpBackend, acpSandbox, acpTimings, agentOf, batchSummary, isFallbackWorthy, isQuotaExhausted, resolveFallback, toolSummary } from "../src/backend.ts";
 import { createBackend } from "@get-ouroboros/ouroboros-server";
 import { ACP_BACKENDS } from "../src/index.ts";
 import { type AgentEvent, type BackendOptions, type Question, type QuestionAnswer, parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
 
 process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
+// `opencode acp` is the same mock, told it is the other agent.
+const opencodeBin = `${tmpdir()}/fake-opencode-${process.pid}.sh`;
+writeFileSync(opencodeBin, `#!/bin/sh\nMOCK_AGENT=opencode exec bun ${import.meta.dir}/mock-acp-agent.ts\n`, { mode: 0o755 });
+process.env.OPENCODE_BIN = opencodeBin;
+afterAll(() => rmSync(opencodeBin, { force: true }));
 
 const backends: AcpBackend[] = [];
 function make(opts: Partial<BackendOptions> = {}): AcpBackend {
@@ -613,5 +618,225 @@ test("a session saved by the old shim resumes its agy conversation", async () =>
 		process.env.HOME = prev;
 		delete process.env.MOCK_ACP_RESUME;
 		await Bun.$`rm -rf ${home}`;
+	}
+});
+
+// --- fallback chain -----------------------------------------------------------
+
+
+test("agentOf and resolveFallback: opencode ids, provider-only entries resolve against the replaced model", () => {
+	expect(agentOf("opencode:google-ai-plan/gemini-4-neon-high")).toBe("opencode");
+	expect(agentOf("gemini-4-neon-high")).toBe("agy");
+	expect(resolveFallback("opencode:google-ai-plan", "gemini-4-neon-high")).toBe("opencode:google-ai-plan/gemini-4-neon-high");
+	expect(resolveFallback("opencode:other", "opencode:google-ai-plan/gemini-4-neon-low")).toBe("opencode:other/gemini-4-neon-low");
+	expect(resolveFallback("opencode:google-ai-plan/gemini-4-carbon", "gemini-4-neon-high")).toBe("opencode:google-ai-plan/gemini-4-carbon");
+	expect(resolveFallback("claude-opus-5-5-high", "gemini-4-neon-high")).toBe("claude-opus-5-5-high");
+});
+
+test("isFallbackWorthy: quota and unavailable models, not other failures", () => {
+	expect(isFallbackWorthy("⚠ RESOURCE_EXHAUSTED (code 429): quota")).toBe(true);
+	expect(isFallbackWorthy("⚠ NOT_FOUND (code 404): Requested entity was not found.")).toBe(true);
+	expect(isFallbackWorthy("agy: model x is not available")).toBe(true);
+	expect(isFallbackWorthy("agy: ACP server exited with code 3")).toBe(false);
+});
+
+test("a quota error line before any output hops to the opencode model and reruns the prompt", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:prov/fake-small"] });
+	const events: AgentEvent[] = [];
+	const res = await b.send("QUOTA please", (e) => events.push(e));
+	expect(res.stopReason).toBe("end_turn");
+	expect(res.text).toContain("echo: QUOTA please [model=prov/fake-small thought=high mode=build session=mock-1]");
+	expect(res.text).not.toContain("RESOURCE_EXHAUSTED");
+	expect(b.getModel()).toBe("opencode:prov/fake-small");
+	expect(notices(events)).toEqual([expect.stringMatching(/agy: fake-large is out of quota .*RESOURCE_EXHAUSTED.*falling back to opencode:prov\/fake-small \(new conversation/)]);
+	// Sticky: the next turn stays on OpenCode, with no more notices.
+	const next: AgentEvent[] = [];
+	expect((await b.send("QUOTA again", (e) => next.push(e))).text).toContain("model=prov/fake-small");
+	expect(notices(next)).toEqual([]);
+});
+
+test("a thrown quota error hops too, and a provider-only entry keeps the model", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:prov"] });
+	const events: AgentEvent[] = [];
+	const res = await b.send("QUOTATHROW", (e) => events.push(e));
+	expect(res.text).toContain("model=prov/fake-large");
+	expect(b.getModel()).toBe("opencode:prov/fake-large");
+	expect(notices(events)).toEqual([expect.stringContaining("falling back to opencode:prov/fake-large")]);
+});
+
+test("a hop to an unknown model is skipped and, with the chain used up, the original error is surfaced", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:nope"] });
+	const events: AgentEvent[] = [];
+	await expect(b.send("QUOTATHROW", (e) => events.push(e))).rejects.toThrow(/RESOURCE_EXHAUSTED/);
+	expect(b.getModel()).toBe("fake-large");
+	expect(notices(events)).toEqual([expect.stringContaining("falling back to opencode:nope/fake-large"), expect.stringContaining("Could not switch to opencode:nope/fake-large")]);
+});
+
+test("a hop that fails to start moves on to the next entry", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:nope", "opencode:prov/fake-small"] });
+	const events: AgentEvent[] = [];
+	const res = await b.send("QUOTA", (e) => events.push(e));
+	expect(res.text).toContain("model=prov/fake-small");
+	expect(b.getModel()).toBe("opencode:prov/fake-small");
+	expect(notices(events)).toHaveLength(3);
+});
+
+test("no hop once the turn produced output, nor for other errors", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:prov/fake-small"] });
+	// A tool call and text, then the error line: real output was produced.
+	const res = await b.send("APIERROR", () => {});
+	expect(res.stopReason).toBe("error");
+	expect(b.getModel()).toBe("fake-large");
+	expect(await b.send("FAIL", () => {}).catch((e: Error) => e.message)).toContain("boom");
+	expect(b.getModel()).toBe("fake-large");
+});
+
+test("an exhausted chain surfaces the original failure and keeps the chosen model", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:nope"] });
+	const res = await b.send("QUOTA", () => {});
+	expect(res.stopReason).toBe("error");
+	expect(res.text).toContain("RESOURCE_EXHAUSTED");
+	expect(b.getModel()).toBe("fake-large");
+});
+
+test("a fallback chain that fails across agents resumes the original agy conversation", async () => {
+	process.env.MOCK_ACP_RESUME = "1";
+	try {
+		const b = make({ model: "fake-large", fallbackModels: ["opencode:nope"] });
+		await b.send("a", () => {});
+		await b.reset();
+		expect((await b.send("b", () => {})).text).toContain("session=mock-2");
+		// The hop starts OpenCode (ending agy) before the unknown model fails it.
+		expect((await b.send("QUOTA", () => {})).stopReason).toBe("error");
+		// A fresh agy numbers sessions from 1 again, so mock-2 shows the conversation was resumed.
+		expect((await b.send("c", () => {})).text).toContain("session=mock-2");
+	} finally {
+		delete process.env.MOCK_ACP_RESUME;
+	}
+});
+
+test("setModel to an opencode id restarts under OpenCode with a new session, and clears the chain", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:prov/fake-small"] });
+	expect((await b.send("a", () => {})).text).toContain("session=mock-1");
+	await b.setModel("opencode:prov/fake-large");
+	const res = await b.send("b", () => {});
+	expect(res.text).toContain("model=prov/fake-large thought=high mode=build");
+	expect(res.text).toContain("session=mock-1");
+	expect(await b.usage()).toBeUndefined();
+	await b.setModel("fake-small");
+	expect((await b.send("QUOTA", () => {})).stopReason).toBe("error");
+	expect(await b.setModel("opencode:nope").catch((e: Error) => e.message)).toMatch(/unknown opencode model "nope"/);
+	expect(b.getModel()).toBe("fake-small");
+});
+
+test("isQuotaExhausted recognizes quota and rate-limit failures only", () => {
+	expect(isQuotaExhausted("⚠ RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model.")).toBe(true);
+	expect(isQuotaExhausted(new Error("Quota exceeded for quota metric"))).toBe(true);
+	expect(isQuotaExhausted("rate limit reached")).toBe(true);
+	expect(isQuotaExhausted("Too Many Requests")).toBe(true);
+	expect(isQuotaExhausted("⚠ NOT_FOUND (code 404): Requested entity was not found.")).toBe(false);
+	expect(isQuotaExhausted("tool crashed")).toBe(false);
+});
+
+test("a chain exhausted on a resumed session restores it and tells onSessionId", async () => {
+	process.env.MOCK_ACP_RESUME = "1";
+	try {
+		const ids: (string | undefined)[] = [];
+		const b = make({ model: "fake-large", fallbackModels: ["opencode:prov/fake-small"], resumeSessionId: "saved-9", onSessionId: (id) => ids.push(id) });
+		const events: AgentEvent[] = [];
+		const res = await b.send("QUOTABOTH", (e) => events.push(e));
+		expect(res.stopReason).toBe("error");
+		expect(res.text).toContain("RESOURCE_EXHAUSTED");
+		expect(notices(events)).toHaveLength(1);
+		expect(b.getModel()).toBe("fake-large");
+		expect(ids.at(-1)).toBe("saved-9");
+		expect((await b.send("next", () => {})).text).toContain("session=saved-9");
+	} finally {
+		delete process.env.MOCK_ACP_RESUME;
+	}
+});
+
+test("a failed cross-agent setModel keeps the saved session, and a second invalid one is rejected too", async () => {
+	const ids: (string | undefined)[] = [];
+	const b = make({ model: "fake-large", onSessionId: (id) => ids.push(id) });
+	await b.send("a", () => {});
+	expect(ids).toEqual(["mock-1"]);
+	expect(await b.setModel("opencode:nope").catch((e: Error) => e.message)).toMatch(/unknown opencode model/);
+	expect(await b.setModel("opencode:nope").catch((e: Error) => e.message)).toMatch(/unknown opencode model/);
+	expect(ids).toEqual(["mock-1"]);
+	expect(b.getModel()).toBe("fake-large");
+	// No process running: still validated at once.
+	const fresh = make({ model: "fake-large" });
+	expect(await fresh.setModel("opencode:nope").catch((e: Error) => e.message)).toMatch(/unknown opencode model/);
+});
+
+test("a fallback entry that resolves to the current model is skipped", async () => {
+	const b = make({ model: "opencode:prov/fake-large", fallbackModels: ["opencode:prov", "opencode:prov/fake-large", "opencode:prov/fake-small"] });
+	const events: AgentEvent[] = [];
+	const res = await b.send("QUOTABOTH", (e) => events.push(e));
+	expect(res.stopReason).toBe("error");
+	expect(notices(events).filter((n) => n.includes("falling back to opencode:prov/fake-large"))).toEqual([]);
+	expect(notices(events)).toEqual([expect.stringContaining("falling back to opencode:prov/fake-small")]);
+});
+
+test("interrupt during a hop stops the chain", async () => {
+	const b = make({ model: "fake-large", fallbackModels: ["opencode:prov/fake-small", "opencode:prov/fake-large"] });
+	const events: AgentEvent[] = [];
+	const res = await b.send("QUOTA", (e) => {
+		events.push(e);
+		if (e.type === "notice") void b.interrupt();
+	});
+	expect(res.stopReason).toBe("cancelled");
+	expect(notices(events)).toHaveLength(1);
+	expect(b.getModel()).toBe("fake-large");
+	// The interrupted hop used up no entry: the next quota failure still falls back.
+	expect((await b.send("QUOTA", () => {})).text).toContain("model=prov/fake-small");
+});
+
+test("an exhausted chain that stayed in agy keeps its live session", async () => {
+	const ids: (string | undefined)[] = [];
+	const b = make({ model: "fake-large", fallbackModels: ["fake-small"], onSessionId: (id) => ids.push(id) });
+	expect((await b.send("a", () => {})).text).toContain("session=mock-1");
+	expect((await b.send("QUOTA", () => {})).stopReason).toBe("error");
+	expect(b.getModel()).toBe("fake-large");
+	const events: AgentEvent[] = [];
+	// No resume here (the mock offers none): the same process and session carry on.
+	expect((await b.send("b", (e) => events.push(e))).text).toContain("model=fake-large thought=high mode=auto session=mock-1");
+	expect(notices(events)).toEqual([]);
+	expect(ids).toEqual(["mock-1"]);
+});
+
+test("onNewConversation fires on a cross-agent hop and setModel, not on a same-agent hop", async () => {
+	let n = 0;
+	const onNewConversation = () => void n++;
+	const b = make({ model: "fake-large", fallbackModels: ["fake-small", "opencode:prov/fake-small"], onNewConversation });
+	await b.send("QUOTA", () => {});
+	// QUOTA hits agy for fake-small too, so the chain ends on OpenCode.
+	expect(b.getModel()).toBe("opencode:prov/fake-small");
+	expect(n).toBe(1);
+	await b.setModel("fake-large");
+	expect(n).toBe(2);
+	await b.setModel("fake-small");
+	expect(n).toBe(2);
+	const same = make({ model: "fake-large", fallbackModels: ["fake-small"], onNewConversation });
+	const events: AgentEvent[] = [];
+	await same.send("QUOTA", (e) => events.push(e));
+	// The mock's quota error hits every agy model, so the hop is tried and undone; it is not a new conversation.
+	expect(notices(events)).toEqual([expect.stringContaining("falling back to fake-small")]);
+	expect(n).toBe(2);
+});
+
+test("listModels under OpenCode labels the efforts after the provider note", async () => {
+	// No real agy: its list is left out when it can't be run.
+	process.env.AGY_BIN = "/nonexistent/agy";
+	try {
+		const b = make({ model: "opencode:prov/fake-small" });
+		const models = await b.listModels();
+		expect(models.find((m) => m.id === "opencode:prov/fake-small")).toBeDefined();
+		const effort = models.filter((o) => o.id.startsWith("opencode:google-ai-plan/"));
+		expect(effort.map((o) => o.name)).toContain("Gemini 4 Neon via OpenCode (high)");
+		for (const o of effort) expect(o.name).toMatch(/ via OpenCode \((low|medium|high|xhigh)\)$/);
+	} finally {
+		delete process.env.AGY_BIN;
 	}
 });

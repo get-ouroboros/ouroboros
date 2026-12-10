@@ -4,7 +4,8 @@
 import { isReadOnlyCommand, readOnlyCommandPolicy } from "@get-ouroboros/ouroboros-server/backends/read-only";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-server/backends/tool-detail";
 import { homedir } from "node:os";
-import { agySandboxAvailable, wrapAgy } from "./sandbox.ts";
+import { isModelUnavailable } from "@get-ouroboros/ouroboros-server/backends/fallback";
+import { type AcpAgent, agySandboxAvailable, wrapAgy } from "./sandbox.ts";
 import {
 	client,
 	methods,
@@ -35,13 +36,47 @@ const MODEL_WAIT_MS = 5000;
 const noop = () => {};
 
 /** How a read-only agy is sandboxed: replaceable in tests. */
-export const acpSandbox = { available: agySandboxAvailable, wrap: wrapAgy };
+export const acpSandbox: { available: () => boolean; wrap: typeof wrapAgy } = { available: agySandboxAvailable, wrap: wrapAgy };
 
 export const acpTimings = { killGraceMs: 5000, idleFinishMs: 180_000, watchdogMs: 15_000, inactivityMs: 15 * 60_000, toolInactivityMs: 60 * 60_000 };
 
 const IDLE_NOTICE = "agy went quiet for 3 minutes after replying; ending its turn with that reply";
 const RESTART_NOTICE = "The previous agy turn could not be stopped, so agy was restarted and the conversation was resumed.";
+const GOOGLE_PLAN = "google-ai-plan";
+const OPENCODE_EFFORTS = ["low", "medium", "high", "xhigh"];
 const OLD_AGY = "Ouroboros needs agy 1.5.5 or newer (run `agy update`).";
+
+/** The ACP agent a model id runs under: ids `opencode:<provider>/<model>[-effort]` run under `opencode acp`. */
+export type { AcpAgent };
+const OPENCODE_PREFIX = "opencode:";
+export const agentOf = (model: string): AcpAgent => (model.startsWith(OPENCODE_PREFIX) ? "opencode" : "agy");
+/** The id the agent itself knows the model by. */
+const agentModel = (model: string) => (agentOf(model) === "opencode" ? model.slice(OPENCODE_PREFIX.length) : model);
+
+/**
+ * A fallback entry as a model id, relative to the model it replaces: `opencode:<provider>` (no `/`) is that model run
+ * through the provider (`gemini-4-neon-high` -> `opencode:google-ai-plan/gemini-4-neon-high`); anything else is itself.
+ */
+export function resolveFallback(entry: string, current: string): string {
+	if (!entry.startsWith(OPENCODE_PREFIX) || entry.includes("/")) return entry;
+	const model = agentModel(current);
+	return `${entry}/${model.slice(model.indexOf("/") + 1)}`;
+}
+
+/** An error line agy writes for a model that is unavailable rather than out of quota. */
+const AGY_UNAVAILABLE = /^⚠\uFE0F?\s*(NOT_FOUND|UNAVAILABLE|PERMISSION_DENIED)\b/m;
+
+/** Whether an error means the model's quota or rate limit is used up (agy writes `RESOURCE_EXHAUSTED (code 429)`),
+ *  so the same request would fail again until the allowance resets. */
+export function isQuotaExhausted(err: unknown): boolean {
+	const msg = err instanceof Error ? err.message : String(err);
+	return /RESOURCE_EXHAUSTED|\(code 429\)|\b429\b[^\n]*\b(error|too many|exhaust|quota|rate)|\b(quota|rate[ _-]?limit(ed)?|too many requests|exhausted|usage limit)\b/i.test(msg);
+}
+
+/** Whether a failure means this model can't serve us now (quota used up, or unavailable), so a fallback may. */
+export function isFallbackWorthy(text: string): boolean {
+	return isQuotaExhausted(text) || isModelUnavailable(text) || AGY_UNAVAILABLE.test(text);
+}
 
 interface Turn {
 	onEvent: (e: AgentEvent) => void;
@@ -99,6 +134,8 @@ export class AcpBackend implements Backend {
 	readonly kind = "agy" as const;
 	readonly role: Role;
 	private model: string;
+	/** Models to try, in order, when the current one is out of quota or unavailable. */
+	private fallbacks: string[];
 	private proc?: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
 	/** Whether the running agy is inside the OS sandbox (read-only agents where the platform has one). */
 	private sandboxed = false;
@@ -135,6 +172,7 @@ export class AcpBackend implements Backend {
 		this.role = opts.role;
 		this.yolo = !!opts.yolo;
 		this.model = opts.model;
+		this.fallbacks = [...(opts.fallbackModels ?? [])];
 		this.resumeId = opts.resumeSessionId;
 	}
 
@@ -142,8 +180,14 @@ export class AcpBackend implements Backend {
 		this.yolo = on;
 	}
 
+	/** The running agent's name, for messages. */
+	private get agentName(): AcpAgent {
+		return agentOf(this.model);
+	}
+
 	usage(): Promise<Usage | undefined> {
-		return agyUsage(this.model);
+		// agy's usage describes agy's quota, which OpenCode does not draw on.
+		return this.agentName === "agy" ? agyUsage(this.model) : Promise.resolve(undefined);
 	}
 
 	getModel(): string {
@@ -151,14 +195,44 @@ export class AcpBackend implements Backend {
 	}
 
 	async setModel(id: string): Promise<void> {
+		await this.switchModel(id);
+		this.fallbacks = []; // an explicitly chosen model gets no fallback chain
+	}
+
+	/**
+	 * Moves to model `id`. Another agent means a new process and a new conversation (validated at once, by starting
+	 * it); the same agent keeps its session. A failure leaves the previous model and its conversation in place.
+	 */
+	private async switchModel(id: string): Promise<void> {
 		const prev = this.model;
+		const prevSession = this.sessionId ?? this.resumeId;
+		const crossing = agentOf(id) !== agentOf(prev);
 		this.model = id;
 		try {
-			if (this.session) await this.applyConfig(await this.session);
+			if (crossing) {
+				// Another agent can't continue this conversation (nor resume the old agent's).
+				await this.stopProcess();
+				await this.ensureSession();
+				this.opts.onNewConversation?.();
+			} else if (this.session) await this.applyConfig(await this.session);
 		} catch (e) {
 			this.model = prev;
+			if (crossing) {
+				await this.stopProcess();
+				// The next session picks the previous agent's conversation up again.
+				this.resumeId = prevSession;
+			}
 			throw e;
 		}
+	}
+
+	/** Ends the running agent and forgets its session without telling onSessionId, so the next session starts afresh
+	 *  (under the current model's agent). */
+	private async stopProcess(): Promise<void> {
+		await this.close();
+		this.resumeId = undefined;
+		this.restartNote = undefined;
+		this.availableModels = undefined;
 	}
 
 	getEffort(): Effort | undefined {
@@ -174,9 +248,24 @@ export class AcpBackend implements Backend {
 
 	async listModels(): Promise<ModelInfo[]> {
 		await this.ensureSession();
+		if (this.agentName === "opencode") return this.openCodeModels();
 		if (this.availableModels?.length) return this.availableModels.map((m) => ({ id: m.modelId, name: m.name }));
 		const opt = await this.modelOption();
 		return opt ? choices(opt).map((o) => ({ id: o.value, name: o.name })) : agyModels();
+	}
+
+	/** Under OpenCode its session lists every provider's models: show agy's own list plus its google-ai-plan ones. */
+	private async openCodeModels(): Promise<ModelInfo[]> {
+		const opt = await this.modelOption();
+		const own: ModelInfo[] = [];
+		for (const o of opt ? choices(opt) : []) {
+			if (!o.value.startsWith(`${GOOGLE_PLAN}/`)) continue;
+			for (const e of OPENCODE_EFFORTS) own.push({ id: `${OPENCODE_PREFIX}${o.value}-${e}`, name: `${o.name} via OpenCode (${e})` });
+		}
+		const agy = await agyModels().catch(() => []);
+		const all = [...agy, ...own];
+		if (!all.some((m) => m.id === this.model)) all.push({ id: this.model, name: this.model });
+		return all;
 	}
 
 	async supportsImages(): Promise<boolean> {
@@ -226,15 +315,7 @@ export class AcpBackend implements Backend {
 					emit({ type: "notice", text: this.restartNote });
 					this.restartNote = undefined;
 				}
-				// agy rejects every model id as unknown when its model catalog fetch times out; retry.
-				for (let attempt = 1; ; attempt++) {
-					try {
-						return await this.runTurn(turn, prompt, images);
-					} catch (e) {
-						if (attempt >= 3 || turn.cancelled || turn.text || !UNKNOWN_MODEL.test(errorText(e))) throw e;
-						await Bun.sleep(1000 * attempt);
-					}
-				}
+				return await this.runWithFallbacks(turn, prompt, images);
 			} finally {
 				turn.settled = true;
 				turn.ended = true;
@@ -248,6 +329,88 @@ export class AcpBackend implements Backend {
 			() => {},
 		);
 		return Promise.race([work, ended.promise]);
+	}
+
+	/** One attempt at the turn, retrying agy's transient "unknown model" failure. */
+	private async attempt(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
+		// agy rejects every model id as unknown when its model catalog fetch times out; retry.
+		for (let attempt = 1; ; attempt++) {
+			try {
+				return await this.runTurn(turn, prompt, images);
+			} catch (e) {
+				if (attempt >= 3 || turn.cancelled || turn.text || !UNKNOWN_MODEL.test(errorText(e))) throw e;
+				await Bun.sleep(1000 * attempt);
+			}
+		}
+	}
+
+	/**
+	 * Runs the turn; when it fails before any real output because the model is out of quota or unavailable, moves to
+	 * the next fallback model (a new conversation when that is another agent) and runs it again. Hops are sticky. A
+	 * fallback that fails in any way before output is skipped; with the chain used up, the original failure is surfaced.
+	 */
+	private async runWithFallbacks(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
+		const original = this.model;
+		let originalSession = this.sessionId ?? this.resumeId;
+		const chain = [...this.fallbacks];
+		const tried = new Set([original]);
+		const stopped = (): TurnResult => ({ text: turn.text, stopReason: "cancelled" });
+		let first: Outcome | undefined;
+		for (;;) {
+			let outcome: Outcome;
+			try {
+				outcome = { ok: true, result: await this.attempt(turn, prompt, images) };
+			} catch (error) {
+				outcome = { ok: false, error };
+			}
+			if (!first) originalSession = this.sessionId ?? originalSession;
+			const reason = outcome.ok ? (outcome.result.stopReason === "error" ? errorLine(turn.text) : undefined) : errorText(outcome.error);
+			// Only a turn that failed without producing anything, and was not stopped, can be run again elsewhere.
+			if (reason === undefined || turn.cancelled || turn.ended || producedOutput(turn)) return surface(outcome);
+			if (!first && !isFallbackWorthy(reason)) return surface(outcome);
+			first ??= outcome;
+			const from = this.model;
+			let hopped = false;
+			while (!hopped && this.fallbacks.length && !turn.cancelled && !turn.ended) {
+				const to = resolveFallback(this.fallbacks.shift() ?? "", from);
+				if (tried.has(to)) continue;
+				tried.add(to);
+				hopped = await this.hopTo(turn, from, to, reason);
+			}
+			if (turn.cancelled || turn.ended) {
+				// Stopped before any hop took: the chain stays whole for later turns.
+				if (this.model === original) this.fallbacks = chain;
+				return stopped();
+			}
+			if (!hopped) {
+				// Nothing left to try: back to the model the user chose and its conversation, whose failure is the answer.
+				this.fallbacks = chain;
+				if (agentOf(this.model) !== agentOf(original)) {
+					await this.stopProcess();
+					this.resumeId = originalSession;
+					this.opts.onSessionId?.(originalSession);
+				}
+				// The same agent keeps its live session; the next turn applies the original model to it.
+				this.model = original;
+				return surface(first);
+			}
+			resetTurn(turn);
+		}
+	}
+
+	/** Switches to a fallback model, telling the user. False when it could not be started. */
+	private async hopTo(turn: Turn, from: string, to: string, reason: string): Promise<boolean> {
+		const why = reason.replace(/^⚠\uFE0F?\s*/, "").replace(/\s+/g, " ").slice(0, 120);
+		const crossing = agentOf(to) !== agentOf(from);
+		turn.onEvent({ type: "notice", text: `${agentOf(from)}: ${agentModel(from)} ${isQuotaExhausted(reason) ? "is out of quota" : "is unavailable"} (${why}); falling back to ${to}${crossing ? " (new conversation: the earlier context does not carry over)" : ""}` });
+		if (turn.cancelled || turn.ended) return false;
+		try {
+			await this.switchModel(to);
+			return true;
+		} catch (e) {
+			turn.onEvent({ type: "notice", text: `Could not switch to ${to}: ${errorText(e)}` });
+			return false;
+		}
 	}
 
 	private async runTurn(turn: Turn, prompt: string, images?: ImageAttachment[]): Promise<TurnResult> {
@@ -286,7 +449,7 @@ export class AcpBackend implements Backend {
 			if (turn.cancelled) return stopped();
 			// A closed connection usually means the server died; report its exit code instead.
 			const code = conn.signal.aborted && proc ? await Promise.race([proc.exited, Bun.sleep(500)]) : undefined;
-			throw new Error(typeof code === "number" ? `agy: ACP server exited with code ${code}` : `agy: ${errorText(e)}`, { cause: e });
+			throw new Error(typeof code === "number" ? `${this.agentName}: ACP server exited with code ${code}` : `${this.agentName}: ${errorText(e)}`, { cause: e });
 		} finally {
 			clearInterval(watchdog);
 			turn.prompting = undefined;
@@ -413,8 +576,11 @@ export class AcpBackend implements Backend {
 	}
 
 	private async start(): Promise<ClientConnection> {
-		const custom = process.env.OUROBOROS_ACP_CMD?.trim();
-		const cmd = custom ? custom.split(/\s+/) : [process.env.AGY_BIN || Bun.which("agy") || "agy", "acp"];
+		const agent = this.agentName;
+		// $OUROBOROS_ACP_CMD replaces the agy command only.
+		const custom = agent === "agy" ? process.env.OUROBOROS_ACP_CMD?.trim() : undefined;
+		const cmd = custom ? custom.split(/\s+/) : agent === "opencode" ? [process.env.OPENCODE_BIN || Bun.which("opencode") || "opencode", "acp"] : [process.env.AGY_BIN || Bun.which("agy") || "agy", "acp"];
+		const oldAgy = agent === "agy" ? ` ${OLD_AGY}` : "";
 		// The whole agy process is sandboxed, as its commands can't be wrapped one by one (it has no ACP terminals).
 		// Unsupported platforms keep the allowlist; a sandbox that is supported but fails to set up is an error.
 		let argv = cmd;
@@ -425,14 +591,14 @@ export class AcpBackend implements Backend {
 		if (sandbox) {
 			const drops = this.drops;
 			try {
-				({ argv, env, cleanup, github = false } = await acpSandbox.wrap(cmd, this.opts.cwd));
+				({ argv, env, cleanup, github = false } = await acpSandbox.wrap(cmd, this.opts.cwd, agent));
 			} catch (e) {
-				throw new Error(`Could not set up the sandbox for the read-only agy agent (${errorText(e)}).`, { cause: e });
+				throw new Error(`Could not set up the sandbox for the read-only ${agent} agent (${errorText(e)}).`, { cause: e });
 			}
 			// close() (or a restart) while the sandbox was set up: this start is stale and must not spawn agy.
 			if (this.drops !== drops) {
 				cleanup();
-				throw new Error("agy: the connection was closed while it started");
+				throw new Error(`${agent}: the connection was closed while it started`);
 			}
 		}
 		let proc: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
@@ -446,7 +612,7 @@ export class AcpBackend implements Backend {
 			});
 		} catch (e) {
 			cleanup();
-			throw new Error(`Could not start ${cmd.join(" ")} (${errorText(e)}). ${OLD_AGY}`, { cause: e });
+			throw new Error(`Could not start ${cmd.join(" ")} (${errorText(e)}).${oldAgy}`, { cause: e });
 		}
 		this.proc = proc;
 		this.sandboxed = sandbox;
@@ -482,7 +648,7 @@ export class AcpBackend implements Backend {
 		} catch (e) {
 			if (custom) throw e;
 			const code = conn.signal.aborted ? await Promise.race([proc.exited, Bun.sleep(500)]) : undefined;
-			throw new Error(`${typeof code === "number" ? `agy acp exited with code ${code}` : errorText(e)}. ${OLD_AGY}`, { cause: e });
+			throw new Error(`${typeof code === "number" ? `${agent} acp exited with code ${code}` : errorText(e)}.${oldAgy}`, { cause: e });
 		}
 		this.canResume = !!init.agentCapabilities?.sessionCapabilities?.resume;
 		this.canImage = !!init.agentCapabilities?.promptCapabilities?.image;
@@ -497,6 +663,7 @@ export class AcpBackend implements Backend {
 		this.session = undefined;
 		this.sessionId = undefined;
 		this.options = [];
+		this.waitedForModels = false;
 	}
 
 	private ensureSession(): Promise<string> {
@@ -508,12 +675,12 @@ export class AcpBackend implements Backend {
 			this.options = res.configOptions ?? [];
 			// session/new reports its models outside the SDK's stable types.
 			this.availableModels = (res as { models?: { availableModels?: { modelId: string; name: string }[] | null } | null }).models?.availableModels ?? undefined;
-			this.opts.onSessionId?.(res.sessionId);
 			await this.applyConfig(res.sessionId);
+			this.opts.onSessionId?.(res.sessionId);
 			return res.sessionId;
 		})().catch((e) => {
 			this.session = undefined;
-			throw new Error(`agy: ${errorText(e)}`);
+			throw new Error(`${this.agentName}: ${errorText(e)}`);
 		}));
 	}
 
@@ -522,7 +689,7 @@ export class AcpBackend implements Backend {
 		const saved = this.resumeId;
 		this.resumeId = undefined;
 		if (!saved) return;
-		const sessionId = await nativeSessionId(saved);
+		const sessionId = this.agentName === "agy" ? await nativeSessionId(saved) : saved;
 		const req = { sessionId, cwd: this.opts.cwd, mcpServers: [] };
 		try {
 			// sessionId is set only afterwards, so the history session/load replays is not shown as a new turn.
@@ -531,25 +698,29 @@ export class AcpBackend implements Backend {
 				const res = (await conn.agent.request(method, req)) as { configOptions?: SessionConfigOption[] | null; models?: { availableModels?: { modelId: string; name: string }[] | null } | null } | null;
 				return { sessionId, configOptions: res?.configOptions, models: res?.models };
 			}
-			this.opts.onNotice?.(`agy cannot resume sessions; the ${this.role} starts a new conversation.`);
+			this.opts.onNotice?.(`${this.agentName} cannot resume sessions; the ${this.role} starts a new conversation.`);
 		} catch (e) {
-			this.opts.onNotice?.(`Could not resume the ${this.role}'s agy session (${errorText(e)}); starting a new conversation.`);
+			this.opts.onNotice?.(`Could not resume the ${this.role}'s ${this.agentName} session (${errorText(e)}); starting a new conversation.`);
 		}
 	}
 
 	/** Bring the session's model, thought level and mode in line with ours. No-op when they match. */
 	private async applyConfig(sessionId: string): Promise<void> {
 		const opt = await this.modelOption();
+		const model = agentModel(this.model);
 		if (opt?.type === "select") {
 			const values = choices(opt).map((o) => o.value);
-			if (values.includes(this.model)) {
-				await this.setOption(sessionId, opt, this.model, true);
+			if (values.includes(model)) {
+				await this.setOption(sessionId, opt, model, true);
 			} else {
 				// agy lists base models and keeps the effort in a separate thought_level option; our ids carry both.
-				const parsed = parseAgyEffort(this.model);
+				const parsed = parseAgyEffort(model);
 				if (!parsed || !values.includes(parsed.base)) {
-					const ids = this.availableModels?.length ? this.availableModels.map((m) => m.modelId) : values;
-					throw new Error(`unknown agy model "${this.model}" (available: ${ids.join(", ")})`);
+					let ids = this.availableModels?.length ? this.availableModels.map((m) => m.modelId) : values;
+					// OpenCode lists every provider's models: name the ones of this model's provider.
+					const provider = model.includes("/") ? model.slice(0, model.indexOf("/") + 1) : "";
+					if (provider && ids.some((id) => id.startsWith(provider))) ids = ids.filter((id) => id.startsWith(provider));
+					throw new Error(`unknown ${this.agentName} model "${model}" (available: ${ids.join(", ")})`);
 				}
 				await this.setOption(sessionId, opt, parsed.base, true);
 				// Required: an effort agy does not offer must fail (and setModel roll back), not run at the old level.
@@ -558,14 +729,14 @@ export class AcpBackend implements Backend {
 		}
 		const mode = this.findOption("mode");
 		if (this.opts.readOnly) await this.setOption(sessionId, mode, "plan", false);
-		else await this.setOption(sessionId, mode, "auto", false);
+		else await this.setOption(sessionId, mode, this.agentName === "opencode" ? "build" : "auto", false);
 	}
 
 	private async setOption(sessionId: string, opt: SessionConfigOption | undefined, value: string, required: boolean) {
 		if (opt?.type !== "select" || opt.currentValue === value) return;
 		const values = choices(opt).map((o) => o.value);
 		if (!values.includes(value)) {
-			if (required) throw new Error(`unknown agy ${opt.id} "${value}" (available: ${values.join(", ")})`);
+			if (required) throw new Error(`unknown ${this.agentName} ${opt.id} "${value}" (available: ${values.join(", ")})`);
 			return;
 		}
 		const conn = await this.connect();
@@ -942,10 +1113,42 @@ async function agyUsage(model: string): Promise<Usage | undefined> {
  *  found."); it then ends the turn as if the reply were complete. */
 const AGY_TURN_ERROR = /^⚠\uFE0F?\s*[A-Z][A-Z0-9_]* \(code \d+\): /;
 
+/** The last line of a reply, where agy writes the error of a failed model call. */
+function errorLine(text: string): string {
+	return text.trimEnd().split("\n").pop()?.trim() ?? "";
+}
+
+/** Whether the turn did anything beyond agy's own error line: wrote text, or called a tool. */
+function producedOutput(turn: Turn): boolean {
+	if (turn.tools.size) return true;
+	const lines = turn.text.trimEnd().split("\n");
+	if (AGY_TURN_ERROR.test(lines.at(-1)?.trim() ?? "")) lines.pop();
+	return lines.join("").trim() !== "";
+}
+
+/** How one attempt at a turn settled. */
+type Outcome = { ok: true; result: TurnResult } | { ok: false; error: unknown };
+
+/** A settled attempt as the turn's outcome: its result, or its error thrown. */
+function surface(f: Outcome): TurnResult {
+	if (!f.ok) throw f.error;
+	return f.result;
+}
+
+/** Clears what a failed attempt left on the turn, for the next attempt. */
+function resetTurn(turn: Turn): void {
+	turn.text = "";
+	turn.afterTool = false;
+	turn.last = "other";
+	turn.tools.clear();
+	turn.batch = [];
+	turn.planFiles.clear();
+	turn.denied = [];
+}
+
 /** "error" when the reply stops at a failed model call, so a loop does not pass the error on as the reply. */
 function endReason(turn: Turn): "end_turn" | "error" {
-	const last = turn.text.trimEnd().split("\n").pop()?.trim() ?? "";
-	return AGY_TURN_ERROR.test(last) ? "error" : "end_turn";
+	return AGY_TURN_ERROR.test(errorLine(turn.text)) ? "error" : "end_turn";
 }
 
 /** agy's error when it could not load its model catalog in time. */
@@ -954,7 +1157,11 @@ const UNKNOWN_MODEL = /is not recognized as a known model/;
 /** Fallback model list from `agy models` (lines of `<id>\t<name>`). */
 async function agyModels(): Promise<ModelInfo[]> {
 	const proc = Bun.spawn([process.env.AGY_BIN || "agy", "models"], { stdout: "pipe", stderr: "ignore" });
-	const out = await new Response(proc.stdout).text();
+	// A stalled agy (offline, hung) must not hang the model listing.
+	const timer = setTimeout(() => proc.kill(), 15_000);
+	const out = await new Response(proc.stdout).text().finally(() => clearTimeout(timer));
+	const code = await proc.exited;
+	if (code !== 0) throw new Error(`agy models ${proc.signalCode ? "timed out" : `exited with code ${code}`}`);
 	return out
 		.split("\n")
 		.filter((l) => l.includes("\t"))

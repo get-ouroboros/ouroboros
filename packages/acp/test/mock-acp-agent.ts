@@ -37,6 +37,9 @@ function configOptions(s: MockSession): SessionConfigOption[] {
 			options: [
 				{ value: "fake-small", name: "Fake Small" },
 				{ value: "fake-large", name: "Fake Large" },
+					{ value: "prov/fake-small", name: "Prov Fake Small" },
+					{ value: "prov/fake-large", name: "Prov Fake Large" },
+					{ value: "google-ai-plan/gemini-4-neon", name: "Gemini 4 Neon" },
 					{ value: "gemini-4-neon", name: "Gemini 4 Neon" },
 					{ value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
 				],
@@ -59,6 +62,7 @@ function configOptions(s: MockSession): SessionConfigOption[] {
 				{ value: "default", name: "Default" },
 				{ value: "plan", name: "Plan" },
 				{ value: "auto", name: "Auto" },
+				{ value: "build", name: "Build" },
 			],
 		},
 	];
@@ -142,6 +146,17 @@ const conn = agent({ name: "mock" })
 
 		for (const b of params.prompt) if (b.type === "image") await update({ sessionUpdate: "agent_message_chunk", content: b });
 		if (text.includes("DIE")) process.exit(3);
+		// QUOTABOTH: out of quota under either agent.
+		if (text.includes("QUOTABOTH")) {
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model." } });
+			return { stopReason: "end_turn" };
+		}
+		// QUOTA: agy's Gemini quota is used up (MOCK_AGENT=opencode, the other allowance, answers normally).
+		if (text.includes("QUOTA") && !text.includes("QUOTATHROW") && process.env.MOCK_AGENT !== "opencode") {
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model." } });
+			return { stopReason: "end_turn" };
+		}
+		if (text.includes("QUOTATHROW") && process.env.MOCK_AGENT !== "opencode") throw RequestError.internalError(undefined, "RESOURCE_EXHAUSTED: quota");
 		if (text.includes("FAIL")) throw RequestError.internalError(undefined, "agy failed: boom");
 		if (text.includes("APIERROR") || text.includes("PLAN ")) {
 			// "PLAN <path>": a tool call touches that plan document. APIERROR: like agy when a model call fails

@@ -37,7 +37,8 @@ Options:
   -v, --version                print the version and exit
   -h, --help                   show this help
 
-Model specs: claude:<id>, agy:<id>, or a bare id (gemini-* goes to agy, anything else to claude).
+Model specs: claude:<id>, agy:<id>, opencode:<provider>/<model> (Gemini through OpenCode, e.g. opencode:google-ai-plan/gemini-4-neon-high),
+or a bare id (gemini-* goes to agy, anything else to claude).
 `;
 
 export class CliError extends Error {}

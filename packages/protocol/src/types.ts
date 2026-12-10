@@ -313,6 +313,9 @@ export interface BackendOptions {
 	onSessionCost?: (usd: number) => void;
 	/** Warnings meant for the terminal, e.g. a session that could not be resumed. */
 	onNotice?: (text: string) => void;
+	/** Called when the backend started a new conversation by itself (e.g. its model moved to another agent, which can't carry
+	 *  the earlier one over), so the session can stop relying on the agent's memory of earlier turns. */
+	onNewConversation?: () => void;
 	/** Called when the agent files feedback about the harness. Giving it turns the feedback tool on (Claude only);
 	 *  throwing reports the failure to the agent. */
 	onFeedback?: (report: FeedbackReport) => void | Promise<void>;

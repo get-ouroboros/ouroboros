@@ -37,3 +37,11 @@ test("runWithFallback does not retry after output, on other errors, or past the 
 	await expect(runWithFallback("a", ["b"], async () => Promise.reject(new Error("tool crashed")), noHop)).rejects.toThrow(/tool crashed/);
 	await expect(runWithFallback("a", [], async () => Promise.reject(unavailable("a")), noHop)).rejects.toThrow(/not available/);
 });
+
+test("parseModelSpec sends opencode specs to the agy backend, keeping the prefix", async () => {
+	const { parseModelSpec } = await import("../src/backends/index.ts");
+	expect(parseModelSpec("opencode:google-ai-plan/gemini-4-neon-high")).toEqual({ kind: "agy", model: "opencode:google-ai-plan/gemini-4-neon-high" });
+	expect(parseModelSpec("agy:opencode:google-ai-plan/gemini-4-neon-high")).toEqual({ kind: "agy", model: "opencode:google-ai-plan/gemini-4-neon-high" });
+	expect(parseModelSpec("gemini-4-neon-high")).toEqual({ kind: "agy", model: "gemini-4-neon-high" });
+	expect(parseModelSpec("claude:opus")).toEqual({ kind: "claude", model: "opus" });
+});

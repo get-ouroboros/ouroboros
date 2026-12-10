@@ -6,11 +6,13 @@ export type BackendConstructor = (opts: BackendOptions | ClaudeBackendOptions) =
 /** Backends by kind, beyond the built-in Claude one; e.g. `ACP_BACKENDS` from @get-ouroboros/ouroboros-acp for agy. */
 export type BackendRegistry = Partial<Record<BackendKind, BackendConstructor>>;
 
-/** "agy:gemini-4-neon-medium" -> agy backend; "claude:..." or a bare id -> Claude Agent SDK
+/** "agy:gemini-4-neon-medium" -> agy backend; "opencode:<provider>/<model>" -> agy backend over OpenCode; "claude:..." or a bare id -> Claude Agent SDK
  *  (bare gemini-* ids go to agy). */
 export function parseModelSpec(spec: string): { kind: BackendKind; model: string } {
 	const m = /^(claude|agy):(.+)$/.exec(spec);
 	if (m) return { kind: m[1] as BackendKind, model: m[2]! };
+	// "opencode:google-ai-plan/gemini-4-neon-high": the agy backend running the model under `opencode acp`.
+	if (/^opencode:.+/.test(spec)) return { kind: "agy", model: spec };
 	return { kind: spec.startsWith("gemini-") ? "agy" : "claude", model: spec };
 }
 
