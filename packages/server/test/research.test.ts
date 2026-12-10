@@ -242,6 +242,7 @@ test("research mode gives the builder read-only tools, web access and researcher
 	expect(hooks.find((m) => m.matcher === "^(Agent|Task)$")).toBeDefined();
 	expect(appendOf(o)).toContain("research mode");
 	expect(appendOf(o)).toContain("Always print your full answer in the chat reply");
+	expect(appendOf(o)).toContain("`researcher` subagents run in the foreground");
 	expect(appendOf(o)).not.toContain("delegate the implementation");
 	probe.setResearch?.(false);
 	const back = probe.options();
@@ -268,10 +269,13 @@ test("research mode runs Bash in the read-only sandbox when it is on", () => {
 	expect(new Probe({ ...base, research: true }).options().sandbox).toBeUndefined();
 });
 
-test("the research hook allows only researcher subagents", async () => {
+test("the research hook allows only researcher subagents, run in the foreground", async () => {
 	const hook = subagentOnly("researcher");
-	const call = (subagent_type?: string) => hook({ tool_input: { subagent_type } } as never, undefined, { signal: new AbortController().signal });
-	expect(await call("researcher")).toEqual({});
+	const call = (subagent_type?: string, extra: Record<string, unknown> = {}) =>
+		hook({ tool_input: { subagent_type, ...extra } } as never, undefined, { signal: new AbortController().signal });
+	expect(await call("researcher", { prompt: "p", run_in_background: true })).toEqual({
+		hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { subagent_type: "researcher", prompt: "p", run_in_background: false } },
+	});
 	for (const t of ["implementer", "general-purpose", undefined]) {
 		const out = (await call(t)) as { hookSpecificOutput: { permissionDecision: string } };
 		expect(out.hookSpecificOutput.permissionDecision).toBe("deny");

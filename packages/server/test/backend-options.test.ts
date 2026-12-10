@@ -303,8 +303,17 @@ test("read-only git may use -C only for a directory inside the session's directo
 
 const callReviewerOnly = (subagent_type?: string) => reviewerOnly({ tool_input: { subagent_type } } as never, undefined, { signal: new AbortController().signal });
 
-test("reviewerOnly lets reviewer subagents through and denies every other type", async () => {
-	expect(await callReviewerOnly("reviewer")).toEqual({});
+test("reviewerOnly lets reviewer subagents through in the foreground and denies every other type", async () => {
+	expect(await callReviewerOnly("reviewer")).toEqual({
+		hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { subagent_type: "reviewer", run_in_background: false } },
+	});
+	// An isolated subagent would write a worktree or run remotely in the background: the approved call drops it.
+	for (const isolation of ["worktree", "remote"]) {
+		const out = (await reviewerOnly({ tool_input: { subagent_type: "reviewer", isolation } } as never, undefined, { signal: new AbortController().signal })) as {
+			hookSpecificOutput: { updatedInput: Record<string, unknown> };
+		};
+		expect(out.hookSpecificOutput.updatedInput).toEqual({ subagent_type: "reviewer", run_in_background: false });
+	}
 	for (const t of ["general-purpose", "Explore", "implementer", undefined])
 		expect((await callReviewerOnly(t)) as unknown).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
 });
@@ -323,6 +332,7 @@ test("reviewers: false drops the reviewer agent, the Agent tool, its hook and it
 	expect(d.tools).toContain("Agent");
 	expect(d.agents?.reviewer).toBeDefined();
 	expect(appendOf(d)).toContain("`reviewer` subagents");
+	expect(appendOf(d)).toContain("`reviewer` subagents run in the foreground");
 });
 
 test("readOnlyBash: false leaves Bash, its gate and its prompt out of read-only backends", () => {

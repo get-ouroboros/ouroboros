@@ -93,6 +93,14 @@ const TASK_NOTE =
 	"directory. Unless it explicitly asks you to remember something or to change how you work, it is not a " +
 	"preference to save to memory or a rule about your own behavior.\n</system-reminder>\n\n";
 
+// How the read-only agents' subagents run: subagentOnly keeps them in the foreground, so their reports come back as the
+// Agent calls' results. Without this the agent expects background agents and has no tool to wait for them.
+const foregroundNote = (subagent: string) =>
+	`\`${subagent}\` subagents run in the foreground: send all their Agent calls in one message so they run in ` +
+	"parallel; each call returns with the subagent's report when it finishes. If a call still comes back as launched " +
+	"in the background, end your turn with a one-line note: the turn stays open, you are woken with the report, and " +
+	"you write the rest of your reply then.";
+
 // The research mode's subagent: investigates one question or area, read-only (see RESEARCH_APPEND). Its tools are
 // set per query: the read-only ones the researcher itself gets, without AskUserQuestion and Agent.
 const RESEARCHER: Omit<AgentDefinition, "tools"> = {
@@ -121,7 +129,7 @@ const RESEARCH_APPEND =
 	"tools are read-only. If the user asks for a change, explain how it could be done, and say they can send " +
 	"/research to switch back to building. For a broad question, split the investigation among parallel " +
 	"`researcher` subagents, giving each a clear, self-contained question, and check what they report against the " +
-	"code. ";
+	"code. " + foregroundNote("researcher") + " ";
 const RESEARCH_END = "Always print your full answer in the chat reply; never save it to a file.";
 
 const BUILDER_APPEND =
@@ -180,7 +188,7 @@ const REVIEWERS_NOTE =
 	"subagent with the Agent tool for the correctness check: one covering the whole change for a small change, or, " +
 	"for a large one, several in parallel, each on a slice (by package, module or concern). Check what the `reviewer` " +
 	"subagents report against the code yourself, drop findings that don't hold up, and merge the rest into one " +
-	"review, correctness findings first.";
+	"review, correctness findings first. " + foregroundNote("reviewer");
 
 /** Options for {@link ClaudeBackend}: the shared {@link BackendOptions} plus Claude-specific hooks. */
 export interface ClaudeBackendOptions extends BackendOptions {
@@ -964,12 +972,21 @@ const readOnlyBashGate =
 		return { hookSpecificOutput: reason ? deny(reason) : { hookEventName: "PreToolUse", permissionDecision: "allow" } };
 	};
 
-/** Denies Agent calls for any subagent type but the given read-only one. */
+/**
+ * Denies Agent calls for any subagent type but the given read-only one, and runs that one in the foreground: the agent
+ * merges its subagents' reports into its reply, and it has no tool to wait for background ones (several calls in one
+ * message still run in parallel). The rewritten input needs an explicit allow to take effect; the subagent is
+ * read-only and its own tool calls are still checked. `isolation` is dropped, since the allow would otherwise approve
+ * a git worktree (a write) or a remote agent (which always runs in the background) unchecked.
+ */
 export const subagentOnly =
 	(allowed: string): HookCallback =>
 	async (h) => {
-		const type = (h as { tool_input?: { subagent_type?: unknown } }).tool_input?.subagent_type;
-		return type === allowed ? {} : { hookSpecificOutput: deny(`Only \`${allowed}\` subagents may be spawned here: call Agent with subagent_type "${allowed}".`) };
+		const input = (h as { tool_input?: Record<string, unknown> }).tool_input ?? {};
+		if (input.subagent_type !== allowed)
+			return { hookSpecificOutput: deny(`Only \`${allowed}\` subagents may be spawned here: call Agent with subagent_type "${allowed}".`) };
+		const { isolation: _isolation, ...rest } = input;
+		return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { ...rest, run_in_background: false } } };
 	};
 
 /** Denies Agent calls for any subagent type but the read-only reviewer. */
