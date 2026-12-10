@@ -1200,18 +1200,15 @@ function titleCase(id: string): string {
 		.join(" / ");
 }
 
-/** OpenCode model ids as picker entries: google-ai-plan models get an effort variant each, the rest are listed once.
- *  Names are always derived from the id (so the CLI and the ACP session agree). */
+/** OpenCode model ids as picker entries: only the Google AI plan's models are offered, one per effort level.
+ *  Other providers' models stay usable by typing an `opencode:` spec. Names are always derived from the id
+ *  (so the CLI and the ACP session agree). */
 function openCodeModelInfos(ids: string[]): ModelInfo[] {
-	const unique = [...new Set(ids)];
-	const plan: ModelInfo[] = [];
-	const rest: ModelInfo[] = [];
-	for (const id of unique) {
-		const slash = id.indexOf("/");
-		const provider = id.slice(0, slash);
-		const title = titleCase(id.slice(slash + 1));
-		if (provider === GOOGLE_PLAN) for (const e of OPENCODE_EFFORTS) plan.push({ id: `${OPENCODE_PREFIX}${id}-${e}`, name: `${title} via OpenCode (${e})` });
-		else rest.push({ id: `${OPENCODE_PREFIX}${id}`, name: `${title} via OpenCode (${provider})` });
-	}
-	return [...plan, ...rest];
+	const planPrefix = `${GOOGLE_PLAN}/`;
+	return [...new Set(ids)]
+		.filter((id) => id.startsWith(planPrefix))
+		.flatMap((id) => {
+			const title = titleCase(id.slice(planPrefix.length));
+			return OPENCODE_EFFORTS.map((e) => ({ id: `${OPENCODE_PREFIX}${id}-${e}`, name: `${title} via OpenCode (${e})` }));
+		});
 }

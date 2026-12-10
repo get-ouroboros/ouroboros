@@ -87,7 +87,7 @@ async function withStubs<T>(fn: () => Promise<T>, opencode?: string): Promise<T>
 	}
 }
 
-test("listModels reports agy's models with their effort suffix, then OpenCode's from the CLI", () =>
+test("listModels reports agy's models with their effort suffix, then the Google AI plan's from OpenCode's CLI", () =>
 	withStubs(async () => {
 		expect(await make().listModels()).toEqual([
 			{ id: "fake-small", name: "Fake Small" },
@@ -95,9 +95,8 @@ test("listModels reports agy's models with their effort suffix, then OpenCode's 
 			{ id: "gemini-4-neon-low", name: "Gemini 4 Neon (low)" },
 			{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (medium)" },
 			{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)" },
+			// Other providers' models (prov/, openrouter/) are left out.
 			...["low", "medium", "high", "xhigh"].map((e) => ({ id: `opencode:google-ai-plan/gemini-4-neon-${e}`, name: `Gemini 4 Neon via OpenCode (${e})` })),
-			{ id: "opencode:prov/fake-small", name: "Fake Small via OpenCode (prov)" },
-			{ id: "opencode:openrouter/anthropic/claude-opus-5.5", name: "Anthropic / Claude Opus 5.5 via OpenCode (openrouter)" },
 		]);
 	}));
 
@@ -886,9 +885,9 @@ test("listModels under OpenCode labels the efforts after the provider note", asy
 	try {
 		const b = make({ model: "opencode:prov/fake-small" });
 		const models = await b.listModels();
+		// The current model is kept although its provider isn't offered; the provider's other models aren't.
 		expect(models.find((m) => m.id === "opencode:prov/fake-small")).toBeDefined();
-		// The session's own options: every provider's model, ones without a value left out.
-		expect(models.find((m) => m.id === "opencode:prov/fake-large")?.name).toBe("Fake Large via OpenCode (prov)");
+		expect(models.find((m) => m.id === "opencode:prov/fake-large")).toBeUndefined();
 		const effort = models.filter((o) => o.id.startsWith("opencode:google-ai-plan/"));
 		expect(effort.map((o) => o.name)).toContain("Gemini 4 Neon via OpenCode (high)");
 		for (const o of effort) expect(o.name).toMatch(/ via OpenCode \((low|medium|high|xhigh)\)$/);
