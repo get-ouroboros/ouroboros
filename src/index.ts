@@ -207,6 +207,8 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 				}),
 				onNotice,
 				cleanupPeriodDays: () => settings.get().cleanupPeriodDays,
+				// Read now, so edits to the setting apply to backends made afterwards.
+				...(kind === "agy" && { fallbackModels: o.fallbackModels ?? settings.get().agyFallbacks }),
 				// A failed save throws, so the agent is told its feedback was not recorded.
 				onFeedback: (report) => void feedback.add({ ...report, sessionId: id, cwd: dir }),
 				listFeedback: () => feedback.list(),

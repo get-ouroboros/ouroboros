@@ -667,6 +667,9 @@ export interface GlobalSettings {
 	/** Days to keep saved sessions (ouroboros deletes older ones at startup) and, passed to Claude Code as its
 	 *  cleanupPeriodDays, its transcripts (never shorter than the user's own setting). A whole number, at least 1. */
 	cleanupPeriodDays: number;
+	/** Models the agy backend falls back to, in order, when its model is out of quota or unavailable: agy ids,
+	 *  `opencode:<provider>/<model>[-effort]`, or `opencode:<provider>` (the same model through that OpenCode provider). */
+	agyFallbacks: string[];
 }
 /** Settings of one launch (a running server): shared by its sessions, kept in memory, never written to settings.json. */
 export interface LaunchSettings {

@@ -8,9 +8,9 @@ import { appHome, envPrefix } from "./persist.ts";
 
 export type { GlobalSettings, LaunchSettings, Settings };
 
-export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "", cleanupPeriodDays: 30 };
+export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "", cleanupPeriodDays: 30, agyFallbacks: [] };
 
-const GLOBAL_KEYS = ["preventSleep", "allowDisplaySleep", "allowClosedDisplaySleep", "checkUpdates", "ntfyUrl", "ntfyToken", "cleanupPeriodDays"] as const satisfies readonly (keyof GlobalSettings)[];
+const GLOBAL_KEYS = ["preventSleep", "allowDisplaySleep", "allowClosedDisplaySleep", "checkUpdates", "ntfyUrl", "ntfyToken", "cleanupPeriodDays", "agyFallbacks"] as const satisfies readonly (keyof GlobalSettings)[];
 const LAUNCH_KEYS = ["loopEnabled"] as const satisfies readonly (keyof LaunchSettings)[];
 
 /** Global settings file: $<APP>_SETTINGS_FILE, else <appHome>/settings.json (default app: OUROBOROS_SETTINGS_FILE,
@@ -51,13 +51,34 @@ export function parseCleanupDays(v: unknown): number {
 	return v;
 }
 
+const AGY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const OPENCODE_ID = /^opencode:[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._:/@-]*)?$/;
+
+/** The agy fallback chain: a list of agy model ids and `opencode:<provider>[/<model>]` entries, trimmed. Throws a
+ *  readable Error for a value that is not such a list or has an invalid entry. */
+export function parseAgyFallbacks(v: unknown, strict = true): string[] {
+	if (!Array.isArray(v)) throw new Error("The agy fallbacks must be a list of model ids.");
+	return v.flatMap((e) => {
+		const s = agyFallback(e);
+		if (s) return s;
+		if (strict) throw new Error(`"${String(e)}" is not an agy model id or an opencode:<provider>/<model> entry.`);
+		return []; // a saved list keeps its valid entries rather than losing the whole list
+	});
+}
+
+/** A fallback entry, trimmed, or undefined when it is not a valid one. */
+function agyFallback(e: unknown): string | undefined {
+	const s = typeof e === "string" ? e.trim() : "";
+	return AGY_ID.test(s) || OPENCODE_ID.test(s) ? s : undefined;
+}
+
 /** Validators for the non-boolean settings. */
-const PARSERS: Record<string, (v: unknown) => string | number> = { ntfyUrl: parseNtfyUrl, ntfyToken: parseNtfyToken, cleanupPeriodDays: parseCleanupDays };
+const PARSERS: Record<string, (v: unknown, strict: boolean) => string | number | string[]> = { ntfyUrl: parseNtfyUrl, ntfyToken: parseNtfyToken, cleanupPeriodDays: parseCleanupDays, agyFallbacks: parseAgyFallbacks };
 
 /** The values of `keys` in `v`: booleans as they are, the ntfy strings and the days number when valid; anything else is
  *  dropped. With `strict`, an invalid one throws instead (a patch from the page). */
 function pick<K extends string>(v: unknown, keys: readonly K[], strict = false): Partial<Settings> {
-	const out: Record<string, boolean | string | number> = {};
+	const out: Record<string, boolean | string | number | string[]> = {};
 	if (!v || typeof v !== "object" || Array.isArray(v)) return out;
 	const o = v as Record<string, unknown>;
 	for (const k of keys) {
@@ -65,7 +86,7 @@ function pick<K extends string>(v: unknown, keys: readonly K[], strict = false):
 		if (parse) {
 			if (!(k in o) || (o[k] === undefined && strict)) continue;
 			try {
-				out[k] = parse(o[k]);
+				out[k] = parse(o[k], strict);
 			} catch (e) {
 				if (strict) throw e;
 			}
