@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "build": "bun run --cwd packages/web build",
-    "compile": "bun run build && bun scripts/compile-entry.ts && bun build --compile --minify --target=bun-darwin-arm64 build/entry.ts --outfile dist/ouroboros --define \"OUROBOROS_COMMIT=$(bun scripts/commit.ts)\"",
+    "compile": "bun run build && bun scripts/compile-entry.ts && bun build --compile --minify build/entry.ts --outfile dist/ouroboros --define \"OUROBOROS_COMMIT=$(bun scripts/commit.ts)\"",
     "dev:web": "bun run --cwd packages/web dev",
     "test": "bun test",
     "prestart": "bun run build",
