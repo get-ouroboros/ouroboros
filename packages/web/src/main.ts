@@ -230,7 +230,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 	return false;
 }
 
-createPanes(renderState);
+createPanes();
 guardPageDrops();
 trackKeyboard();
 // iOS Safari ignores `user-scalable=no` (index.html), so cancel its pinch gestures to keep the page from zooming.

@@ -9,6 +9,7 @@ import { flash, isOnline, send, sessionId } from "./connection.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
+import { agyBaseOf, customSpec, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
 import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
@@ -149,7 +150,6 @@ export interface Pane {
 	/** The model and effort control: a button summarising both that opens a two-step popover. */
 	picker: HTMLButtonElement;
 	pickerPop: HTMLElement;
-	custom: HTMLInputElement;
 	continueLoop: HTMLButtonElement;
 	/** Picks up this agent's interrupted chat turn (RoleState.canContinue). */
 	continueTurn: HTMLButtonElement;
@@ -236,7 +236,6 @@ const paneHtml = () => `
 				<button type="button" class="${c.picker}" data-q="picker" aria-haspopup="dialog" aria-expanded="false"></button>
 				<div class="${c.pickerPop}" data-q="pickerPop" role="dialog" aria-label="Model and effort" hidden></div>
 			</span>
-			<input class="${c.custom} ${ui.mono}" data-q="custom" hidden placeholder="claude:… or agy:… then Enter" aria-label="Custom model spec">
 			<span class="${ui.spacer}" data-q="spacer"></span>
 			<select class="${c.finish} builder-only" data-q="finish" aria-label="When finished" title="How a finished loop delivers its changes"><button><selectedcontent></selectedcontent></button><option value="multi" title="A series of independent, atomic commits, each with a clearly separated concern">Multi-commit</option><option value="pr">Pull request</option><option value="custom" title="Deliver the changes as your first prompt describes">Custom</option></select>
 			<span class="${c.loopWrap} builder-only">
@@ -261,13 +260,11 @@ function setLoop(on: boolean) {
 	renderPanes();
 }
 
-let rerender: () => void = () => {};
 /** The pane that has the loop controls wired (the first primary pane). */
 let controlsPane: Pane | undefined;
 
 /** Prepares the pane container; panes themselves are made by syncPanes once the first state arrives. */
-export function createPanes(renderState: () => void) {
-	rerender = renderState;
+export function createPanes() {
 	$("panes").className = s.panes;
 	initCtrlCStop();
 }
@@ -336,7 +333,6 @@ const EMPTY_TEXT: Record<string, string> = {
 };
 
 function createPane(role: Role) {
-	const renderState = rerender;
 	{
 		const root = el("section", s.pane);
 		root.innerHTML = paneHtml();
@@ -359,7 +355,6 @@ function createPane(role: Role) {
 			send: q("send"),
 			picker: q("picker"),
 			pickerPop: q("pickerPop"),
-			custom: q("custom"),
 			continueLoop: q("continueLoop"),
 			continueTurn: q("continueTurn"),
 			handOver: q("handOver"),
@@ -706,21 +701,9 @@ function createPane(role: Role) {
 			if (!p.pickerPop.hidden) return closePicker(p);
 			p.pickerPop.hidden = false;
 			p.picker.setAttribute("aria-expanded", "true");
-			p.custom.hidden = true;
 			showPaneModels();
 		});
 		bindPopoverDismiss(p.picker, p.pickerPop);
-		p.custom.addEventListener("keydown", (ev) => {
-			if (ev.key === "Enter" && p.custom.value.trim()) {
-				send({ type: "setModel", role, spec: p.custom.value.trim() });
-				p.custom.value = "";
-				p.custom.hidden = true;
-			} else if (ev.key === "Escape") {
-				ev.preventDefault();
-				p.custom.hidden = true;
-				renderState();
-			}
-		});
 	}
 }
 
@@ -1195,6 +1178,11 @@ function listedSpecs(): { spec: string; name: string }[] {
 	return Object.entries(store.models).flatMap(([kind, list]) => (list ?? []).map((m) => ({ spec: `${kind}:${m.id}`, name: m.name || m.id })));
 }
 
+const MODEL_CHOICES_MAX = 60;
+
+/** The models `role` can run: all for the builder; read-only agents (the others) are sandboxed to Google's APIs. */
+const runnable = (role: Role) => (role === primaryRole() ? () => true : readOnlyCanRun);
+
 /** "/model" completions: listed models whose spec or name contains `typed`, the current one marked. */
 function modelChoices(role: Role, typed: string): { name: string; hint: string }[] {
 	// In the primary pane, "implementer" leads to the implementer models ("/model implementer <model>").
@@ -1210,7 +1198,9 @@ function modelChoices(role: Role, typed: string): { name: string; hint: string }
 	const implementer = impl && "implementer".startsWith(typed) ? [{ name: "implementer ", hint: `The implementer subagents' model (now ${implementerModelLabel(impl.model)})` }] : [];
 	return [
 		...listedSpecs()
-			.filter(({ spec, name }) => spec.toLowerCase().includes(typed) || name.toLowerCase().includes(typed))
+			.filter(({ spec, name }) => (spec.toLowerCase().includes(typed) || name.toLowerCase().includes(typed)) && runnable(role)(spec))
+			// Hundreds of models: show the first few; typing narrows the rest.
+			.slice(0, MODEL_CHOICES_MAX)
 			.map(({ spec, name }) => ({ name: spec, hint: spec === current ? `${name} (current)` : name })),
 		...implementer,
 	];
@@ -1265,11 +1255,7 @@ function sendEffort(role: Role, spec: string, effort: Effort, current: string | 
 }
 
 /** The effort-less base of an agy spec ("agy:gemini-4-neon"), or undefined. */
-function agyBase(spec: string): string | undefined {
-	if (!spec.startsWith("agy:")) return undefined;
-	const parsed = parseAgyEffort(spec.slice(4));
-	return parsed && `agy:${parsed.base}`;
-}
+const agyBase = agyBaseOf;
 
 /** The efforts a spec offers: all for Claude; for agy, those of the listed sibling ids. */
 function effortsFor(spec: string): readonly Effort[] {
@@ -1283,7 +1269,7 @@ function effortsFor(spec: string): readonly Effort[] {
 function baseLabel(spec: string): string {
 	const base = agyBase(spec);
 	if (!base) return modelLabel(spec);
-	const name = modelLabel(spec).replace(new RegExp(`[\\s(\\-]*\\b(${EFFORTS.join("|")})\\b\\)?\\s*$`, "i"), "");
+	const name = stripEffort(modelLabel(spec));
 	return name && name !== spec ? name : base.slice(4);
 }
 
@@ -1314,6 +1300,131 @@ function option(label: string, on: boolean, pick: () => void, cls = c.pickOption
 	b.setAttribute("aria-pressed", String(on));
 	b.addEventListener("click", pick);
 	return b;
+}
+
+let acCount = 0;
+
+/** A model autocomplete: a search input over a filtered, grouped listbox (Claude / Antigravity / OpenCode). Arrow keys
+ *  move the highlight, Enter (or Tab, once something is typed) picks it, a click or tap picks a row. When the typed
+ *  text isn't a listed spec, a last row offers it as is ("Use spec ..."): onPick(spec, true). `inline` keeps the list
+ *  in the flow of a form instead of a popover. setText shows a chosen model's name without filtering by it. */
+/** only: the models offered (the current one is always shown). */
+function modelAutocomplete(o: { label: string; inline?: boolean; current: () => string; only?: (spec: string) => boolean; onPick: (spec: string, typed: boolean) => void }) {
+	const id = `modelac${++acCount}`;
+	const root = el("div", `${c.acBox}${o.inline ? ` ${c.acInline}` : ""}`);
+	const input = el("input", `${c.acInput} ${ui.mono}`);
+	input.type = "text";
+	input.placeholder = "Search models or type a spec";
+	input.autocomplete = "off";
+	input.autocapitalize = "off";
+	input.spellcheck = false;
+	input.enterKeyHint = "go";
+	input.setAttribute("role", "combobox");
+	input.setAttribute("aria-label", o.label);
+	input.setAttribute("aria-autocomplete", "list");
+	input.setAttribute("aria-expanded", "true");
+	input.setAttribute("aria-controls", `${id}-list`);
+	const list = el("ul", c.acList);
+	list.id = `${id}-list`;
+	list.setAttribute("role", "listbox");
+	list.setAttribute("aria-label", `${o.label}s`);
+	root.append(input, list);
+	let rows: { li: HTMLLIElement; spec: string; typed: boolean }[] = [];
+	let active = 0;
+	// Filter only once the user types; a shown name (setText) or an empty box lists everything.
+	let dirty = false;
+	const select = (i: number, scroll: boolean) => {
+		active = i;
+		rows.forEach((r, j) => r.li.setAttribute("aria-selected", String(j === i)));
+		const li = rows[i]?.li;
+		if (li) input.setAttribute("aria-activedescendant", li.id);
+		else input.removeAttribute("aria-activedescendant");
+		if (scroll) li?.scrollIntoView({ block: "nearest" });
+	};
+	const render = () => {
+		const current = o.current();
+		const entries = modelEntries(store.models, current, current ? baseLabel(current) : "").filter((e) => e.spec === current || !o.only || o.only(e.spec));
+		const query = dirty ? input.value : "";
+		const typedSpec = dirty ? customSpec(entries, query) : undefined;
+		list.replaceChildren();
+		rows = [];
+		let group: string | undefined;
+		const add = (spec: string, typed: boolean, name: string, hint: string, on: boolean) => {
+			const li = el("li", c.acRow);
+			li.id = `${id}-${rows.length}`;
+			li.setAttribute("role", "option");
+			li.dataset.current = String(on);
+			li.append(el("span", c.acName, name), el("span", `${c.acSpec} ${ui.mono}`, hint));
+			list.append(li);
+			rows.push({ li, spec, typed });
+		};
+		for (const e of filterEntries(entries, query)) {
+			if (e.group !== group) {
+				group = e.group;
+				const h = el("li", c.pickLabel, GROUP_LABEL[e.group]);
+				h.setAttribute("role", "presentation");
+				list.append(h);
+			}
+			add(e.spec, false, e.name, e.key, e.spec === current);
+		}
+		if (typedSpec) add(typedSpec, true, `Use spec \u201c${typedSpec}\u201d`, "Set this model spec as typed", false);
+		if (!rows.length) {
+			const none = el("li", c.acEmpty, "No models");
+			none.setAttribute("role", "presentation");
+			list.append(none);
+		}
+		const cur = dirty ? -1 : rows.findIndex((r) => r.li.dataset.current === "true");
+		select(Math.max(0, cur), true);
+	};
+	const pick = (i: number) => {
+		const r = rows[i];
+		if (r) o.onPick(r.spec, r.typed);
+	};
+	input.addEventListener("input", () => {
+		dirty = true;
+		render();
+	});
+	input.addEventListener("keydown", (ev) => {
+		if (ev.isComposing) return;
+		if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+			ev.preventDefault();
+			if (rows.length) select((active + (ev.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length, true);
+		} else if (ev.key === "Enter" || (ev.key === "Tab" && !ev.shiftKey && dirty && rows.length)) {
+			ev.preventDefault();
+			pick(active);
+		}
+	});
+	const rowOf = (t: EventTarget | null) => rows.findIndex((r) => r.li === targetRow(t));
+	// Mouse: keep the input focused; hover highlights.
+	list.addEventListener("mousedown", (e) => e.preventDefault());
+	list.addEventListener("mouseover", (e) => {
+		const i = rowOf(e.target);
+		if (i >= 0 && i !== active) select(i, false);
+	});
+	// Click, and a tap (which a scroll never becomes).
+	list.addEventListener("click", (e) => {
+		const i = rowOf(e.target);
+		if (i >= 0) pick(i);
+	});
+	render();
+	return {
+		root,
+		/** Focuses the input and, now that the list is on the page, brings the highlighted (current) model into view. */
+		focus: () => {
+			input.focus({ preventScroll: true });
+			rows[active]?.li.scrollIntoView({ block: "center" });
+		},
+		/** Shows `text` (a chosen model's name) in the input, listing every model again. */
+		setText: (text: string) => {
+			input.value = text;
+			dirty = false;
+			render();
+		},
+		/** Picks the highlighted row if the user typed since the last pick, so what was typed is what gets used. */
+		commit: () => {
+			if (dirty) pick(active);
+		},
+	};
 }
 
 /** Step 1 lists models; picking one that takes an effort moves on to step 2, a slider
@@ -1380,43 +1491,23 @@ function initPicker(p: Pane): () => void {
 		(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"))?.focus();
 	};
 	const showModels = () => {
-		const current = currentRole()?.spec ?? "";
 		const step = el("div", c.pickStep);
-		let found = false;
-		const currentBase = agyBase(current);
-		const pick = (spec: string) => () => {
-			if (spec !== current && !agyBase(spec)) send({ type: "setModel", role: p.role, spec });
-			if (hasEffort(spec)) showEfforts(spec);
-			else close();
-		};
-		for (const [kind, list] of Object.entries(store.models)) {
-			step.append(el("div", c.pickLabel, KIND_LABEL[kind] ?? kind));
-			const bases = new Set<string>();
-			for (const m of list ?? []) {
-				const spec = `${kind}:${m.id}`;
-				// agy siblings that differ only in effort share one entry; step 2 picks the suffix.
-				const base = agyBase(spec);
-				if (base && bases.has(base)) continue;
-				if (base) bases.add(base);
-				const on = base ? base === currentBase : spec === current;
-				found ||= on;
-				step.append(option(base ? baseLabel(spec) : m.name || m.id, on, pick(base && base === currentBase ? current : spec)));
-			}
-		}
-		if (!found && current) step.append(option(baseLabel(current), true, pick(current)));
-		step.append(
-			option("Custom spec\u2026", false, () => {
-				close();
-				p.custom.hidden = false;
-				p.custom.focus();
-			}, `${c.pickOption} ${c.pickCustom}`),
-		);
+		const ac = modelAutocomplete({
+			label: "Model",
+			current: () => currentRole()?.spec ?? "",
+			only: runnable(p.role),
+			onPick: (spec, typed) => {
+				const current = currentRole()?.spec ?? "";
+				if (spec !== current && (typed || !agyBase(spec))) send({ type: "setModel", role: p.role, spec });
+				if (!typed && hasEffort(spec)) showEfforts(spec);
+				else close();
+			},
+		});
+		step.append(ac.root);
 		const impl = p.role === primaryRole() ? store.state?.implementer : undefined;
-		if (impl) {
-			step.append(el("div", c.pickLabel, "Implementers"), option(`${implementerLabel(impl)} \u203a`, false, showImplementers));
-		}
+		if (impl) step.append(option(`Implementers: ${implementerLabel(impl)} \u203a`, false, showImplementers, `${c.pickOption} ${c.pickFoot}`));
 		pop.replaceChildren(step);
-		(step.querySelector<HTMLElement>('[aria-pressed="true"]') ?? step.querySelector<HTMLElement>("button"))?.focus();
+		ac.focus();
 	};
 	return showModels;
 }
@@ -1787,7 +1878,7 @@ export function sendMessage(role: Role, text: string): boolean {
 	return true;
 }
 
-/** Resend a message with another model and effort: a model select (agy effort siblings merged, as in the picker)
+/** Resend a message with another model and effort: a model autocomplete (as in the picker)
  *  and an effort select, prefilled with the role's current choice. Sends a chat that switches first; done() runs
  *  once sent or cancelled. */
 export function resendForm(role: Role, text: string, attachments: Taken, done: () => void): HTMLFormElement {
@@ -1795,39 +1886,30 @@ export function resendForm(role: Role, text: string, attachments: Taken, done: (
 	const current = r?.spec ?? "";
 	const form = el("form", c.resendForm);
 	form.setAttribute("aria-label", "Resend with another model");
-	const model = el("select");
-	model.setAttribute("aria-label", "Model");
 	const effort = el("select");
 	effort.setAttribute("aria-label", "Effort");
-	// Each option's value is a spec; for agy, one sibling's (its effort comes from the effort select).
-	const seen = new Set<string>();
-	const add = (parent: HTMLElement, spec: string, label: string) => {
-		const key = agyBase(spec) ?? spec;
-		if (seen.has(key)) return;
-		seen.add(key);
-		const o = parent.appendChild(el("option", null, label));
-		o.value = key === agyBase(current) ? current : spec;
-	};
-	for (const [kind, list] of Object.entries(store.models)) {
-		if (!list?.length) continue;
-		const group = model.appendChild(el("optgroup"));
-		group.label = KIND_LABEL[kind] ?? kind;
-		for (const m of list) {
-			const spec = `${kind}:${m.id}`;
-			add(group, spec, agyBase(spec) ? baseLabel(spec) : m.name || m.id);
-		}
-	}
-	if (current) add(model, current, baseLabel(current));
-	model.value = current;
-	const fillEfforts = () => {
-		const spec = model.value;
+	let spec = current;
+	const model = modelAutocomplete({
+		label: "Model",
+		inline: true,
+		current: () => spec,
+		only: runnable(role),
+		onPick: (picked, typed) => {
+			spec = picked;
+			model.setText(typed ? picked : baseLabel(picked));
+			fillEfforts();
+		},
+	});
+	model.setText(current ? baseLabel(current) : "");
+	// The caller puts the form on the page right after this returns: then focus the model field (showing the current model).
+	queueMicrotask(() => form.isConnected && model.focus());
+	function fillEfforts() {
 		const prev = effort.value || (r?.effortSupported ? r.effort : undefined) || "";
 		effort.replaceChildren(...effortsFor(spec).map((e) => Object.assign(el("option", null, e), { value: e })));
 		effort.disabled = !hasEffort(spec);
 		if (effort.disabled) effort.replaceChildren(Object.assign(el("option", null, "n/a"), { value: "" }));
 		else effort.value = effortsFor(spec).includes(prev as Effort) ? prev : (parseAgyEffort(spec.slice(4))?.effort ?? effortsFor(spec)[0]!);
-	};
-	model.addEventListener("change", fillEfforts);
+	}
 	fillEfforts();
 	const bar = el("div", c.resendBar);
 	const cancel = bar.appendChild(el("button", ui.ghost, "Cancel"));
@@ -1836,11 +1918,13 @@ export function resendForm(role: Role, text: string, attachments: Taken, done: (
 	const ok = bar.appendChild(el("button", ui.primary, "Resend"));
 	ok.type = "submit";
 	ok.disabled = resendLocked(role);
-	form.append(resendRow("Model", model), resendRow("Effort", effort), bar);
+	form.append(resendRow("Model", model.root), resendRow("Effort", effort), bar);
 	form.addEventListener("submit", async (ev) => {
 		ev.preventDefault();
 		// ok.disabled also covers a resend still fetching its images (a second submit would send twice).
 		if (ok.disabled || resendLocked(role)) return;
+		// Text typed without picking a row: resend with what it matches (or as a spec), as the field shows.
+		model.commit();
 		let sent = attachments;
 		if (attachments.images?.some((i) => i.ref)) {
 			ok.disabled = true;
@@ -1858,7 +1942,6 @@ export function resendForm(role: Role, text: string, attachments: Taken, done: (
 			if (ok.disabled) return;
 			sent = { ...attachments, images };
 		}
-		const spec = model.value;
 		const e = effort.disabled ? undefined : (effort.value as Effort);
 		const base = agyBase(spec);
 		const p = panes[role];
@@ -1880,7 +1963,7 @@ export function resendForm(role: Role, text: string, attachments: Taken, done: (
 	return form;
 }
 
-function resendRow(label: string, field: HTMLSelectElement): HTMLLabelElement {
+function resendRow(label: string, field: HTMLElement): HTMLLabelElement {
 	const l = el("label", c.resendRow, label);
 	l.append(field);
 	return l;

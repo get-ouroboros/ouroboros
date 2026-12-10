@@ -947,7 +947,6 @@ function openResend(role: Role, text: string, attachments: Taken, actions: HTMLE
 	actions.after(form);
 	btn.setAttribute("aria-expanded", "true");
 	document.addEventListener("pointerdown", outside, true);
-	form.querySelector("select")?.focus();
 	touched();
 }
 
