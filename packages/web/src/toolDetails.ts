@@ -115,7 +115,130 @@ function agentListBlocks(list: AgentList, input: unknown): HTMLElement[] {
 	return out;
 }
 
+/** What a manage_task result says: a kill confirmation, or a status report whose fields vary by agy version. */
+export type ManageTaskResult =
+	| { kind: "cancelled"; taskId: string }
+	| {
+			kind: "status";
+			taskId?: string;
+			/** The status word as agy wrote it, upper-cased (RUNNING, COMPLETED, FAILED, CANCELED, ...). */
+			status?: string;
+			createdAt?: string;
+			completedAt?: string;
+			/** The log file's path (file:// stripped, percent-decoding applied). */
+			logPath?: string;
+			/** The log output with \r\n normalised and a leading "<truncated N lines>" marker removed. */
+			log?: string;
+			/** N of a leading "<truncated N lines>" marker. */
+			truncated?: number;
+	  };
+
+function decodePath(u: string): string {
+	const p = u.replace(/^file:\/\//, "");
+	try {
+		return decodeURIComponent(p);
+	} catch {
+		return p;
+	}
+}
+
+/** Parses a manage_task output ("Task: …\nStatus: …\nLog: …\nLog output:\n…" or `Task "…" cancelled.`); undefined if it is neither. */
+export function parseManageTask(output: string | undefined): ManageTaskResult | undefined {
+	if (!output) return undefined;
+	const text = output.replace(/\r\n?/g, "\n");
+	const kill = /^\s*Task "([^"]+)" (?:cancelled|canceled)\.?\s*$/.exec(text);
+	if (kill) return { kind: "cancelled", taskId: kill[1]! };
+	const res: Extract<ManageTaskResult, { kind: "status" }> = { kind: "status" };
+	const lines = text.split("\n");
+	let i = 0;
+	for (; i < lines.length; i++) {
+		const line = lines[i]!;
+		if (line.startsWith("Log output:")) {
+			const first = line.slice("Log output:".length).trim();
+			let log = [first, ...lines.slice(i + 1)].filter((l, j) => j > 0 || l !== "").join("\n");
+			const m = /^<truncated (\d+) lines?>\n?/.exec(log);
+			if (m) {
+				res.truncated = Number(m[1]);
+				log = log.slice(m[0].length);
+			}
+			if (log.trim()) res.log = log.replace(/\n+$/, "");
+			i = lines.length;
+			break;
+		}
+		const m = /^(Task|Status|Log|Created At|Completed At):\s*(.*)$/.exec(line);
+		if (m) {
+			const v = m[2]!.trim();
+			if (m[1] === "Task") res.taskId = v;
+			else if (m[1] === "Status") res.status = v.toUpperCase();
+			else if (m[1] === "Log") res.logPath = decodePath(v);
+			else if (m[1] === "Created At") res.createdAt = v;
+			else res.completedAt = v;
+		} else if (line.trim()) return undefined;
+	}
+	return res.taskId || res.status ? res : undefined;
+}
+
+const shortRef = (id: string) => id.slice(id.lastIndexOf("/") + 1);
+
+function manageTaskTone(status: string): "active" | "ok" | "error" | "idle" {
+	if (/^(RUNNING|ACTIVE|PENDING|STARTED|IN_PROGRESS)$/.test(status)) return "active";
+	if (/^(COMPLETED|SUCCEEDED|SUCCESS|DONE)$/.test(status)) return "ok";
+	if (/^(FAILED|ERROR)$/.test(status)) return "error";
+	return "idle"; // canceled, stopped, unknown
+}
+
+function toneChip(text: string, tone: string): HTMLElement {
+	const c = el("span", s.chip, text);
+	c.dataset.tone = tone;
+	return c;
+}
+
+/** The "Status" heading with its chip, and the time it happened under it. */
+function statusBlock(chip?: HTMLElement, when?: string): HTMLElement {
+	const box = el("div");
+	const label = box.appendChild(el("div", s.label, "Status"));
+	if (chip) label.append(chip);
+	if (when) box.append(el("div", s.agentMuted, when));
+	return box;
+}
+
+/** A manage_task call: the action and task, then the status chip, log path and log output of its result. */
+function manageTaskBlocks(input: unknown, output: string | undefined, failed: boolean): HTMLElement[] {
+	const res = failed ? undefined : parseManageTask(output);
+	const inp = isObj(input) ? input : {};
+	const action = str(inp.Action) ?? str(inp.action);
+	const taskId = str(inp.TaskId) ?? str(inp.taskId) ?? res?.taskId;
+	const out: HTMLElement[] = [];
+	if (action) out.push(block("Action", action.toLowerCase() === "kill" ? "Stop" : action.toLowerCase() === "status" ? "Check status" : action));
+	if (taskId) {
+		const b = block("Task", shortRef(taskId));
+		(b.lastElementChild as HTMLElement).title = taskId;
+		out.push(b);
+	}
+	if (failed) {
+		if (output) out.push(block("Error", output, "err"));
+	} else if (!res) {
+		if (output) out.push(block("Output", output));
+	} else if (res.kind === "cancelled") {
+		out.push(statusBlock(toneChip("Cancelled", "idle")));
+	} else {
+		const chip = res.status ? toneChip(res.status.toLowerCase(), manageTaskTone(res.status)) : undefined;
+		const when = res.completedAt ? `Completed ${res.completedAt}` : res.createdAt ? `Created ${res.createdAt}` : undefined;
+		if (chip || when) out.push(statusBlock(chip, when));
+		if (res.logPath) out.push(block("Log file", res.logPath));
+		if (res.log || res.truncated) {
+			const b = block("Log output", res.log ?? "");
+			if (!res.log) b.lastElementChild!.remove();
+			if (res.truncated) b.firstElementChild!.after(el("div", s.agentNotes, `${res.truncated} earlier line${res.truncated === 1 ? "" : "s"} not shown`));
+			out.push(b);
+		}
+	}
+	if (!out.length) out.push(el("div", s.label, "No details reported."));
+	return out;
+}
+
 export function renderDetails(input: unknown, output: string | undefined, failed: boolean, name?: string): HTMLElement[] {
+	if (name === "manage_task" || name === "Manage") return manageTaskBlocks(input, output, failed);
 	const list = name === "ListAgents" && !failed && output ? parseAgentList(output) : undefined;
 	if (list) return agentListBlocks(list, input);
 	const parts = renderInput(input, name);
