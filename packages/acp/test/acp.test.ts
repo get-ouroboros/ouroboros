@@ -182,6 +182,36 @@ test("agy: a backgrounded command becomes a detached task and manage_task rows n
 	expect(events.filter((e) => e.type === "task").at(-1)).toMatchObject({ id: "x1", status: "stopped" });
 });
 
+test("agy: a schedule call is summarised from its input, before and after it completes", async () => {
+	const b = make();
+	const events: AgentEvent[] = [];
+	await b.send("SCHEDULE", (e) => events.push(e));
+	const rows = events.filter((e) => e.type === "tool" && e.id === "s1") as { name: string; summary: string; status: string }[];
+	expect(rows[0]).toMatchObject({ name: "schedule", summary: "In 8 s: timer check", status: "started" });
+	expect(rows.at(-1)).toMatchObject({ name: "schedule", summary: "In 8 s: timer check", status: "completed" });
+	await b.close();
+});
+
+test("agy: a schedule call whose input arrives on a later update is summarised then", async () => {
+	const b = make();
+	const events: AgentEvent[] = [];
+	await b.send("SCHEDLATE", (e) => events.push(e));
+	const rows = events.filter((e) => e.type === "tool" && e.id === "s2") as { summary: string; status: string; input?: unknown }[];
+	expect(rows[0]!.summary).toBe("Run schedule");
+	expect(rows[1]).toMatchObject({ status: "started", summary: "In 8 s: timer check", input: { DurationSeconds: 8 } });
+	expect(rows.at(-1)).toMatchObject({ status: "completed", summary: "In 8 s: timer check" });
+	await b.close();
+});
+
+test("agy: a schedule call whose input arrives only with its failure sends that input", async () => {
+	const b = make();
+	const events: AgentEvent[] = [];
+	await b.send("SCHEDBAD", (e) => events.push(e));
+	const rows = events.filter((e) => e.type === "tool" && e.id === "s3");
+	expect(rows.at(-1)).toMatchObject({ status: "failed", summary: "In 10 s: hi", input: { DurationSeconds: 10, IsDaemon: true } });
+	await b.close();
+});
+
 test("OpenCode: a command whose output is a fenced block is not taken for an agy background task", async () => {
 	const b = make({ model: "opencode:prov/fake-large" });
 	const events: AgentEvent[] = [];

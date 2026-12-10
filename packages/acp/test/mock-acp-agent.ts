@@ -307,6 +307,28 @@ const conn = agent({ name: "mock" })
 			await update({ sessionUpdate: "tool_call_update", toolCallId: "m1", status: "completed", content: [{ type: "content", content: { type: "text", text: "Task: c/task-3\nStatus: RUNNING" } }] });
 			return { stopReason: "end_turn" };
 		}
+		if (text.includes("SCHEDBAD")) {
+			// The input arrives only with the failed update.
+			const rawInput = { DurationSeconds: 10, IsDaemon: true, Prompt: "hi" };
+			await update({ sessionUpdate: "tool_call", toolCallId: "s3", name: "schedule", title: "Run schedule", kind: "other", status: "pending" } as never);
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "s3", title: "Run schedule", rawInput, status: "failed", rawOutput: "IsDaemon cannot be used with DurationSeconds" });
+			return { stopReason: "end_turn" };
+		}
+		if (text.includes("SCHEDLATE")) {
+			// The input arrives only on a later update; the completion update omits it.
+			const rawInput = { DurationSeconds: 8, Prompt: "timer check", TimerCondition: "never" };
+			await update({ sessionUpdate: "tool_call", toolCallId: "s2", name: "schedule", title: "Run schedule", kind: "other", status: "in_progress" } as never);
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "s2", title: "Run schedule", rawInput });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "s2", title: "Run schedule", status: "completed" });
+			return { stopReason: "end_turn" };
+		}
+		if (text.includes("SCHEDULE")) {
+			// agy's schedule tool: in progress until the timer fires; the title is generic and the update repeats the input.
+			const rawInput = { DurationSeconds: 8, Prompt: "timer check", TimerCondition: "never" };
+			await update({ sessionUpdate: "tool_call", toolCallId: "s1", name: "schedule", title: "Run schedule", kind: "other", status: "in_progress", rawInput } as never);
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "s1", title: "Run schedule", status: "completed" });
+			return { stopReason: "end_turn" };
+		}
 		if (text.startsWith("LATEPATH ")) {
 			// An edit whose path arrives in a later update that leaves out the kind.
 			await update({ sessionUpdate: "tool_call", toolCallId: "e1", title: "edit", kind: "edit", status: "pending" });

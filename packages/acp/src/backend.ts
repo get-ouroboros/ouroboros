@@ -3,6 +3,7 @@
 
 import { isReadOnlyCommand, readOnlyCommandPolicy } from "@get-ouroboros/ouroboros-server/backends/read-only";
 import { AgyTaskTracker } from "./agyTasks.ts";
+import { scheduleSummary } from "@get-ouroboros/ouroboros-protocol/schedule";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-server/backends/tool-detail";
 import { homedir } from "node:os";
 import { isModelUnavailable } from "@get-ouroboros/ouroboros-server/backends/fallback";
@@ -101,7 +102,7 @@ interface Turn {
 	 *  the latest one's. */
 	active?: { sessionId: string; conn: ClientConnection; request: Promise<PromptResponse> };
 	/** kind: the call's ACP kind, kept because later updates may omit it. */
-	tools: Map<string, { name: string; summary: string; done: boolean; kind?: ToolCallUpdate["kind"] }>;
+	tools: Map<string, { name: string; summary: string; done: boolean; kind?: ToolCallUpdate["kind"]; scheduled?: boolean }>;
 	/** Tool calls since the last text, summarised as one tool-summary event when text resumes or the turn ends. */
 	batch: { id: string; kind?: string }[];
 	/** Plan documents agy wrote outside the project during this turn (plan mode does that). */
@@ -938,6 +939,8 @@ export class AcpBackend implements Backend {
 		const id = u.toolCallId;
 		turn.afterTool = true;
 		let tool = turn.tools.get(id);
+		// A schedule call's input when it first arrives on an update: the page needs it to show the call's details.
+		let lateInput: unknown;
 		// agy's background commands and manage_task calls (not OpenCode's, which runs through this backend too).
 		const agy = this.agentName === "agy" ? this.agyTasks : undefined;
 		for (const loc of u.locations ?? []) if (PLAN_FILE.test(loc.path)) turn.planFiles.add(loc.path);
@@ -945,6 +948,11 @@ export class AcpBackend implements Backend {
 			const json = agyToolJson(u.rawInput);
 			tool = { name: toolName(u), summary: json ? toolSummary({ toolCallId: id, title: String(json.toolSummary) }) : toolSummary(u, this.opts.cwd), done: false, kind: u.kind };
 			if (agy) Object.assign(tool, agy.onToolUpdate(id, u.rawInput));
+			const sched = tool.name === "schedule" ? scheduleSummary(u.rawInput) : undefined;
+			if (sched) {
+				tool.summary = sched;
+				tool.scheduled = true;
+			}
 			turn.tools.set(id, tool);
 			turn.batch.push({ id, kind: u.kind ?? undefined });
 			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: toolInput(u.rawInput) });
@@ -954,11 +962,14 @@ export class AcpBackend implements Backend {
 			if (patch?.name) tool.name = patch.name;
 			// agy refines a call's title as it learns more (e.g. once the path is known): show the latest one. A
 			// manage_task call keeps the summary naming its task.
-			const summary = patch?.summary ?? (u.title && !agyToolJson(u.rawInput) ? toolSummary({ ...u, kind: u.kind ?? tool.kind }, this.opts.cwd) : undefined);
+			const sched = tool.name === "schedule" ? scheduleSummary(u.rawInput) : undefined;
+			if (sched && !tool.scheduled) lateInput = toolInput(u.rawInput);
+			if (sched) tool.scheduled = true;
+			const summary = patch?.summary ?? sched ?? (u.title && !agyToolJson(u.rawInput) && !tool.scheduled ? toolSummary({ ...u, kind: u.kind ?? tool.kind }, this.opts.cwd) : undefined);
 			if (summary !== undefined && summary !== tool.summary) {
 				tool.summary = summary;
 				if (!tool.done && u.status !== "completed" && u.status !== "failed") {
-					turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started" });
+					turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", ...(lateInput !== undefined ? { input: lateInput } : {}) });
 				}
 			}
 		}
@@ -980,7 +991,7 @@ export class AcpBackend implements Backend {
 			for (const c of u.content ?? []) {
 				if (c.type === "content" && c.content.type === "image") turn.onEvent({ type: "image", mimeType: c.content.mimeType, data: c.content.data, parentId: id });
 			}
-			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: u.status, output });
+			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: u.status, output, ...(lateInput !== undefined ? { input: lateInput } : {}) });
 		}
 	}
 
