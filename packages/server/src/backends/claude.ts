@@ -82,7 +82,8 @@ const REVIEWER: AgentDefinition = {
 // Added to the reviewer's prompt when Bash runs in the read-only sandbox (see SIMPLIFIER_SANDBOX).
 const REVIEWER_SANDBOX =
 	" Bash runs in a read-only sandbox, so you may run the relevant test or type-check to confirm a suspected bug " +
-	"before you report it.";
+	"before you report it. Your $TMPDIR is a scratch folder of your own, not shared with the other reviewers, so keep " +
+	"scratch files there.";
 
 // Put in front of each prompt to the builder. Without it, a request like "when sending a message to a
 // subagent, show it in the main agent UI" reads as an instruction about the agent's own behavior: the agent acts it
@@ -114,7 +115,9 @@ const RESEARCHER: Omit<AgentDefinition, "tools"> = {
 		"and say what you could not confirm. Never edit files or change anything. Stay within your question.",
 };
 // Added to the researcher's prompt when Bash runs in the read-only sandbox (see SIMPLIFIER_SANDBOX).
-const RESEARCHER_SANDBOX = " Bash runs in a read-only sandbox, so you may run the relevant test or script to confirm a finding.";
+const RESEARCHER_SANDBOX =
+	" Bash runs in a read-only sandbox, so you may run the relevant test or script to confirm a finding. Your $TMPDIR " +
+	"is a scratch folder of your own, not shared with the other researchers, so keep scratch files there.";
 
 // Put in front of each prompt while research mode is on (instead of TASK_NOTE): the conversation so far may be full of
 // building tasks, which would otherwise read as a precedent for editing.
@@ -156,8 +159,8 @@ const SIMPLIFIER_BASH =
 const SIMPLIFIER_SANDBOX =
 	"Bash runs in a read-only sandbox: you may run any command to inspect the code or to confirm a finding, such as " +
 	"the tests, the type-check or the linter. Writes to the working directory fail (a temp dir is writable for " +
-	"scratch files) and the network is blocked, except that the read-only `gh` commands (`gh pr view`, `gh api` as a " +
-	"GET and the like) still work. Don't try to work around the sandbox, and " +
+	"scratch files; each subagent has its own $TMPDIR) and the network is blocked, except that the read-only `gh` " +
+	"commands (`gh pr view`, `gh api` as a GET and the like) still work. Don't try to work around the sandbox, and " +
 	"don't write files. ";
 const SIMPLIFIER_END = "Always print your full review in the chat reply; never save it to a file.";
 
@@ -963,18 +966,21 @@ export class ClaudeBackend implements Backend {
 
 /**
  * Lets read-only agents run the commands isReadOnlyCommand allows without a prompt and denies every other Bash command,
- * or, when Bash is sandboxed, leaves the decision to the sandbox's check (see ReadOnlySandbox.denyReason).
+ * or, when Bash is sandboxed, leaves the decision (and a subagent's own $TMPDIR) to the sandbox's check (see
+ * ReadOnlySandbox.check).
  */
 const readOnlyBashGate =
 	(cwd: string, sandbox?: ReadOnlySandbox): HookCallback =>
 	async (h) => {
-		const input = (h as { tool_input?: { command?: unknown; dangerouslyDisableSandbox?: unknown } }).tool_input;
-		const reason = sandbox
-			? sandbox.denyReason(input)
+		const { tool_input: input, agent_id: agentId } = h as { tool_input?: { command?: unknown; dangerouslyDisableSandbox?: unknown }; agent_id?: string };
+		const result = sandbox
+			? sandbox.check(input, agentId)
 			: isReadOnlyCommand(String(input?.command ?? ""), cwd)
-				? undefined
-				: `Read-only agents may run only ${readOnlyCommandPolicy(cwd)}. Use Read, Grep and Glob for everything else.`;
-		return { hookSpecificOutput: reason ? deny(reason) : { hookEventName: "PreToolUse", permissionDecision: "allow" } };
+				? {}
+				: { deny: `Read-only agents may run only ${readOnlyCommandPolicy(cwd)}. Use Read, Grep and Glob for everything else.` };
+		if ("deny" in result) return { hookSpecificOutput: deny(result.deny) };
+		const updated = result.command === undefined ? {} : { updatedInput: { ...input, command: result.command } };
+		return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", ...updated } };
 	};
 
 /**

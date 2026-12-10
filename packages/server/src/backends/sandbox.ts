@@ -28,21 +28,26 @@ export function sandboxAvailable(): boolean {
 /** A read-only agent's sandbox: the SDK `sandbox` option, and the Bash gate's check of a call when sandboxed. */
 export interface ReadOnlySandbox {
 	options: NonNullable<Options["sandbox"]>;
-	/** Why a Bash call is refused, or undefined to allow it: any command may run, unless it could run outside the
-	 *  sandbox, which then must pass isReadOnlyCommand. */
-	denyReason(input: { command?: unknown; dangerouslyDisableSandbox?: unknown } | undefined): string | undefined;
+	/**
+	 * Checks a Bash call: any command may run, unless it could run outside the sandbox, which then must pass
+	 * isReadOnlyCommand. Returns why it is refused, or, when allowed, the command to run instead, if any: a subagent's
+	 * command (`agentId` set) that stays in the sandbox gets a `$TMPDIR` of its own.
+	 */
+	check(input: { command?: unknown; dangerouslyDisableSandbox?: unknown } | undefined, agentId?: string): { deny: string } | { command?: string };
 }
 
 /** The sandbox for a read-only agent: any command may run, but not write the working directory. Reads the settings
  *  files' excludedCommands now, so build one per query. */
 export function readOnlySandbox(cwd: string): ReadOnlySandbox {
 	const outside = outsidePatterns(cwd, GH_EXCLUDED);
+	// Whether the command surely runs in the sandbox: it mentions no program that may run outside.
+	const inside = (command: string) => outside !== "all" && !mentions(command, outside);
 	return {
 		options: {
 			enabled: true,
 			failIfUnavailable: true,
 			autoAllowBashIfSandboxed: true,
-			// Ignores the model's dangerouslyDisableSandbox; denyReason refuses such calls too.
+			// Ignores the model's dangerouslyDisableSandbox; check refuses such calls too.
 			allowUnsandboxedCommands: false,
 			// By default the sandbox may write the working directory and a temp dir; only the temp dir stays writable, as
 			// scratch space for test runs and caches.
@@ -51,11 +56,20 @@ export function readOnlySandbox(cwd: string): ReadOnlySandbox {
 			network: { allowedDomains: [], strictAllowlist: true },
 			excludedCommands: GH_EXCLUDED,
 		},
-		denyReason(input) {
-			if (input?.dangerouslyDisableSandbox) return "Bash must run in the sandbox: dangerouslyDisableSandbox is not allowed.";
+		check(input, agentId) {
+			if (input?.dangerouslyDisableSandbox) return { deny: "Bash must run in the sandbox: dangerouslyDisableSandbox is not allowed." };
 			const command = String(input?.command ?? "");
-			if (isReadOnlyCommand(command, cwd) || (outside !== "all" && !mentions(command, outside))) return undefined;
-			return `This command could run outside the sandbox, so it may run only ${readOnlyCommandPolicy(cwd)}.`;
+			if (!inside(command))
+				return isReadOnlyCommand(command, cwd) ? {} : { deny: `This command could run outside the sandbox, so it may run only ${readOnlyCommandPolicy(cwd)}.` };
+			if (!agentId) return {};
+			// The temp dir is the one place the sandbox lets commands write, and the parent and all its subagents share it:
+			// parallel ones picked the same scratch names and overwrote each other's files. A line in front of the command
+			// gives each subagent its own, leaving the command's operators and heredocs alone; `command mkdir` skips the
+			// user's aliases and functions, whose output would land in the command's. The CLI matches excludedCommands on the
+			// command text, so the prefixed command must stay in the sandbox too (an excluded `mkdir` would take it out).
+			const dir = `ouroboros-${agentId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+			const prefixed = `export TMPDIR="\${TMPDIR:-/tmp}/${dir}"; command mkdir -p "$TMPDIR"\n${command}`;
+			return inside(prefixed) ? { command: prefixed } : {};
 		},
 	};
 }

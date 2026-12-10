@@ -428,13 +428,16 @@ test("the system prompt append joins the role, question, wait, suggest and feedb
 	expect(appendOf(o).slice(plain.length)).toBe(["", QUESTION_NOTE, WAIT_NOTE, SUGGEST_NOTES.builder, `${FEEDBACK_NOTE} ${FEEDBACK_LIST_NOTE}`].join("\n\n"));
 });
 
-// Runs the Bash gate of a probe's options on a command, returning its decision.
-const bashDecision = async (o: Options, command: string, extra: Record<string, unknown> = {}) => {
+// Runs the Bash gate of a probe's options on a command, with extra hook input (such as agent_id), returning its output.
+const bashOutput = async (o: Options, command: string, hook: Record<string, unknown> = {}) => {
 	const gate = o.hooks?.PreToolUse?.find((m) => m.matcher === "Bash")?.hooks[0];
 	if (!gate) throw new Error("no Bash gate");
-	const out = (await gate({ tool_input: { command, ...extra } } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput?: { permissionDecision?: string } };
-	return out.hookSpecificOutput?.permissionDecision;
+	return ((await gate({ tool_input: { command }, ...hook } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput;
 };
+
+// Runs the Bash gate of a probe's options on a command, returning its decision.
+const bashDecision = async (o: Options, command: string, extra: Record<string, unknown> = {}) =>
+	(await bashOutput(o, command, { tool_input: { command, ...extra } }))?.permissionDecision;
 
 test("readOnlySandbox: true sandboxes a read-only backend's Bash and lets the gate allow any command", async () => {
 	const prev = process.env.CLAUDE_CONFIG_DIR;
@@ -460,6 +463,36 @@ test("readOnlySandbox: true sandboxes a read-only backend's Bash and lets the ga
 		expect(appendOf(s)).toContain("read-only sandbox");
 		expect(appendOf(s)).not.toContain("Use Bash only");
 		expect(s.agents?.reviewer?.prompt).toContain("read-only sandbox");
+	} finally {
+		if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+		else process.env.CLAUDE_CONFIG_DIR = prev;
+		rmSync(cfg, { recursive: true, force: true });
+	}
+});
+
+test("a sandboxed subagent's Bash gets its own TMPDIR; the main agent's and outside commands are left alone", async () => {
+	const prev = process.env.CLAUDE_CONFIG_DIR;
+	const cfg = mkdtempSync(join(tmpdir(), "no-settings-"));
+	process.env.CLAUDE_CONFIG_DIR = cfg;
+	try {
+		const o = new Probe({ ...base, readOnly: true, readOnlySandbox: true }).options();
+		const command = "cat <<EOF > $TMPDIR/x\nhi\nEOF && bun test";
+		expect(await bashOutput(o, command, { agent_id: "ab/c d-1_2" })).toEqual({
+			hookEventName: "PreToolUse",
+			permissionDecision: "allow",
+			updatedInput: { command: `export TMPDIR="\${TMPDIR:-/tmp}/ouroboros-ab_c_d-1_2"; command mkdir -p "$TMPDIR"\n${command}` },
+		});
+		expect(await bashOutput(o, command)).toEqual({ hookEventName: "PreToolUse", permissionDecision: "allow" });
+		expect(await bashOutput(o, "gh pr view 1", { agent_id: "a1" })).toEqual({ hookEventName: "PreToolUse", permissionDecision: "allow" });
+		expect(await bashOutput(o, "ls", { agent_id: "a1", tool_input: { command: "ls", dangerouslyDisableSandbox: true } })).toMatchObject({ permissionDecision: "deny" });
+		// Without the sandbox, the allowlist path is unchanged.
+		const plain = new Probe({ ...base, readOnly: true, readOnlySandbox: false }).options();
+		expect(await bashOutput(plain, "git diff", { agent_id: "a1" })).toEqual({ hookEventName: "PreToolUse", permissionDecision: "allow" });
+		expect(await bashOutput(plain, "bun test", { agent_id: "a1" })).toMatchObject({ permissionDecision: "deny" });
+		// A prefix that would name an excluded program (and so take the whole command out of the sandbox) is left off.
+		writeFileSync(join(cfg, "settings.json"), JSON.stringify({ sandbox: { excludedCommands: ["mkdir:*"] } }));
+		const excluded = new Probe({ ...base, readOnly: true, readOnlySandbox: true }).options();
+		expect(await bashOutput(excluded, "echo x", { agent_id: "a1" })).toEqual({ hookEventName: "PreToolUse", permissionDecision: "allow" });
 	} finally {
 		if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
 		else process.env.CLAUDE_CONFIG_DIR = prev;
