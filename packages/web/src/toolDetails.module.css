@@ -25,3 +25,8 @@
 .agentDot[data-tone="ok"] { background: var(--ok); }
 .agentDot[data-tone="error"] { background: var(--danger); }
 .agentNotes { color: var(--muted); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* the expanded input of an agy schedule call */
+.schedBody { font-size: 12.5px; line-height: 1.6; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.schedMono { font-family: var(--mono); font-size: 12px; }
+.schedNotes { display: flex; flex-direction: column; }

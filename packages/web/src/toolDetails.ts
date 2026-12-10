@@ -1,7 +1,7 @@
 // Readable rendering of a tool call's input and output for the expandable tool rows.
 
-import { type AgentList, type AgentStatus, isReadTool, parseAgentList } from "@get-ouroboros/ouroboros-protocol";
-import { el } from "./dom.ts";
+import { type AgentList, type AgentStatus, describeCron, formatSeconds, isReadTool, parseAgentList, parseScheduleInput, type ScheduleCall } from "@get-ouroboros/ouroboros-protocol";
+import { cap, el } from "./dom.ts";
 import s from "./toolDetails.module.css";
 
 type Obj = Record<string, unknown>;
@@ -237,7 +237,50 @@ function manageTaskBlocks(input: unknown, output: string | undefined, failed: bo
 	return out;
 }
 
-export function renderDetails(input: unknown, output: string | undefined, failed: boolean, name?: string): HTMLElement[] {
+/** An agy schedule call: when it fires, what it is sent, any limits, and the outcome. */
+function scheduleBlocks(call: ScheduleCall, output: string | undefined, failed: boolean, startedAt?: number): HTMLElement[] {
+	const when = el("div");
+	const label = el("div", s.label, "When");
+	label.append(el("span", s.chip, call.kind === "timer" ? "timer" : "recurring"));
+	const body = el("div", s.schedBody);
+	if (call.kind === "timer") {
+		let text = `After ${formatSeconds(call.seconds)}`;
+		if (startedAt !== undefined && !failed) text += ` · fires at ${new Date(startedAt + call.seconds * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+		body.append(el("span", null, text));
+	} else {
+		const d = describeCron(call.cron);
+		if (d) body.append(el("span", null, cap(d)), el("span", `${s.agentMuted} ${s.schedMono}`, call.cron));
+		else body.append(el("span", s.schedMono, call.cron));
+	}
+	when.append(label, body);
+	const out: HTMLElement[] = [when];
+	const notes: { text: string; title?: string }[] = [];
+	if (call.kind === "timer" && call.until === "any") notes.push({ text: "Cancelled early if any message arrives first" });
+	else if (call.kind === "timer" && call.until) notes.push({ text: `Cancelled early when ${shortRef(call.until)} sends a message`, title: call.until });
+	if (call.kind === "cron") {
+		if (call.maxRuns) notes.push({ text: call.maxRuns === 1 ? "Runs at most once" : `Runs at most ${call.maxRuns} times` });
+		if (call.exact) notes.push({ text: "Fires at the exact time (no jitter)" });
+		if (call.daemon) notes.push({ text: "Independent of the current task" });
+	}
+	if (notes.length) {
+		const box = el("div", s.schedNotes);
+		for (const n of notes) {
+			const line = el("div", s.agentNotes, n.text);
+			if (n.title) line.title = n.title;
+			box.append(line);
+		}
+		out.push(box);
+	}
+	if (call.prompt) out.push(block("Prompt sent when it fires", call.prompt));
+	if (failed) out.push(block("Error", output?.trim() || "Failed", "err"));
+	else if (output?.trim()) out.push(block("Output", output));
+	if (Object.keys(call.rest).length) out.push(block("Other input", JSON.stringify(call.rest, null, 2)));
+	return out;
+}
+
+export function renderDetails(input: unknown, output: string | undefined, failed: boolean, name?: string, startedAt?: number): HTMLElement[] {
+	const sched = name === "schedule" ? parseScheduleInput(input) : undefined;
+	if (sched) return scheduleBlocks(sched, output, failed, startedAt);
 	if (name === "manage_task" || name === "Manage") return manageTaskBlocks(input, output, failed);
 	const list = name === "ListAgents" && !failed && output ? parseAgentList(output) : undefined;
 	if (list) return agentListBlocks(list, input);

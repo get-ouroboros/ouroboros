@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, type Role, type SessionEvent, parseLimitError, resetIn, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
+import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl, type Taken } from "./attachments.ts";
@@ -164,10 +164,55 @@ export interface ToolData {
 	children?: HTMLElement;
 	/** Inline preview of an image the call read or returned, right after the row. */
 	preview?: HTMLElement;
+	/** When the call started (event time), for the live countdown and fire time of a schedule. */
+	startedAt?: number;
 }
 
 function renderToolBody(d: ToolData) {
-	if (d.row.open) d.body.replaceChildren(...renderDetails(d.input, d.output, d.failed, d.name));
+	if (d.row.open) d.body.replaceChildren(...renderDetails(d.input, d.output, d.failed, d.name, d.startedAt));
+}
+
+/** Running one-shot schedule rows with a live countdown, ticked by one shared interval. */
+const countdowns = new Map<ToolData, { span: HTMLElement; end: number }>();
+let countdownTimer: ReturnType<typeof setInterval> | undefined;
+
+function dropCountdown(d: ToolData) {
+	countdowns.get(d)?.span.remove();
+	countdowns.delete(d);
+	if (!countdowns.size && countdownTimer !== undefined) {
+		clearInterval(countdownTimer);
+		countdownTimer = undefined;
+	}
+}
+
+function tickCountdowns() {
+	const now = Date.now();
+	for (const [d, c] of countdowns) {
+		if (!d.row.isConnected || d.row.dataset.status !== "started" || c.end <= now) dropCountdown(d);
+		else c.span.textContent = countdownText(c.end - now);
+	}
+}
+
+/** Show, update or drop the countdown span in a schedule row's header, per its current status. */
+function syncCountdown(d: ToolData) {
+	const call = d.name === "schedule" && d.row.dataset.status === "started" && d.startedAt !== undefined ? parseScheduleInput(d.input) : undefined;
+	const end = call?.kind === "timer" ? d.startedAt! + call.seconds * 1000 : undefined;
+	if (end === undefined || end <= Date.now()) {
+		dropCountdown(d);
+		return;
+	}
+	const text = countdownText(end - Date.now());
+	const existing = countdowns.get(d);
+	if (existing?.span.isConnected) {
+		existing.end = end;
+		existing.span.textContent = text;
+		return;
+	}
+	existing?.span.remove();
+	const span = el("span", css.countdown, text);
+	d.row.querySelector(":scope > summary")!.append(span);
+	countdowns.set(d, { span, end });
+	countdownTimer ??= setInterval(tickCountdowns, 1000);
 }
 
 const isSubagentCall = (e: ToolEvent) => /^(Agent|Task)\b/.test(e.name);
@@ -211,7 +256,7 @@ function handbackCard(role: Role, turn: number, e: ToolEvent) {
 	touched();
 }
 
-function toolRow(role: Role, turn: number, e: ToolEvent) {
+function toolRow(role: Role, turn: number, e: ToolEvent, ts?: number) {
 	const p = panes[role];
 	// Subagent calls (top-level, or made by a subagent) become inline subagent blocks.
 	if (p.subagents.has(e.id) || (isSubagentCall(e) && !p.tools.has(e.id) && (!e.parentId || p.subagents.has(e.parentId)))) return subagentCall(role, turn, e);
@@ -224,7 +269,7 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 		const summary = row.appendChild(el("summary"));
 		summary.append(el("span", css.mark), el("span", css.name, e.name), el("span", css.desc), el("span", css.summary, e.summary));
 		const body = row.appendChild(el("div", css.toolBody));
-		const nd: ToolData = (d = { row, failed: false, body, name: e.name });
+		const nd: ToolData = (d = { row, failed: false, body, name: e.name, startedAt: e.status === "started" ? ts : undefined });
 		row.addEventListener("toggle", () => renderToolBody(nd));
 		p.tools.set(e.id, d);
 		const pd = e.parentId ? p.tools.get(e.parentId) : undefined;
@@ -264,6 +309,7 @@ function toolRow(role: Role, turn: number, e: ToolEvent) {
 		const path = inputPath(d.input);
 		if (path && imageMimeType(path)) toolPreview(d, `/read-image?token=${encodeURIComponent(token ?? "")}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ""}&path=${encodeURIComponent(path)}`, path);
 	}
+	syncCountdown(d);
 	renderToolBody(d);
 	const group = row.closest<HTMLElement>(`.${css.toolGroup}`);
 	if (group) syncGroup(group);
@@ -590,6 +636,7 @@ function stopRunning(role: Role) {
 	for (const d of p.tools.values()) {
 		if (d.row.dataset.status !== "started") continue;
 		setStatus(d.row, "stopped");
+		syncCountdown(d);
 		for (const g of [d.row.closest<HTMLElement>(`.${css.toolGroup}`), d.row.closest<HTMLElement>(`.${css.toolSummary}`)]) if (g) groups.add(g);
 	}
 	for (const g of groups) syncGroup(g);
@@ -1405,7 +1452,7 @@ export function renderEvent(e: SessionEvent): void {
 				// Subagent output we cannot place (no known subagent) is dropped, as before.
 				const target = a.parentId ? panes[e.role].subagents.get(a.parentId) : turnBox(e.role, e.turn);
 				if (target) streamInto(target, a.type, a.text);
-			} else if (a.type === "tool") toolRow(e.role, e.turn, a);
+			} else if (a.type === "tool") toolRow(e.role, e.turn, a, e.ts);
 			else if (a.type === "agent-message") agentMessage(e.role, e.turn, a);
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
