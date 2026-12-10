@@ -72,15 +72,17 @@ export function initSettings(opts: SettingsHooks) {
 	h.tabIndex = -1;
 	const head = el("div", s.head);
 	head.append(back, h);
-	page.append(head, el("p", s.sub, "Apply to every session."));
-	for (const o of OPTIONS) settingsOnly.push(page.appendChild(checkboxRow(o)));
-	statusLine = page.appendChild(el("p", s.status));
-	noticeLine = page.appendChild(el("p", s.notice));
+	// The centred column: a wrapper, so a docked panel's margin on the page narrows the room it centres in.
+	const inner = page.appendChild(el("div", s.inner));
+	inner.append(head, el("p", s.sub, "Apply to every session."));
+	for (const o of OPTIONS) settingsOnly.push(inner.appendChild(checkboxRow(o)));
+	statusLine = inner.appendChild(el("p", s.status));
+	noticeLine = inner.appendChild(el("p", s.notice));
 	noticeLine.setAttribute("role", "status");
 	const updates = updateSection();
 	settingsOnly.push(updates.appendChild(checkboxRow(CHECK_UPDATES)));
-	page.append(updates);
-	settingsOnly.push(page.appendChild(sessionsSection()), page.appendChild(phoneSection()), statusLine, noticeLine);
+	inner.append(updates);
+	settingsOnly.push(inner.appendChild(sessionsSection()), inner.appendChild(phoneSection()), statusLine, noticeLine);
 	for (const node of settingsOnly) node.hidden = true;
 	// On the document, not the page: a click on text (or, in Safari, on a button) leaves focus on the body.
 	document.addEventListener("keydown", (e) => {
