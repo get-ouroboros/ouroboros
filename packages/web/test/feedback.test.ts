@@ -8,7 +8,7 @@ g.location ??= { search: "", href: "http://localhost/" };
 const { mock } = await import("bun:test");
 mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: () => {} }));
 mock.module("../src/sidebar.ts", () => ({ newSession: () => {}, openFolder: () => undefined }));
-const { feedbackMeta, unseenCount } = await import("../src/feedback.ts");
+const { feedbackMarkdown, feedbackMeta, unseenCount } = await import("../src/feedback.ts");
 
 const entry = (at: string): FeedbackEntry => ({
 	id: at,
@@ -55,5 +55,20 @@ describe("feedbackMeta", () => {
 	test("a subagent's entry names it after the role, with its own model or else the session's", () => {
 		expect(feedbackMeta({ ...entry(at), subagent: "implementer", subagentModel: "opus" })).toBe(`Builder › implementer · claude:opus · ${time}`);
 		expect(feedbackMeta({ ...entry(at), subagent: "recon" })).toBe(`Builder › recon · claude:m · ${time}`);
+	});
+});
+
+describe("feedbackMarkdown", () => {
+	const at = "2026-01-01T00:00:00.000Z";
+	const time = new Date(at).toLocaleString();
+
+	test("puts the category and meta line under the title, then the details", () => {
+		expect(feedbackMarkdown(entry(at))).toBe(`## t\n\nfriction · Builder · claude:m · ${time}\n\nd`);
+	});
+
+	test("adds the directory and the suggestion when the entry has them", () => {
+		expect(feedbackMarkdown({ ...entry(at), cwd: "/w/app", suggestion: "s" })).toBe(
+			`## t\n\nfriction · Builder · claude:m · ${time} · /w/app\n\nd\n\n### Suggestion\n\ns`,
+		);
 	});
 });

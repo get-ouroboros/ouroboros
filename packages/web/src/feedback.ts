@@ -50,6 +50,9 @@ export function feedbackMeta(e: FeedbackEntry): string {
 	return [who, `${e.kind}:${model}`, new Date(e.at).toLocaleString()].join(" · ");
 }
 
+/** An entry's details and suggestion as Markdown lines, for under its title. */
+const feedbackBody = (e: FeedbackEntry) => [e.details, ...(e.suggestion ? ["", "### Suggestion", "", e.suggestion] : [])];
+
 /** The first message of a chat started from an entry: the entry itself, asking the agent to look into it. */
 export function feedbackPrompt(e: FeedbackEntry): string {
 	return [
@@ -57,11 +60,16 @@ export function feedbackPrompt(e: FeedbackEntry): string {
 		"",
 		`## ${e.title}`,
 		"",
-		e.details,
-		...(e.suggestion ? ["", "### Suggestion", "", e.suggestion] : []),
+		...feedbackBody(e),
 		"",
 		"Look into it: find where in the harness this comes from and propose how to address it.",
 	].join("\n");
+}
+
+/** What Copy puts on the clipboard: the entry as Markdown, its category, meta line and directory under the title. */
+export function feedbackMarkdown(e: FeedbackEntry): string {
+	const meta = [e.category, feedbackMeta(e), ...(e.cwd ? [e.cwd] : [])].join(" · ");
+	return [`## ${e.title}`, "", meta, "", ...feedbackBody(e)].join("\n");
 }
 
 function entry(e: FeedbackEntry): HTMLElement {
@@ -85,7 +93,20 @@ function entry(e: FeedbackEntry): HTMLElement {
 		newSession(openFolder("ouroboros"), feedbackPrompt(e));
 		panel?.close();
 	};
-	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), chat, dismiss, del);
+	const copy = el("button", s.action, "Copy");
+	copy.type = "button";
+	copy.title = "Copy this entry as Markdown";
+	let reset: ReturnType<typeof setTimeout> | undefined;
+	copy.onclick = () =>
+		void navigator.clipboard.writeText(feedbackMarkdown(e)).then(
+			() => {
+				copy.textContent = "Copied";
+				clearTimeout(reset);
+				reset = setTimeout(() => (copy.textContent = "Copy"), 1200);
+			},
+			() => {},
+		);
+	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), chat, copy, dismiss, del);
 	const line = article.appendChild(el("div", s.meta, feedbackMeta(e)));
 	if (e.cwd) {
 		const dir = line.appendChild(el("span", null, ` · ${e.cwd.split("/").filter(Boolean).at(-1) ?? e.cwd}`));
