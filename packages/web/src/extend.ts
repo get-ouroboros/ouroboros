@@ -29,6 +29,26 @@ export type { AgentGroupInfo, AgentGrouping } from "./agentGroups.ts";
  */
 export { setAgentGrouping } from "./agentGroups.ts";
 
+let sessionGroupLabel = "Current directory";
+let onSessionGroupLabel: ((label: string) => void) | undefined;
+
+/**
+ * Without a workspace root from the server, the sidebar lists every session in one group headed "Current directory"
+ * (and the composer leaves out "/open"). Set that heading, or pass "" to show none; the sidebar updates at once:
+ *
+ *   setSessionGroupLabel("");
+ */
+export function setSessionGroupLabel(label: string) {
+	sessionGroupLabel = label;
+	onSessionGroupLabel?.(label);
+}
+
+/** For the sidebar: the lone group's current heading; `onChange` (replacing any earlier one) gets each later one. */
+export function bindSessionGroupLabel(onChange?: (label: string) => void): string {
+	onSessionGroupLabel = onChange;
+	return sessionGroupLabel;
+}
+
 export { isOnline, send, sessionId, switchSession } from "./connection.ts";
 
 /** Any server or client message: an object with a `type`. Interfaces need no index signature. */

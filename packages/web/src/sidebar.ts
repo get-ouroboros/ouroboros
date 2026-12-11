@@ -13,6 +13,7 @@ import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
 import { groupSessions, openFolderDialog, relativeTo } from "./workspaces.ts";
 import { dirChoices, openTarget } from "./openDir.ts";
 import { sessionKeys } from "./sessionKeys.ts";
+import { bindSessionGroupLabel } from "./extend.ts";
 
 /** The session hotkeys here: Ctrl+1..9 and Ctrl+N on the Mac, Alt+1..9 and Alt+N on Windows, Ctrl+Alt+1..9 and Ctrl+Alt+N on Linux. */
 const KEYS = sessionKeys(navigator.platform);
@@ -33,6 +34,18 @@ let root: string | undefined;
 /** Folders that have had a session, so closing a folder's last session keeps its heading: the server's list (which a
  *  resumed workspace restores) when it sends one, else the ones seen here since the root was set. */
 const seenFolders = new Set<string>();
+/** The lone group's heading (shown when the server has no workspace root), as rendered, and the text it shows. */
+let loneHeading: HTMLHeadingElement | undefined;
+let loneLabel = bindSessionGroupLabel((label) => {
+	loneLabel = label;
+	if (loneHeading) setHeading(loneHeading, label);
+});
+/** Shows `text` in a group heading; a blank one is hidden from screen readers (the "+" keeps its place at the row's end). */
+function setHeading(h: HTMLHeadingElement, text: string) {
+	h.textContent = text;
+	if (text.trim()) h.removeAttribute("aria-hidden");
+	else h.setAttribute("aria-hidden", "true");
+}
 /** Whether the server has a workspace root, so folder workspaces ("/open", "Open folder…") are available. */
 export const hasWorkspace = () => root !== undefined;
 /** The open folder (the launch directory, or one that has had a session) whose last path segment is `name`. */
@@ -397,12 +410,15 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	// Called in display order, so `index` is the session's place in `ordered`.
 	const item = (x: SessionSummary) => sessionItem(x, current, index++);
 	closeMenu();
-	// Each folder (or, without a root, the server's one directory) gets a heading with a "+" to start a session there.
+	loneHeading = undefined;
+	// Each folder (or, without a root, the server's one directory, under setSessionGroupLabel's heading) gets a heading with a "+" to start a session there.
 	list.replaceChildren(
 		...groups.map((g) => {
 			const li = el("li", s.group);
 			const head = li.appendChild(el("div", s.groupHead));
-			const label = head.appendChild(el("h3", s.groupLabel, g.label || "Current directory"));
+			const label = head.appendChild(el("h3", s.groupLabel));
+			setHeading(label, g.label || loneLabel);
+			if (!g.label) loneHeading = label;
 			if (g.cwd) label.title = g.cwd;
 			const add = head.appendChild(el("button", `${ui.ghost} ${s.groupAdd}`));
 			add.type = "button";

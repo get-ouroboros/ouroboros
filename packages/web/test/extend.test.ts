@@ -7,7 +7,7 @@ g.location ??= { search: "", href: "http://localhost/" };
 const sent: { type: string; id?: string }[] = [];
 const { mock } = await import("bun:test");
 mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: (m: { type: string; id?: string }) => sent.push(m) }));
-const { addComposerButton, addHeaderButton, addPanel, isPending, placeComposerButtons, setComposerText, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
+const { addComposerButton, addHeaderButton, addPanel, bindSessionGroupLabel, setSessionGroupLabel, isPending, placeComposerButtons, setComposerText, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
 	await import("../src/extend.ts");
 
 describe("onServerMessage", () => {
@@ -457,6 +457,21 @@ describe("setComposerText", () => {
 		} finally {
 			g2.Event = savedEvent;
 			placeComposerButtons(undefined, undefined);
+		}
+	});
+});
+
+describe("setSessionGroupLabel", () => {
+	test("replaces the default heading and tells the bound sidebar", () => {
+		const seen: string[] = [];
+		try {
+			expect(bindSessionGroupLabel((l: string) => seen.push(l))).toBe("Current directory");
+			setSessionGroupLabel("");
+			expect(seen).toEqual([""]);
+			expect(bindSessionGroupLabel()).toBe("");
+		} finally {
+			bindSessionGroupLabel();
+			setSessionGroupLabel("Current directory");
 		}
 	});
 });
