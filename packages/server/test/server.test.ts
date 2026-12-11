@@ -524,6 +524,55 @@ test("hidden on a chat or after message reaches the session's user event", async
 	sock.close();
 });
 
+const pngImage = (n: number) => ({ mimeType: "image/png", data: Buffer.from(`img-${n}`).toString("base64") });
+
+test("an edit's drop removes attachments; a malformed drop is ignored", async () => {
+	class RewindBackend extends FakeBackend {
+		checkpoint() {
+			return String(this.prompts.length);
+		}
+		async rewind(cp: string) {
+			this.prompts.splice(Number(cp));
+		}
+	}
+	const editable = new Session({
+		create: (kind, o) => new RewindBackend(kind, o.role, o.model),
+		parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
+		cwd: "/tmp",
+		builder: { spec: "claude:opus" },
+		simplifier: { spec: "agy:gemini" },
+		rounds: 1,
+	});
+	const srv = startServer({ session: editable, port: 0, host, token: "secret", webDir });
+	try {
+		const { sock, msgs, waitFor } = await connect(srv);
+		await waitFor((m) => m.type === "state");
+		sock.send(JSON.stringify({ type: "chat", role: "builder", text: "look", images: [pngImage(0), pngImage(1)] }));
+		const last = () => msgs.filter((m) => m.type === "user" && m.source === "chat").at(-1);
+		await waitFor((m) => m.type === "turn-end");
+		expect(last().images).toHaveLength(2);
+		let edits = 0;
+		// Each edit replaces the message (new mid); wait for its replacement to arrive.
+		const edit = async (drop: unknown, text: string) => {
+			const before = msgs.length;
+			sock.send(JSON.stringify({ type: "edit", role: "builder", mid: last().mid, text, drop }));
+			edits++;
+			for (let i = 0; i < 100 && !msgs.slice(before).some((m) => m.type === "user" && m.text === text); i++) await Bun.sleep(10);
+			expect(msgs.slice(before).some((m) => m.type === "rejected")).toBe(false);
+			return last();
+		};
+		for (const [i, bad] of [{ images: "0" }, { images: [0.5, "1"] }, 5, null].entries()) {
+			expect((await edit(bad, `bad ${i}`)).images).toHaveLength(2);
+		}
+		const kept = await edit({ images: [0] }, "good");
+		expect(kept.images).toHaveLength(1);
+		expect(edits).toBe(5);
+		sock.close();
+	} finally {
+		srv.stop();
+	}
+});
+
 test("question answers from a client reach the asking backend; malformed ones are rejected", async () => {
 	let answers: unknown;
 	builder!.replies = [

@@ -506,8 +506,10 @@ export type ClientMessage = { id?: string } & (
 	/** Interrupt the role's running chat turn and start one with its queued steers right away. */
 	| { type: "sendNow"; role: Role }
 	/** Replace an earlier chat message (by its SessionEvent mid) with text: the role's transcript and agent are
-	 *  rewound to just before it, then text is sent as the next turn. The role must be idle. */
-	| { type: "edit"; role: Role; mid: string; text: string }
+	 *  rewound to just before it, then text is sent as the next turn. The role must be idle.
+	 *  The message's images and files are sent again, except those listed in drop (indices into its images / files);
+	 *  absent keeps them all. Text may be empty when an attachment remains. */
+	| { type: "edit"; role: Role; mid: string; text: string; drop?: { images?: number[]; files?: number[] } }
 	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
 	| { type: "cancelSteer"; role: Role; id: string }
 	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[] }

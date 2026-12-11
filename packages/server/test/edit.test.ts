@@ -563,3 +563,69 @@ test("editing the first message keeps a title set by /rename", async () => {
 	expect(session.title).toBe("Mine");
 	expect(n).toBe(1);
 });
+
+const IMG2 = { mimeType: "image/png" as const, data: "iVBORw0KGgp=" };
+const TXT2 = { name: "more.txt", mimeType: "text/plain", data: Buffer.from("world").toString("base64") };
+
+test("an edit can drop an image of the message and resends the rest", async () => {
+	const { session, builder } = setup();
+	await session.chat("builder", "look", [IMG, IMG2]);
+	const old = loopMsg(session.history(), "look");
+	await session.edit("builder", old.mid!, "look again", { images: [0, 7, -1] });
+	expect(builder.sentImages.at(-1)).toEqual([IMG2]);
+	expect(loopMsg(session.history(), "look again").images).toEqual([IMG2]);
+});
+
+test("an edit can drop a file of the message and resends the rest", async () => {
+	const { session, builder } = setup();
+	await session.chat("builder", "read", undefined, undefined, [TXT, TXT2]);
+	const old = loopMsg(session.history(), "read");
+	expect(old.files).toHaveLength(2);
+	await session.edit("builder", old.mid!, "read again", { files: [0] });
+	const neu = loopMsg(session.history(), "read again");
+	expect(neu.files).toEqual([old.files![1]]);
+	expect(builder.prompts.at(-1)).toContain("more.txt");
+	expect(builder.prompts.at(-1)).not.toContain("notes.txt");
+});
+
+test("an edit of a loop message can drop its attachments", async () => {
+	const { session, builder } = setup();
+	await session.startLoop("fix it", [IMG], [TXT]);
+	const old = loopMsg(session.history(), "fix it");
+	await session.edit("builder", old.mid!, "fix it well", { images: [0], files: [0] });
+	const neu = loopMsg(session.history(), "fix it well");
+	expect(neu.loop).toBe(true);
+	expect(neu.images).toBeUndefined();
+	expect(neu.files).toBeUndefined();
+	expect(builder.sentImages.at(-1)).toBeUndefined();
+	expect(builder.prompts.at(-1)).not.toContain("[The user attached a file");
+});
+
+test("an edit may have empty text while an attachment remains, but not when none does", async () => {
+	const { session, builder } = setup();
+	await session.chat("builder", "look", [IMG, IMG2]);
+	const old = loopMsg(session.history(), "look");
+	await expect(session.edit("builder", old.mid!, "  ", { images: [0, 1] })).rejects.toThrow("Empty message.");
+	expect(builder.rewinds).toEqual([]);
+	await expect(session.edit("builder", old.mid!, "")).resolves.toBeUndefined();
+	expect(builder.sentImages.at(-1)).toEqual([IMG, IMG2]);
+	const again = session.history().find((e) => e.type === "user" && e.source === "chat" && e.text === "");
+	if (again?.type !== "user" || again.source !== "chat") throw new Error("no empty message");
+	await session.edit("builder", again.mid!, "", { images: [1] });
+	expect(builder.sentImages.at(-1)).toEqual([IMG]);
+});
+
+test("editing the first message down to its attachments clears the title; the next message titles the session", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.chat("builder", "one", [IMG]);
+	await settle();
+	expect(session.summary().title).toBe("T one");
+	await session.edit("builder", loopMsg(session.history(), "one").mid!, "");
+	await settle();
+	expect(session.summary().title).toBeUndefined();
+	await session.chat("builder", "next");
+	await settle();
+	expect(session.summary().title).toBe("T next");
+	expect(asked).toEqual(["one", "next"]);
+});

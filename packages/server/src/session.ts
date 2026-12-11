@@ -195,6 +195,12 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The number in a prefixed id such as "p12" (0 when there is none). */
 const idNumber = (id: string) => Number(id.slice(1)) || 0;
 
+/** The items without those at the given indices (anything but an in-range integer is ignored); undefined when none are left. */
+function without<T>(items: T[] | undefined, drop: number[] | undefined): T[] | undefined {
+	const kept = items?.filter((_, i) => !drop?.includes(i));
+	return kept?.length ? kept : undefined;
+}
+
 /** A session's transcript as saved and restored: the events, its title (titleManual: set by /rename) and last task. */
 export interface SessionTranscript {
 	events: SessionEvent[];
@@ -895,16 +901,19 @@ export class Session {
 	/**
 	 * Replaces an earlier chat message of the role: its agent is rewound to just before the message, the message and
 	 * everything after it leave the role's transcript (and the saved history), and text is sent in its place (with
-	 * the original images and files). A message that started a loop reruns the loop with the new text instead of
+	 * the original images and files, except those listed in drop: indices into the message's images / files to leave
+	 * out; invalid ones are ignored). Text may be empty when an attachment remains, as for chat(). A message that started a loop reruns the loop with the new text instead of
 	 * sending a plain chat turn. The role must be idle: rewinding a conversation the agent is still writing to would race it.
 	 */
-	async edit(role: Role, mid: string, text: string): Promise<void> {
+	async edit(role: Role, mid: string, text: string, drop?: { images?: number[]; files?: number[] }): Promise<void> {
 		this.assertPane(role);
-		if (!text.trim()) throw new Error("Empty message.");
 		this.assertIdle(role);
 		const old = this.log.find((e) => e.type === "user" && e.source === "chat" && e.role === role && e.mid === mid);
 		if (old?.type !== "user" || old.source !== "chat" || !old.checkpoint) throw new Error("That message can no longer be edited.");
-		const attached = !!(old.images?.length || old.files?.length);
+		const keepImages = without(old.images, drop?.images);
+		const keepFiles = without(old.files, drop?.files);
+		const attached = !!(keepImages || keepFiles);
+		if (!text.trim() && !attached) throw new Error("Empty message.");
 		// Refuse a /tag that chat() would refuse before rewinding, so the conversation isn't lost to it.
 		const tag = this.checkTag(role, text, attached);
 		// A reset clears the conversation anyway, so there is nothing to rewind first; reset() checks that the role (/clear)
@@ -926,8 +935,8 @@ export class Session {
 		const b = this.backends[role]!;
 		if (!b.rewind) throw new Error(`The ${role}'s backend cannot rewind its conversation.`);
 		// Check the attachments before rewinding, so an edit they would fail doesn't cost the conversation.
-		parseFiles(old.files, this.o.cwd);
-		const images = this.inlineImages(old.images);
+		parseFiles(keepFiles, this.o.cwd);
+		const images = this.inlineImages(keepImages);
 		await this.checkImages(role, images);
 		assertReady();
 		await b.rewind(old.checkpoint);
@@ -963,11 +972,11 @@ export class Session {
 		}
 		// The title came from the primary's first titled message: when that goes, the new text titles the session
 		// again. The old title shows until the new one arrives; when none will be requested (a /tag, a hidden message,
-		// no title generator) it goes now.
+		// an attachment-only one, no title generator) it goes now.
 		if (role === this.primary && !this.titleManual && !this.titleTrimmed && !this.log.slice(0, i).some((e) => titled(e, role))) {
 			this.titleRequested = false;
 			this.titleSeq++;
-			if (tag || old.hidden || !this.o.generateTitle) this.title = undefined;
+			if (tag || old.hidden || !text.trim() || !this.o.generateTitle) this.title = undefined;
 		}
 		// Later events of the panes not rewound stay; role-less ones (loop phases, notes for every pane) go, except the
 		// resolutions of other panes' prompts.
@@ -995,8 +1004,8 @@ export class Session {
 		for (const fn of this.listeners) fn(rewound);
 		this.emitState();
 		for (const [r, why] of failed) this.emit({ type: "info", role: r, text: `The ${r}'s part in the edited loop stays: ${why}` });
-		if (rerun) return this.beginLoop(text.trim(), images, old.files);
-		await this.chat(role, text, images, old.hidden ? { hidden: true } : undefined, old.files);
+		if (rerun) return this.beginLoop(text.trim(), images, keepFiles);
+		await this.chat(role, text, images, old.hidden ? { hidden: true } : undefined, keepFiles);
 	}
 
 	/** A logged message's images as a backend takes them: those a restored transcript holds by ref (data "") are read

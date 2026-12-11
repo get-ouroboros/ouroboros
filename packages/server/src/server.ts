@@ -17,6 +17,14 @@ import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
 import { IMAGE_TYPES, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@get-ouroboros/ouroboros-protocol/types";
 
+/** The indices an edit leaves out (client input): integer lists only, anything else is ignored. */
+function editDrop(raw: unknown): { images?: number[]; files?: number[] } | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const o = raw as Record<string, unknown>;
+	return { images: integers(o.images), files: integers(o.files) };
+}
+const integers = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n)) : undefined);
+
 /** Largest WebSocket message: a full set of base64 images and files plus text. */
 export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_FILE_BYTES) * 4) / 3) + 1024 * 1024;
 
@@ -570,7 +578,7 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		case "sendNow":
 			return session.sendNow(m.role);
 		case "edit":
-			return session.edit(m.role, String(m.mid ?? ""), String(m.text ?? ""));
+			return session.edit(m.role, String(m.mid ?? ""), String(m.text ?? ""), editDrop(m.drop));
 		case "cancelSteer":
 			return session.cancelSteer(m.role, String(m.id ?? ""));
 		case "loop":
