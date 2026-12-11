@@ -661,10 +661,10 @@ function replyMessage(id: string, text: string): HTMLElement {
 	return enter(node);
 }
 
-/** Hover actions under a message: Copy (its raw markdown) and, for the user's messages, Edit (in place). */
-function msgActions(text: () => string, onEdit?: (edit: HTMLButtonElement) => void, onResend?: (resend: HTMLButtonElement) => void): HTMLElement {
+/** Hover actions under a message: Copy (its raw markdown; left out without text) and, for the user's messages, Edit (in place). */
+function msgActions(text: (() => string) | undefined, onEdit?: (edit: HTMLButtonElement) => void, onResend?: (resend: HTMLButtonElement) => void): HTMLElement {
 	const bar = el("div", css.msgActions);
-	bar.append(copyButton(css.msgAction!, "Copy message", text));
+	if (text) bar.append(copyButton(css.msgAction!, "Copy message", text));
 	if (onEdit) {
 		const edit = bar.appendChild(el("button", css.msgAction));
 		edit.type = "button";
@@ -872,7 +872,8 @@ function imageThumbs(images: Shot[], cls: string, label: string): HTMLElement {
 	const box = el("div", cls);
 	images.forEach((img, i) => {
 		if (!SHOWN_TYPES.has(img.mimeType)) return;
-		box.append(thumb(shotSrc(img), images.length > 1 ? `${label} ${i + 1}` : label, img));
+		const t = box.appendChild(thumb(shotSrc(img), images.length > 1 ? `${label} ${i + 1}` : label, img));
+		t.dataset.idx = String(i); // its place in the message, for removing it while editing
 	});
 	return box;
 }
@@ -916,13 +917,17 @@ function userBubble(text: string): HTMLElement {
 }
 
 /**
- * Edit a user message in place of its bubble. A chat message the server can rewind to (mid) is replaced: the server
+ * Edit a user message in place of its bubble (an attachment-only message has none: the form goes above its actions). A chat message the server can rewind to (mid) is replaced: the server
  * drops it and everything after it, rewinds the agent and sends the new text (see rewindPane). Any other message
  * (steers, answers, older history) is resent as a new message, routed as the composer would (text only). Cancel or
  * Escape puts the bubble back. The composer's draft is left alone.
+ * A message with a mid also gets a remove button on each of its images and files (found in `rewind`, marked with
+ * their index in the message): removed ones are hidden and sent as `drop`; closing the editor brings them all back
+ * (a successful edit replaces the message anyway). Without text, the message needs an attachment left.
  */
-function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTMLElement, edit: HTMLButtonElement, mid?: string) {
-	if (!bubble.isConnected) return; // already being edited
+function editInline(role: Role, text: string, bubble: HTMLElement | undefined, actions: HTMLElement, edit: HTMLButtonElement, rewind?: { mid: string; images?: HTMLElement; files?: HTMLElement; count: number }) {
+	if (actions.hidden) return; // already being edited
+	const mid = rewind?.mid;
 	const form = el("form", css.userEdit);
 	const input = form.appendChild(el("textarea"));
 	input.rows = 1;
@@ -937,8 +942,44 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 	// Send is off whenever the composer's is (offline); renderPanes keeps it in step.
 	ok.dataset.editSend = "";
 	ok.disabled = !!panes[role]?.send.disabled;
+	const dropped = { images: new Set<number>(), files: new Set<number>() };
+	const undo: (() => void)[] = [];
+	const left = () => (rewind?.count ?? 0) - dropped.images.size - dropped.files.size;
+	if (rewind) {
+		for (const [kind, box] of [["images", rewind.images], ["files", rewind.files]] as const) {
+			if (!box) continue;
+			for (const item of box.querySelectorAll<HTMLElement>("[data-idx]")) {
+				// An image thumb is a button, which can't hold another: wrap it. A file chip holds the button itself.
+				const host = kind === "images" ? el("span", css.removable) : item;
+				if (kind === "files") item.classList.add(css.removable);
+				else {
+					item.replaceWith(host);
+					host.append(item);
+				}
+				const name = kind === "files" ? item.querySelector(`.${css.userFileName}`)?.textContent || "file" : item.querySelector("img")?.alt || "image";
+				const x = host.appendChild(el("button", css.removeAttachment));
+				x.type = "button";
+				x.setAttribute("aria-label", `Remove ${name}`);
+				x.title = "Remove";
+				x.append(icon("cross"));
+				x.addEventListener("click", () => {
+					dropped[kind].add(Number(item.dataset.idx));
+					host.hidden = true;
+					input.focus();
+				});
+				undo.push(() => {
+					host.hidden = false;
+					x.remove();
+					if (kind === "files") item.classList.remove(css.removable);
+					else host.replaceWith(item);
+				});
+			}
+		}
+	}
 	const close = (refocus: boolean) => {
-		form.replaceWith(bubble);
+		for (const u of undo) u();
+		if (bubble) form.replaceWith(bubble);
+		else form.remove();
 		actions.hidden = false;
 		if (refocus) edit.focus();
 	};
@@ -946,7 +987,7 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 	form.addEventListener("submit", (ev) => {
 		ev.preventDefault();
 		const t = input.value.trim();
-		if (!t) return;
+		if (!t && (!mid || left() <= 0)) return;
 		if (!mid) {
 			if (sendMessage(role, t)) close(false);
 			return;
@@ -954,8 +995,9 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 		if (ok.disabled) return;
 		// Rewinding under a running turn would race the agent still writing to its conversation.
 		if (store.state?.busy) return flash("Stop the running turn before editing a message.");
-		if (t === text) return close(true);
-		send({ type: "edit", role, mid, text: t });
+		const drop = { ...(dropped.images.size && { images: [...dropped.images] }), ...(dropped.files.size && { files: [...dropped.files] }) };
+		if (t === text && !dropped.images.size && !dropped.files.size) return close(true);
+		send({ type: "edit", role, mid, text: t, ...(Object.keys(drop).length && { drop }) });
 		close(false);
 	});
 	// Escape cancels.
@@ -970,7 +1012,8 @@ function editInline(role: Role, text: string, bubble: HTMLElement, actions: HTML
 		if (ev.altKey) input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
 		else form.requestSubmit();
 	});
-	bubble.replaceWith(form);
+	if (bubble) bubble.replaceWith(form);
+	else actions.before(form);
 	actions.hidden = true;
 	input.focus();
 	input.setSelectionRange(input.value.length, input.value.length);
@@ -1133,11 +1176,12 @@ function withdrawOutstandingQuestion(box: HTMLElement, qid: string) {
 /** Chips naming the files attached to a user message (the full path in the tooltip). */
 function fileChips(files: FileRef[]): HTMLElement {
 	const box = el("div", css.userFiles);
-	for (const f of files) {
+	files.forEach((f, i) => {
 		const chip = box.appendChild(el("span", css.userFile));
+		chip.dataset.idx = String(i);
 		chip.title = `${f.path} (${formatBytes(f.size)})`;
 		chip.append(icon("file"), el("span", css.userFileName, f.name), el("span", css.userFileSize, formatBytes(f.size)));
-	}
+	});
 	return box;
 }
 
@@ -1159,19 +1203,23 @@ function userMessage(e: UserEvent): HTMLElement {
 	const wrap = el("div", `${css.userWrap} ${css.msg}`);
 	const mid = e.source === "chat" ? e.mid : undefined;
 	if (images) wrap.append(images);
-	if (refs?.length) wrap.append(fileChips(refs));
+	const files = refs?.length ? fileChips(refs) : undefined;
+	if (files) wrap.append(files);
 	let foot: HTMLElement | undefined;
-	if (e.text) {
-		const bubble = userBubble(e.text);
+	if (e.text || mid) {
+		// A message with a mid stays editable without text (attachments only); Copy needs text.
+		const bubble = e.text ? userBubble(e.text) : undefined;
+		const rewind = mid ? { mid, images, files, count: (shots?.length ?? 0) + (refs?.length ?? 0) } : undefined;
+		// Resend needs no text: a chat message may carry attachments alone.
 		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
-		const actions = msgActions(() => e.text, (edit) => editInline(e.role, e.text, bubble, actions, edit, mid), resend);
+		const actions = msgActions(e.text ? () => e.text : undefined, (edit) => editInline(e.role, e.text, bubble, actions, edit, rewind), resend);
 		if (resend) actions.querySelector<HTMLButtonElement>("[data-resend]")!.disabled = resendLocked(e.role);
 		const when = timeLabel(e.ts);
 		if (when) actions.append(when);
-		wrap.append(bubble);
+		if (bubble) wrap.append(bubble);
 		foot = actions;
 	} else {
-		// Image-only or file-only: no actions row, so the time stands alone under the attachments (and a steer's status).
+		// Neither text nor a mid to rewind to: no actions row, so the time stands alone under the attachments.
 		foot = timeLabel(e.ts);
 	}
 	if (mid) wrap.dataset.mid = mid;

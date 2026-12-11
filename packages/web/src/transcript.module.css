@@ -279,6 +279,13 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 	border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); font-size: 12px;
 }
 .userFile > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+/* the remove button on an image or file of a message being edited */
+.removable { position: relative; display: inline-flex; max-width: 100%; }
+.removeAttachment {
+	position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; z-index: 1;
+	display: grid; place-items: center; background: var(--raised); border-color: var(--line-strong); box-shadow: var(--shadow);
+}
+.removeAttachment svg { width: 10px; height: 10px; }
 .userFileName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .userFileSize { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 
