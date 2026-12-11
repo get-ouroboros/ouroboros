@@ -2,7 +2,7 @@
 
 import { completeImplementer, implementerModelChoices, implementerModelName } from "./implementerModels.ts";
 import { modelEffortLabel, prettyModel } from "./modelName.ts";
-import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
+import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, normalizeSessionTitle, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
 import { type Attachments, inlineImages, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send, sessionId } from "./connection.ts";
@@ -30,6 +30,7 @@ type CommandFinish = Exclude<Finish, "custom">;
 const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: () => boolean }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
+	{ name: "/rename", hint: "Rename this chat; /rename <name>, or /rename alone to show its name", arg: true },
 	{ name: "/clear", hint: "Reset this agent" },
 	{ name: "/clear-all", aliases: ["/ca"], hint: "Reset every agent" },
 	{ name: "/exit", hint: "Close this chat" },
@@ -519,6 +520,21 @@ function createPane(role: Role) {
 				// question on a builder that can change files. Always flagged, in case another tab turned research off.
 				pinLog(p);
 				return send({ type: "chat", role, text: question, ...att, research: true });
+			}
+			// "/rename <name>": set this chat's name (its sidebar title); "/rename": show it.
+			const renameCmd = /^\/rename(?:\s+([\s\S]*))?$/.exec(text);
+			if (renameCmd) {
+				const name = normalizeSessionTitle(renameCmd[1] ?? "");
+				if (!name) {
+					if (!store.state) return;
+					const cur = store.state.title;
+					p.input.value = "";
+					return flash(cur ? `This chat is named “${cur}”.` : "This chat has no name yet.");
+				}
+				if (!isOnline()) return;
+				p.input.value = "";
+				send({ type: "rename", title: name });
+				return flash(`Renamed to “${name}”.`);
 			}
 			// "/yolo": toggle permission prompts for this chat only; any argument is a typo, not a setting.
 			const yoloCmd = /^\/yolo(?:\s+([\s\S]*))?$/.exec(text);
