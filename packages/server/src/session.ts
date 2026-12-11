@@ -7,7 +7,7 @@ import { parseImages } from "./images.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -171,7 +171,7 @@ export interface SessionOptions {
 	/** Transcript of a resumed session: becomes history() so the page shows it as before the restart. resumed: the
 	 *  roles whose backend continues the saved conversation (omitted: all); the others start fresh, so their
 	 *  interrupted turns can't be continued. */
-	restore?: { events: SessionEvent[]; title?: string; lastTask?: string; resumed?: readonly Role[] };
+	restore?: SessionTranscript & { resumed?: readonly Role[] };
 	/** Old role id -> current role id, for transcripts saved before a role was renamed: restore's events are moved
 	 *  to the new id. loadSaved takes the same map for the saved session's roles. */
 	roleAliases?: Record<string, Role>;
@@ -194,6 +194,14 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The number in a prefixed id such as "p12" (0 when there is none). */
 const idNumber = (id: string) => Number(id.slice(1)) || 0;
+
+/** A session's transcript as saved and restored: the events, its title (titleManual: set by /rename) and last task. */
+export interface SessionTranscript {
+	events: SessionEvent[];
+	title?: string;
+	titleManual?: boolean;
+	lastTask?: string;
+}
 
 /** Whether the event is a chat message of the role that requested the session's title, if the role is the primary:
  *  one with text that is not a /tag. A malformed /tag in a log can only predate /tag (chat refuses one), when it was
@@ -291,6 +299,8 @@ export class Session {
 	private titleRequested = false;
 	/** Whether the message that titled the session was trimmed off the log (historyLimit), so no edit can replace it. */
 	private titleTrimmed = false;
+	/** Whether the title was set by /rename: nothing generated or reset replaces it. */
+	private titleManual = false;
 	/** Open side chats, one per role; each has its own throwaway backend. */
 	private btws: Partial<Record<Role, { backend?: Backend; busy: boolean }>> = {};
 	private btwListeners = new Set<(e: BtwEvent) => void>();
@@ -364,6 +374,7 @@ export class Session {
 	 *  is closed, and id counters continue past the saved ones so new turns and prompts don't collide. */
 	private restore(r: NonNullable<SessionOptions["restore"]>) {
 		this.title = r.title;
+		this.titleManual = !!r.title && !!r.titleManual;
 		this.titleRequested = !!r.title;
 		// A saved log as long as the limit may have lost its start (and the titling message) before it was saved.
 		this.titleTrimmed = !!r.title && r.events.length >= this.historyLimit;
@@ -542,7 +553,12 @@ export class Session {
 		}
 		const one = unforked.length === 1;
 		const note = unforked.length ? `${unforked.join(" and ")} can't fork ${one ? "its" : "their"} conversation and start${one ? "s" : ""} fresh.` : undefined;
-		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, ...(this.research && { research: true }), resume, restore: { events: this.history(), title: this.title, lastTask: this.lastTask }, ...(note && { note }) };
+		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, ...(this.research && { research: true }), resume, restore: this.transcript(), ...(note && { note }) };
+	}
+
+	/** The transcript to save, or to start a fork from. */
+	transcript(): SessionTranscript {
+		return { title: this.title, ...(this.titleManual && { titleManual: true }), lastTask: this.lastTask, events: this.history() };
 	}
 
 	/** The session's sidebar entry, less its id. */
@@ -948,7 +964,7 @@ export class Session {
 		// The title came from the primary's first titled message: when that goes, the new text titles the session
 		// again. The old title shows until the new one arrives; when none will be requested (a /tag, a hidden message,
 		// no title generator) it goes now.
-		if (role === this.primary && !this.titleTrimmed && !this.log.slice(0, i).some((e) => titled(e, role))) {
+		if (role === this.primary && !this.titleManual && !this.titleTrimmed && !this.log.slice(0, i).some((e) => titled(e, role))) {
 			this.titleRequested = false;
 			this.titleSeq++;
 			if (tag || old.hidden || !this.o.generateTitle) this.title = undefined;
@@ -1414,6 +1430,20 @@ export class Session {
 		this.emitState();
 	}
 
+	/** Renames the session (/rename): the title is one trimmed line and is kept over generated ones, edits and /clear.
+	 *  Empty clears it, and the next task is titled again. Allowed at any time. */
+	rename(title: string) {
+		const next = normalizeSessionTitle(title) || undefined;
+		// Pinning the current generated title changes only titleManual, which still has to reach the saved transcript.
+		const changed = next !== this.title || !!next !== this.titleManual;
+		this.titleSeq++;
+		this.titleManual = !!next;
+		this.titleRequested = !!next;
+		this.titleTrimmed = false;
+		this.title = next;
+		if (changed) this.emitState();
+	}
+
 	/** Turns YOLO on or off for this session's agents. Allowed at any time (mid-turn, loop running); a permission
 	 *  prompt already pending stays for the user to answer. Side chats are read-only and ignore it. */
 	setYolo(on: boolean) {
@@ -1484,10 +1514,12 @@ export class Session {
 			this.lastBuilderText = undefined;
 			// The sidebar names a session by its title, else its last task: clear both or the old task shows.
 			this.lastTask = undefined;
-			this.title = undefined;
-			this.titleRequested = false;
-			this.titleTrimmed = false;
-			this.titleSeq++;
+			if (!this.titleManual) {
+				this.title = undefined;
+				this.titleRequested = false;
+				this.titleTrimmed = false;
+				this.titleSeq++;
+			}
 		}
 		this.log = this.log.filter((e) => !("role" in e) || e.role !== r);
 		// Other roles' loop messages hold checkpoints in r's old conversation: an edit must not rewind r to one. New

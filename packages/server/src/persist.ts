@@ -48,6 +48,8 @@ export type SavedRoles = Partial<Record<Role, SavedRole>>;
 /** What the web UI shows of a session: replayed to clients on connect after a resume. */
 export interface SavedHistory {
 	title?: string;
+	/** The title was set by /rename. */
+	titleManual?: boolean;
 	lastTask?: string;
 	events: SessionEvent[];
 }

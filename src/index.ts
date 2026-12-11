@@ -168,9 +168,6 @@ const workspacePrefs = new WorkspacePrefsStore();
 /** Every session's saved screenshots, in one shared directory (content-addressed, so a fork's refs resolve too). */
 const images = new ImageStore(join(sessionsDir(), "images"));
 
-/** The transcript as its saved file holds it. */
-const historyOf = (s: Session): SavedHistory => ({ title: s.title, lastTask: s.lastTask, events: s.history() });
-
 /**
  * Builds a session with its saved-session store (written as it changes) and transcript saving. `dir` is its working directory (default: the launch directory). `resume` are the
  * backend sessions to continue per role (the CLI's --resume, or a fork's copied conversations), `restore` the saved transcript. `opts` are its models and loop settings (default: its directory's saved preferences, with the launch's flags winning).
@@ -232,7 +229,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		images,
 		peers,
 	});
-	const savedHistory = () => historyOf(session);
+	const savedHistory = () => session.transcript();
 	// Model and loop choices the user changes become the workspace's preferences for its next sessions.
 	trackChoices(session, store, (prefs) => workspacePrefs.update(dir, prefs), safeSave);
 	session.subscribe(() => store.scheduleHistory(savedHistory));
@@ -275,7 +272,7 @@ const sessions = new SessionManager(
 		const store = stores.get(id)!;
 		safeSave(() => {
 			store.save();
-			store.scheduleHistory(() => historyOf(session));
+			store.scheduleHistory(() => session.transcript());
 			store.flushHistory();
 		});
 		return session;

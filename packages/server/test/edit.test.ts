@@ -548,3 +548,18 @@ test("editing a hidden message before the titled one clears the title and sends 
 	expect(rewound?.type === "rewound" && rewound.events?.some((e) => e.type === "user" && e.text === "one")).toBe(false);
 	expect(rewound?.type === "rewound" && rewound.events).toBeDefined();
 });
+
+test("editing the first message keeps a title set by /rename", async () => {
+	let n = 0;
+	const { session } = setup(false, { generateTitle: async () => `Generated ${++n}` });
+	await session.chat("builder", "one");
+	await Promise.resolve();
+	session.rename("Mine");
+	const one = session.history().find((e) => e.type === "user" && e.text === "one");
+	if (one?.type !== "user" || one.source !== "chat" || !one.mid) throw new Error("one is not editable");
+	await session.edit("builder", one.mid, "ONE");
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(session.title).toBe("Mine");
+	expect(n).toBe(1);
+});

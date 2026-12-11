@@ -465,6 +465,9 @@ export type Finish = "multi" | "pr" | "custom";
 export const FINISHES: Finish[] = ["multi", "pr", "custom"];
 
 /** Loop rounds: a whole number from 0 to 20. */
+/** A session name as /rename stores it: one line, at most 200 characters. */
+export const normalizeSessionTitle = (raw: string) => raw.replace(/\s+/g, " ").trim().slice(0, 200).trim();
+
 export const isValidRounds = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 20;
 
 /** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
@@ -523,6 +526,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "setResearch"; on: boolean }
 	/** Turn permission prompts off (on: true) or back on for this session only (/yolo). */
 	| { type: "setYolo"; on: boolean }
+	/** Name this session (/rename); kept over generated titles, edits and /clear. Empty clears the name. */
+	| { type: "rename"; title: string }
 	/** Change the primary agent's implementer subagents' model and/or effort (omitted fields keep their value). */
 	| { type: "setImplementer"; model?: string; effort?: Effort }
 	| { type: "listModels" }
