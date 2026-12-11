@@ -369,8 +369,8 @@ export function newSession(cwd?: string, prompt?: string, loop?: boolean): boole
 	return send({ type: "newSession", cwd: (root !== undefined && cwd) || undefined, ...(prompt && { prompt, loop }) });
 }
 
-/** A lone session with nothing in it yet (what closing the last session leaves): listed as no sessions. */
-const isBlankOnly = (xs: SessionSummary[]) => xs.length === 1 && !!xs[0]!.empty;
+/** A lone untitled session with nothing in it yet (what closing the last session leaves): listed as no sessions. */
+const isBlankOnly = (xs: SessionSummary[]) => xs.length === 1 && !!xs[0]!.empty && !xs[0]!.title;
 
 export function renderSessions(next: SessionSummary[], nextRoot?: string, folders?: string[]) {
 	// The session on show was closed elsewhere: move to the first one.
