@@ -33,6 +33,8 @@ let root: string | undefined;
 /** Folders that have had a session, so closing a folder's last session keeps its heading: the server's list (which a
  *  resumed workspace restores) when it sends one, else the ones seen here since the root was set. */
 const seenFolders = new Set<string>();
+/** Whether the server has a workspace root, so folder workspaces ("/open", "Open folder…") are available. */
+export const hasWorkspace = () => root !== undefined;
 /** The open folder (the launch directory, or one that has had a session) whose last path segment is `name`. */
 export const openFolder = (name: string) => [root, ...seenFolders].find((d) => d?.split("/").filter(Boolean).at(-1) === name);
 const collapsedPref = pref("sidebar", "open", ["open", "collapsed"]);

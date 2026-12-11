@@ -14,7 +14,7 @@ import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole,
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
-import { closeCurrentSession, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
+import { closeCurrentSession, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { type Reply, request, RequestRejected } from "./extend.ts";
 import { confirmDialog } from "./confirm.ts";
 import tr from "./transcript.module.css";
@@ -34,7 +34,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/clear", hint: "Reset this agent" },
 	{ name: "/clear-all", aliases: ["/ca"], hint: "Reset every agent" },
 	{ name: "/exit", hint: "Close this chat" },
-	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh) },
+	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh), available: hasWorkspace },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
@@ -451,8 +451,9 @@ function createPane(role: Role) {
 				const loop = loopMode() && hasLoop();
 				return newCmd[1] === "new" ? newSessionHere(prompt, loop) : send({ type: "forkSession", ...(prompt && { prompt, loop }) });
 			}
-			// "/open <folder>": a new session in a folder relative to this one's, inside the workspace root.
-			const openCmd = /^\/open(?:\s+(\S+))?$/.exec(text);
+			// "/open <folder>": a new session in a folder relative to this one's, inside the workspace root. Without a
+			// root the command is not offered, and the text goes as a message like any other.
+			const openCmd = hasWorkspace() && /^\/open(?:\s+(\S+))?$/.exec(text);
 			if (openCmd) {
 				if (!isOnline()) return;
 				const err = openTyped(openCmd[1]);
