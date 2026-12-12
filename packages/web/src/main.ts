@@ -9,13 +9,14 @@ import { detachBtw, renderBtw } from "./btw.ts";
 import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
-import { bindDrafts, restoreDrafts, syncDrafts } from "./drafts.ts";
+import { bindDrafts, restoreDrafts, seedDraft, syncDrafts } from "./drafts.ts";
 import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
+import { dropPendingDraft, dropRejectedDraft, takeCreatedDraft } from "./newSessionDraft.ts";
 import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
 import { setCommandRunner } from "./markdown.ts";
 import { handleTerminalMessage, initTerminal, runInTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
@@ -166,6 +167,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderFeedback(m);
 			break;
 		case "rejected":
+			dropRejectedDraft(m.id);
 			if (handleSettingsRejected(m.id, m.message)) {
 				// Shown on the settings page.
 			} else if (isUnknownTypeRejection(m.message)) showOutdated(store.restartable);
@@ -203,6 +205,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "sessionCreated":
 			// The reply to this page's new session (Ctrl+N, a folder's +, /new, /fork): type into it once its state arrives.
 			focused = false;
+			{
+				const draft = takeCreatedDraft();
+				if (draft !== undefined) seedDraft(m.id, draft);
+			}
 			closeDrawer();
 			switchSession(m.id);
 			// A fork whose agents couldn't all continue the conversation.
@@ -248,6 +254,8 @@ initNotify();
 if (token) {
 	connect({
 		switched: () => {
+			// sessionCreated took its draft before switching to the new session; a switch elsewhere abandons it.
+			dropPendingDraft();
 			leaveSettings();
 			detachBtw();
 		},
@@ -267,6 +275,7 @@ if (token) {
 			notifyActive(true);
 		},
 		close: () => {
+			dropPendingDraft();
 			renderState();
 			terminalDisconnected();
 			notifyConnection(false);

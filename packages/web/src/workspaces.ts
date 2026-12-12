@@ -3,6 +3,7 @@
 
 import type { ClientMessage, DirListing, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
+import { dropPendingDraft } from "./newSessionDraft.ts";
 import { el, icon, ui } from "./dom.ts";
 import { request } from "./extend.ts";
 import s from "./workspaces.module.css";
@@ -82,6 +83,7 @@ function build(): HTMLDialogElement {
 	start.type = "button";
 	start.addEventListener("click", () => {
 		if (!current) return;
+		dropPendingDraft();
 		send({ type: "newSession", cwd: current.path });
 		d.close();
 	});

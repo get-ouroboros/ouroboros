@@ -25,11 +25,21 @@ export function suggestionCard(sug: { prompt: string; title?: string }): HTMLEle
 	});
 	const go = el("button", `${ui.primary} ${s.suggestGo}`, "Chat in a new session");
 	go.type = "button";
-	go.addEventListener("click", () => {
-		if (!newSessionHere(sug.prompt)) return;
-		go.disabled = true;
-		setTimeout(() => (go.disabled = false), GUARD_MS);
-	});
-	card.append(el("div", s.suggestLabel, sug.title || "Suggested new session"), body, go);
+	go.title = "Start a new session and send this prompt";
+	// "Create": a new session with the prompt in its composer, unsent, to edit first.
+	const create = el("button", s.suggestGo, "Create");
+	create.type = "button";
+	create.title = "Start a new session with this prompt in its composer, to edit before sending";
+	const buttons = [go, create];
+	const start = (draft: boolean) => {
+		if (!(draft ? newSessionHere({ draft: sug.prompt }) : newSessionHere(sug.prompt))) return;
+		for (const b of buttons) b.disabled = true;
+		setTimeout(() => buttons.forEach((b) => (b.disabled = false)), GUARD_MS);
+	};
+	go.addEventListener("click", () => start(false));
+	create.addEventListener("click", () => start(true));
+	const row = el("div", s.suggestActions);
+	row.append(go, create);
+	card.append(el("div", s.suggestLabel, sug.title || "Suggested new session"), body, row);
 	return card;
 }

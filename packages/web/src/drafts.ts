@@ -3,7 +3,7 @@
 
 import type { Role } from "@get-ouroboros/ouroboros-protocol";
 import { sessionId } from "./connection.ts";
-import { panes } from "./panes.ts";
+import { panes, primaryPane } from "./panes.ts";
 import { storageKey } from "./store.ts";
 
 const PREFIX = storageKey("draft:");
@@ -39,13 +39,30 @@ function save() {
 	write(shown, { ...read(shown), ...Object.fromEntries(Object.entries(panes).map(([r, p]) => [r, p.input.value])) });
 }
 
+/** Text for the primary composer of a session this page just started (a suggestion's "Create"). */
+let seeded: { id: string; text: string } | undefined;
+
+/** Put `text` in session `id`'s primary composer, unsent, when the page next shows it; dropped if it shows another first. */
+export function seedDraft(id: string, text: string) {
+	seeded = { id, text };
+}
+
 /** Show the current session's draft in the composers (after a switch, or on load). */
 export function restoreDrafts() {
+	// Showing any other session first (back to the one it was started from, say) abandons the seeded draft.
+	if (seeded && seeded.id !== sessionId) seeded = undefined;
 	if (!sessionId || sessionId === shown) return;
 	save();
 	shown = sessionId;
 	const draft = read(shown);
 	for (const [r, p] of Object.entries(panes)) p.input.value = draft[r] ?? "";
+	const seed = seeded;
+	seeded = undefined;
+	const input = seed?.id === shown ? primaryPane()?.input : undefined;
+	if (!seed || !input) return;
+	input.value = seed.text;
+	input.setSelectionRange(input.value.length, input.value.length);
+	save();
 }
 
 const bound = new WeakSet<object>();

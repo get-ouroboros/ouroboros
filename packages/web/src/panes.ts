@@ -6,6 +6,7 @@ import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, 
 import { type Attachments, inlineImages, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send, sessionId } from "./connection.ts";
+import { dropPendingDraft } from "./newSessionDraft.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
@@ -449,7 +450,9 @@ function createPane(role: Role) {
 				// The prompt goes as a loop task when the Loop switch is on, as a message typed here would; research mode
 				// is this session's (a fork inherits it, and the server then runs the prompt as a plain chat).
 				const loop = loopMode() && hasLoop();
-				return newCmd[1] === "new" ? newSessionHere(prompt, loop) : send({ type: "forkSession", ...(prompt && { prompt, loop }) });
+				if (newCmd[1] === "new") return newSessionHere(prompt, loop);
+				dropPendingDraft();
+				return send({ type: "forkSession", ...(prompt && { prompt, loop }) });
 			}
 			// "/open <folder>": a new session in a folder relative to this one's, inside the workspace root. Without a
 			// root the command is not offered, and the text goes as a message like any other.

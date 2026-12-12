@@ -12,6 +12,7 @@ import s from "./sidebar.module.css";
 import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
 import { groupSessions, openFolderDialog, relativeTo } from "./workspaces.ts";
 import { dirChoices, openTarget } from "./openDir.ts";
+import { armDraft, dropPendingDraft } from "./newSessionDraft.ts";
 import { sessionKeys } from "./sessionKeys.ts";
 import { bindSessionGroupLabel } from "./extend.ts";
 
@@ -363,8 +364,10 @@ export async function closeCurrentSession(): Promise<void> {
 }
 
 /** Start a session in the folder of the one on show (the composer's /new), with an optional first message. */
-export function newSessionHere(prompt?: string, loop?: boolean): boolean {
-	return newSession(onShow?.session.cwd, prompt, loop);
+export function newSessionHere(prompt?: string, loop?: boolean): boolean;
+export function newSessionHere(start: { draft: string }): boolean;
+export function newSessionHere(start?: string | { draft: string }, loop?: boolean): boolean {
+	return typeof start === "object" ? newSession(onShow?.session.cwd, start) : newSession(onShow?.session.cwd, start, loop);
 }
 
 /** The composer's "/open" completions for `raw`; none when the server has no workspace. */
@@ -379,9 +382,18 @@ export function openTyped(typed?: string): string | undefined {
 	newSession(dir);
 }
 
-/** Start a session in `cwd` (the default directory when omitted or the server has no workspace root), with an optional first message. */
-export function newSession(cwd?: string, prompt?: string, loop?: boolean): boolean {
-	return send({ type: "newSession", cwd: (root !== undefined && cwd) || undefined, ...(prompt && { prompt, loop }) });
+/** Start a session in `cwd` (the default directory when omitted or the server has no workspace root), with an optional
+ *  first message to send, or `{ draft }`: text left unsent in its composer (see takeCreatedDraft). */
+export function newSession(cwd?: string, prompt?: string, loop?: boolean): boolean;
+export function newSession(cwd: string | undefined, start: { draft: string }): boolean;
+export function newSession(cwd?: string, start?: string | { draft: string }, loop?: boolean): boolean {
+	const dir = (root !== undefined && cwd) || undefined;
+	const draft = typeof start === "object" ? start.draft : undefined;
+	const prompt = typeof start === "string" ? start : undefined;
+	const rid = armDraft(draft);
+	const sent = send({ type: "newSession", cwd: dir, ...(rid && { id: rid }), ...(prompt && { prompt, loop }) });
+	if (!sent) dropPendingDraft();
+	return sent;
 }
 
 /** A lone untitled session with nothing in it yet (what closing the last session leaves): listed as no sessions. */

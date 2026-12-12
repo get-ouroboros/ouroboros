@@ -3,5 +3,6 @@
 .suggestBody { align-self: stretch; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
 .suggestBody.clamped { cursor: pointer; }
 .suggestBody.open { cursor: pointer; display: block; -webkit-line-clamp: unset; line-clamp: unset; max-height: 40vh; overflow-y: auto; }
+.suggestActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .suggestGo { padding: 5px 12px; border-radius: 8px; font-size: 13px; }
 .suggestGo:disabled { opacity: 0.6; cursor: default; }
