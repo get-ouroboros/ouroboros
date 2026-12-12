@@ -681,6 +681,8 @@ export class Session {
 		// A failed turn's text ends in its error, which is no builder message to show a reviewer.
 		if (role === this.primary && result.stopReason !== "error" && result.text.trim()) this.lastBuilderText = result.text;
 		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd, ...(canContinue && { canContinue }) });
+		// A failure the backend named apart from the reply (e.g. a usage limit) is reported once, like a thrown one.
+		if (result.stopReason === "error" && result.error) this.emit({ type: "error", role, message: result.error });
 		this.emitState();
 		if (this.usageTimer) void this.refreshUsage(role);
 	}
@@ -1648,7 +1650,7 @@ export class Session {
 		this.emitBtw({ type: "btw", kind: "user", role, text });
 		try {
 			const r = await backend.send(text, (event) => live() && this.emitBtw({ type: "btw", kind: "agent", role, event }));
-			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: r.stopReason });
+			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: r.stopReason, ...(r.error && { error: r.error }) });
 		} catch (e) {
 			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: "error", error: errorText(e) });
 		} finally {

@@ -215,6 +215,37 @@ test("a failed builder turn's error text is not the message a later review reads
 	expect(simplifier.prompts[0]).not.toContain("NOT_FOUND");
 });
 
+const QUOTA_LINE = "⚠ Individual quota reached. Resets in 20h38m.";
+const quotaFailure = { text: QUOTA_LINE, stopReason: "error", error: "opencode: Individual quota reached. Resets in 20h38m." };
+
+test("a chat turn that failed with a named error reports it once, after the turn ends", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = [quotaFailure];
+	await session.chat("builder", "go");
+	const tail = events.filter((e) => e.type === "turn-end" || e.type === "error");
+	expect(tail).toEqual([expect.objectContaining({ type: "turn-end", role: "builder", stopReason: "error" }), { type: "error", role: "builder", message: quotaFailure.error }]);
+});
+
+test("a reviewer that fails on a usage limit stops the loop with one error, and nothing goes to the builder", async () => {
+	const { session, builder, simplifier, events } = setup();
+	simplifier.replies = [quotaFailure];
+	await session.startLoop("make it");
+	expect(events.filter((e) => e.type === "error")).toEqual([{ type: "error", role: "simplifier", message: quotaFailure.error }]);
+	expect(events.find((e) => e.type === "loop-end")).toMatchObject({ stopped: "error" });
+	expect(builder.prompts).toEqual(["make it"]);
+	expect(simplifier.prompts).toHaveLength(1);
+});
+
+test("a side chat turn that failed with a named error ends with that error", async () => {
+	const { session, created } = setup();
+	const btwEvents: BtwEvent[] = [];
+	session.subscribeBtw((e) => btwEvents.push(e));
+	await session.btw("builder", "q");
+	created[2]!.replies = [quotaFailure];
+	await session.btw("builder", "again");
+	expect(btwEvents.at(-1)).toEqual({ type: "btw", kind: "end", role: "builder", stopReason: "error", error: quotaFailure.error });
+});
+
 test("a finished loop ends with a builder turn that commits or opens a PR, per the finish setting", async () => {
 	const { session, builder, simplifier, events } = setup();
 	simplifier.replies = ["NO_SUGGESTIONS", "NO_SUGGESTIONS"];
