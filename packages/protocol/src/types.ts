@@ -201,6 +201,9 @@ export interface TurnResult {
 	text: string;
 	/** "end_turn", "cancelled", "max_turns", "error", ... */
 	stopReason: string;
+	/** With stopReason "error": the failure, when the backend knows it apart from the text (an agent's error line at
+	 *  the end of its reply), prefixed with the backend's name ("opencode: Individual quota reached. …"). */
+	error?: string;
 	/** Cost of this turn only, not a running total. */
 	costUsd?: number;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { pace, parseAgyUsage, parseLimitError, parseClaudeUsage, resetIn, trajectory, type Usage, usageText, WINDOW_MS } from "@get-ouroboros/ouroboros-protocol/usage";
+import { isLimitSentence, pace, parseAgyUsage, parseLimitError, parseClaudeUsage, resetIn, trajectory, type Usage, usageText, WINDOW_MS } from "@get-ouroboros/ouroboros-protocol/usage";
 
 const NOW = Date.parse("2026-12-02T10:00:00Z");
 const H = 3600_000;
@@ -212,6 +212,22 @@ describe("parseLimitError", () => {
 		expect(parseLimitError("Claude turn failed: Claude AI usage limit reached|1700000000")).toEqual({ backend: undefined, reason: "Claude AI usage limit reached", resetAt: 1_700_000_000_000 });
 		expect(parseLimitError("Claude turn failed: You've hit your limit · resets 5pm (Europe/London)")).toEqual({ backend: undefined, reason: "You've hit your limit", resetText: "5pm (Europe/London)" });
 		expect(parseLimitError("Quota exceeded. Resets in 5 minutes.")).toMatchObject({ reason: "Quota exceeded.", resetText: "in 5 minutes" });
+	});
+
+	test("OpenCode's uncoded limit errors", () => {
+		expect(parseLimitError("opencode: You have exhausted your capacity on this model.")).toEqual({ backend: "opencode", reason: "You have exhausted your capacity on this model." });
+		expect(parseLimitError("opencode: insufficient_quota")).toEqual({ backend: "opencode", reason: "insufficient_quota" });
+	});
+
+	test("a long run of word characters is checked in linear time", () => {
+		const start = performance.now();
+		expect(parseLimitError(`opencode: ${"a".repeat(200_000)}`)).toBeUndefined();
+		expect(performance.now() - start).toBeLessThan(200);
+	});
+
+	test("isLimitSentence takes a limit sentence, not prose about a limit", () => {
+		for (const line of ["Individual quota reached. Resets in 20h38m.", "You've hit your limit · resets 5pm", "Too many requests", "Rate limit exceeded!"]) expect([line, isLimitSentence(line)]).toEqual([line, true]);
+		for (const line of ["Quota exceeded: the test never asserts it", "Rate limited, but never retried", "The rate limit path has no test", "You have exhausted your capacity to follow this; split it"]) expect([line, isLimitSentence(line)]).toEqual([line, false]);
 	});
 
 	test("other errors are not limit errors", () => {

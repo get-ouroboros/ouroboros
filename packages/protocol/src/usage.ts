@@ -231,7 +231,27 @@ export interface LimitError {
 	resetText?: string;
 }
 
-const LIMIT_RE = /RESOURCE_EXHAUSTED|rate[ _-]?limit|quota (?:reached|exceeded|exhausted)|usage limit|hit your (?:usage )?limit|insufficient_quota|too many requests/i;
+/** The sentences providers report an exhausted limit with ("Individual quota reached", "You have hit your limit").
+ *  The leading word starts at a word boundary: LIMIT_RE is unanchored, and without it a long run of word characters
+ *  (a base64 blob in an error) would be rescanned from every position. */
+const LIMIT_SENTENCE = String.raw`(?:(?:\b\w+ )?(?:quota|rate[ _-]?limit|usage limit) (?:reached|exceeded|exhausted)|rate[ _-]?limited|too many requests|insufficient_quota|you(?:'ve| have) (?:hit your (?:usage )?limit|exhausted your (?:capacity|quota)(?: on this model)?))`;
+
+/** A line that opens with a limit sentence ending right there: at a full stop, "!", "·" or the line's end. */
+const LIMIT_SENTENCE_LINE = new RegExp(String.raw`^\s*${LIMIT_SENTENCE}\s*(?:[.!·]|$)`, "i");
+
+/** Limit errors in any message: the sentences anywhere, plus looser wordings that are safe in an error message. */
+const LIMIT_RE = new RegExp(String.raw`RESOURCE_EXHAUSTED|rate[ _-]?limit|usage limit|hit your (?:usage )?limit|${LIMIT_SENTENCE}`, "i");
+
+/** Whether a line is a limit error sentence ("Individual quota reached. Resets in 20h38m"), rather than prose that
+ *  merely talks about a limit ("Quota exceeded errors are swallowed"); for an error an agent writes into its reply. */
+export function isLimitSentence(line: string): boolean {
+	return LIMIT_SENTENCE_LINE.test(line);
+}
+
+/** Whether an error message is about an exhausted usage limit, quota or rate limit. */
+export function isLimitError(message: string): boolean {
+	return LIMIT_RE.test(message);
+}
 
 /** Recognises limit errors in an error message; undefined for any other error. */
 export function parseLimitError(message: string): LimitError | undefined {
