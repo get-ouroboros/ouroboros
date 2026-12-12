@@ -512,7 +512,11 @@ export type ClientMessage = { id?: string } & (
 	| { type: "edit"; role: Role; mid: string; text: string; drop?: { images?: number[]; files?: number[] } }
 	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
 	| { type: "cancelSteer"; role: Role; id: string }
-	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[] }
+	/** Start the loop with a task (build, then review rounds), or without one: review rounds on existing work. */
+	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[]; review?: never }
+	/** Review rounds on existing work (`/review <prompt>`) with the user's instructions for the reviewer (the
+	 *  simplifier), e.g. "focus on the auth module". */
+	| { type: "loop"; review: string; task?: never; images?: never; files?: never }
 	| { type: "stop" }
 	/** Stop the loop's simplifier now and pass its review so far on to the builder. */
 	| { type: "handOver" }

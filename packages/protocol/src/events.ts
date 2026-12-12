@@ -78,6 +78,9 @@ type SessionEventBody =
 	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; tracked?: boolean; after?: boolean; hidden?: true }
 	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
+	/** The user's instructions for the reviewer in a review-only loop (`/review <prompt>`), shown in the reviewer's pane.
+	 *  Not editable or resendable: an edit there would rewind the reviewer, not rerun the loop. */
+	| { type: "user"; role: Role; text: string; source: "review" }
 	/** Steers the model has received: queued ones handed to the backend (turn is the turn that carries them; they
 	 *  move there in the transcript), or tracked ones it took mid-turn (they stay in place). */
 	| { type: "steer-delivered"; role: Role; ids: string[]; turn?: number }

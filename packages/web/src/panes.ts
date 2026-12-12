@@ -40,7 +40,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
-	{ name: "/review", hint: "Run review rounds on what the builder has already done" },
+	{ name: "/review", hint: "Run review rounds on what the builder has already done; /review <prompt> also gives the reviewer instructions", arg: true },
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined },
 	{ name: "/yolo", hint: "Toggle YOLO for this chat: agents run tools without asking for permission", status: yoloStatus },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
@@ -487,13 +487,17 @@ function createPane(role: Role) {
 				send({ type: "setFinish", finish });
 				return flash(`Loops finish with: ${FINISH_LABELS[finish]}.`);
 			}
-			if (text === "/review" && role === primaryRole()) {
+			const reviewCmd = /^\/review(?:\s+([\s\S]*))?$/.exec(text);
+			if (reviewCmd) {
+				if (role !== primaryRole()) return flash(`/review works in the ${primaryRole()}'s composer only.`);
 				if (store.state?.research) return flash("Research mode is on: send /research to turn it off first.");
 				if (!hasLoop()) return flash("This session has no loop.");
 				if (!isOnline()) return;
 				if (store.state?.busy) return flash("Wait for the current turn to finish.");
+				if (store.state?.rounds === 0) return flash("Review rounds is set to 0; raise it before running /review.");
 				p.input.value = "";
-				return send({ type: "loop" });
+				const focus = reviewCmd[1]?.trim();
+				return send(focus ? { type: "loop", review: focus } : { type: "loop" });
 			}
 			// "/research": toggle research mode; "/research <question>" turns it on and asks.
 			const researchCmd = /^\/research(?:\s+([\s\S]*))?$/.exec(text);

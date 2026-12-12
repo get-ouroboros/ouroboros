@@ -137,6 +137,43 @@ test("loop without a task reviews the builder's earlier work", async () => {
 	expect(simplifier.prompts[0]).toContain("I added parser.ts");
 });
 
+test("review instructions reach the simplifier and show as a review user event", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = ["I added parser.ts"];
+	await session.chat("builder", "add a parser");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.startReview("  focus on the auth module ");
+	expect(simplifier.prompts[0]).toContain("focus on the auth module");
+	expect(events.filter((e) => e.type === "user" && e.source === "review")).toEqual([
+		{ type: "user", role: "simplifier", text: "focus on the auth module", source: "review" },
+	]);
+});
+
+test("review without instructions emits no review user event", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = ["I added parser.ts"];
+	await session.chat("builder", "add a parser");
+	simplifier.replies = ["NO_SUGGESTIONS", "NO_SUGGESTIONS", "NO_SUGGESTIONS"];
+	await session.startReview("");
+	await session.startReview("   ");
+	await session.startLoop();
+	expect(events.some((e) => e.type === "user" && e.source === "review")).toBe(false);
+});
+
+test("review is refused with zero rounds or in research mode, before anything is emitted", async () => {
+	const { session, simplifier, events } = setup();
+	session.setRounds(0);
+	const n = events.length;
+	await expect(session.startReview("x")).rejects.toThrow(/rounds is set to 0/);
+	await expect(session.startLoop()).rejects.toThrow(/rounds is set to 0/);
+	expect(events.length).toBe(n);
+	expect(simplifier.prompts).toEqual([]);
+	session.setRounds(2);
+	session.setResearch(true);
+	await expect(session.startReview("x")).rejects.toThrow(/Research mode is on/);
+	expect(events.some((e) => e.type === "user" && e.source === "review")).toBe(false);
+});
+
 test("a failed builder turn's error text is not the message a later review reads", async () => {
 	const { session, builder, simplifier } = setup();
 	builder.replies = ["I added parser.ts", { text: "Checking.\n⚠ NOT_FOUND (code 404): Requested entity was not found.", stopReason: "error" }];

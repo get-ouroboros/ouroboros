@@ -119,6 +119,20 @@ describe("runLoop", () => {
 		expect(summary).toMatchObject({ rounds: 2, stopped: "no-suggestions" });
 	});
 
+	test("the user's review instructions are in every review prompt", async () => {
+		const { builder, simplifier, base } = setup();
+		builder.replies = ["Applied.", "Applied again."];
+		simplifier.replies = ["1. fix a", "2. fix b"];
+		await runLoop({ ...base, skipBuild: true, reviewFocus: "  focus on the auth module \n", rounds: 2 });
+		for (const p of simplifier.prompts) expect(p).toContain("<user_instructions>\nfocus on the auth module\n</user_instructions>");
+		expect(simplifier.prompts[1]).toMatch(/fresh, full review/);
+	});
+
+	test("no instructions section without review instructions", () => {
+		expect(reviewPrompt(1, "t", "m")).not.toContain("user_instructions");
+		expect(reviewPrompt(2, "t", "m", "  ")).not.toContain("user_instructions");
+	});
+
 	test("a task is required unless skipBuild is set", async () => {
 		const { base } = setup();
 		await expect(runLoop({ ...base, rounds: 1 })).rejects.toThrow(/task is required/);

@@ -10,6 +10,8 @@ export { NO_SUGGESTIONS };
 export interface LoopOptions {
 	/** The task for the initial build turn; also shown to the simplifier as context. */
 	task?: string;
+	/** The user's instructions for the reviewer; added to every review prompt. */
+	reviewFocus?: string;
 	/** Skip the build turn and review the work the builder has already done. */
 	skipBuild?: boolean;
 	/** With skipBuild: the builder's last message, shown to the simplifier. */
@@ -63,7 +65,7 @@ export function isNoSuggestions(reply: string): boolean {
 	return t === "" || (t.includes(NO_SUGGESTIONS) && t.length <= 300);
 }
 
-export function reviewPrompt(round: number, task: string | undefined, builderMessage: string | undefined): string {
+export function reviewPrompt(round: number, task: string | undefined, builderMessage: string | undefined, focus?: string): string {
 	const message = `The builder's latest message:\n<builder_message>\n${builderMessage?.trim() || "(none available)"}\n</builder_message>`;
 	const format = `Reply with a "Correctness" section, a short numbered list of the bugs, then a "Simplifications" section, a short numbered list of simplifications (file, what to change, and why); omit a section that would be empty. Write the whole review directly in your chat reply: do not save it to a file, plan, artifact or document, and do not create or edit any files yourself; the builder will make the changes. If there are neither correctness issues nor simplifications, reply with exactly ${NO_SUGGESTIONS}.`;
 	const correctness = `Review in two parts, in this order. First, correctness: ${CORRECTNESS_CHECK}`;
@@ -89,7 +91,8 @@ export function reviewPrompt(round: number, task: string | undefined, builderMes
 			message,
 			`Don't rely on that summary. Inspect the actual files and the diff (git status / git diff, if this is a git repository) yourself.`,
 		];
-	return [...head, correctness, criteria, structure, DESIGN_CHECK, format].join("\n\n");
+	const instructions = focus?.trim() ? [`The user's instructions for this review:\n<user_instructions>\n${focus.trim()}\n</user_instructions>`] : [];
+	return [...head, ...instructions, correctness, criteria, structure, DESIGN_CHECK, format].join("\n\n");
 }
 
 export function applyPrompt(suggestions: string): string {
@@ -174,7 +177,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 			if (round === first && start.phase === "apply") suggestions = start.suggestions;
 			else {
 				o.onPhase(`review ${round}/${maxRounds()}`);
-				const review = await turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : round, o.task, builderMessage));
+				const review = await turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : round, o.task, builderMessage, o.reviewFocus));
 				let hr = halt(review);
 				// Stopped with "hand over": pass on whatever the simplifier wrote so far instead of discarding it.
 				const handedOver = hr === "cancelled" && !o.signal?.aborted && !!o.handedOver?.();

@@ -276,7 +276,7 @@ export class Session {
 	/** Set by sendNow: the interrupted chat turn is followed by one carrying the queued steers. */
 	private sendNowPending: Record<string, boolean> = {};
 	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes. */
-	private interrupted?: { task?: string; resume: LoopResume };
+	private interrupted?: { task?: string; reviewFocus?: string; resume: LoopResume };
 	/** Roles whose last chat turn was stopped (or cut off by a restart), for continueTurn. Cleared when their conversation changes. */
 	private continuable: Partial<Record<Role, boolean>> = {};
 	private historyLimit: number;
@@ -1169,7 +1169,19 @@ export class Session {
 		gen(text, this.o.cwd).then(set, () => set(undefined));
 	}
 
-	/** Without a task: review+apply rounds on the work the builder has already done. */
+	/** Review+apply rounds on the work the builder has already done. focus: the user's instructions for the reviewer. */
+	async startReview(focus?: string): Promise<void> {
+		if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
+		this.assertLoop();
+		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+		if (this.rounds === 0) throw new Error("Review rounds is set to 0; raise it before running /review.");
+		const reviewFocus = focus?.trim() || undefined;
+		// Shown in the simplifier's pane, not editable: an edit there would rewind the reviewer, not rerun the loop.
+		if (reviewFocus) this.emit({ type: "user", role: SIMPLIFIER, text: reviewFocus, source: "review" });
+		await this.runLoop({ task: this.lastTask, skipBuild: true, reviewFocus });
+	}
+
+	/** Start the loop with a task; without one (no text, images or files), review rounds on existing work. */
 	async startLoop(task?: string, rawImages?: unknown, rawFiles?: unknown): Promise<void> {
 		// Research mode: a task is a plain question to the primary; there is no loop to run.
 		if (this.research) {
@@ -1186,8 +1198,9 @@ export class Session {
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		const reset = this.resetIfCommand(this.primary, task, !!(images || pending));
 		if (reset) return reset;
-		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		const typed = task?.trim() ?? "";
+		if (!typed && !images && !pending) return this.startReview();
+		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		if (images) {
 			await this.checkImages(this.primary, images);
 			if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
@@ -1201,15 +1214,14 @@ export class Session {
 	}
 
 	/** The part of startLoop after the attachments are checked and saved: show the task message (editable, with the
-	 *  primary's checkpoint, and marked as having started a loop), request a title, run the loop. With an empty
-	 *  message and no attachments: review rounds on the builder's existing work. */
+	 *  primary's checkpoint, and marked as having started a loop), request a title, run the loop. */
 	private async beginLoop(typed: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined): Promise<void> {
-		const task = loopTask(typed, images, files);
-		if (task) this.lastTask = task;
+		const task = loopTask(typed, images, files)!;
+		this.lastTask = task;
 		// Nothing may send on the primary between this checkpoint and the loop's build send.
-		if (task) this.emitChat(this.primary, typed, images, files, true);
+		this.emitChat(this.primary, typed, images, files, true);
 		this.requestTitle(typed);
-		await this.runLoop({ task: task ?? this.lastTask, skipBuild: !task, images });
+		await this.runLoop({ task, images });
 	}
 
 	/** Continue the last stopped loop: re-run the interrupted step (with a note saying so), then the remaining ones. */
@@ -1220,7 +1232,7 @@ export class Session {
 		const it = this.interrupted;
 		if (!it) throw new Error("There is no stopped loop to continue.");
 		this.emit({ type: "info", role: this.primary, text: "Continuing the stopped loop." });
-		await this.runLoop({ task: it.task, resume: it.resume });
+		await this.runLoop({ task: it.task, reviewFocus: it.reviewFocus, resume: it.resume });
 	}
 
 	/** Pick up a chat turn that was stopped (or cut off by a server restart): the agent gets a note and carries on. */
@@ -1232,7 +1244,7 @@ export class Session {
 		await this.chatTurn(role, CONTINUE_TURN_NOTE);
 	}
 
-	private async runLoop(o: { task?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume }): Promise<void> {
+	private async runLoop(o: { task?: string; reviewFocus?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume }): Promise<void> {
 		this.assertLoop();
 		// The loop module names its roles builder and simplifier; the builder is the primary role here.
 		const pane = (r: Role) => (r === "builder" ? this.primary : r);
@@ -1242,6 +1254,7 @@ export class Session {
 		try {
 			const summary = await runLoop({
 				task: o.task,
+				reviewFocus: o.reviewFocus,
 				skipBuild: o.skipBuild,
 				resume: o.resume,
 				builderMessage: this.lastBuilderText,
@@ -1267,7 +1280,7 @@ export class Session {
 				onTurnEnd: (role, result) => this.endTurn(pane(role), result),
 			});
 			const { resume, ...rest } = summary;
-			if (resume) this.interrupted = { task: o.task, resume };
+			if (resume) this.interrupted = { task: o.task, reviewFocus: o.reviewFocus, resume };
 			if (rest.stopped === "no-suggestions" || rest.stopped === "max-rounds") {
 				await this.finishTurn(ctl.signal, o.task);
 			}

@@ -1212,7 +1212,9 @@ function userMessage(e: UserEvent): HTMLElement {
 		const rewind = mid ? { mid, images, files, count: (shots?.length ?? 0) + (refs?.length ?? 0) } : undefined;
 		// Resend needs no text: a chat message may carry attachments alone.
 		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
-		const actions = msgActions(e.text ? () => e.text : undefined, (edit) => editInline(e.role, e.text, bubble, actions, edit, rewind), resend);
+		// A review's instructions are not editable: an edit would send a plain chat, not rerun the review.
+		const onEdit = e.source === "review" ? undefined : (edit: HTMLButtonElement) => editInline(e.role, e.text, bubble, actions, edit, rewind);
+		const actions = msgActions(e.text ? () => e.text : undefined, onEdit, resend);
 		if (resend) actions.querySelector<HTMLButtonElement>("[data-resend]")!.disabled = resendLocked(e.role);
 		const when = timeLabel(e.ts);
 		if (when) actions.append(when);
@@ -1457,7 +1459,7 @@ export function renderEvent(e: SessionEvent): void {
 	switch (e.type) {
 		case "user":
 			// Sent for the agent only: no bubble (and no answers to note).
-			if (e.source !== "question" && e.hidden) break;
+			if ((e.source === "chat" || e.source === "steer") && e.hidden) break;
 			if (e.source === "steer") {
 				const node = enter(userMessage(e));
 				const sub = e.to && panes[e.role].subagents.get(e.to.id);

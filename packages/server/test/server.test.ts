@@ -13,10 +13,12 @@ import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
 let builder: FakeBackend | undefined;
+let simplifier: FakeBackend | undefined;
 const session = new Session({
 	create: (kind, o) => {
 		const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
 		if (o.role === "builder") builder = b;
+		if (o.role === "simplifier") simplifier = b;
 		return b;
 	},
 	parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
@@ -521,6 +523,18 @@ test("hidden on a chat or after message reaches the session's user event", async
 	expect(await waitFor((m) => m.type === "user" && m.text === "psst2")).toMatchObject({ hidden: true });
 	sock.send(JSON.stringify({ type: "chat", role: "simplifier", text: "loud", hidden: false }));
 	expect((await waitFor((m) => m.type === "user" && m.text === "loud")).hidden).toBeUndefined();
+	sock.close();
+});
+
+test("a loop message with review starts review rounds with the instructions", async () => {
+	const { sock, waitFor } = await connect();
+	await waitFor((m) => m.type === "state");
+	const before = simplifier!.prompts.length;
+	sock.send(JSON.stringify({ type: "loop", review: "focus on auth" }));
+	expect(await waitFor((m) => m.type === "user" && m.source === "review")).toMatchObject({ role: "simplifier", text: "focus on auth" });
+	for (let i = 0; i < 100 && simplifier!.prompts.length === before; i++) await Bun.sleep(10);
+	expect(simplifier!.prompts[before]).toContain("focus on auth");
+	for (let i = 0; i < 100 && session.snapshot().busy; i++) await Bun.sleep(10);
 	sock.close();
 });
 

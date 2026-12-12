@@ -75,6 +75,21 @@ test("a stopped loop can be continued from the interrupted step", async () => {
 	await expect(session.continueLoop()).rejects.toThrow(/no stopped loop/);
 });
 
+test("a stopped review keeps its instructions for continueLoop", async () => {
+	const { session, builder, simplifier } = setup();
+	builder.replies = ["Built."];
+	await session.chat("builder", "make it");
+	simplifier.replies = ["hang", "NO_SUGGESTIONS"];
+	const loop = session.startReview("focus on auth");
+	while (simplifier.prompts.length < 1) await tick();
+	expect(simplifier.prompts[0]).toContain("focus on auth");
+	await session.stop();
+	await loop;
+	expect(session.snapshot().canContinueLoop).toBe(true);
+	await session.continueLoop();
+	expect(simplifier.prompts.at(-1)).toContain("focus on auth");
+});
+
 test("stop between loop turns does not start the next turn", async () => {
 	const { session, builder, simplifier } = setup();
 	builder.replies = [

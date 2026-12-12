@@ -591,7 +591,7 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		case "cancelSteer":
 			return session.cancelSteer(m.role, String(m.id ?? ""));
 		case "loop":
-			return session.startLoop(m.task, m.images, m.files);
+			return typeof m.review === "string" ? session.startReview(m.review) : session.startLoop(m.task, m.images, m.files);
 		case "stop":
 			return session.stop();
 		case "handOver":
