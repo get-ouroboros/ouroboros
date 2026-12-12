@@ -209,10 +209,11 @@ export interface SessionTranscript {
 	lastTask?: string;
 }
 
-/** Whether the event is a chat message of the role that requested the session's title, if the role is the primary:
- *  one with text that is not a /tag. A malformed /tag in a log can only predate /tag (chat refuses one), when it was
- *  sent as text. */
+/** Whether the event is a message that requests the session's title when it has none: /review instructions, or a
+ *  chat message of the primary (role) with text that is not a /tag. A malformed /tag in a log can only predate /tag
+ *  (chat refuses one), when it was sent as text. */
 function titled(e: SessionEvent, role: Role): boolean {
+	if (e.type === "user" && e.source === "review") return !!e.text.trim();
 	if (e.type !== "user" || e.source !== "chat" || e.hidden || e.role !== role || !e.text.trim()) return false;
 	try {
 		return !parseTagCommand(e.text);
@@ -303,8 +304,10 @@ export class Session {
 	/** Bumped on reset so a title generated for the old conversation is dropped. */
 	private titleSeq = 0;
 	private titleRequested = false;
-	/** Whether the message that titled the session was trimmed off the log (historyLimit), so no edit can replace it. */
-	private titleTrimmed = false;
+	/** The message the generated title was requested from, while it is in the log: an edit of the primary that takes
+	 *  it away titles the session again. Undefined when none was requested, or when it left the log otherwise (trimmed
+	 *  by historyLimit, a reset of another pane, an edit of another pane), so no edit replaces the title. */
+	private titleSource?: SessionEvent;
 	/** Whether the title was set by /rename: nothing generated or reset replaces it. */
 	private titleManual = false;
 	/** Open side chats, one per role; each has its own throwaway backend. */
@@ -382,8 +385,6 @@ export class Session {
 		this.title = r.title;
 		this.titleManual = !!r.title && !!r.titleManual;
 		this.titleRequested = !!r.title;
-		// A saved log as long as the limit may have lost its start (and the titling message) before it was saved.
-		this.titleTrimmed = !!r.title && r.events.length >= this.historyLimit;
 		this.lastTask = r.lastTask;
 		const open = new Map<number, Role>();
 		// Per role: whether its last turn can be continued (still open, or ended with canContinue).
@@ -433,13 +434,20 @@ export class Session {
 		const resumed = (role: Role) => this.panes.includes(role) && (!r.resumed || r.resumed.includes(role));
 		for (const [turn, role] of open) this.log.push({ type: "turn-end", role, turn, stopReason: "cancelled", ...(resumed(role) && { canContinue: true }) });
 		for (const [role, ok] of lastEnd) if (ok && resumed(role)) this.continuable[role] = true;
+		// The title came from the first titling message since the primary was last cleared. A saved log as long as the
+		// limit may have lost its start (and that message) before it was saved.
+		if (r.title && !this.titleManual && r.events.length < this.historyLimit) {
+			const from = this.log.findLastIndex((e) => e.type === "cleared" && e.role === this.primary) + 1;
+			this.titleSource = this.log.slice(from).find((e) => titled(e, this.primary));
+		}
 		this.trimLog();
 	}
 
 	/** Drops the oldest events past historyLimit, noting when the message that titled the session goes. */
 	private trimLog() {
 		if (this.log.length <= this.historyLimit) return;
-		for (const e of this.log.splice(0, this.log.length - this.historyLimit)) if (titled(e, this.primary)) this.titleTrimmed = true;
+		const cut = this.log.splice(0, this.log.length - this.historyLimit);
+		if (this.titleSource && cut.includes(this.titleSource)) this.titleSource = undefined;
 	}
 
 	// --- events ---
@@ -970,14 +978,6 @@ export class Session {
 			const last = this.log.slice(0, i).findLast(isLoopMsg);
 			this.lastTask = last && loopTask(last.text, last.images, last.files);
 		}
-		// The title came from the primary's first titled message: when that goes, the new text titles the session
-		// again. The old title shows until the new one arrives; when none will be requested (a /tag, a hidden message,
-		// an attachment-only one, no title generator) it goes now.
-		if (role === this.primary && !this.titleManual && !this.titleTrimmed && !this.log.slice(0, i).some((e) => titled(e, role))) {
-			this.titleRequested = false;
-			this.titleSeq++;
-			if (tag || old.hidden || !text.trim() || !this.o.generateTitle) this.title = undefined;
-		}
 		// Later events of the panes not rewound stay; role-less ones (loop phases, notes for every pane) go, except the
 		// resolutions of other panes' prompts.
 		// The resolutions of a rewound pane's outstanding-questions blocks above the message stay too: one sent after
@@ -989,6 +989,17 @@ export class Session {
 		for (const e of this.log.slice(i + 1)) if (e.type === "outstanding-questions" && gone.has(e.role) && e.id) this.closeOutstanding(e.id);
 		this.log = [...before, ...this.log.slice(i + 1).filter(keep)];
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));
+		// When an edit of the primary takes the message that titled the session, the new text titles it again. The old
+		// title shows until the new one arrives; when none will be requested (a /tag, a hidden message, an
+		// attachment-only one, no title generator) it goes now. Another pane's edit (one taking a /review) keeps it.
+		if (this.titleSource && !this.log.includes(this.titleSource)) {
+			this.titleSource = undefined;
+			if (role === this.primary && !this.titleManual) {
+				this.titleRequested = false;
+				this.titleSeq++;
+				if (tag || old.hidden || !text.trim() || !this.o.generateTitle) this.title = undefined;
+			}
+		}
 		for (const r of gone) {
 			this.steerQueue[r] = [];
 			this.afterQueue[r] = [];
@@ -1157,6 +1168,8 @@ export class Session {
 		const gen = this.o.generateTitle;
 		if (!gen || this.titleRequested || !text.trim()) return;
 		this.titleRequested = true;
+		// Every caller has just emitted the message the title is for.
+		this.titleSource = this.log.at(-1);
 		const seq = this.titleSeq;
 		// The session has no title yet, or one for an edited-away first message: replace it either way, clearing a
 		// stale one when no new title comes.
@@ -1178,6 +1191,8 @@ export class Session {
 		const reviewFocus = focus?.trim() || undefined;
 		// Shown in the simplifier's pane, not editable: an edit there would rewind the reviewer, not rerun the loop.
 		if (reviewFocus) this.emit({ type: "user", role: SIMPLIFIER, text: reviewFocus, source: "review" });
+		// An untitled session (a /review before any task) is titled from the instructions, framed as a review task.
+		if (reviewFocus) this.requestTitle(`Review the existing changes: ${reviewFocus}`);
 		await this.runLoop({ task: this.lastTask, skipBuild: true, reviewFocus });
 	}
 
@@ -1461,7 +1476,7 @@ export class Session {
 		this.titleSeq++;
 		this.titleManual = !!next;
 		this.titleRequested = !!next;
-		this.titleTrimmed = false;
+		this.titleSource = undefined;
 		this.title = next;
 		if (changed) this.emitState();
 	}
@@ -1539,18 +1554,24 @@ export class Session {
 			if (!this.titleManual) {
 				this.title = undefined;
 				this.titleRequested = false;
-				this.titleTrimmed = false;
 				this.titleSeq++;
 			}
+			// A /review that titled the session stays in the simplifier's pane, but no longer holds the title.
+			this.titleSource = undefined;
 		}
 		this.log = this.log.filter((e) => !("role" in e) || e.role !== r);
+		// A title kept over the reset (a /rename, or one from /review instructions when another pane is cleared) stays
+		// even when its message goes.
+		if (this.titleSource && !this.log.includes(this.titleSource)) this.titleSource = undefined;
 		// Other roles' loop messages hold checkpoints in r's old conversation: an edit must not rewind r to one. New
 		// objects, so events already handed out by history() stay as they were.
 		this.log = this.log.map((e) => {
 			if (e.type !== "user" || e.source !== "chat" || e.checkpoints?.[r] === undefined) return e;
 			const { [r]: _, ...rest } = e.checkpoints;
 			const { checkpoints: _old, ...base } = e;
-			return Object.keys(rest).length ? { ...base, checkpoints: rest } : base;
+			const next = Object.keys(rest).length ? { ...base, checkpoints: rest } : base;
+			if (e === this.titleSource) this.titleSource = next;
+			return next;
 		});
 		for (const [id, role] of this.openOutstanding) if (role === r) this.closeOutstanding(id);
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));

@@ -448,6 +448,73 @@ test("editing the loop task that titled the session titles it again", async () =
 	expect(session.summary().title).toBe("T make it better");
 });
 
+const REVIEW_TITLE = "T Review the existing changes: the auth module";
+
+test("editing a builder message after the /review that titled the session keeps the title", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.startReview("the auth module");
+	await session.chat("builder", "add a test");
+	await settle();
+	await session.edit("builder", mid(session, "add a test"), "add two tests");
+	await settle();
+	expect(asked).toEqual(["Review the existing changes: the auth module"]);
+	expect(session.summary().title).toBe(REVIEW_TITLE);
+	// Nor into a /tag, which would otherwise clear it.
+	await session.edit("builder", mid(session, "add two tests"), "/tag v1");
+	expect(session.summary().title).toBe(REVIEW_TITLE);
+});
+
+test("a /review title stays when the simplifier is cleared and a later builder message is edited", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.startReview("the auth module");
+	await settle();
+	await session.reset("simplifier");
+	await session.chat("builder", "a");
+	await session.edit("builder", mid(session, "a"), "b");
+	await settle();
+	expect(asked).toEqual(["Review the existing changes: the auth module"]);
+	expect(session.summary().title).toBe(REVIEW_TITLE);
+});
+
+test("after /review and clearing the builder, the next builder message titles the session and its edit retitles it", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.startReview("the auth module");
+	await settle();
+	await session.reset("builder");
+	expect(session.summary().title).toBeUndefined();
+	await session.chat("builder", "a");
+	await session.edit("builder", mid(session, "a"), "b");
+	await settle();
+	expect(asked).toEqual(["Review the existing changes: the auth module", "a", "b"]);
+	expect(session.summary().title).toBe("T b");
+});
+
+test("editing an untitled builder message from before the /review that titled the session keeps the title", async () => {
+	const asked: string[] = [];
+	const { session } = setup(false, titler(asked));
+	await session.chat("builder", "secret", undefined, { hidden: true });
+	await session.startReview("the auth module");
+	await settle();
+	await session.edit("builder", mid(session, "secret"), "secret two");
+	await settle();
+	expect(asked).toEqual(["Review the existing changes: the auth module"]);
+	expect(session.summary().title).toBe(REVIEW_TITLE);
+});
+
+test("a restored session titled by /review keeps its title when a later builder message is edited", async () => {
+	const { session: old } = setup(false, titler());
+	await old.startReview("the auth module");
+	await old.chat("builder", "a");
+	await settle();
+	const { session } = setup(false, { ...titler(), restore: { events: old.history(), title: old.summary().title } });
+	await session.edit("builder", mid(session, "a"), "b");
+	await settle();
+	expect(session.summary().title).toBe(REVIEW_TITLE);
+});
+
 test("without a title generator, editing the first message of a restored session drops its title", async () => {
 	const { session: old } = setup();
 	await old.chat("builder", "one");

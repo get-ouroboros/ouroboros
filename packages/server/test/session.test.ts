@@ -149,6 +149,22 @@ test("review instructions reach the simplifier and show as a review user event",
 	]);
 });
 
+test("review instructions title an untitled session, but not one already titled", async () => {
+	const asked: string[] = [];
+	const { session, simplifier } = setup(undefined, async (text) => (asked.push(text), `T ${asked.length}`));
+	simplifier.replies = ["NO_SUGGESTIONS", "NO_SUGGESTIONS", "NO_SUGGESTIONS"];
+	await session.startReview("   ");
+	expect(asked).toEqual([]);
+	await session.startReview(" focus on the auth module ");
+	await Bun.sleep(0);
+	expect(asked).toEqual(["Review the existing changes: focus on the auth module"]);
+	expect(session.snapshot().title).toBe("T 1");
+	await session.startReview("check the tests");
+	await Bun.sleep(0);
+	expect(asked.length).toBe(1);
+	expect(session.snapshot().title).toBe("T 1");
+});
+
 test("review without instructions emits no review user event", async () => {
 	const { session, builder, simplifier, events } = setup();
 	builder.replies = ["I added parser.ts"];
