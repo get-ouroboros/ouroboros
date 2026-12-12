@@ -49,15 +49,16 @@ export class TerminalManager {
 	/** `shell`: argv to run instead of the default (tests). */
 	constructor(private cb: TerminalCallbacks, private shell?: string[]) {}
 
-	/** Starts the directory's shell sized cols x rows unless one runs (then resizes it). Returns the scrollback to replay. */
-	open(cwd: string, cols: unknown, rows: unknown): string {
+	/** `key` names the shell (default: `cwd`), so several shells can run in one directory; callbacks, input, resize, kill
+	 *  and dispose address it by that key. Starts the directory's shell sized cols x rows unless one runs (then resizes it). Returns the scrollback to replay. */
+	open(cwd: string, cols: unknown, rows: unknown, key: string = cwd): string {
 		const c = size(cols, "cols");
 		const r = size(rows, "rows");
-		const running = this.shells.get(cwd);
+		const running = this.shells.get(key);
 		if (running) {
 			running.term.resize(c, r);
 			// Send output still batched to the clients already attached, so the new one gets it once, in the scrollback.
-			this.flush(cwd, running);
+			this.flush(key, running);
 			return running.scrollback;
 		}
 		const argv = this.shell ?? defaultShell();
@@ -68,21 +69,21 @@ export class TerminalManager {
 			terminal: {
 				cols: c,
 				rows: r,
-				data: (_t, bytes) => this.output(cwd, sh, sh.decoder.decode(bytes, { stream: true })),
+				data: (_t, bytes) => this.output(key, sh, sh.decoder.decode(bytes, { stream: true })),
 			},
 		});
 		sh.proc = proc;
 		sh.term = proc.terminal!;
-		this.shells.set(cwd, sh);
+		this.shells.set(key, sh);
 		void proc.exited.then((code) => {
 			// A newer shell may already have replaced this one (kill, then open).
-			if (this.shells.get(cwd) !== sh) return;
-			this.flush(cwd, sh);
-			this.shells.delete(cwd);
+			if (this.shells.get(key) !== sh) return;
+			this.flush(key, sh);
+			this.shells.delete(key);
 			// Nothing may follow termExit: drop any output the closing PTY still delivers.
 			sh.killed = true;
 			sh.term.close();
-			this.cb.exit(cwd, code, proc.signalCode ? String(proc.signalCode) : undefined);
+			this.cb.exit(key, code, proc.signalCode ? String(proc.signalCode) : undefined);
 		});
 		return "";
 	}
@@ -120,11 +121,11 @@ export class TerminalManager {
 	}
 
 	/** Replaces the directory's shell with a fresh one, reporting no exit and dropping the old one's unsent output. */
-	restart(cwd: string, cols: unknown, rows: unknown) {
+	restart(cwd: string, cols: unknown, rows: unknown, key: string = cwd) {
 		size(cols, "cols");
 		size(rows, "rows");
-		this.stop(cwd, true);
-		this.open(cwd, cols, rows);
+		this.stop(key, true);
+		this.open(cwd, cols, rows, key);
 	}
 
 	/** Kills the directory's shell without reporting an exit (its last session is gone). */

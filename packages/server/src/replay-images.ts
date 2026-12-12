@@ -16,15 +16,33 @@ export function replayImage(session: Session, ref: string): { mimeType: string; 
 	return s && { mimeType: s.mimeType, bytes: Buffer.from(s.data, "base64") };
 }
 
+/** Whether a history references the ref: an image with data (hashed, as replayEvents does, via mapEventImages) or a
+ *  restored one that already carries its ref with empty data. */
+function referencesRef(events: SessionEvent[], ref: string): boolean {
+	let found = false;
+	const see = (img: { mimeType: string; data: string; ref?: string }) => {
+		if (img.data ? imageRef(img).ref === ref : img.ref === ref) found = true;
+	};
+	for (const e of events) {
+		if (e.type === "agent" && e.event.type === "image") see(e.event as { mimeType: string; data: string; ref?: string });
+		else if (e.type === "user" && "images" in e) for (const i of e.images ?? []) see(i as { mimeType: string; data: string; ref?: string });
+		if (found) return true;
+	}
+	return false;
+}
+
 /** The image a ref names: from any session's replay index first (no disk), else from each distinct saved-image
- *  store once. */
-export function findEventImage(sessions: Session[], ref: string): { mimeType: string; bytes: Uint8Array<ArrayBuffer> } | undefined {
+ *  store once. With `owned` (a user's own sessions, whose stores are usually shared with other users'), a store is
+ *  only consulted for a session whose history references the ref, so a ref never seen in these sessions is not served. */
+export function findEventImage(sessions: Session[], ref: string, opts?: { owned?: boolean }): { mimeType: string; bytes: Uint8Array<ArrayBuffer> } | undefined {
 	for (const s of sessions) {
 		const img = replayImage(s, ref);
 		if (img) return img;
 	}
-	for (const store of new Set(sessions.map((s) => s.images))) {
-		const img = store?.get(ref);
+	const stores = new Set<NonNullable<Session["images"]>>();
+	for (const s of sessions) if (s.images && (!opts?.owned || referencesRef(s.history(), ref))) stores.add(s.images);
+	for (const store of stores) {
+		const img = store.get(ref);
 		if (img) return img;
 	}
 	return undefined;

@@ -7,7 +7,7 @@ import { publishNtfy } from "./ntfy.ts";
 import { findEventImage, replayEvent, replayEvents } from "./replay-images.ts";
 import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
-import { SessionManager } from "./sessions.ts";
+import { SessionManager, type Principal } from "./sessions.ts";
 import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
 import { TerminalManager, isTerminalReply } from "./terminal.ts";
 import type { WakeLock } from "./wakelock.ts";
@@ -48,6 +48,22 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** The `<label>.localhost` name the page is reached at; a fresh random one per launch by default. */
 	host?: string;
 	token?: string;
+	/** Multi-user: identifies who a request is from, used INSTEAD of the `token` query check on /ws, /read-image and
+	 *  /event-image (the Host and Origin checks stay). Resolving to undefined rejects the request with 401. The returned
+	 *  user id (the principal) sees only the sessions it owns (see SessionManager's `owner`), its own settings and feedback
+	 *  (`settingsFor`, `feedbackFor`), and gets per-user messages on its own topic. Without it, every client sees everything. */
+	authenticate?: (req: Request) => Principal | undefined | Promise<Principal | undefined>;
+	/** With `authenticate`: called when a user connects and owns no session yet, to open their first one (e.g.
+	 *  `sessions.create(path, principal)`). If they still have none, the server creates a default one for them (and
+	 *  answers 403 when sessions can't be created). Concurrent connects of one user run it once. */
+	onFirstSession?: (principal: Principal) => void | Promise<void>;
+	/** With `authenticate`: the settings store of a user, used instead of `settings` for their connections. Each store is
+	 *  followed once; its changes go to that user's topic. When set together with `authenticate`, changes of the shared
+	 *  `settings` are no longer broadcast to everyone. */
+	settingsFor?: (principal: Principal) => SettingsStore;
+	/** With `authenticate`: the feedback store of a user, used instead of `feedback` for their connections. Like
+	 *  `settingsFor`. */
+	feedbackFor?: (principal: Principal) => FeedbackStore;
 	/** Called once, when the first WebSocket client connects. */
 	onFirstConnect?: () => void;
 	/** Global settings and the launch's settings (Loop on/off), and the wake lock they drive; the page can view and change them. */
@@ -72,7 +88,7 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  stopping the automatic checks (updater.start()/stop()) stays with the app. */
 	updater?: Updater;
 	/** Called for each client after its replay, state, sessions, settings and feedback messages; `send` writes to that client only. */
-	onConnect?: (send: (msg: unknown) => void, ctx: { sessionId: string; session: Session }) => void;
+	onConnect?: (send: (msg: unknown) => void, ctx: { sessionId: string; session: Session; principal?: Principal }) => void;
 	/** Also serve the page at https://<hostname>:<port> (the server's own port), for a TLS-terminating reverse proxy
 	 *  in front of this loopback server, e.g. `tailscale serve`. The proxy must pass the Host header through. */
 	remote?: { hostname: string };
@@ -103,6 +119,8 @@ export interface MessageContext {
 	/** The session the client shows. */
 	sessionId: string;
 	session: Session;
+	/** The authenticated user of this client (see `authenticate`). */
+	principal?: Principal;
 	/** The client-supplied request `id` of the message, if it carried a string one. */
 	id?: string;
 	/** Replies to this client only. An object reply without its own `id` gets the request's `id` added. */
@@ -113,12 +131,17 @@ export interface MessageContext {
 interface WsData {
 	id: string;
 	active: boolean;
+	principal?: Principal;
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
+/** What only one user's clients get: their sessions list, settings and feedback. */
+const userTopic = (p: Principal) => `user:${p}`;
+/** The key of a terminal: shared by everyone in a directory, or per owner when sessions have owners. */
+const termKey = (owner: Principal | undefined, cwd: string) => (owner === undefined ? cwd : `${owner}\0${cwd}`);
 /** Clients attached to a session's terminal (termOpen), as opposed to those merely showing the session. */
 const termTopic = (cwd: string) => `term:${cwd}`;
 
@@ -140,7 +163,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, terminalShell }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, terminalShell }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -176,13 +199,63 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		sessions.add("main", () => single);
 	}
 	let connected = false;
-	const sessionsMsg = () => JSON.stringify({ type: "sessions", sessions: sessions.list(), ...(sessions.root && { root: sessions.root, folders: sessions.folders() }) });
-	const settingsMsg = () => settings && JSON.stringify({ type: "settings", settings: settings.get(), ...(wakeLock && { status: wakeLock.status() }) });
-	const feedbackMsg = () => feedback && JSON.stringify({ type: "feedback", entries: feedback.list(), path: feedback.path });
+	const sessionsMsg = (principal?: Principal) =>
+		JSON.stringify({ type: "sessions", sessions: sessions.list(principal), ...(sessions.root && { root: sessions.root, folders: sessions.folders(principal) }) });
+	const settingsMsg = (store: SettingsStore | undefined = settings) => store && JSON.stringify({ type: "settings", settings: store.get(), ...(wakeLock && { status: wakeLock.status() }) });
+	const feedbackMsg = (store: FeedbackStore | undefined = feedback) => store && JSON.stringify({ type: "feedback", entries: store.list(), path: store.path });
+	/** The per-user stores resolved so far, each followed once (its changes go to the user's topic); unfollowed on stop(). */
+	const userSettings = new Map<Principal, SettingsStore>();
+	const userFeedback = new Map<Principal, FeedbackStore>();
+	const userOffs: (() => void)[] = [];
+	/** The store a connection of `principal` uses: their own from `forUser` (resolved and followed once, cached in
+	 *  `cache`), else the shared one. */
+	const perUser = <S extends { subscribe(fn: () => void): () => void }>(shared: S | undefined, forUser: ((p: Principal) => S) | undefined, cache: Map<Principal, S>, format: (s: S) => string | undefined) =>
+		(principal?: Principal): S | undefined => {
+			if (principal === undefined || !forUser) return shared;
+			let store = cache.get(principal);
+			if (!store) {
+				const s = (store = forUser(principal));
+				cache.set(principal, s);
+				userOffs.push(s.subscribe(() => {
+					const m = format(s);
+					if (m) server.publish(userTopic(principal), m);
+				}));
+			}
+			return store;
+		};
+	const settingsOf = perUser(settings, settingsFor, userSettings, settingsMsg);
+	const feedbackOf = perUser(feedback, feedbackFor, userFeedback, feedbackMsg);
+	/** Whether the shared settings/feedback reach every client: not when each user has their own. */
+	const sharedBroadcast = (own: unknown) => !(authenticate && own);
+	/** Who a request is from: the principal (undefined without `authenticate`), or "denied" for a 401. */
+	const identify = async (req: Request, url: URL): Promise<{ principal?: Principal } | "denied"> => {
+		if (!authenticate) return url.searchParams.get("token") === token ? {} : "denied";
+		let principal: Principal | undefined;
+		try {
+			principal = await authenticate(req);
+		} catch {
+			return "denied";
+		}
+		return principal === undefined ? "denied" : { principal };
+	};
+	/** Users whose first session is being opened (onFirstSession, else a default one), so concurrent connects share it. */
+	const starting = new Map<Principal, Promise<void>>();
+	const ensureSession = (principal: Principal): Promise<void> | undefined => {
+		// A pending start first: onFirstSession may have added the session and still be setting it up (or about to fail).
+		const pending = starting.get(principal);
+		if (pending) return pending;
+		if (sessions.all(principal).length) return undefined;
+		const p = (async () => {
+			await onFirstSession?.(principal);
+			if (!sessions.all(principal).length) sessions.create(undefined, principal);
+		})().finally(() => starting.delete(principal));
+		starting.set(principal, p);
+		return p;
+	};
 
 	const terminals = new TerminalManager({
-		data: (cwd, data) => server.publish(termTopic(cwd), JSON.stringify({ type: "termData", data })),
-		exit: (cwd, code, signal) => server.publish(termTopic(cwd), JSON.stringify({ type: "termExit", code, ...(signal && { signal }) })),
+		data: (key, data) => server.publish(termTopic(key), JSON.stringify({ type: "termData", data })),
+		exit: (key, code, signal) => server.publish(termTopic(key), JSON.stringify({ type: "termExit", code, ...(signal && { signal }) })),
 	}, terminalShell);
 
 	/** Every attached xterm answers a program's terminal query, but the program wants one reply: per cwd, only the socket that last
@@ -191,7 +264,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	const responders = new Map<string, Bun.ServerWebSocket<WsData>>();
 	/** Open sockets; ntfy notifications are only sent while none of them is active (a page in the foreground notifies itself). */
 	const sockets = new Set<Bun.ServerWebSocket<WsData>>();
-	const anyActive = () => [...sockets].some((w) => w.data.active);
+	/** Whether a page is active: one of `owner`'s, or any when the session has no owner. */
+	const anyActive = (owner?: Principal) => [...sockets].some((w) => w.data.active && (owner === undefined || w.data.principal === owner));
 
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
@@ -209,24 +283,41 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			const url = new URL(req.url);
 			if (url.pathname === "/ws") {
 				if (req.headers.get("origin") !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
-				if (url.searchParams.get("token") !== token) return new Response("Unauthorized: bad token\n", { status: 401 });
-				const id = sessions.get(url.searchParams.get("session")).id;
-				return srv.upgrade(req, { data: { id, active: false } }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
+				const who = await identify(req, url);
+				if (who === "denied") return new Response("Unauthorized: bad token\n", { status: 401 });
+				const { principal } = who;
+				if (principal !== undefined) {
+					try {
+						await ensureSession(principal);
+					} catch {
+						return new Response("Forbidden: No session for this user\n", { status: 403 });
+					}
+				}
+				const id = sessions.get(url.searchParams.get("session"), principal).id;
+				return srv.upgrade(req, { data: { id, active: false, ...(principal !== undefined && { principal }) } satisfies WsData }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
 			}
 			if (url.pathname === "/read-image") {
 				// Preview of an image file an agent read; only paths recorded from read tool calls are served.
-				if (url.searchParams.get("token") !== token || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
-				const img = sessions.get(url.searchParams.get("session")).session.readImage(url.searchParams.get("path") ?? "");
+				const who = await identify(req, url);
+				if (who === "denied" || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
+				let found: Session;
+				try {
+					found = sessions.get(url.searchParams.get("session"), who.principal).session;
+				} catch {
+					return new Response("Not found\n", { status: 404 });
+				}
+				const img = found.readImage(url.searchParams.get("path") ?? "");
 				const f = img && Bun.file(img.path);
 				if (!img || !f || !(await f.exists())) return new Response("Not found\n", { status: 404 });
 				return new Response(f, { headers: { "Content-Type": img.mimeType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
 			}
 			if (url.pathname === "/event-image") {
 				// An image of the replayed history, by the content key the replay gave; immutable, so cacheable for good.
-				if (url.searchParams.get("token") !== token || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
+				const who = await identify(req, url);
+				if (who === "denied" || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
 				// A ref is a content key behind the token, so it names no session: whichever has it serves it (from memory,
 				// else from a saved-image store, which sessions usually share), and the browser caches it once for all.
-				const img = findEventImage(sessions.all().map((s) => s.session), url.searchParams.get("ref") ?? "");
+				const img = findEventImage(sessions.all(who.principal).map((s) => s.session), url.searchParams.get("ref") ?? "", { owned: who.principal !== undefined });
 				if (!img || !(IMAGE_TYPES as readonly string[]).includes(img.mimeType)) return new Response("Not found\n", { status: 404 });
 				return new Response(img.bytes, { headers: { "Content-Type": img.mimeType, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
 			}
@@ -271,23 +362,25 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			maxPayloadLength: MAX_MESSAGE_BYTES,
 			open(ws) {
 				// The session may have closed between upgrade and open: fall back to the first one.
-				const { id, session } = sessions.get(ws.data.id);
+				const principal = ws.data.principal;
+				const { id, session } = sessions.get(ws.data.id, principal);
 				ws.data.id = id;
 				sockets.add(ws);
 				ws.send(JSON.stringify({ type: "replay", events: replayEvents(session, session.history()) }));
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
-				ws.send(sessionsMsg());
+				ws.send(sessionsMsg(principal));
 				if (version) ws.send(JSON.stringify({ type: "version", version, boot }));
 				if (onRestart) ws.send(restartableMsg());
-				const sm = settingsMsg();
+				const sm = settingsMsg(settingsOf(principal));
 				if (sm) ws.send(sm);
-				const fm = feedbackMsg();
+				const fm = feedbackMsg(feedbackOf(principal));
 				if (fm) ws.send(fm);
 				if (remoteLive) ws.send(remoteMsg());
 				if (updater) ws.send(JSON.stringify({ type: "update", status: updater.get() }));
-				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session });
+				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session, ...(principal !== undefined && { principal }) });
 				ws.subscribe(topic(id));
 				ws.subscribe(GLOBAL_TOPIC);
+				if (principal !== undefined) ws.subscribe(userTopic(principal));
 				if (!connected) {
 					connected = true;
 					onFirstConnect?.();
@@ -302,7 +395,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			},
 			close(ws) {
 				sockets.delete(ws);
-				for (const [cwd, r] of responders) if (r === ws) responders.delete(cwd);
+				for (const [key, r] of responders) if (r === ws) responders.delete(key);
 			},
 			message(ws, raw) {
 				const send = (msg: unknown) => ws.send(JSON.stringify(msg));
@@ -326,6 +419,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	});
 
 	const publishSettings = () => {
+		if (!sharedBroadcast(settingsFor)) return;
 		const sm = settingsMsg();
 		if (sm) server.publish(GLOBAL_TOPIC, sm);
 	};
@@ -383,12 +477,13 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	const handleCtx: HandleContext = { sessions, terminals, responders, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
+	const handleCtx: HandleContext = { sessions, terminals, responders, settingsOf, clickUrl, appName: appName ?? "Ouroboros", feedbackOf, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
-			const cfg = settings?.get();
-			if (!cfg?.ntfyUrl || anyActive()) return;
+			const owner = sessions.ownerOf(id);
+			const cfg = settingsOf(owner)?.get();
+			if (!cfg?.ntfyUrl || anyActive(owner)) return;
 			const n = eventNotification(e, e.type === "turn-end" && !!session.snapshot().loop);
 			if (!n) return;
 			const task = notificationTask(session.title ?? session.lastTask);
@@ -407,7 +502,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	const attach = (id: string) => {
 		const { session } = sessions.get(id);
 		const offs = [session.subscribe((e) => server.publish(topic(id), JSON.stringify(replayEvent(session, e)))), session.subscribeBtw((e) => server.publish(topic(id), JSON.stringify(e)))];
-		if (settings) offs.push(session.subscribe((e) => notifyPhone(id, session, e)));
+		if (settings || settingsFor) offs.push(session.subscribe((e) => notifyPhone(id, session, e)));
 		session.startUsagePolling();
 		attached.set(id, () => {
 			for (const off of offs) off();
@@ -421,16 +516,25 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			if (e.type === "removed") {
 				attached.get(e.id)?.();
 				attached.delete(e.id);
-				// Sessions in one directory share a terminal: it ends with the last of them.
-				if (!sessions.all().some((s) => s.session.cwd === e.cwd)) {
-					terminals.dispose(e.cwd);
-					responders.delete(e.cwd);
+				// Sessions of one owner in one directory share a terminal: it ends with the last of them.
+				if (!sessions.all().some((s) => s.owner === e.owner && s.session.cwd === e.cwd)) {
+					const key = termKey(e.owner, e.cwd);
+					terminals.dispose(key);
+					responders.delete(key);
 				}
 			}
-			server.publish(GLOBAL_TOPIC, sessionsMsg());
+			// Owned sessions' changes go to their owner; unowned ones to everyone, unless every client is a user.
+			if (e.owner !== undefined) server.publish(userTopic(e.owner), sessionsMsg(e.owner));
+			if (!authenticate) server.publish(GLOBAL_TOPIC, sessionsMsg());
 		}),
 		settings?.subscribe(publishSettings),
-		wakeLock?.subscribe(publishSettings),
+		wakeLock?.subscribe(() => {
+			publishSettings();
+			for (const [p, store] of userSettings) {
+				const m = settingsMsg(store);
+				if (m) server.publish(userTopic(p), m);
+			}
+		}),
 		updater?.subscribe((status) => {
 			server.publish(GLOBAL_TOPIC, JSON.stringify({ type: "update", status }));
 			if (!onRestart) return;
@@ -447,6 +551,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			}
 		}),
 		feedback?.subscribe(() => {
+			if (!sharedBroadcast(feedbackFor)) return;
 			const fm = feedbackMsg();
 			if (fm) server.publish(GLOBAL_TOPIC, fm);
 		}),
@@ -469,14 +574,16 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			remoteLive = live && remoteHost !== undefined;
 			server.publish(GLOBAL_TOPIC, remoteMsg());
 		},
-		/** Sends a message to every connected client, whatever session it shows. */
-		publish<Message extends { type: string }>(msg: Message) {
-			server.publish(GLOBAL_TOPIC, JSON.stringify(msg));
+		/** Sends a message to every connected client, whatever session it shows; with `principal`, only to that user's clients. */
+		publish<Message extends { type: string }>(msg: Message, principal?: Principal) {
+			server.publish(principal === undefined ? GLOBAL_TOPIC : userTopic(principal), JSON.stringify(msg));
 		},
 		stop() {
 			stopped = true;
 			clearTimeout(restartTimer);
 			for (const u of unsubs) u?.();
+			for (const off of userOffs) off();
+			userOffs.length = 0;
 			for (const off of attached.values()) off();
 			attached.clear();
 			terminals.disposeAll();
@@ -501,10 +608,10 @@ interface HandleContext {
 	sessions: SessionManager;
 	terminals: TerminalManager;
 	responders: Map<string, Bun.ServerWebSocket<WsData>>;
-	settings: SettingsStore | undefined;
+	settingsOf: (principal?: Principal) => SettingsStore | undefined;
 	clickUrl: () => string | undefined;
 	appName: string;
-	feedback: FeedbackStore | undefined;
+	feedbackOf: (principal?: Principal) => FeedbackStore | undefined;
 	workspacePrefs: WorkspacePrefsStore | undefined;
 	onMessage: ServerOptions<never>["onMessage"];
 	onEnableRemote: (() => Promise<string>) | undefined;
@@ -516,9 +623,12 @@ interface HandleContext {
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, terminals, responders, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
+	const { sessions, terminals, responders, settingsOf, clickUrl, appName, feedbackOf, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
+	const principal = ws.data.principal;
+	const settings = settingsOf(principal);
+	const feedback = feedbackOf(principal);
 	if (m.type === "active") {
 		ws.data.active = m.active === true;
 		return;
@@ -541,7 +651,7 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 	if (m.type === "newSession") {
 		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
 		if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
-		const { id: newId, session: s } = sessions.create(m.cwd);
+		const { id: newId, session: s } = sessions.create(m.cwd, principal);
 		reply({ type: "sessionCreated", id: newId });
 		return firstMessage(s, m);
 	}
@@ -560,12 +670,14 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		return;
 	}
 	if (m.type === "closeSession") {
-		await sessions.close(String(m.id));
+		await sessions.close(String(m.id), principal);
 		return;
 	}
-	const entry = sessions.get(id);
+	const entry = sessions.get(id, principal);
 	if (entry.id !== id) throw new Error("This session was closed; reload the page.");
 	const session = entry.session;
+	// The session's owner, not the connection's principal: disposal (on "removed") keys by the owner too.
+	const key = termKey(entry.owner, session.cwd);
 	switch (m.type) {
 		case "forkSession": {
 			if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
@@ -658,37 +770,37 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
 		// The terminal cases stay synchronous, so a termKill or termRestart and the termOpen or termInput right after it run in order.
-		// The terminal belongs to the working directory, shared by every session in it.
+		// The terminal belongs to the working directory (and the user, with principals), shared by every session in it.
 		case "termOpen": {
-			const scrollback = terminals.open(session.cwd, m.cols, m.rows);
-			ws.subscribe(termTopic(session.cwd));
-			responders.set(session.cwd, ws);
+			const scrollback = terminals.open(session.cwd, m.cols, m.rows, key);
+			ws.subscribe(termTopic(key));
+			responders.set(key, ws);
 			return reply({ type: "termData", data: scrollback, reset: true });
 		}
 		case "termRestart": {
-			terminals.restart(session.cwd, m.cols, m.rows);
-			ws.subscribe(termTopic(session.cwd));
-			responders.set(session.cwd, ws);
+			terminals.restart(session.cwd, m.cols, m.rows, key);
+			ws.subscribe(termTopic(key));
+			responders.set(key, ws);
 			// ws.publish skips the sender, who gets the reset as the reply: once each.
 			const reset = { type: "termData", data: "", reset: true };
-			ws.publish(termTopic(session.cwd), JSON.stringify(reset));
+			ws.publish(termTopic(key), JSON.stringify(reset));
 			return reply(reset);
 		}
 		case "termDetach":
-			if (responders.get(session.cwd) === ws) responders.delete(session.cwd);
-			return void ws.unsubscribe(termTopic(session.cwd));
+			if (responders.get(key) === ws) responders.delete(key);
+			return void ws.unsubscribe(termTopic(key));
 		case "termInput": {
-			const r = responders.get(session.cwd);
+			const r = responders.get(key);
 			if (r && r !== ws && typeof m.data === "string" && isTerminalReply(m.data)) return;
-			terminals.input(session.cwd, m.data);
+			terminals.input(key, m.data);
 			// Real input, or a reply while no one else answers: this socket answers from now on (if it shows the terminal).
-			if (ws.isSubscribed(termTopic(session.cwd))) responders.set(session.cwd, ws);
+			if (ws.isSubscribed(termTopic(key))) responders.set(key, ws);
 			return;
 		}
 		case "termResize":
-			return terminals.resize(session.cwd, m.cols, m.rows);
+			return terminals.resize(key, m.cols, m.rows);
 		case "termKill":
-			return terminals.kill(session.cwd);
+			return terminals.kill(key);
 		case "restart":
 			if (requestRestart) return requestRestart(reply);
 		// Without onRestart, onMessage may still handle it.
@@ -700,6 +812,7 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 			if (typeof type === "string" && onMessage && (await onMessage(m as never, {
 						sessionId: id,
 						session,
+						...(principal !== undefined && { principal }),
 						id: reqId,
 						reply,
 					}))) return;
