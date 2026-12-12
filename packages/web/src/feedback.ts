@@ -106,7 +106,12 @@ function entry(e: FeedbackEntry): HTMLElement {
 			},
 			() => {},
 		);
-	head.append(el("span", s.chip, e.category), el("strong", s.title, e.title), chat, copy, dismiss, del);
+	// The panel (420px at most) is too narrow for the title beside four actions: they share the chip's row and the title
+	// gets a row of its own. On the narrowest phones the actions wrap below the chip as one group.
+	const actions = el("span", s.actions);
+	actions.append(chat, copy, dismiss, del);
+	head.append(el("span", s.chip, e.category), actions);
+	article.append(el("strong", s.title, e.title));
 	const line = article.appendChild(el("div", s.meta, feedbackMeta(e)));
 	if (e.cwd) {
 		const dir = line.appendChild(el("span", null, ` · ${e.cwd.split("/").filter(Boolean).at(-1) ?? e.cwd}`));
