@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { FeedbackStore } from "../src/feedback.ts";
 import { ImageStore } from "../src/image-store.ts";
 import { SettingsStore } from "../src/settings.ts";
-import { randomLocalhost, startServer } from "../src/server.ts";
+import { injectAuthMarker, randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
 import { SessionManager, type SessionBuilder } from "../src/sessions.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
@@ -28,6 +28,9 @@ const manager = new SessionManager(
 		}),
 	() => `m${++seq}`,
 );
+const webDir = mkdtempSync(join(tmpdir(), "ouro-multi-web-"));
+writeFileSync(join(webDir, "index.html"), '<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body></body></html>');
+afterAll(() => rmSync(webDir, { recursive: true, force: true }));
 const stores = new Map<string, SettingsStore>();
 const firstCalls: string[] = [];
 const host = randomLocalhost();
@@ -36,6 +39,7 @@ const server = startServer({
 	sessions: manager,
 	port: 0,
 	host,
+	webDir,
 	authenticate: (req) => req.headers.get("x-user") ?? new URL(req.url).searchParams.get("u") ?? undefined,
 	onFirstSession: async (p) => {
 		firstCalls.push(p);
@@ -492,3 +496,34 @@ test("reorderFolders: the new order goes to the user's own clients only; a malfo
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("the served page carries the auth marker with authenticate, and not without", async () => {
+	const html = await (await fetch(`${base}/`)).text();
+	expect(html).toContain('<head><meta name="ouroboros-auth" content="server"><meta charset="utf-8">');
+	const plain = startServer({ sessions: new SessionManager(), port: 0, host, webDir, token: "t" });
+	try {
+		const page = await (await fetch(`http://${plain.host}:${plain.port}/`)).text();
+		expect(page).not.toContain("ouroboros-auth");
+	} finally {
+		plain.stop();
+	}
+});
+
+test("the auth marker goes after <head> (not <header>), case-insensitively, else after the doctype", () => {
+	const meta = '<meta name="ouroboros-auth" content="server">';
+	expect(injectAuthMarker("<!doctype html><HEAD lang=x><title>t</title>")).toBe(`<!doctype html><HEAD lang=x>${meta}<title>t</title>`);
+	expect(injectAuthMarker("<!DOCTYPE html><header>h</header>")).toBe(`<!DOCTYPE html>${meta}<header>h</header>`);
+	expect(injectAuthMarker("<p>x</p>")).toBe(`${meta}<p>x</p>`);
+});
+
+test("a page served with both appName and authenticate carries the name and the marker", async () => {
+	const srv = startServer({ sessions: new SessionManager(), port: 0, host, webDir, appName: "Acme", authenticate: () => "u" });
+	try {
+		const page = await (await fetch(`http://${srv.host}:${srv.port}/`)).text();
+		expect(page).toContain('<meta name="ouroboros-auth" content="server">');
+		expect(page).toContain("<title>Acme</title>");
+	} finally {
+		srv.stop();
+	}
+});
+

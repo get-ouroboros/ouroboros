@@ -1,10 +1,15 @@
-// WebSocket to the server, authenticated with the token from the page URL; reconnects with backoff.
+// WebSocket to the server, authenticated with the token from the page URL (or by the server alone); reconnects with backoff.
 
 import type { ClientMessage } from "@get-ouroboros/ouroboros-protocol";
+import { serverAuthenticates, wsUrl } from "./auth.ts";
 import { $ } from "./dom.ts";
 import type { ServerMessage } from "./store.ts";
 
 export const token = new URLSearchParams(location.search).get("token");
+/** The server identifies users itself (see auth.ts): the page needs no token. */
+const serverAuth = serverAuthenticates(document);
+/** The page may connect: it has a token, or the server needs none. */
+export const canConnect = !!token || serverAuth;
 /** The session this page shows (`?session=`); the server picks the first one when absent. */
 export let sessionId = new URLSearchParams(location.search).get("session") ?? undefined;
 let ws: WebSocket | undefined;
@@ -41,9 +46,8 @@ export interface ConnectionHandlers {
 
 export function connect(h: ConnectionHandlers) {
 	handlers = h;
-	const sess = sessionId ? `&session=${encodeURIComponent(sessionId)}` : "";
 	const scheme = location.protocol === "https:" ? "wss" : "ws";
-	ws = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(token ?? "")}${sess}`);
+	ws = new WebSocket(wsUrl(scheme, location.host, token, sessionId));
 	ws.onopen = () => {
 		retries = 0;
 		$("conn").textContent = "";

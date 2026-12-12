@@ -188,6 +188,14 @@ const userTopic = (p: Principal) => `user:${p}`;
 /** An extension's topic, namespaced away from the server's own. */
 const extTopic = (t: string) => `ext:${t}`;
 
+/** Marks the page as served by a server that authenticates: a meta tag in <head>, else after the doctype (so the page stays out of quirks mode). */
+export function injectAuthMarker(html: string): string {
+	const meta = '<meta name="ouroboros-auth" content="server">';
+	const m = /<head(?:\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
+	const at = m ? m.index + m[0].length : 0;
+	return html.slice(0, at) + meta + html.slice(at);
+}
+
 /** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
 function checkRemoteHost(hostname: string) {
 	const h = hostname.toLowerCase();
@@ -395,9 +403,12 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 					headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
 				});
 			}
-			if (file === "index.html" && appName) {
-				// The page reads its base title from <title> and the heading; the name is injected once, here.
-				const html = (await body.text()).replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(appName)}</title>`).replace(/<h1>[^<]*<\/h1>/, `<h1>${escapeHtml(appName)}</h1>`);
+			if (file === "index.html" && (appName || authenticate)) {
+				// The page reads its base title from <title> and the heading; the name is injected once, here. With
+				// `authenticate` the page is marked (a meta tag, so no inline script) and needs no token.
+				let html = await body.text();
+				if (appName) html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(appName)}</title>`).replace(/<h1>[^<]*<\/h1>/, `<h1>${escapeHtml(appName)}</h1>`);
+				if (authenticate) html = injectAuthMarker(html);
 				return new Response(html, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
 			}
 			if (file === "manifest.webmanifest") {

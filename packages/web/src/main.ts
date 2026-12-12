@@ -4,7 +4,7 @@
 import "./global.css";
 import { trackKeyboard } from "./keyboard.ts";
 import { guardPageDrops } from "./attachments.ts";
-import { connect, flash, isOnline, send, switchSession, token } from "./connection.ts";
+import { canConnect, connect, flash, isOnline, send, switchSession } from "./connection.ts";
 import { detachBtw, renderBtw } from "./btw.ts";
 import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
@@ -243,7 +243,7 @@ bindLeaveSettings(leaveSettings);
 renderState();
 initNotify();
 
-if (token) {
+if (canConnect) {
 	connect({
 		switched: () => {
 			// sessionCreated took its draft before switching to the new session; a switch elsewhere abandons it.
