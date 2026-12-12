@@ -166,12 +166,27 @@ const conn = agent({ name: "mock" })
 			s.handover = undefined;
 		}
 		for (const b of params.prompt) if (b.type === "image") await update({ sessionUpdate: "agent_message_chunk", content: b });
+		// "VERBATIM <text>": replies with exactly <text>.
+		if (text.startsWith("VERBATIM ")) {
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: text.slice("VERBATIM ".length) } });
+			return { stopReason: "end_turn" };
+		}
+		// LIMITSTALL: writes a usage-limit line, then never ends the turn (it is left to the idle finish).
+		if (text.includes("LIMITSTALL")) {
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ Individual quota reached. Resets in 1h." } });
+			await new Promise<never>(() => {});
+		}
 		if (text.includes("DIE")) process.exit(3);
 		// QUOTABOTH: out of quota under either agent.
 		// UNKNOWN: agy's transient catalog failure, once per session.
 		if (text.includes("UNKNOWN") && !s.unknownSeen) {
 			s.unknownSeen = true;
 			throw RequestError.internalError(undefined, "model x is not recognized as a known model");
+		}
+		// PLANLIMIT: OpenCode's plan quota is used up (agy answers normally); its message has no error code.
+		if (text.includes("PLANLIMIT") && process.env.MOCK_AGENT === "opencode") {
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 20h38m.` } });
+			return { stopReason: "end_turn" };
 		}
 		if (text.includes("QUOTABOTH")) {
 			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model." } });

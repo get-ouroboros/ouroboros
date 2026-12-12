@@ -30,7 +30,7 @@ import type { Subprocess } from "bun";
 import type { AgentEvent, Backend, BackendOptions, Effort, ImageAttachment, ModelInfo, Role, Question, QuestionAnswer, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { OTHER_OPTION } from "@get-ouroboros/ouroboros-protocol/types";
 import { inputPath, parseAgyEffort, reachesGoogleOnly, relativePath } from "@get-ouroboros/ouroboros-protocol/types";
-import { parseAgyUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
+import { isLimitError, isLimitSentence, parseAgyUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 
 /** How long to wait for a model list the server discovers after session/new. */
 const MODEL_WAIT_MS = 5000;
@@ -73,7 +73,7 @@ const AGY_UNAVAILABLE = /^⚠\uFE0F?\s*(NOT_FOUND|UNAVAILABLE|PERMISSION_DENIED)
  *  so the same request would fail again until the allowance resets. */
 export function isQuotaExhausted(err: unknown): boolean {
 	const msg = err instanceof Error ? err.message : String(err);
-	return /RESOURCE_EXHAUSTED|\(code 429\)|\b429\b[^\n]*\b(error|too many|exhaust|quota|rate)|\b(quota|rate[ _-]?limit(ed)?|too many requests|exhausted|usage limit)\b/i.test(msg);
+	return isLimitError(msg) || /\(code 429\)|\b429\b[^\n]*\b(error|too many|exhaust|quota|rate)|\b(quota|exhausted)\b/i.test(msg);
 }
 
 /** Whether a failure means this model can't serve us now (quota used up, or unavailable), so a fallback may. */
@@ -430,7 +430,7 @@ export class AcpBackend implements Backend {
 
 	/** Switches to a fallback model, telling the user. False when it could not be started. */
 	private async hopTo(turn: Turn, from: string, to: string, reason: string): Promise<boolean> {
-		const why = reason.replace(/^⚠\uFE0F?\s*/, "").replace(/\s+/g, " ").slice(0, 120);
+		const why = reason.replace(WARNING_SIGN, "").replace(/\s+/g, " ").slice(0, 120);
 		const crossing = agentOf(to) !== agentOf(from);
 		turn.onEvent({ type: "notice", text: `${agentOf(from)}: ${agentModel(from)} ${isQuotaExhausted(reason) ? "is out of quota" : "is unavailable"} (${why}); falling back to ${to}${crossing ? " (new conversation: the earlier context does not carry over)" : ""}` });
 		if (turn.cancelled || turn.ended) return false;
@@ -482,9 +482,9 @@ export class AcpBackend implements Backend {
 			}
 			// The request chain is over: a steer from now on would start a turn of its own.
 			turn.active = undefined;
-			const reason = turn.ended ? "end_turn" : await this.settle(turn);
+			const result: TurnResult = turn.ended ? { text: turn.text, stopReason: "end_turn" } : await this.settle(turn);
 			if (turn.cancelled) return stopped();
-			return { text: turn.text, stopReason: res.stopReason === "end_turn" ? reason : res.stopReason };
+			return res.stopReason === "end_turn" ? result : { text: turn.text, stopReason: res.stopReason };
 		} catch (e) {
 			if (turn.cancelled) return stopped();
 			// A closed connection usually means the server died; report its exit code instead.
@@ -600,8 +600,8 @@ export class AcpBackend implements Backend {
 		if (Date.now() - turn.lastActivity < acpTimings.idleFinishMs) return;
 		turn.onEvent({ type: "notice", text: IDLE_NOTICE });
 		turn.cancelled = true;
-		void this.settle(turn).then((stopReason) => {
-			turn.end({ text: turn.text, stopReason });
+		void this.settle(turn).then((result) => {
+			turn.end(result);
 			this.forceStop(turn);
 		});
 	}
@@ -621,8 +621,8 @@ export class AcpBackend implements Backend {
 		// The next send resumes this conversation in a fresh agy (reset() clears this).
 		if (this.sessionId) this.resumeId = this.sessionId;
 		// End the turn first: once agy is killed, the failed prompt would settle the turn as cancelled.
-		void this.settle(turn).then((stopReason) => {
-			if (turn.text) turn.end({ text: turn.text, stopReason });
+		void this.settle(turn).then((result) => {
+			if (turn.text) turn.end(result);
 			else turn.fail(new Error("agy stopped responding and was restarted; send the message again"));
 			if (!proc || this.proc !== proc) return;
 			this.dropConnection();
@@ -1007,14 +1007,15 @@ export class AcpBackend implements Backend {
 		if (summary) turn.onEvent({ type: "tool-summary", summary, toolIds: batch.map((b) => b.id) });
 	}
 
-	/** Wraps up a turn agy ended (or that went quiet): "error" when its reply stops at a failed model call.
-	 *  Plan documents are surfaced only otherwise, so they neither stand in for the failed reply nor hide its
-	 *  error line. */
-	private async settle(turn: Turn): Promise<"end_turn" | "error"> {
+	/** Wraps up a turn agy ended (or that went quiet) into its result: an error, named for the session to report, when
+	 *  its reply stops at a failed model call, so a loop does not pass the error on as the reply. Plan documents are
+	 *  surfaced only otherwise, so they neither stand in for the failed reply nor hide its error line. */
+	private async settle(turn: Turn): Promise<TurnResult> {
 		this.flushToolSummary(turn);
-		if (endReason(turn) === "error") return "error";
+		const error = turnError(turn.text);
+		if (error !== undefined) return { text: turn.text, stopReason: "error", error: `${this.agentName}: ${error.replace(WARNING_SIGN, "")}` };
 		await this.surfacePlanFiles(turn).catch(() => {});
-		return "end_turn";
+		return { text: turn.text, stopReason: "end_turn" };
 	}
 
 	/** If agy still put its answer in a plan document instead of the chat, show the document in the chat. */
@@ -1284,6 +1285,17 @@ async function runCli(cmd: string[]): Promise<string> {
  *  found."); it then ends the turn as if the reply were complete. */
 const AGY_TURN_ERROR = /^⚠\uFE0F?\s*[A-Z][A-Z0-9_]* \(code \d+\): /;
 
+/** The warning sign an agent opens its error line with. */
+const WARNING_SIGN = /^⚠\uFE0F?\s*/;
+
+/** The agent's error for a failed model call, when the reply's last line is one: agy's coded line, or a quota or
+ *  rate-limit sentence without a code, as OpenCode writes ("⚠ Individual quota reached. … Resets in 20h38m"). */
+function turnError(text: string): string | undefined {
+	const line = errorLine(text);
+	const sign = WARNING_SIGN.exec(line);
+	return AGY_TURN_ERROR.test(line) || (sign && isLimitSentence(line.slice(sign[0].length))) ? line : undefined;
+}
+
 /** The last line of a reply, where agy writes the error of a failed model call. */
 function errorLine(text: string): string {
 	return text.trimEnd().split("\n").pop()?.trim() ?? "";
@@ -1293,7 +1305,7 @@ function errorLine(text: string): string {
 function producedOutput(turn: Turn): boolean {
 	if (turn.tools.size) return true;
 	const lines = turn.text.trimEnd().split("\n");
-	if (AGY_TURN_ERROR.test(lines.at(-1)?.trim() ?? "")) lines.pop();
+	if (turnError(turn.text) !== undefined) lines.pop();
 	return lines.join("").trim() !== "";
 }
 
@@ -1335,11 +1347,6 @@ function resetTurn(turn: Turn): void {
 	turn.batch = [];
 	turn.planFiles.clear();
 	turn.denied = [];
-}
-
-/** "error" when the reply stops at a failed model call, so a loop does not pass the error on as the reply. */
-function endReason(turn: Turn): "end_turn" | "error" {
-	return AGY_TURN_ERROR.test(errorLine(turn.text)) ? "error" : "end_turn";
 }
 
 /** agy's error when it could not load its model catalog in time. */

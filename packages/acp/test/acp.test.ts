@@ -323,7 +323,7 @@ test("agy tool JSON: toolSummary is extracted and the rest rendered readably", a
 test("a turn whose reply ends at agy's model-call error ends as an error", async () => {
 	const b = make({ readOnly: true });
 	const res = await b.send("APIERROR", () => {});
-	expect(res).toEqual({ text: "Reading the diff.\n\n\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n", stopReason: "error" });
+	expect(res).toEqual({ text: "Reading the diff.\n\n\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n", stopReason: "error", error: "agy: NOT_FOUND (code 404): Requested entity was not found." });
 	// The conversation is still usable, and a reply that goes on past such a line did not fail.
 	const next = await b.send("hello\n⚠ NOT_FOUND (code 404): x", () => {});
 	expect(next.text).toContain("\n⚠ NOT_FOUND (code 404): x\n");
@@ -897,6 +897,90 @@ test("a failed cross-agent setModel keeps the saved session, and a second invali
 	// No process running: still validated at once.
 	const fresh = make({ model: "fake-large" });
 	expect(await fresh.setModel("opencode:nope").catch((e: Error) => e.message)).toMatch(/unknown opencode model/);
+});
+
+test("an OpenCode quota message without an error code fails the turn and names the failure", async () => {
+	const b = make({ model: "opencode:prov/fake-large" });
+	const res = await b.send("PLANLIMIT", () => {});
+	expect(res.stopReason).toBe("error");
+	expect(res.error).toBe("opencode: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 20h38m.");
+	// After real output too, without a hop.
+	const events: AgentEvent[] = [];
+	const after = await make({ model: "opencode:prov/fake-large", fallbackModels: ["fake-large"] }).send(`VERBATIM Reading the diff.\n${LIMIT_LINES[0]}`, (e) => events.push(e));
+	expect(after).toMatchObject({ stopReason: "error", error: `opencode: ${LIMIT_LINES[0]!.slice(2)}` });
+	expect(notices(events)).toEqual([]);
+});
+
+test("a reply that only talks about a quota or rate limit on its last line is not a failure", async () => {
+	const lines = [
+		"⚠ The rate limit path has no test",
+		"⚠ The usage limit card duplicates parseLimitError",
+		"⚠️ Note: e2e tests were skipped because of the API rate limit",
+		"⚠ Note: `rateLimit` is never reset",
+		"⚠ the quota code has no tests",
+		"⚠ Too many requests are sent by the poller; debounce it",
+		"⚠ The rate limited path has no test",
+		"⚠ Quota exceeded errors are swallowed in session.ts",
+		"⚠ insufficient_quota is not handled anywhere",
+		"⚠ You have exhausted your retries here without logging",
+		"⚠ The usage limit reached card has no test",
+		"⚠ Too many requests: the poller is not debounced",
+		"⚠ Quota exceeded: the test never asserts it",
+		"⚠ insufficient_quota: not handled in session.ts",
+		"⚠ Rate limited, but never retried in backend.ts",
+		"⚠ You have exhausted your capacity to follow this function; split it",
+	];
+	for (const model of ["opencode:prov/fake-large", "fake-large"]) {
+		const b = make({ model });
+		for (const line of lines) {
+			const res = await b.send(`VERBATIM Reviewed.\n${line}`, () => {});
+			expect([line, res.text, res.stopReason, res.error]).toEqual([line, `Reviewed.\n${line}`, "end_turn", undefined]);
+		}
+	}
+});
+
+/** Uncoded limit errors an agent may end its reply with. */
+const LIMIT_LINES = [
+	"⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 20h38m.",
+	"⚠ You have hit your limit · resets 5pm",
+	"⚠ insufficient_quota",
+	"⚠ You have exhausted your capacity on this model.",
+	"⚠️ Rate limit exceeded. Try again later",
+	"⚠ Too many requests",
+];
+
+test("uncoded limit errors on the reply's last line fail the turn, under either agent", async () => {
+	for (const model of ["opencode:prov/fake-large", "fake-large"]) {
+		const b = make({ model });
+		for (const line of LIMIT_LINES) {
+			const res = await b.send(`VERBATIM ${line}`, () => {});
+			const agent = model.startsWith("opencode:") ? "opencode" : "agy";
+			expect([line, res.stopReason, res.error]).toEqual([line, "error", `${agent}: ${line.replace(/^⚠\uFE0F?\s*/, "")}`]);
+		}
+	}
+});
+
+test("a read-only turn idle-finished after a limit error ends as that error", async () => {
+	await withSandbox({ wrap: openCodeSandbox }, async () => {
+		const b = make({ readOnly: true, model: "opencode:google-ai-plan/gemini-4-neon" });
+		const events: AgentEvent[] = [];
+		expect(await b.send("LIMITSTALL", (e) => events.push(e))).toEqual({ text: "⚠ Individual quota reached. Resets in 1h.", stopReason: "error", error: "opencode: Individual quota reached. Resets in 1h." });
+		expect(notices(events)).toEqual([expect.stringContaining("went quiet")]);
+	});
+});
+
+test("an OpenCode quota message falls back, and the fallback's reply is the turn's", async () => {
+	const b = make({ model: "opencode:prov/fake-large", fallbackModels: ["fake-large"] });
+	const events: AgentEvent[] = [];
+	const res = await b.send("PLANLIMIT", (e) => events.push(e));
+	expect(res.stopReason).toBe("end_turn");
+	expect(res.text).toContain("model=fake-large");
+	expect(b.getModel()).toBe("fake-large");
+	expect(notices(events)).toEqual([expect.stringContaining("is out of quota")]);
+});
+
+test("limit errors that fail a turn are also ones a fallback may take over", () => {
+	for (const line of LIMIT_LINES) expect([line, isQuotaExhausted(line)]).toEqual([line, true]);
 });
 
 test("a fallback entry that resolves to the current model is skipped", async () => {
