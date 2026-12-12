@@ -25,10 +25,12 @@ export type SessionBuilder = (id: string, peers: () => string | undefined, cwd?:
 /** removed carries the closed session's cwd, since the session is no longer in the manager when it is emitted. */
 export type ManagerEvent = { type: "added" | "changed"; id: string; owner?: string } | { type: "removed"; id: string; cwd: string; owner?: string } | { type: "reordered"; owner?: string };
 
+type Entry = ManagedSession & { unsub: () => void };
+
 const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
 
 export class SessionManager {
-	private entries = new Map<string, ManagedSession & { unsub: () => void }>();
+	private entries = new Map<string, Entry>();
 	private listeners = new Set<(e: ManagerEvent) => void>();
 	/** Folders of unowned sessions (seeded by the constructor); owned sessions' folders are in ownerFolders. */
 	private seenFolders = new Set<string>();
@@ -125,6 +127,8 @@ export class SessionManager {
 		const src = this.entries.get(id);
 		if (!src) throw new Error(`No session ${id}.`);
 		const fork = await src.session.forkSource();
+		// The source may have been closed (close, closeOwner) during the await: don't give its owner a session back.
+		if (this.entries.get(id) !== src) throw new Error(`No session ${id}.`);
 		return { ...this.add(this.newId(), undefined, src.session.cwd, fork, src.owner), ...(fork.note && { note: fork.note }) };
 	}
 
@@ -168,11 +172,38 @@ export class SessionManager {
 		const e = this.entries.get(id);
 		if (!e || (principal !== undefined && e.owner !== principal)) throw new Error(`No session ${id}.`);
 		if (this.all().filter((x) => x.owner === e.owner).length === 1) this.add(this.newId(), undefined, e.session.cwd, undefined, e.owner);
-		this.entries.delete(id);
-		e.unsub();
+		this.detach(e);
 		this.emit({ type: "removed", id, cwd: e.session.cwd, owner: e.owner });
 		await e.session.close();
 		return e;
+	}
+
+	/** Closes every session of `principal` and drops them, without opening a replacement (unlike close(), which keeps
+	 *  an owner's last session alive). Each gets the same "removed" event and unsubscription as with close(); other
+	 *  owners' sessions are untouched, and nothing is persisted beyond what a session's own close() does. Returns the
+	 *  closed sessions (none when the owner has none).
+	 *
+	 *  The owner is left with no session: their next connection gets a new one through `onFirstSession` (or the
+	 *  default) as for a first visit. All sessions are dropped before any "removed" event, so listeners never see a
+	 *  partial list. With `startServer`'s `authenticate`, the user's open connections are closed once their last
+	 *  session is gone (a still-connected page could otherwise create a session). To shut a user out, make
+	 *  `authenticate` refuse them, then call this: connections that start after `authenticate` refuses them get
+	 *  401. A connection already past `authenticate` when this runs may still open (and get a new session). An allowed user reconnects and starts
+	 *  afresh through `onFirstSession`. */
+	async closeOwner(principal: Principal): Promise<ManagedSession[]> {
+		const mine = [...this.entries.values()].filter((e) => e.owner === principal);
+		for (const e of mine) this.detach(e);
+		for (const e of mine) {
+			this.emit({ type: "removed", id: e.id, cwd: e.session.cwd, owner: e.owner });
+		}
+		await Promise.all(mine.map((e) => e.session.close()));
+		return mine;
+	}
+
+	/** Drops a session from the manager and stops listening to it. */
+	private detach(e: Entry): void {
+		this.entries.delete(e.id);
+		e.unsub();
 	}
 
 	async closeAll(): Promise<void> {
@@ -234,7 +265,7 @@ export class SessionManager {
 		const ticket = this.waiting.get(id)?.ticket ?? this.waitSeq + 1;
 		const label = ({ session }: ManagedSession) => peerLabel(session, cwd);
 		const peers = () => {
-			const busy = [...targets].map((t) => this.entries.get(t)).filter((e): e is ManagedSession & { unsub: () => void } => !!e && e.session.busy);
+			const busy = [...targets].map((t) => this.entries.get(t)).filter((e): e is Entry => !!e && e.session.busy);
 			const later = (e: ManagedSession) => this.skips(id, ticket, e.id);
 			return { blocking: busy.filter((e) => !later(e)), waiting: busy.filter(later) };
 		};

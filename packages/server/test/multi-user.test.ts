@@ -516,6 +516,91 @@ test("the auth marker goes after <head> (not <header>), case-insensitively, else
 	expect(injectAuthMarker("<p>x</p>")).toBe(`${meta}<p>x</p>`);
 });
 
+test("closeOwner closes all of one owner's sessions without a replacement and leaves others alone", async () => {
+	const { manager: m } = managerWith();
+	const a1 = m.create(undefined, "ann");
+	const a2 = m.create(undefined, "ann");
+	const o = m.create(undefined, "ben");
+	const events: any[] = [];
+	m.subscribe((e) => events.push(e));
+	const closed = await m.closeOwner("ann");
+	expect(closed.map((e) => e.id).toSorted()).toEqual([a1.id, a2.id].toSorted());
+	expect(m.all("ann")).toHaveLength(0);
+	expect(m.all("ben").map((e) => e.id)).toEqual([o.id]);
+	expect(events.filter((e) => e.type === "removed").map((e) => e.id).toSorted()).toEqual([a1.id, a2.id].toSorted());
+	expect(events.some((e) => e.type === "added")).toBe(false);
+	expect(await m.closeOwner("ann")).toEqual([]);
+	await m.closeAll();
+});
+
+test("closeOwner publishes only an empty list to a connected client, and the next connection starts afresh", async () => {
+	manager.create(undefined, "dora");
+	manager.create(undefined, "dora");
+	const c = await connect("dora");
+	expect((await c.waitFor((m) => m.type === "sessions")).sessions).toHaveLength(2);
+	const before = firstCalls.filter((p) => p === "dora").length;
+	const mark = c.msgs.length;
+	await manager.closeOwner("dora");
+	await c.waitFor((m) => m.type === "sessions" && m.sessions.length === 0);
+	await Bun.sleep(30);
+	const lists = c.msgs.slice(mark).filter((m) => m.type === "sessions");
+	expect(lists.length).toBeGreaterThan(0);
+	expect(lists.every((m) => m.sessions.length === 0)).toBe(true);
+	expect(manager.all("dora")).toHaveLength(0);
+	c.sock.close();
+	const again = await connect("dora");
+	expect((await again.waitFor((m) => m.type === "sessions")).sessions).toHaveLength(1);
+	expect(firstCalls.filter((p) => p === "dora").length).toBe(before + 1);
+	again.sock.close();
+});
+
+const closedSock = (c: { sock: WebSocket }) => new Promise<void>((r) => (c.sock.readyState === 3 ? r() : c.sock.addEventListener("close", () => r())));
+
+test("closeOwner closes the owner's sockets once; a refused user gets 401 on reconnect, an allowed one starts afresh", async () => {
+	const { manager: m } = managerWith();
+	const refused = new Set<string>();
+	const first: string[] = [];
+	const t = launch({
+		sessions: m,
+		authenticate: (req) => {
+			const u = req.headers.get("x-user") ?? undefined;
+			return u && !refused.has(u) ? u : undefined;
+		},
+		onFirstSession: (p) => {
+			first.push(p);
+			m.create(undefined, p);
+		},
+	});
+	try {
+		m.create(undefined, "eve");
+		m.create(undefined, "eve");
+		m.create(undefined, "fay");
+		const e1 = await t.open("eve");
+		const e2 = await t.open("eve");
+		const f = await t.open("fay");
+		for (const c of [e1, e2, f]) await c.waitFor((x) => x.type === "sessions");
+		const closes: number[] = [];
+		e1.sock.onclose = (ev) => closes.push(ev.code);
+		// an ordinary close leaves a replacement, so the sockets stay open
+		await m.close(m.all("eve")[0]!.id, "eve");
+		await Bun.sleep(30);
+		expect(e1.sock.readyState).toBe(1);
+		refused.add("eve");
+		await m.closeOwner("eve");
+		await Promise.all([closedSock(e1), closedSock(e2)]);
+		expect(closes).toEqual([1008]);
+		expect(f.sock.readyState).toBe(1);
+		expect((await t.upgrade("eve")).status).toBe(401);
+		refused.delete("eve");
+		const again = await t.open("eve");
+		expect((await again.waitFor((x) => x.type === "sessions")).sessions).toHaveLength(1);
+		expect(first).toEqual(["eve"]);
+		for (const c of [again, f]) c.sock.close();
+	} finally {
+		t.srv.stop();
+	}
+});
+
 test("a page served with both appName and authenticate carries the name and the marker", async () => {
 	const srv = startServer({ sessions: new SessionManager(), port: 0, host, webDir, appName: "Acme", authenticate: () => "u" });
 	try {
@@ -527,3 +612,17 @@ test("a page served with both appName and authenticate carries the name and the 
 	}
 });
 
+test("fork rejects when the source is closed while its fork source is being taken", async () => {
+	const { manager: m, built } = managerWith();
+	const src = m.create(undefined, "eve");
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	const real = src.session.forkSource.bind(src.session);
+	src.session.forkSource = async () => (await gate, real());
+	const forking = m.fork(src.id);
+	await m.closeOwner("eve");
+	release();
+	await expect(forking).rejects.toThrow(`No session ${src.id}.`);
+	expect(m.all("eve")).toHaveLength(0);
+	expect(built.filter((b) => b.fork)).toHaveLength(0);
+});

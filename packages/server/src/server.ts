@@ -7,7 +7,7 @@ import { publishNtfy } from "./ntfy.ts";
 import { findEventImage, replayEvent, replayEvents } from "./replay-images.ts";
 import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
-import { SessionManager, type Principal } from "./sessions.ts";
+import { SessionManager, type ManagedSession, type Principal } from "./sessions.ts";
 import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
 import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
@@ -132,7 +132,8 @@ export interface ExtensionHandlers {
 	onMessage?(m: { type: string; [key: string]: unknown }, client: ExtensionClient): boolean;
 	/** A client connected (its socket opened). */
 	onConnect?(client: ExtensionClient): void;
-	/** A client's socket closed. */
+	/** A client's socket closed. `client.session` may throw here: when the owner's sessions were all closed
+	 *  (SessionManager.closeOwner) their sockets are closed with none left. */
 	onDisconnect?(client: ExtensionClient): void;
 	/** A session was removed. */
 	onSessionRemoved?(e: { id: string; owner?: Principal; cwd: string }): void;
@@ -431,7 +432,15 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			open(ws) {
 				// The session may have closed between upgrade and open: fall back to the first one.
 				const principal = ws.data.principal;
-				const { id, session } = sessions.get(ws.data.id, principal);
+				let found: ManagedSession;
+				try {
+					found = sessions.get(ws.data.id, principal);
+				} catch {
+					// The user's sessions were all closed (closeOwner) between upgrade and open.
+					ws.close();
+					return;
+				}
+				const { id, session } = found;
 				ws.data.id = id;
 				sockets.add(ws);
 				ws.send(JSON.stringify({ type: "replay", events: replayEvents(session, session.history()) }));
@@ -463,7 +472,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 			},
 			close(ws) {
-				sockets.delete(ws);
+				// A socket refused in open() was never added: it has no onConnect to pair with.
+				if (!sockets.delete(ws)) return;
 				for (const x of exts) x.onDisconnect?.(extClient(ws));
 			},
 			message(ws, raw) {
@@ -592,6 +602,12 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			// Owned sessions' changes go to their owner; unowned ones to everyone, unless every client is a user.
 			if (e.owner !== undefined) server.publish(userTopic(e.owner), sessionsMsg(e.owner));
 			if (!authenticate) server.publish(GLOBAL_TOPIC, sessionsMsg());
+			// An owner left with no session was dropped by closeOwner (close() always leaves a replacement): their
+			// pages must not keep a live socket. ws.close() on a closing socket is a no-op, so the repeated events
+			// of one closeOwner close each socket once.
+			if (e.type === "removed" && authenticate && e.owner !== undefined && sessions.all(e.owner).length === 0) {
+				for (const w of sockets) if (w.data.principal === e.owner && w.readyState === 1) w.close(1008, "Session closed");
+			}
 		}),
 		settings?.subscribe(publishSettings),
 		wakeLock?.subscribe(() => {
