@@ -1,6 +1,6 @@
 // Model entries for the autocomplete pickers: grouping (Claude / Antigravity / OpenCode), merging of effort siblings, filtering.
 
-import { EFFORTS, parseAgyEffort, reachesGoogleOnly } from "@get-ouroboros/ouroboros-protocol";
+import { type Effort, EFFORTS, parseAgyEffort, reachesGoogleOnly } from "@get-ouroboros/ouroboros-protocol";
 
 export type ModelGroup = "claude" | "agy" | "opencode";
 
@@ -81,4 +81,13 @@ export function filterEntries(entries: ModelEntry[], query: string): ModelEntry[
 export function customSpec(entries: ModelEntry[], query: string): string | undefined {
 	const q = query.trim();
 	return q && !entries.some((e) => e.spec === q || e.key === q) ? q : undefined;
+}
+
+/** The effort slider's starting stop and its "(current)" stop (-1 when none) for a picked model: the effort the role
+ *  runs at now (`effort`, which a switch to Claude keeps), else high, else the middle; it is current only when the
+ *  pick is the role's own model (`same`). */
+export function effortSliderStops(efforts: readonly Effort[], effort: Effort | undefined, same: boolean): { start: number; current: number } {
+	const kept = effort ? efforts.indexOf(effort) : -1;
+	const high = efforts.indexOf("high");
+	return { start: kept >= 0 ? kept : high >= 0 ? high : (efforts.length - 1) >> 1, current: same ? kept : -1 };
 }

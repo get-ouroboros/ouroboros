@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { agyBaseOf, customSpec, filterEntries, modelEntries, readOnlyCanRun } from "../src/modelSearch.ts";
+import { agyBaseOf, customSpec, effortSliderStops, filterEntries, modelEntries, readOnlyCanRun } from "../src/modelSearch.ts";
+import { EFFORTS } from "@get-ouroboros/ouroboros-protocol";
 
 const models = {
 	claude: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "" }],
@@ -66,4 +67,17 @@ test("read-only agents run Claude, agy and Google's OpenCode providers only; bar
 	expect(readOnlyCanRun("agy:opencode:openrouter/anthropic/claude-opus-5.5")).toBe(false);
 	expect(readOnlyCanRun("opencode:openrouter/x")).toBe(false);
 	expect(modelEntries({}, "opencode:foo/bar").at(-1)?.group).toBe("opencode");
+});
+
+test("the effort slider starts at the role's effort, marked current only on its own model", () => {
+	const all = EFFORTS;
+	// Gemini (medium) -> Claude: starts at medium, nothing current.
+	expect(effortSliderStops(all, "medium", false)).toEqual({ start: all.indexOf("medium"), current: -1 });
+	// Claude (max) -> the same Claude model: max, and current.
+	expect(effortSliderStops(all, "max", true)).toEqual({ start: all.indexOf("max"), current: all.indexOf("max") });
+	// A model without effort -> Claude: high.
+	expect(effortSliderStops(all, undefined, false)).toEqual({ start: all.indexOf("high"), current: -1 });
+	// An effort the picked model does not offer: high, else the middle.
+	expect(effortSliderStops(["low", "high"], "max", false).start).toBe(1);
+	expect(effortSliderStops(["low", "medium", "xhigh"], "max", false).start).toBe(1);
 });

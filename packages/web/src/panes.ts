@@ -10,7 +10,7 @@ import { dropPendingDraft } from "./newSessionDraft.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { agyBaseOf, customSpec, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
+import { agyBaseOf, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
 import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
@@ -1469,15 +1469,13 @@ function initPicker(p: Pane): () => void {
 		const r = currentRole();
 		const base = agyBase(spec);
 		const same = base ? agyBase(r?.spec ?? "") === base : r?.spec === spec;
-		const current = same && r?.effortSupported ? r.effort : undefined;
 		const head = el("div", c.pickHead);
 		const back = option("\u2039 Model", false, showModels, `${ui.ghost} ${c.pickBack}`);
 		back.removeAttribute("aria-pressed");
 		head.append(back, el("span", c.pickTitle, baseLabel(spec)));
 		const efforts = effortsFor(spec);
-		const cur = current ? efforts.indexOf(current) : -1;
-		const high = efforts.indexOf("high");
-		const { label, slider, focus } = effortSlider(efforts, cur >= 0 ? cur : high >= 0 ? high : (efforts.length - 1) >> 1, cur, (e) => {
+		const { start, current: cur } = effortSliderStops(efforts, r?.effortSupported ? r.effort : undefined, same);
+		const { label, slider, focus } = effortSlider(efforts, start, cur, (e) => {
 			// the popover may have closed mid-drag (Escape, picker disabled, a tap outside): then send nothing
 			if (pop.hidden) return;
 			close();
