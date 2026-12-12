@@ -14,6 +14,7 @@ import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { pruneCustomCalls, renderCustomCall, stopCustomCalls } from "./toolRenderers.ts";
+import { clearLog } from "./paneBanner.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
 import { eventTime } from "./time.ts";
@@ -1435,7 +1436,8 @@ const placeTask = (role: Role, turn: number) => (card: HTMLElement) => {
 };
 
 export function clearPane(p: Pane) {
-	p.log.replaceChildren();
+	// Keeps a pane banner attached (setPaneBanner), so an input focused in it is not blurred by a replay.
+	clearLog(p.role, p.log);
 	answered.delete(p.role);
 	p.turns.clear();
 	p.tools.clear();

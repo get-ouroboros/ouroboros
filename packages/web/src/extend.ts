@@ -633,3 +633,17 @@ export function setComposerText(text: string, { focus = true, keepDraft = false 
 	}
 	return true;
 }
+
+/**
+ * Keep an element (a card, a notice) as the first child of a role's pane log, above the conversation. The log is rebuilt
+ * on every session switch, replay, clear and rewind; the banner is put back each time, including in a pane created later.
+ * While the log holds only the banner the pane stays scrolled to the top, so a tall banner is not scrolled away; once
+ * messages arrive it follows the bottom as usual. Pass undefined to remove it. The element is yours to update; keep
+ * one element rather than replacing it. An element is the banner of one role: setting it for a second role moves it. Upstream's own code ignores it when counting or finding messages.
+ *
+ *   const card = document.createElement("div");
+ *   card.textContent = "Welcome to the lobby.";
+ *   setPaneBanner("builder", card);
+ *   setPaneBanner("builder", undefined); // later: remove it
+ */
+export { setPaneBanner } from "./paneBanner.ts";

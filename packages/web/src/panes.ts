@@ -20,6 +20,7 @@ import { type Reply, request, RequestRejected } from "./extend.ts";
 import { confirmDialog } from "./confirm.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
+import { bannerAlone, paneLogChanged, registerPaneLog } from "./paneBanner.ts";
 import type { StopControls } from "./tasks.ts";
 
 /** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far
@@ -418,19 +419,21 @@ function createPane(role: Role) {
 		});
 		p.log.addEventListener("scroll", () => {
 			const away = syncToBottom();
-			if (p.log.clientHeight) p.stick = away < 40;
+			if (p.log.clientHeight && !bannerAlone(role)) p.stick = away < 40;
 		});
 		// Follow any growth while pinned to the bottom (images loading, details opening, the log shrinking
 		// as the composer grows), not just appends and stream frames.
 		const resized = new ResizeObserver(() => {
-			if (p.stick) p.log.scrollTop = p.log.scrollHeight;
+			if (p.stick && !bannerAlone(role)) p.log.scrollTop = p.log.scrollHeight;
 			syncToBottom();
 		});
 		resized.observe(p.log);
 		// Each child resizes when anything inside it grows, so watching direct children covers nested changes.
 		new MutationObserver((records) => {
 			for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) resized.observe(n);
+			paneLogChanged(role);
 		}).observe(p.log, { childList: true });
+		registerPaneLog(role, p);
 		initSubagentReturn(p);
 
 		p.form.addEventListener("submit", async (ev) => {
@@ -1882,7 +1885,8 @@ function renderContextPop(pop: HTMLElement, ctx: ContextUsage) {
 /** Sending anything jumps to the latest message and pins the chat there again. */
 function pinLog(p: Pane) {
 	p.stick = true;
-	p.log.scrollTop = p.log.scrollHeight;
+	// A lone banner stays at its top (e.g. /btw adds nothing to the log); what comes next is pinned by the observer.
+	if (!bannerAlone(p.role)) p.log.scrollTop = p.log.scrollHeight;
 }
 
 /** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else loop or chat. plain: a chat even when Loop would take it (/q). */
