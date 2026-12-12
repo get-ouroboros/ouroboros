@@ -79,8 +79,22 @@ test("same-kind model change keeps the backend; cross-kind replaces it", async (
 	await session.setEffort("builder", "high");
 	expect(session.snapshot().roles.builder).toMatchObject({ spec: "agy:gemini-pro-high", effort: "high" });
 
+	// Claude keeps the effort the Gemini model ran at; without one, the role's configured effort.
 	await session.setModel("builder", "claude:opus");
-	expect(created[3]!.opts?.effort).toBe("low");
+	expect(created[3]!.opts?.effort).toBe("high");
+	await session.setModel("builder", "agy:gemini-pro");
+	await session.setModel("builder", "claude:opus");
+	expect(created[5]!.opts?.effort).toBe("low");
+});
+
+test("a simplifier switched from Gemini to Claude keeps the Gemini effort, and has none without one", async () => {
+	const { session, created } = setup();
+	await session.setModel("simplifier", "agy:gemini-4-neon-medium");
+	await session.setModel("simplifier", "claude:opus");
+	expect(created.at(-1)!.opts?.effort).toBe("medium");
+	await session.setModel("simplifier", "agy:gemini-pro");
+	await session.setModel("simplifier", "claude:opus");
+	expect(created.at(-1)!.opts?.effort).toBeUndefined();
 });
 
 test("chat can switch model and effort before sending (resend with other settings)", async () => {

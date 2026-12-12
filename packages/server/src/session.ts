@@ -1392,7 +1392,9 @@ export class Session {
 				text = `Model set to ${kind}:${model}. It runs in another agent, so the conversation was lost.`;
 			} else text = `Model set to ${kind}:${model}.`;
 		} else {
-			const effort = kind !== "claude" || role === SIMPLIFIER ? undefined : cfg.effort ?? DEFAULTS.builder.effort;
+			// A switch to Claude keeps the effort the old model ran at (agy's and OpenCode's model id suffix); without one,
+			// the builder default (the simplifier has none).
+			const effort = kind !== "claude" ? undefined : old.getEffort() ?? (role === SIMPLIFIER ? undefined : cfg.effort ?? DEFAULTS.builder.effort);
 			this.backends[role] = this.make(role, kind, model, effort, false);
 			if (role === this.primary && this.research && !this.backends[role].setResearch) {
 				this.research = false;
