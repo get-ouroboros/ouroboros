@@ -18,6 +18,7 @@ import { askBtw } from "./btw.ts";
 import { closeCurrentSession, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { type Reply, request, RequestRejected } from "./extend.ts";
 import { confirmDialog } from "./confirm.ts";
+import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
 import type { StopControls } from "./tasks.ts";
 
@@ -179,6 +180,8 @@ export interface Pane {
 	stick: boolean;
 	turns: Map<number, Turn>;
 	tools: Map<string, ToolData>;
+	/** Calls a tool renderer (setToolRenderer) took over, by call id. */
+	custom: Map<string, CustomCall>;
 	subagents: Map<string, Subagent>;
 	/** The subagent each SendMessage call (by its id) went to, for the background task that reports under the call. */
 	messaged: Map<string, Subagent>;
@@ -374,6 +377,7 @@ function createPane(role: Role) {
 			stick: true,
 			turns: new Map(),
 			tools: new Map(),
+			custom: new Map(),
 			subagents: new Map(),
 			messaged: new Map(),
 			tab: el("button", s.tab),

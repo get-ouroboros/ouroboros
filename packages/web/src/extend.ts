@@ -34,6 +34,23 @@ export type { AgentGroupInfo, AgentGrouping } from "./agentGroups.ts";
  */
 export { setAgentGrouping } from "./agentGroups.ts";
 
+/**
+ * Replace the transcript row of a tool with an element of your own (an interactive card, say). `render` gets each call
+ * of the tool called `name` made by the pane's main agent, and is called again whenever the call's input, output or
+ * status ("started", "completed", "failed", or "stopped" when the turn ended with no result) changes; repeated events
+ * that change none of them don't call it. During a history replay `replay` is true: don't animate, scroll or take
+ * focus. The element it returns stands in for the row, as a direct child of the turn box where the row would have been.
+ * On a later call, return the same element to keep it or a new one to replace it in place; return nothing (undefined, null or false)
+ * for no row at all; any other non-element is a failure. Such calls stay out of upstream's consecutive-call groups and summaries. Not offered to renderers: calls
+ * inside subagents, subagent tools (Agent, Task), SubagentHandback and AskUserQuestion, which keep upstream's
+ * handling. A renderer that throws is logged; if it throws on a call's first event upstream's row is used, on a later
+ * one the element it returned before stays. Only calls rendered after the change are affected; pass undefined to
+ * remove the renderer.
+ *
+ *   setToolRenderer("ask_form", (call) => (call.status === "completed" ? resultCard(call.output) : formCard(call.id, call.input)));
+ */
+export { setToolRenderer, type ToolCallInfo, type ToolRenderer } from "./toolRenderers.ts";
+
 let sessionGroupLabel = "Current directory";
 let onSessionGroupLabel: ((label: string) => void) | undefined;
 

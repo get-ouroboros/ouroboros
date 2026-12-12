@@ -13,6 +13,7 @@ import css from "./transcript.module.css";
 import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
+import { pruneCustomCalls, renderCustomCall, stopCustomCalls } from "./toolRenderers.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
 import { eventTime } from "./time.ts";
@@ -256,6 +257,18 @@ function handbackCard(role: Role, turn: number, e: ToolEvent) {
 	touched();
 }
 
+/** Gives a main-agent call to its tool's renderer (on its first event and each later one). Returns false when upstream's row should show. */
+function customToolRow(role: Role, turn: number, e: ToolEvent): boolean {
+	return renderCustomCall(panes[role].custom, role, turn, e, replaying, (node) => {
+		// Its own item: calls of the same tool around it are not grouped.
+		const t = turnBox(role, turn);
+		t.box.append(enter(node));
+		t.group = undefined;
+		t.kind = "custom-tool";
+		touched();
+	});
+}
+
 function toolRow(role: Role, turn: number, e: ToolEvent, ts?: number) {
 	const p = panes[role];
 	// Subagent calls (top-level, or made by a subagent) become inline subagent blocks.
@@ -264,6 +277,7 @@ function toolRow(role: Role, turn: number, e: ToolEvent, ts?: number) {
 	// Its question card (from the question event) stands for it.
 	if (e.name === ASK_TOOL) return;
 	let d = p.tools.get(e.id);
+	if (!d && customToolRow(role, turn, e)) return;
 	if (!d) {
 		const row = el("details", css.tool);
 		const summary = row.appendChild(el("summary"));
@@ -640,6 +654,7 @@ function stopRunning(role: Role) {
 		for (const g of [d.row.closest<HTMLElement>(`.${css.toolGroup}`), d.row.closest<HTMLElement>(`.${css.toolSummary}`)]) if (g) groups.add(g);
 	}
 	for (const g of groups) syncGroup(g);
+	stopCustomCalls(p.custom, replaying);
 }
 
 /** A subagent's final result (its Agent/Task call's output), at the bottom of its window unless it already handed back a report. */
@@ -1402,6 +1417,7 @@ function rewindPane(p: Pane, mid: string) {
 		p.turns.delete(n);
 	}
 	for (const [id, d] of p.tools) if (!d.row.isConnected) p.tools.delete(id);
+	pruneCustomCalls(p.custom, (turn) => p.turns.has(turn));
 	for (const [id, sub] of p.subagents) if (!sub.root.isConnected) p.subagents.delete(id);
 	for (const [id, sub] of p.messaged) if (!sub.root.isConnected) p.messaged.delete(id);
 	// The sidebar shows the latest turn's subagents; that turn is gone, so is its list.
@@ -1423,6 +1439,7 @@ export function clearPane(p: Pane) {
 	answered.delete(p.role);
 	p.turns.clear();
 	p.tools.clear();
+	p.custom.clear();
 	p.subagents.clear();
 	p.messaged.clear();
 	setRoleAgents(p.role, null);
