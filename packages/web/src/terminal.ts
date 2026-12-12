@@ -9,9 +9,11 @@ import { $, el, icon, ui } from "./dom.ts";
 import { primaryPane } from "./panes.ts";
 import { pref, storageKey } from "./store.ts";
 import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
+import { ReplayGate } from "./replayGate.ts";
 import s from "./terminal.module.css";
 import { isClearKey, isToggleKey } from "./terminalKeys.ts";
 
+const replay = new ReplayGate();
 const openPref = pref("ouroboros.terminal", "closed", ["open", "closed"]);
 const HEIGHT_KEY = storageKey("ouroboros.terminalHeight");
 const MIN_HEIGHT = 120;
@@ -177,6 +179,8 @@ function ensureTerm(): Promise<void> {
 			return true;
 		});
 		x.onData((data) => {
+			// Replies to queries inside replayed scrollback are not input.
+			if (replay.replaying) return;
 			typed(data);
 		});
 		x.onRender(() => renderOverlay(false));
@@ -435,10 +439,12 @@ export function handleTerminalMessage(m: TerminalMessage) {
 	if (!term) return;
 	if (m.reset) {
 		term.reset();
+		replay.reset();
 		echo.reset();
 		renderOverlay();
 		// An empty reset is a fresh shell (or a restart): wait for it to start up.
-		term.write(m.data, () => (m.data ? attachDone() : (awaitingOutput = !!settleAttach)));
+		if (m.data) replay.replay(term, m.data, attachDone);
+		else term.write("", () => (awaitingOutput = !!settleAttach));
 		return;
 	}
 	// xterm parses writes asynchronously: confirm and reposition the overlay once the cursor has moved.
