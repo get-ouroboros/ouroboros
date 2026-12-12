@@ -9,7 +9,7 @@ import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
 import { SessionManager } from "./sessions.ts";
 import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
-import { TerminalManager } from "./terminal.ts";
+import { TerminalManager, isTerminalReply } from "./terminal.ts";
 import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
@@ -185,6 +185,10 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		exit: (cwd, code, signal) => server.publish(termTopic(cwd), JSON.stringify({ type: "termExit", code, ...(signal && { signal }) })),
 	}, terminalShell);
 
+	/** Every attached xterm answers a program's terminal query, but the program wants one reply: per cwd, only the socket that last
+	 *  opened/restarted the terminal or sent it input may send replies. Others' reply-only input is dropped. A responder that
+	 *  detaches or closes is forgotten, and the next attached socket to send anything (a reply included) takes over. */
+	const responders = new Map<string, Bun.ServerWebSocket<WsData>>();
 	/** Open sockets; ntfy notifications are only sent while none of them is active (a page in the foreground notifies itself). */
 	const sockets = new Set<Bun.ServerWebSocket<WsData>>();
 	const anyActive = () => [...sockets].some((w) => w.data.active);
@@ -298,6 +302,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			},
 			close(ws) {
 				sockets.delete(ws);
+				for (const [cwd, r] of responders) if (r === ws) responders.delete(cwd);
 			},
 			message(ws, raw) {
 				const send = (msg: unknown) => ws.send(JSON.stringify(msg));
@@ -378,7 +383,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	const handleCtx: HandleContext = { sessions, terminals, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
+	const handleCtx: HandleContext = { sessions, terminals, responders, settings, clickUrl, appName: appName ?? "Ouroboros", feedback, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -417,7 +422,10 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				attached.get(e.id)?.();
 				attached.delete(e.id);
 				// Sessions in one directory share a terminal: it ends with the last of them.
-				if (!sessions.all().some((s) => s.session.cwd === e.cwd)) terminals.dispose(e.cwd);
+				if (!sessions.all().some((s) => s.session.cwd === e.cwd)) {
+					terminals.dispose(e.cwd);
+					responders.delete(e.cwd);
+				}
 			}
 			server.publish(GLOBAL_TOPIC, sessionsMsg());
 		}),
@@ -492,6 +500,7 @@ const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
 interface HandleContext {
 	sessions: SessionManager;
 	terminals: TerminalManager;
+	responders: Map<string, Bun.ServerWebSocket<WsData>>;
 	settings: SettingsStore | undefined;
 	clickUrl: () => string | undefined;
 	appName: string;
@@ -507,7 +516,7 @@ interface HandleContext {
 
 /** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, terminals, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
+	const { sessions, terminals, responders, settings, clickUrl, appName, feedback, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	if (m.type === "active") {
@@ -653,20 +662,29 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		case "termOpen": {
 			const scrollback = terminals.open(session.cwd, m.cols, m.rows);
 			ws.subscribe(termTopic(session.cwd));
+			responders.set(session.cwd, ws);
 			return reply({ type: "termData", data: scrollback, reset: true });
 		}
 		case "termRestart": {
 			terminals.restart(session.cwd, m.cols, m.rows);
 			ws.subscribe(termTopic(session.cwd));
+			responders.set(session.cwd, ws);
 			// ws.publish skips the sender, who gets the reset as the reply: once each.
 			const reset = { type: "termData", data: "", reset: true };
 			ws.publish(termTopic(session.cwd), JSON.stringify(reset));
 			return reply(reset);
 		}
 		case "termDetach":
+			if (responders.get(session.cwd) === ws) responders.delete(session.cwd);
 			return void ws.unsubscribe(termTopic(session.cwd));
-		case "termInput":
-			return terminals.input(session.cwd, m.data);
+		case "termInput": {
+			const r = responders.get(session.cwd);
+			if (r && r !== ws && typeof m.data === "string" && isTerminalReply(m.data)) return;
+			terminals.input(session.cwd, m.data);
+			// Real input, or a reply while no one else answers: this socket answers from now on (if it shows the terminal).
+			if (ws.isSubscribed(termTopic(session.cwd))) responders.set(session.cwd, ws);
+			return;
+		}
 		case "termResize":
 			return terminals.resize(session.cwd, m.cols, m.rows);
 		case "termKill":

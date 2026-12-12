@@ -30,6 +30,12 @@ interface Shell {
 	killed: boolean;
 }
 
+// oxlint-disable-next-line no-control-regex
+const TERMINAL_REPLIES = /^(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[<=>?]?[\d;:]*\$?[Rncyt]|\x1bP[^\x1b]*\x1b\\)+$/;
+
+/** True if `data` is only terminal reports (OSC/DCS replies, CSI ending in R n c y t) that xterm sends back for a program's query. */
+export const isTerminalReply = (data: string) => TERMINAL_REPLIES.test(data);
+
 export interface TerminalCallbacks {
 	/** Output to send to the clients attached to the terminal of directory `cwd`. */
 	data: (cwd: string, data: string) => void;

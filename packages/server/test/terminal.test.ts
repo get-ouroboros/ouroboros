@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Session } from "../src/session.ts";
 import { SessionManager } from "../src/sessions.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
-import { TerminalManager } from "../src/terminal.ts";
+import { TerminalManager, isTerminalReply } from "../src/terminal.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
 
@@ -310,6 +310,69 @@ test("closing one of two sessions in a directory keeps the shell; closing the la
 	a.sock.close();
 });
 
+test("isTerminalReply accepts only terminal reports", () => {
+	for (const d of ["\x1b]11;rgb:f0f0/eeee/e6e6\x07", "\x1b]10;rgb:0000/0000/0000\x1b\\", "\x1b[12;1R", "\x1b[0n", "\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[?2004;1$y", "\x1b[8;24;80t", "\x1bP>|xterm.js(5)\x1b\\", "\x1b[12;1R\x1b]11;rgb:1/2/3\x07"]) expect(isTerminalReply(d)).toBe(true);
+	for (const d of ["", "ls\n", "\x1b[A", "\x1b[12;1Rls", "a\x1b[12;1R", "\x1b[200~paste\x1b[201~", "\x1b[1;5C", "\x1b]11;rgb:1/2/3\x07x"]) expect(isTerminalReply(d)).toBe(false);
+});
+
+test("terminal replies from a socket other than the responder are dropped", async () => {
+	const d = tmpDir();
+	sessions.add("resp1", () => newSession(d));
+	const a = await connect("resp1");
+	const b = await connect("resp1");
+	a.send({ type: "termOpen", cols: 80, rows: 24 });
+	b.send({ type: "termOpen", cols: 80, rows: 24 });
+	await b.waitFor((m) => m.type === "termData" && m.reset);
+	a.send({ type: "termInput", data: "cat -v\n" }); // real input makes a the responder
+	await Bun.sleep(100);
+	b.send({ type: "termInput", data: "\x1b[1;1R" });
+	await Bun.sleep(100);
+	a.send({ type: "termInput", data: "\x1b[2;2R" });
+	expect(await a.waitText("^[[2;2R")).toBe(true);
+	expect(a.text()).not.toContain("^[[1;1R");
+	b.send({ type: "termInput", data: "x\n" }); // real input from b passes and makes it the responder
+	expect(await a.waitText("x")).toBe(true);
+	a.send({ type: "termInput", data: "\x1b[3;3R" });
+	await Bun.sleep(100);
+	b.send({ type: "termInput", data: "\x1b[4;4R" });
+	expect(await b.waitText("^[[4;4R")).toBe(true);
+	expect(b.text()).not.toContain("^[[3;3R");
+	b.sock.close(); // a gone responder no longer blocks the others
+	await Bun.sleep(100);
+	a.send({ type: "termInput", data: "\x1b[5;5R" });
+	expect(await a.waitText("^[[5;5R")).toBe(true);
+	a.send({ type: "termKill" });
+	await a.waitFor((m) => m.type === "termExit");
+	a.sock.close();
+	await sessions.close("resp1");
+});
+
+test("when the responder leaves, the first remaining socket to reply takes over and the others stay quiet", async () => {
+	const d = tmpDir();
+	sessions.add("resp3", () => newSession(d));
+	const a = await connect("resp3");
+	const b = await connect("resp3");
+	const c = await connect("resp3");
+	for (const s of [a, b, c]) s.send({ type: "termOpen", cols: 80, rows: 24 });
+	await c.waitFor((m) => m.type === "termData" && m.reset);
+	c.send({ type: "termInput", data: "cat -v\n" }); // c is the responder
+	await Bun.sleep(100);
+	c.send({ type: "termDetach" });
+	await Bun.sleep(100);
+	a.send({ type: "termInput", data: "\x1b[1;1R" }); // no responder: a's reply passes and a takes over
+	await Bun.sleep(100);
+	b.send({ type: "termInput", data: "\x1b[2;2R" });
+	await Bun.sleep(100);
+	a.send({ type: "termInput", data: "\x1b[3;3R" });
+	expect(await a.waitText("^[[3;3R")).toBe(true);
+	expect(a.text()).toContain("^[[1;1R");
+	expect(a.text()).not.toContain("^[[2;2R");
+	a.send({ type: "termKill" });
+	await a.waitFor((m) => m.type === "termExit");
+	for (const s of [a, b, c]) s.sock.close();
+	await sessions.close("resp3");
+});
+
 test("server.stop kills the shells", async () => {
 	const a = await connect("main");
 	const pid = await shellPid(a);
@@ -318,3 +381,4 @@ test("server.stop kills the shells", async () => {
 	for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(10);
 	expect(alive(pid)).toBe(false);
 });
+
