@@ -7,22 +7,30 @@ import { sep } from "node:path";
 import type { DirListing, PeerWaitResult, SessionSummary } from "@get-ouroboros/ouroboros-protocol/types";
 import { listDirs, resolveWorkspace } from "./workspace.ts";
 
+/** Who a session belongs to when one server serves several users: an opaque user id. */
+export type Principal = string;
+
 export interface ManagedSession {
 	id: string;
 	session: Session;
+	/** The user the session belongs to; undefined in single-user use (seen by everyone, as no principal is asked for). */
+	owner?: string;
 }
 
 /** Builds a session with the given id; `peers` is its SessionOptions.peers, `cwd` its directory (default: the builder's),
- *  `fork` what it starts from when it is a fork of another session (see SessionManager.fork). */
-export type SessionBuilder = (id: string, peers: () => string | undefined, cwd?: string, fork?: SessionFork) => Session;
+ *  `fork` what it starts from when it is a fork of another session (see SessionManager.fork), `owner` the user it is for
+ *  (undefined in single-user use). */
+export type SessionBuilder = (id: string, peers: () => string | undefined, cwd?: string, fork?: SessionFork, owner?: Principal) => Session;
 
 /** removed carries the closed session's cwd, since the session is no longer in the manager when it is emitted. */
-export type ManagerEvent = { type: "added" | "changed"; id: string } | { type: "removed"; id: string; cwd: string };
+export type ManagerEvent = { type: "added" | "changed"; id: string; owner?: string } | { type: "removed"; id: string; cwd: string; owner?: string };
 
 export class SessionManager {
 	private entries = new Map<string, ManagedSession & { unsub: () => void }>();
 	private listeners = new Set<(e: ManagerEvent) => void>();
+	/** Folders of unowned sessions (seeded by the constructor); owned sessions' folders are in ownerFolders. */
 	private seenFolders = new Set<string>();
+	private ownerFolders = new Map<string, Set<string>>();
 	/** Ids whose agent is inside waitForPeers -> the place in line (from waitSeq) its waits share, and the session ids
 	 *  each pending wait is for (one set per wait; the count of pending waits is their number). */
 	private waiting = new Map<string, { ticket: number; waits: Set<Set<string>> }>();
@@ -48,35 +56,47 @@ export class SessionManager {
 		}
 	}
 
-	/** Adds a session built by `build` (default: the manager's builder) under `id`. */
-	add(id: string, build: SessionBuilder | undefined = this.build, cwd?: string, fork?: SessionFork): ManagedSession {
+	/** Adds a session built by `build` (default: the manager's builder) under `id`, owned by `owner` when given. */
+	add(id: string, build: SessionBuilder | undefined = this.build, cwd?: string, fork?: SessionFork, owner?: string): ManagedSession {
 		if (!build) throw new Error("New sessions are not available.");
 		if (this.entries.has(id)) throw new Error(`Session ${id} already exists.`);
-		const session = build(id, () => this.peerNote(id), cwd, fork);
+		const session = build(id, () => this.peerNote(id), cwd, fork, owner);
 		let key = this.keyOf(id, session);
 		const unsub = session.subscribe((e) => {
 			if (e.type !== "state" && e.type !== "permission" && e.type !== "question" && e.type !== "permission-resolved" && e.type !== "question-resolved") return;
 			const next = this.keyOf(id, session);
 			if (next === key) return;
 			key = next;
-			this.emit({ type: "changed", id });
+			this.emit({ type: "changed", id, owner });
 		});
-		const entry = { id, session, unsub };
+		const entry = { id, session, unsub, ...(owner !== undefined && { owner }) };
 		this.entries.set(id, entry);
-		this.seenFolders.add(session.cwd);
-		this.emit({ type: "added", id });
+		if (owner === undefined) this.seenFolders.add(session.cwd);
+		else {
+			const set = this.ownerFolders.get(owner) ?? new Set<string>();
+			set.add(session.cwd);
+			this.ownerFolders.set(owner, set);
+		}
+		this.emit({ type: "added", id, owner });
 		return entry;
 	}
 
-	/** The folders (absolute paths) that have had a session, oldest first. Closing sessions never removes one. */
-	folders(): string[] {
-		return [...this.seenFolders];
+	/** The folders (absolute paths) that have had a session, oldest first. Closing sessions never removes one. With a
+	 *  principal: only the folders their sessions used. Without: every folder (the unowned ones first). */
+	folders(principal?: Principal): string[] {
+		if (principal !== undefined) return [...(this.ownerFolders.get(principal) ?? [])];
+		return [...new Set([...this.seenFolders, ...[...this.ownerFolders.values()].flatMap((f) => [...f])])];
+	}
+
+	/** The owner of session `id`, if it has one (undefined too for an unknown id). */
+	ownerOf(id: string): string | undefined {
+		return this.entries.get(id)?.owner;
 	}
 
 	/** A new session in `path` (inside the root, absolute or relative to it), or the builder's default directory. */
-	create(path?: string): ManagedSession {
-		if (path === undefined) return this.add(this.newId());
-		return this.add(this.newId(), undefined, resolveWorkspace(this.requireRoot(), path).cwd);
+	create(path?: string, owner?: Principal): ManagedSession {
+		if (path === undefined) return this.add(this.newId(), undefined, undefined, undefined, owner);
+		return this.add(this.newId(), undefined, resolveWorkspace(this.requireRoot(), path).cwd, undefined, owner);
 	}
 
 	/** A new session in session `id`'s directory, built from its forkSource(): same models, efforts and loop settings,
@@ -85,7 +105,7 @@ export class SessionManager {
 		const src = this.entries.get(id);
 		if (!src) throw new Error(`No session ${id}.`);
 		const fork = await src.session.forkSource();
-		return { ...this.add(this.newId(), undefined, src.session.cwd, fork), ...(fork.note && { note: fork.note }) };
+		return { ...this.add(this.newId(), undefined, src.session.cwd, fork, src.owner), ...(fork.note && { note: fork.note }) };
 	}
 
 	/** The subdirectories of `path` inside the root. */
@@ -98,34 +118,39 @@ export class SessionManager {
 		return this.root;
 	}
 
-	/** The session with `id`, or the first one when it is missing or unknown. */
-	get(id?: string | null): ManagedSession {
-		const e = (id && this.entries.get(id)) || this.entries.values().next().value;
+	/** The session with `id`, or the first one when it is missing or unknown. With a principal, only their sessions
+	 *  count: another user's id falls back to their first session, and having none throws. */
+	get(id?: string | null, principal?: Principal): ManagedSession {
+		const mine = (e: ManagedSession | undefined) => (e && (principal === undefined || e.owner === principal) ? e : undefined);
+		const e = (id ? mine(this.entries.get(id)) : undefined) ?? this.all(principal)[0];
 		if (!e) throw new Error("No sessions.");
 		return e;
 	}
 
-	all(): ManagedSession[] {
-		return [...this.entries.values()];
+	/** Every session, or only `principal`'s. */
+	all(principal?: Principal): ManagedSession[] {
+		const all = [...this.entries.values()];
+		return principal === undefined ? all : all.filter((e) => e.owner === principal);
 	}
 
 	get busy(): boolean {
 		return this.all().some((e) => e.session.busy);
 	}
 
-	list(): SessionSummary[] {
-		return this.all().map(({ id, session }) => ({ id, ...session.summary(), ...(this.waiting.has(id) && { peerWait: true as const }) }));
+	list(principal?: Principal): SessionSummary[] {
+		return this.all(principal).map(({ id, session }) => ({ id, ...session.summary(), ...(this.waiting.has(id) && { peerWait: true as const }) }));
 	}
 
 	/** Closes a session's backends and drops it. Closing the last one first opens a fresh, empty session in its
-	 *  directory, so there is always one to show. */
-	async close(id: string): Promise<ManagedSession> {
+	 *  directory, so there is always one to show; "last" is among the sessions with the same owner. With a principal,
+	 *  a session they don't own is not found. */
+	async close(id: string, principal?: Principal): Promise<ManagedSession> {
 		const e = this.entries.get(id);
-		if (!e) throw new Error(`No session ${id}.`);
-		if (this.entries.size === 1) this.add(this.newId(), undefined, e.session.cwd);
+		if (!e || (principal !== undefined && e.owner !== principal)) throw new Error(`No session ${id}.`);
+		if (this.all().filter((x) => x.owner === e.owner).length === 1) this.add(this.newId(), undefined, e.session.cwd, undefined, e.owner);
 		this.entries.delete(id);
 		e.unsub();
-		this.emit({ type: "removed", id, cwd: e.session.cwd });
+		this.emit({ type: "removed", id, cwd: e.session.cwd, owner: e.owner });
 		await e.session.close();
 		return e;
 	}
@@ -144,7 +169,7 @@ export class SessionManager {
 		const self = this.entries.get(id);
 		if (!self) return undefined;
 		const cwd = self.session.cwd;
-		const peers = this.all().filter((e) => e.id !== id && overlaps(e.session.cwd, cwd) && (e.session.busy || e.session.title || e.session.lastTask));
+		const peers = this.all().filter((e) => e.id !== id && e.owner === self.owner && overlaps(e.session.cwd, cwd) && (e.session.busy || e.session.title || e.session.lastTask));
 		if (!peers.length) return undefined;
 		const same = peers.every((e) => e.session.cwd === cwd);
 		const lines = peers.map(
@@ -175,11 +200,13 @@ export class SessionManager {
 			} catch {}
 		};
 		if (signal.aborted) return Promise.resolve({ ended: "aborted", ...none });
-		const cwd = this.entries.get(id)?.session.cwd;
-		if (cwd === undefined) return Promise.resolve({ ended: "idle", ...none });
+		const self = this.entries.get(id);
+		if (!self) return Promise.resolve({ ended: "idle", ...none });
+		const { cwd } = self.session;
+		const { owner } = self;
 		let targets: Set<string>;
 		try {
-			targets = this.matchPeers(id, cwd, sessions);
+			targets = this.matchPeers(id, cwd, sessions, owner);
 		} catch (e) {
 			return Promise.reject(e);
 		}
@@ -215,7 +242,7 @@ export class SessionManager {
 				// The last of its waits: the session's sidebar entry stops showing it waiting (emit rechecks the others). A
 				// closed session has no entry left to change.
 				this.waiting.delete(id);
-				if (this.entries.has(id)) this.emit({ type: "changed", id });
+				if (this.entries.has(id)) this.emit({ type: "changed", id, owner });
 				else this.recheckWaits();
 			};
 			const sent = start.blocking.map(label);
@@ -239,14 +266,14 @@ export class SessionManager {
 			// This session now counts as waiting, which may be what an earlier wait was held up by. Its first wait also
 			// changes its sidebar entry (emit rechecks the waits too).
 			if (entry) this.recheckWaits();
-			else this.emit({ type: "changed", id });
+			else this.emit({ type: "changed", id, owner });
 		});
 	}
 
 	/** The ids in `ids` (trimmed, deduped), which must belong to other sessions in directories overlapping `cwd` (busy
 	 *  or idle). Throws on an unknown id (also this session's own or a non-overlapping one) or an empty list. */
-	private matchPeers(id: string, cwd: string, ids: string[]): Set<string> {
-		const candidates = this.all().filter((e) => e.id !== id && overlaps(e.session.cwd, cwd));
+	private matchPeers(id: string, cwd: string, ids: string[], owner: string | undefined): Set<string> {
+		const candidates = this.all().filter((e) => e.id !== id && e.owner === owner && overlaps(e.session.cwd, cwd));
 		const list = () =>
 			candidates.length
 				? `Sessions in this directory or overlapping ones: ${candidates.map((e) => peerLabel(e.session, cwd, undefined, e.id)).join(", ")}.`

@@ -754,3 +754,74 @@ test("a parallel second wait of the earliest waiter skips its cycle without rele
 	await Promise.all(runs);
 	await m.closeAll();
 });
+
+test("owners: list, all, get, folders and ownerOf only show a principal's own sessions", () => {
+	const root = mkdtempSync(join(tmpdir(), "ouro-owners-"));
+	mkdirSync(join(root, "x"));
+	mkdirSync(join(root, "y"));
+	try {
+		let n = 0;
+		const m = new SessionManager((id, peers, cwd = root) => peerSession(id, peers, cwd, `ow-${id}`), () => `o${++n}`, root);
+		const u1 = m.create("x", "u1");
+		const u2 = m.create("y", "u2");
+		const plain = m.create();
+		expect(m.ownerOf(u1.id)).toBe("u1");
+		expect(m.ownerOf(plain.id)).toBeUndefined();
+		expect(m.list("u1").map((s) => s.id)).toEqual([u1.id]);
+		expect(m.all("u2").map((s) => s.id)).toEqual([u2.id]);
+		expect(m.list().map((s) => s.id)).toEqual([u1.id, u2.id, plain.id]);
+		expect(m.get(u2.id, "u1").id).toBe(u1.id);
+		expect(m.get(u2.id, "u2").id).toBe(u2.id);
+		expect(m.get(u2.id).id).toBe(u2.id);
+		expect(() => m.get(undefined, "nobody")).toThrow("No sessions.");
+		expect(m.folders("u1")).toEqual([join(root, "x")]);
+		expect(m.folders("u2")).toEqual([join(root, "y")]);
+		expect(m.folders("nobody")).toEqual([]);
+		expect(m.folders()).toEqual(expect.arrayContaining([join(root, "x"), join(root, "y"), root]));
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("owners: close is per owner, and a fork keeps its source's owner", async () => {
+	let n = 0;
+	const m = new SessionManager((id, peers, cwd = "/w/repo") => peerSession(id, peers, cwd, `oc-${id}`), () => `c${++n}`);
+	const a = m.add("a", undefined, "/w/a", undefined, "u1");
+	m.add("b", undefined, "/w/b", undefined, "u2");
+	await expect(m.close("a", "u2")).rejects.toThrow("No session a.");
+	await expect(m.close("a", "nobody")).rejects.toThrow("No session a.");
+	// u1's last session closes: a fresh one opens for u1 in its directory; u2's is untouched
+	await m.close("a", "u1");
+	expect(m.list("u1")).toHaveLength(1);
+	expect(m.get(undefined, "u1").id).not.toBe("a");
+	expect(m.get(undefined, "u1").session.cwd).toBe("/w/a");
+	expect(m.ownerOf(m.get(undefined, "u1").id)).toBe("u1");
+	expect(m.list("u2").map((s) => s.id)).toEqual(["b"]);
+	const fork = await m.fork("b");
+	expect(m.ownerOf(fork.id)).toBe("u2");
+	expect(m.list("u1")).toHaveLength(1);
+	expect(a.owner).toBe("u1");
+	const events: any[] = [];
+	m.subscribe((e) => events.push(e));
+	await m.close("b", "u2");
+	expect(events.find((e) => e.type === "removed")).toMatchObject({ id: "b", owner: "u2" });
+	await m.closeAll();
+});
+
+test("owners: peer notes and waitForPeers never cross owners", async () => {
+	const m = new SessionManager((id, peers, cwd = "/w/repo") => peerSession(id, peers, cwd, `op-${id}`));
+	const a = m.add("a", undefined, "/w/repo", undefined, "u1");
+	const b = m.add("b", undefined, "/w/repo", undefined, "u2");
+	const c = m.add("c", undefined, "/w/repo", undefined, "u1");
+	await a.session.chat("builder", "secret task of one");
+	await b.session.chat("builder", "task of two");
+	await c.session.chat("builder", "task of three");
+	await Bun.sleep(10);
+	const noteC = m.peerNote("c")!;
+	expect(noteC).toContain("secret task of one");
+	expect(noteC).not.toContain("task of two");
+	expect(m.peerNote("b")).toBeUndefined();
+	await expect(m.waitForPeers("c", ["b"], 100, new AbortController().signal)).rejects.toThrow('No session with id "b"');
+	expect((await m.waitForPeers("c", ["a"], 100, new AbortController().signal)).ended).toBe("idle");
+	await m.closeAll();
+});
