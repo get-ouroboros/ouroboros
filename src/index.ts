@@ -43,6 +43,7 @@ import { join } from "node:path";
 import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
+import { keyPresses } from "./keys.ts";
 import { isCompiled, PACKAGE_VERSION, REPO, VERSION } from "./version.ts";
 
 function fail(msg: string): never {
@@ -497,13 +498,8 @@ if (keys) {
 	process.stdin.resume();
 }
 
-// A terminal escape sequence: CSI (arrows, F-keys with modifiers, cursor reports), SS3 (F1–F4) or Alt+key. Its
-// last character may be a bound key (F3 is "\x1bOR"), so these are dropped before matching. Ctrl+C/D are kept.
-// oxlint-disable-next-line no-control-regex
-const ESCAPE_SEQUENCE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|O[@-~]|[^\x03\x04])/g;
-
 function onKey(data: string) {
-	for (const raw of data.replace(ESCAPE_SEQUENCE, "")) {
+	for (const raw of keyPresses(data)) {
 		const key = raw.toLowerCase();
 		if (key === "\x03" || key === "\x04") void quit();
 		else if (quitting) continue;
