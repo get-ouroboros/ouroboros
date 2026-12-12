@@ -259,10 +259,21 @@ function fillRow(row: HTMLDetailsElement, t: BackgroundTask) {
 	const body = q(css.body);
 	body.replaceChildren();
 	if (t.command) body.append(copyable(css.command!, t.command, "Copy command"));
-	if (t.summary) body.append(el("p", css.summary, t.summary));
+	const summary = shownSummary(t);
+	if (summary) body.append(el("p", css.summary, summary));
 	if (t.output) body.append(copyable(css.output!, t.output, "Copy output"));
 	if (t.detached && t.status === "running") body.append(el("p", css.hint, "Runs in agy's background; it keeps going after the turn ends."));
-	if (!t.summary && !t.output) body.append(el("span", css.empty, t.status === "running" ? "Running…" : `${statusText(t)}; no output.`));
+	if (!summary && !t.output) body.append(el("span", css.empty, t.status === "running" ? "Running…" : `${statusText(t)}; no output.`));
+}
+
+/** The task's summary without the command it repeats: the SDK says `Background command "<command>" completed
+ *  (exit code 0)`, and the command (often many lines) is already shown above it. */
+function shownSummary(t: BackgroundTask): string | undefined {
+	const s = t.summary?.trim();
+	if (!s || !t.command) return s || undefined;
+	const quoted = [`"${t.command}"`, `"${t.command.trim()}"`].find((q) => s.includes(q));
+	if (!quoted) return s;
+	return s.replace(quoted, "").replace(/ {2,}/g, " ").trim() || undefined;
 }
 
 function renderRow(role: Role, s: Strip, id: string) {

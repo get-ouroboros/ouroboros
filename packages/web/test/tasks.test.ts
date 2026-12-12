@@ -303,3 +303,37 @@ describe("background task strip and chat cards", () => {
 		expect(stripOf(p).hidden).toBe(true);
 	});
 });
+
+describe("a finished shell task's summary", () => {
+	const card = (over: Partial<BackgroundTask>) => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task(), place);
+		taskEvent(p, task({ status: "completed", endedAt: 6000, ...over }), place);
+		return placed[0]!;
+	};
+	const summaryOf = (over: Partial<BackgroundTask>) => card(over).querySelector(".summary")?.textContent;
+
+	test("drops the command the SDK's summary repeats", () => {
+		const command = "cd /x && cat > a.swift <<'EOF'\nimport SwiftUI\nEOF";
+		expect(summaryOf({ command, summary: `Background command "${command}" completed (exit code 0)` })).toBe("Background command completed (exit code 0)");
+		expect(summaryOf({ command, summary: `Background command "${command}" failed with exit code 1` })).toBe("Background command failed with exit code 1");
+	});
+
+	test("matches a command that ends in a newline", () => {
+		const command = "cat > a.swift <<'EOF'\nimport SwiftUI\nEOF\n";
+		expect(summaryOf({ command, summary: `Background command "${command}" completed (exit code 0)` })).toBe("Background command completed (exit code 0)");
+	});
+
+	test("leaves a summary alone when the command only appears inside its words", () => {
+		expect(summaryOf({ command: "sh", summary: "Using Bash" })).toBe("Using Bash");
+		expect(summaryOf({ command: "ed", summary: "Stopped by an agy restart" })).toBe("Stopped by an agy restart");
+		expect(summaryOf({ command: "build", summary: "Watching the build" })).toBe("Watching the build");
+	});
+
+	test("a summary that is only the quoted command falls back to the no-output note", () => {
+		const c = card({ command: "ls", summary: '"ls"' });
+		expect(c.querySelector(".summary")).toBeNull();
+		expect(c.querySelector(".empty")!.textContent).toBe("Completed; no output.");
+	});
+});
