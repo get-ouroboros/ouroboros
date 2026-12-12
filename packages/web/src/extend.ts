@@ -14,6 +14,10 @@
 //   onServerMessage<WorkspaceMessage>("workspace", (m) => renderWorkspace(ws.body, m));
 //   onState((state) => (runButton.disabled = state.busy));
 //   const files = await request<FilesMessage>({ type: "listFiles" }); // resolves with the reply echoing its id
+//
+// Your own drop area inside a pane: give the element a `data-drop-target` attribute. The pane's file drop zone then
+// ignores dragover and drop events inside it (no pane highlight, nothing attached) and your handlers (which call
+// preventDefault themselves, and may stopPropagation) take over. Dropping elsewhere in a pane attaches the files to its composer as usual.
 
 import type { SessionState } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";

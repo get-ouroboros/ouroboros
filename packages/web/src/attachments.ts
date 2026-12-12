@@ -1,6 +1,12 @@
 // Attachments for a composer: paperclip button, paste and drag-and-drop onto its chat pane, image thumbnails and file
 // chips with remove buttons. Images go to the model as images; other files are saved by the server and their paths
 // are given to the agent.
+//
+// An embedding app can keep its own drop area inside a pane: mark the element (or an ancestor of what is dropped on)
+// with a `data-drop-target` attribute. The pane's drop zone then ignores dragover and drop events inside it (no
+// highlight, no preventDefault, nothing attached), so the element's own handlers decide. The highlight is cleared
+// in the capture phase, so the element's handlers may stopPropagation. Those handlers call
+// preventDefault themselves; guardPageDrops runs later (window, bubbling) and leaves handled events alone.
 
 import {
 	type FileAttachment,
@@ -16,6 +22,7 @@ import {
 import s from "./composer.module.css";
 import { flash, token } from "./connection.ts";
 import { el, icon, ui } from "./dom.ts";
+import { inNestedDropTarget } from "./dropTarget.ts";
 
 /** What a message carries besides its text; empty lists are left out. */
 export interface Taken {
@@ -155,7 +162,13 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 		form.classList.toggle(s.dragging, on);
 		zone.classList.toggle(s.paneDragging, on);
 	};
+	const nested = (ev: Event) => inNestedDropTarget(zone, ev.target);
+	// A nested handler may stopPropagation, so the pane's bubble listeners would never see the event and the highlight
+	// would stay on: clear it in the capture phase (nothing is stopped or prevented here).
+	for (const type of ["dragover", "drop"] as const) zone.addEventListener(type, (ev) => nested(ev) && dragging(false), true);
 	zone.addEventListener("dragover", (ev) => {
+		// Already cleared in the capture phase; no preventDefault, so the nested element decides.
+		if (nested(ev)) return;
 		if (!hasFiles(ev) || input.disabled) return;
 		ev.preventDefault();
 		ev.dataTransfer!.dropEffect = "copy";
@@ -166,6 +179,7 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 	});
 	zone.addEventListener("drop", (ev) => {
 		dragging(false);
+		if (nested(ev)) return;
 		if (!hasFiles(ev) || input.disabled) return;
 		ev.preventDefault();
 		add([...ev.dataTransfer!.files]);
