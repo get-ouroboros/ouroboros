@@ -1027,7 +1027,10 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		case "sendNow":
 			return session.sendNow(m.role);
 		case "edit":
-			return session.edit(m.role, String(m.mid ?? ""), String(m.text ?? ""), editDrop(m.drop));
+			return session.edit(m.role, String(m.mid ?? ""), String(m.text ?? ""), editDrop(m.drop), {
+				...(typeof m.spec === "string" && m.spec.trim() && { spec: m.spec }),
+				...(m.effort !== undefined && { effort: m.effort }),
+			});
 		case "cancelSteer":
 			return session.cancelSteer(m.role, String(m.id ?? ""));
 		case "cancelWakeup":

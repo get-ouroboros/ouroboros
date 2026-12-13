@@ -72,6 +72,38 @@ test("editing a chat message rewinds the agent and the role's transcript, then s
 	expect(session.history().some((e) => e.type === "rewound")).toBe(false);
 });
 
+test("an edit can switch the role's model and effort once rewound, before sending the new text", async () => {
+	const { session, builder } = setup();
+	await session.chat("builder", "one");
+	const one = session.history().find((e) => e.type === "user" && e.text === "one") as { mid: string };
+
+	await session.edit("builder", one.mid, "ONE", undefined, { spec: "claude:sonnet", effort: "low" });
+
+	expect(builder.rewinds).toEqual(["0"]);
+	expect(builder.getModel()).toBe("sonnet");
+	expect(builder.getEffort()).toBe("low");
+	expect(builder.prompts).toEqual(["ONE"]);
+	expect(users(session.history())).toEqual(["builder:ONE"]);
+});
+
+test("an edit with an unknown spec or effort is refused before anything is rewound", async () => {
+	const { session, builder } = setup(false, {
+		parseSpec: (spec) => {
+			const [kind, model] = spec.split(":") as [BackendKind, string];
+			if (kind !== "claude" && kind !== "agy") throw new Error(`Unknown backend "${kind}".`);
+			return { kind, model };
+		},
+	});
+	await session.chat("builder", "one");
+	const one = session.history().find((e) => e.type === "user" && e.text === "one") as { mid: string };
+
+	await expect(session.edit("builder", one.mid, "ONE", undefined, { spec: "foo:bar" })).rejects.toThrow("Unknown backend");
+	await expect(session.edit("builder", one.mid, "ONE", undefined, { effort: "huge" as never })).rejects.toThrow("Unknown effort");
+
+	expect(builder.rewinds).toEqual([]);
+	expect(users(session.history())).toEqual(["builder:one"]);
+});
+
 test("editing is refused while the role works, and for messages without a checkpoint", async () => {
 	const { session, builder, simplifier } = setup();
 	await session.chat("simplifier", "s");

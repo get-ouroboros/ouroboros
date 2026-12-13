@@ -554,7 +554,7 @@ export type ClientMessage = { id?: string } & (
 	 *  rewound to just before it, then text is sent as the next turn. The role must be idle.
 	 *  The message's images and files are sent again, except those listed in drop (indices into its images / files);
 	 *  absent keeps them all. Text may be empty when an attachment remains. */
-	| { type: "edit"; role: Role; mid: string; text: string; drop?: { images?: number[]; files?: number[] } }
+	| { type: "edit"; role: Role; mid: string; text: string; drop?: { images?: number[]; files?: number[] }; spec?: string; effort?: Effort }
 	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
 	| { type: "cancelSteer"; role: Role; id: string }
 	/** Cancel the role's pending wakeup (RoleState.wakeup), if any. */

@@ -916,12 +916,7 @@ export class Session {
 		if (with_?.research && role !== this.primary) throw new Error(`/research works in the ${this.primary}'s composer only.`);
 		if (with_?.research && parseTagCommand(text)) throw new Error("/tag is unavailable in research mode.");
 		const tag = this.checkTag(role, text, !!(images || pending));
-		if (with_?.spec !== undefined || with_?.effort !== undefined) {
-			this.assertIdle(role);
-			const b = this.backends[role]!;
-			if (with_.spec !== undefined && with_.spec.trim() !== `${b.kind}:${b.getModel()}`) await this.setModel(role, with_.spec);
-			if (with_.effort !== undefined && with_.effort !== this.backends[role]!.getEffort()) await this.setEffort(role, with_.effort);
-		}
+		if (with_?.spec !== undefined || with_?.effort !== undefined) await this.switchTo(role, with_);
 		if (with_?.research) this.setResearch(true);
 		const reset = this.resetIfCommand(role, text, !!(images || pending));
 		if (reset) return reset;
@@ -942,6 +937,14 @@ export class Session {
 		}
 		if (role === this.primary && !with_?.hidden) this.requestTitle(text, images);
 		await this.chatTurn(role, withFileNote(text, files), images);
+	}
+
+	/** Switches an idle role to a model spec and/or effort (each only when it differs from what it runs now). */
+	private async switchTo(role: Role, to: { spec?: string; effort?: Effort }): Promise<void> {
+		this.assertIdle(role);
+		const b = this.backends[role]!;
+		if (to.spec !== undefined && to.spec.trim() !== `${b.kind}:${b.getModel()}`) await this.setModel(role, to.spec);
+		if (to.effort !== undefined && to.effort !== this.backends[role]!.getEffort()) await this.setEffort(role, to.effort);
 	}
 
 	/** Shows the user's chat message. It can be edited later when the role's backend can rewind: note where the
@@ -1033,10 +1036,15 @@ export class Session {
 	 * the original images and files, except those listed in drop: indices into the message's images / files to leave
 	 * out; invalid ones are ignored). Text may be empty when an attachment remains, as for chat(). A message that started a loop reruns the loop with the new text instead of
 	 * sending a plain chat turn. The role must be idle: rewinding a conversation the agent is still writing to would race it.
+	 * with: a model spec and/or effort to switch the role to once rewound (an edit with other settings), before the new
+	 * text is sent or the loop rerun.
 	 */
-	async edit(role: Role, mid: string, text: string, drop?: { images?: number[]; files?: number[] }): Promise<void> {
+	async edit(role: Role, mid: string, text: string, drop?: { images?: number[]; files?: number[] }, with_?: { spec?: string; effort?: Effort }): Promise<void> {
 		this.assertPane(role);
 		this.assertIdle(role);
+		// A spec or effort that setModel / setEffort would refuse once rewound is refused first.
+		if (with_?.spec !== undefined) this.o.parseSpec(with_.spec.trim());
+		if (with_?.effort !== undefined && !EFFORTS.includes(with_.effort)) throw new Error(`Unknown effort "${with_.effort}".`);
 		const old = this.log.find((e) => e.type === "user" && e.source === "chat" && e.role === role && e.mid === mid);
 		if (old?.type !== "user" || old.source !== "chat" || !old.checkpoint) throw new Error("That message can no longer be edited.");
 		const keepImages = without(old.images, drop?.images);
@@ -1137,8 +1145,11 @@ export class Session {
 		for (const fn of this.listeners) fn(rewound);
 		this.emitState();
 		for (const [r, why] of failed) this.emit({ type: "info", role: r, text: `The ${r}'s part in the edited loop stays: ${why}` });
-		if (rerun) return this.beginLoop(text.trim(), images, keepFiles);
-		await this.chat(role, text, images, old.hidden ? { hidden: true } : undefined, keepFiles);
+		if (rerun) {
+			if (with_?.spec !== undefined || with_?.effort !== undefined) await this.switchTo(role, with_);
+			return this.beginLoop(text.trim(), images, keepFiles);
+		}
+		await this.chat(role, text, images, { ...with_, ...(old.hidden && { hidden: true }) }, keepFiles);
 	}
 
 	/** A logged message's images as a backend takes them: those a restored transcript holds by ref (data "") are read
