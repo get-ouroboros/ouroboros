@@ -1199,7 +1199,7 @@ export function renderPanes() {
 		p.input.placeholder = placeholder(role, busy, inLoop);
 		p.send.disabled = !online;
 		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-edit-send]")) btn.disabled = p.send.disabled;
-		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-resend]")) btn.disabled = resendLocked(role);
+		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-resend], [data-retry]")) btn.disabled = resendLocked(role);
 		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
 		// The loop's simplifier can change model between its turns.
 		p.picker.disabled = !online || busy || (role !== "simplifier" && inLoop) || !!p.viewing;

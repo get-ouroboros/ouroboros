@@ -2,6 +2,7 @@
 
 import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, turnOk, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
+import { confirmDialog } from "./confirm.ts";
 import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl, type Taken } from "./attachments.ts";
 import { type AgentCard, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
@@ -677,10 +678,24 @@ function replyMessage(id: string, text: string): HTMLElement {
 	return enter(node);
 }
 
-/** Hover actions under a message: Copy (its raw markdown; left out without text) and, for the user's messages, Edit (in place). */
-function msgActions(text: (() => string) | undefined, onEdit?: (edit: HTMLButtonElement) => void, onResend?: (resend: HTMLButtonElement) => void): HTMLElement {
+/** Hover actions under a message: Copy (its raw markdown; left out without text) and, for the user's messages, Retry, Edit (in place) and Resend. */
+function msgActions(
+	text: (() => string) | undefined,
+	onEdit?: (edit: HTMLButtonElement) => void,
+	onResend?: (resend: HTMLButtonElement) => void,
+	onRetry?: (retry: HTMLButtonElement, ev: MouseEvent) => void,
+): HTMLElement {
 	const bar = el("div", css.msgActions);
 	if (text) bar.append(copyButton(css.msgAction!, "Copy message", text));
+	if (onRetry) {
+		const retry = bar.appendChild(el("button", css.msgAction));
+		retry.type = "button";
+		retry.title = "Retry: take back the reply and send this message again";
+		retry.setAttribute("aria-label", "Retry message");
+		retry.dataset.retry = "";
+		retry.append(icon({ d: "M2.5 8a5.5 5.5 0 1 0 1.6-3.9M3.5 1.5v3h3" }));
+		retry.addEventListener("click", (ev) => onRetry(retry, ev));
+	}
 	if (onEdit) {
 		const edit = bar.appendChild(el("button", css.msgAction));
 		edit.type = "button";
@@ -1035,6 +1050,33 @@ function editInline(role: Role, text: string, bubble: HTMLElement | undefined, a
 	input.setSelectionRange(input.value.length, input.value.length);
 }
 
+/**
+ * Retry a chat message the server can rewind to: the same edit as an unchanged Edit and Send (the agent goes back to
+ * just before the message, which is sent again with its attachments). When later messages may go with the reply, a
+ * confirm says so first (Shift+click skips it): any user message after it in its pane (chats, steers, answers,
+ * reviews) or, for a message that started a loop (which also rewinds the other loop panes), any user message in
+ * another pane. The button stays disabled from the click until the next state re-enables it, so a second click
+ * can't send a second edit racing the first.
+ */
+async function retryMessage(role: Role, mid: string, text: string, loop: boolean, wrap: HTMLElement, btn: HTMLButtonElement, ev: MouseEvent) {
+	if (btn.disabled) return;
+	if (resendLocked(role)) return flash("Stop the running turn before retrying a message.");
+	const user = `.${css.userWrap}`;
+	let later = wrap.nextElementSibling;
+	while (later && !later.matches(user) && !later.querySelector(user)) later = later.nextElementSibling;
+	const elsewhere = loop && paneRoles().some((r) => r !== role && !!panes[r]?.log.querySelector(user));
+	btn.disabled = true;
+	if ((later || elsewhere) && !ev.shiftKey) {
+		const yes = await confirmDialog({ title: "Retry this message?", body: "The messages and replies after it will be removed.", confirmLabel: "Retry" });
+		// The page may have moved on (another session, a rewind, a turn started) while asking.
+		if (!yes || !wrap.isConnected || resendLocked(role)) {
+			btn.disabled = resendLocked(role);
+			return;
+		}
+	}
+	if (!send({ type: "edit", role, mid, text })) btn.disabled = resendLocked(role);
+}
+
 /** Toggle the resend card under a message's actions; it closes on send, Cancel, Escape or a click outside. */
 function openResend(role: Role, text: string, attachments: Taken, actions: HTMLElement, btn: HTMLButtonElement) {
 	const open = actions.nextElementSibling;
@@ -1230,8 +1272,10 @@ function userMessage(e: UserEvent): HTMLElement {
 		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
 		// A review's instructions are not editable: an edit would send a plain chat, not rerun the review.
 		const onEdit = e.source === "review" ? undefined : (edit: HTMLButtonElement) => editInline(e.role, e.text, bubble, actions, edit, rewind);
-		const actions = msgActions(e.text ? () => e.text : undefined, onEdit, resend);
-		if (resend) actions.querySelector<HTMLButtonElement>("[data-resend]")!.disabled = resendLocked(e.role);
+		const loop = e.source === "chat" && !!e.loop;
+		const retry = mid ? (btn: HTMLButtonElement, ev: MouseEvent) => void retryMessage(e.role, mid, e.text, loop, wrap, btn, ev) : undefined;
+		const actions = msgActions(e.text ? () => e.text : undefined, onEdit, resend, retry);
+		for (const btn of actions.querySelectorAll<HTMLButtonElement>("[data-resend], [data-retry]")) btn.disabled = resendLocked(e.role);
 		const when = timeLabel(e.ts);
 		if (when) actions.append(when);
 		if (bubble) wrap.append(bubble);
