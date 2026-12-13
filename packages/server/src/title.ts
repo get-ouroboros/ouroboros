@@ -3,6 +3,7 @@
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ImageAttachment } from "@get-ouroboros/ouroboros-protocol/types";
 import { tmpdir } from "node:os";
+import { modelCounts, type ApiUsage } from "./api-usage.ts";
 import { claudeExecutable } from "./compiled.ts";
 
 /** The default system prompt for {@link generateTitle}. */
@@ -44,6 +45,8 @@ export interface TitleOptions {
 	cwd?: string;
 	/** Model to use; defaults to claude-haiku-5-5. */
 	model?: string;
+	/** Called once per model the title query used, with its token counts (from the result's modelUsage). A throw is ignored. */
+	onApiUsage?: (usage: ApiUsage) => void;
 }
 
 /**
@@ -53,7 +56,7 @@ export interface TitleOptions {
  * gets a title that has nothing to do with it). Images held only by ref (no data) are skipped.
  */
 export async function generateTitle(text: string, options: TitleOptions | string = {}, images?: ImageAttachment[]): Promise<string | undefined> {
-	const { prompt = TITLE_PROMPT, cwd = tmpdir(), model = "claude-haiku-5-5" } = typeof options === "string" ? { cwd: options } : options;
+	const { prompt = TITLE_PROMPT, cwd = tmpdir(), model = "claude-haiku-5-5", onApiUsage } = typeof options === "string" ? { cwd: options } : options;
 	const abort = new AbortController();
 	const shown = images?.filter((img) => img.data).slice(0, MAX_IMAGES);
 	if (!text.trim() && !shown?.length) return undefined;
@@ -76,7 +79,17 @@ export async function generateTitle(text: string, options: TitleOptions | string
 			},
 		});
 		for await (const m of q) {
-			if (m.type === "result") return m.subtype === "success" ? cleanTitle(m.result) : undefined;
+			if (m.type === "result") {
+				// A fresh, unpersisted single query: its modelUsage is exactly what it used.
+				for (const [used, c] of Object.entries(modelCounts(m.modelUsage))) {
+					try {
+						onApiUsage?.({ model: used, ...c });
+					} catch {
+						// A failing consumer must not break the title.
+					}
+				}
+				return m.subtype === "success" ? cleanTitle(m.result) : undefined;
+			}
 		}
 	} catch {
 		// fall through

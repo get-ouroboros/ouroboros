@@ -26,6 +26,7 @@ import { type SessionSuggestion, SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL, su
 import { MESSAGE_NOTE, MESSAGE_TOOL, messageHook, sessionsServer, WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook } from "./wait-tool.ts";
 import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
 import { isNarration } from "./thinking-kind.ts";
+import { ApiUsageTracker, type ApiUsage } from "../api-usage.ts";
 import { wakeupDelay, wakeupFromInput } from "../wakeup.ts";
 import { formatSeconds } from "@get-ouroboros/ouroboros-protocol/schedule";
 import { type AgentCommand, type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
@@ -198,6 +199,20 @@ const REVIEWERS_NOTE =
 /** Options for {@link ClaudeBackend}: the shared {@link BackendOptions} plus Claude-specific hooks. */
 export interface ClaudeBackendOptions extends BackendOptions {
 	/**
+	 * Called once per Claude API response the backend's queries make (the main agent's and its subagents'), with its
+	 * model and token counts: `parentId` is the Agent tool call of a subagent's response and absent for the main
+	 * agent's. A response cut off by a stop is reported with the counts known by then. A subagent's response is known
+	 * from a snapshot only (its stream is not delivered), so its output may be partial. Counts the stream does not
+	 * show (the rest of a subagent's output, the CLI's own side calls) are reported at each turn's result, per model,
+	 * as an extra call with `unattributed: true`; they come from the result's `modelUsage`, which the CLI may or may not
+	 * restore when a query resumes the session, so each query's first result infers which, from the previous totals
+	 * and the counts the responses showed (a backend constructed with `resumeSessionId` has no previous totals: its
+	 * first result reports the remainder only when it looks plausible). A turn cancelled before its result is caught
+	 * up only when the totals carry over. Not called for the idle queries (model listing and usage lookups), which
+	 * make no model calls. A throw is ignored.
+	 */
+	onApiUsage?: (usage: ApiUsage) => void;
+	/**
 	 * Adjust the Claude Agent SDK options before each query starts. `idle` is true for the queries that never run a
 	 * turn (model listing and usage lookups) and false for every turn's query (after the default options are built).
 	 * `side` is true when this backend is a /btw side chat (see {@link side}). Return the options to use; the
@@ -308,6 +323,9 @@ export class ClaudeBackend implements Backend {
 	 *  turn's cost is the difference. Undefined for a resumed session whose total at resume is unknown: its first result
 	 *  can't be split into this turn and earlier ones. */
 	private sessionCost: number | undefined = 0;
+	/** Tracks the API responses of every query for onApiUsage, and the session's cumulative token counts the way
+	 *  {@link sessionCost} tracks its cost; set when onApiUsage is. */
+	private apiUsage: ApiUsageTracker | undefined;
 	private running: { abort: AbortController; waits: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask" | "setPermissionMode">; onCancel: () => void } | undefined;
 	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(), and the session it was taken in (null:
 	 *  none yet). Dropped once the session changes otherwise (reset, rewind), so it never lands in another one. */
@@ -343,6 +361,7 @@ export class ClaudeBackend implements Backend {
 		if (oq) this.questions = questionTools((q) => oq.submit({ ...q, role: this.role }), (id) => oq.cancel(id));
 		this.sessionId = opts.resumeSessionId;
 		this.sessionCost = opts.resumeSessionId ? opts.resumeCostUsd : 0;
+		if (opts.onApiUsage) this.apiUsage = new ApiUsageTracker((u) => this.opts.onApiUsage?.(u), !opts.resumeSessionId);
 	}
 
 	/** Turns YOLO on or off. A running query keeps the permission mode it started in, so: canUseTool allows at once
@@ -431,6 +450,7 @@ export class ClaudeBackend implements Backend {
 		let partial = "";
 		const startSession = this.sessionId;
 		const startCost = this.sessionCost;
+		const startUsage = this.apiUsage?.snapshot();
 		// The checkpoint's uuid goes on the first attempt's prompt only: a retry may land in the same session.
 		let promptId = this.nextPrompt?.session === (this.sessionId ?? null) ? this.nextPrompt.id : undefined;
 		this.nextPrompt = undefined;
@@ -466,6 +486,7 @@ export class ClaudeBackend implements Backend {
 				}
 				// Its results counted against that session: the turn's session keeps the total it had (saved again after
 				// onSessionId, which drops the saved cost with the session id).
+				if (reverted) this.apiUsage?.restore(startUsage);
 				if (reverted || this.sessionCost !== startCost) {
 					this.sessionCost = startCost;
 					if (startSession && startCost !== undefined) this.opts.onSessionCost?.(startCost);
@@ -513,7 +534,8 @@ export class ClaudeBackend implements Backend {
 		const run = { abort, waits, cancelled: false, input, q, onCancel };
 		this.running = run;
 		let costUsd: number | undefined = 0; // undefined: the cost of this turn is unknown (see sessionCost)
-
+		// This query's own share: a cancelled query still winding down never touches the next one's responses.
+		const apiUsage = this.apiUsage?.startQuery();
 		const messages = new Set<string>(); // SendMessage tool ids, shown as agent-message events rather than tool rows
 		const handbacks = new Map<string, string>(); // Agent tool id -> its subagent's SubagentHandback message
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
@@ -604,13 +626,17 @@ export class ClaudeBackend implements Backend {
 				input.consumed([...(consumed.user_message_uuids ?? []), ...(consumed.user_message_uuid ? [consumed.user_message_uuid] : [])]);
 				if (msg.session_id && msg.session_id !== this.sessionId) {
 					// A session other than the one resumed: its starting total is unknown.
-					if (this.sessionId !== undefined) this.sessionCost = undefined;
+					if (this.sessionId !== undefined) {
+						this.sessionCost = undefined;
+						this.apiUsage?.invalidate();
+					}
 					this.sessionId = msg.session_id;
 					this.opts.onSessionId?.(msg.session_id);
 				}
 				const top = !("parent_tool_use_id" in msg) || msg.parent_tool_use_id === null;
 
 				if (msg.type === "stream_event") {
+					apiUsage?.stream(msg.event, msg.parent_tool_use_id);
 					if (!top) continue;
 					const ev = msg.event;
 					if (ev.type === "message_start") {
@@ -650,6 +676,7 @@ export class ClaudeBackend implements Backend {
 						flushHeld("text");
 					}
 				} else if (msg.type === "assistant") {
+					apiUsage?.assistant(msg.message, msg.parent_tool_use_id);
 					if (top) replied = working = true;
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
 					// Only the main agent's requests fill this conversation's context; subagents have their own.
@@ -718,6 +745,7 @@ export class ClaudeBackend implements Backend {
 					}
 				} else if (msg.type === "user") {
 					const content = msg.message.content;
+					if (Array.isArray(content) && content.some((b) => b.type === "tool_result")) apiUsage?.toolResult(msg.parent_tool_use_id);
 					// A subagent's hand-back may arrive later as an injected message: attach it to its Agent call.
 					for (const t of typeof content === "string" ? [content] : content.flatMap((b) => (b.type === "text" ? [b.text] : []))) {
 						const hb = parseHandback(t);
@@ -771,6 +799,7 @@ export class ClaudeBackend implements Backend {
 					const notice = noticeFor(msg);
 					if (notice) onEvent({ type: "notice", text: notice });
 				} else if (msg.type === "result") {
+					apiUsage?.result(msg.modelUsage);
 					if (run.cancelled) break;
 					flushAllThinking();
 					flushHeld("text");
@@ -823,6 +852,7 @@ export class ClaudeBackend implements Backend {
 			throw err instanceof Error ? err : new Error(String(err));
 		} finally {
 			waits.abort();
+			apiUsage?.flush(); // responses cut off by a stop or a failure: what was known
 			if (this.running === run) this.running = undefined;
 			// A block cut off by the end of the turn: keep what it said.
 			flushAllThinking();
@@ -899,6 +929,7 @@ export class ClaudeBackend implements Backend {
 		this.nextPrompt = undefined;
 		this.opts.onSessionId?.(sessionId);
 		this.sessionCost = undefined; // the fork's total is that of an earlier point in the conversation
+		this.apiUsage?.invalidate();
 		this.contextUsed = undefined;
 	}
 
@@ -907,6 +938,7 @@ export class ClaudeBackend implements Backend {
 		this.nextPrompt = undefined;
 		this.opts.onSessionId?.(undefined);
 		this.sessionCost = 0;
+		this.apiUsage?.reset();
 		this.contextUsed = undefined;
 		this.agentCalls.clear(); // a new session has none of the old subagents
 		this.subCalls.clear();

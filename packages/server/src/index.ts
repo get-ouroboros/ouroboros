@@ -8,6 +8,7 @@ export { resolveWorkspace } from "./workspace.ts";
 export { SessionManager, type ManagedSession, type Principal, type ManagerEvent, type SessionBuilder } from "./sessions.ts";
 export { startServer, isServerAddress, isValidPort, type ServerAddress, MAX_MESSAGE_BYTES, type CustomMessage, type ServerOptions, type MessageContext, type ServerExtension, type ExtensionHost, type ExtensionHandlers, type ExtensionClient, type CspDirectives, formatCsp } from "./server.ts";
 export { createBackend, parseModelSpec, type BackendConstructor, type BackendRegistry } from "./backends/index.ts";
+export { type ApiUsage } from "./api-usage.ts";
 export { ClaudeBackend, taskNoteFor, type ClaudeBackendOptions } from "./backends/claude.ts";
 export {
 	runLoop,
