@@ -249,8 +249,10 @@ export class SessionStore {
 		this.save();
 	}
 
-	save() {
-		if (!this.started) return;
+	/** Writes the session file; before a backend session has started only with `force` (a restart reopening an
+	 *  empty session). */
+	save(force = false) {
+		if (!this.started && !force) return;
 		this.data.updatedAt = new Date().toISOString();
 		mkdirSync(this.dir, { recursive: true });
 		const file = join(this.dir, `${this.data.id}.json`);
@@ -281,12 +283,13 @@ export class SessionStore {
 		writeAtomic(join(this.dir, `${this.data.id}.archive.json`), { conversations: [...conversations, entry] });
 	}
 
-	/** Writes a pending transcript now (on exit). Nothing is written before a backend session has started. */
-	flushHistory() {
+	/** Writes a pending transcript now (on exit). Nothing is written before a backend session has started, except
+	 *  with `force` (a restart reopening an unstarted session, whose /rename or /clear must not be lost). */
+	flushHistory(force = false) {
 		clearTimeout(this.historyTimer);
 		this.historyTimer = undefined;
 		const get = this.historySource;
-		if (!get || !this.started) return;
+		if (!get || (!this.started && !force)) return;
 		this.historySource = undefined;
 		mkdirSync(this.dir, { recursive: true });
 		const h = get();

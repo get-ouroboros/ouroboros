@@ -134,6 +134,47 @@ test("SessionStore: writes only once started, round-trips through loadSaved", ()
 	expect(t.roles.simplifier!.sessionId).toBe("a-9");
 });
 
+test("SessionStore: save(true) writes a session that never started, so a restart can reopen it", () => {
+	const dir = tmp();
+	const store = new SessionStore({ id: "e1", cwd: dir, rounds: 2, roles: { builder: { spec: "claude:m" }, simplifier: { spec: "agy:g" } } }, dir);
+	store.save();
+	expect(() => loadSaved("e1", dir)).toThrow(/no saved session/);
+	store.save(true);
+	const s = loadSaved("e1", dir);
+	expect(s.roles.builder).toEqual({ spec: "claude:m" });
+	expect(s.rounds).toBe(2);
+	saveWorkspace("w1", ["e1"], dir);
+	const cfg = parseCli(["--resume", "w1"], (id) => loadSaved(id, dir), (id) => loadWorkspace(id, dir));
+	expect(cfg.resume?.id).toBe("e1");
+	expect(cfg.workspace).toBe("w1");
+});
+
+test("SessionStore: flushHistory(true) writes an unstarted session's transcript, replacing a stale one after /clear", () => {
+	const dir = tmp();
+	const store = new SessionStore({ id: "h1", cwd: dir, roles: { builder: { spec: "claude:m" } } }, dir);
+	// An empty session renamed: nothing is written until forced.
+	store.scheduleHistory(() => ({ events: [], title: "Mine", titleManual: true }));
+	store.flushHistory();
+	expect(loadHistory("h1", dir)).toBeUndefined();
+	store.flushHistory(true);
+	expect(loadHistory("h1", dir)?.title).toBe("Mine");
+	// Started, then cleared (the session id is dropped): the forced flush replaces the old transcript.
+	store.setSessionId("builder", "c-1");
+	store.scheduleHistory(() => ({ events: [{ type: "user", text: "hi" } as SessionEvent] }));
+	store.flushHistory();
+	expect(loadHistory("h1", dir)?.events).toHaveLength(1);
+	store.setSessionId("builder", undefined);
+	store.scheduleHistory(() => ({ events: [] }));
+	store.flushHistory();
+	expect(loadHistory("h1", dir)?.events).toHaveLength(1);
+	store.flushHistory(true);
+	expect(loadHistory("h1", dir)?.events).toEqual([]);
+	// An untouched session has no pending transcript, so nothing new is written.
+	const empty = new SessionStore({ id: "h2", cwd: dir, roles: { builder: { spec: "claude:m" } } }, dir);
+	empty.flushHistory(true);
+	expect(loadHistory("h2", dir)).toBeUndefined();
+});
+
 test("SessionStore: Loop on/off is saved and read back by loadSaved", () => {
 	const dir = tmp();
 	const store = new SessionStore({ id: "l1", cwd: "/w", roles: { builder: { spec: "claude:m" } } }, dir);

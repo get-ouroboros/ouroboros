@@ -580,12 +580,26 @@ async function restart(status: string) {
 	const hadRemote = remote.active;
 	await Promise.all([sessions.closeAll(), remote.stop()]);
 	flushHistory();
+	// A restart reopens every open session, also the ones that never started (empty sessions, which a normal exit
+	// doesn't save): write them and a workspace file that lists them all. If that fails, only the started ones resume.
+	let reopen = workspaceSessions();
+	safeSave(() => {
+		const open = sessions.all().map((e) => e.id);
+		for (const id of open) {
+			const store = stores.get(id);
+			store?.save(true);
+			// A cleared session's old transcript, or an empty one's /rename, would otherwise come back stale or not at all.
+			store?.flushHistory(true);
+		}
+		if (open.length) saveWorkspace(workspaceId, open, undefined, serverAddress, sessions.folders());
+		reopen = open;
+	});
 	if (keys) {
 		process.stdin.off("data", onKey);
 		process.stdin.setRawMode(false);
 		process.stdin.pause();
 	}
-	const args = relaunchArgs(cfg, workspaceSessions().length ? workspaceId : undefined, hadRemote);
+	const args = relaunchArgs(cfg, reopen.length ? workspaceId : undefined, hadRemote);
 	let child: Bun.Subprocess;
 	try {
 		child = Bun.spawn(relaunchCommand(process.execPath, isCompiled ? undefined : Bun.main, args), {
