@@ -45,7 +45,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh), path: true, available: hasWorkspace },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true, available: (role) => !store.state?.roles[role]?.sideChatOff },
-	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
+	{ name: "/after", hint: "Send once the loop or current turn finishes; /after /tag [push] tags then", arg: true },
 	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done; /review <prompt> also gives the reviewer instructions", arg: true },
@@ -726,6 +726,12 @@ function createPane(role: Role) {
 				p.input.value = "";
 				pinLog(p);
 				return askBtw(role, btw[1]?.trim() ?? "", p);
+			}
+			// "/after /tag [push] [name]": tags once the work ends (the server checks the rest of it). Checked before the
+			// attachments are taken, so they're never lost to a refusal.
+			if (/^\/after\s+\/tag(?:\s|$)/.test(text)) {
+				if (role !== primaryRole()) return flash(`/tag works in the ${primaryRole()}'s composer only.`);
+				if (p.attachments.count()) return flash("Send /tag without attachments.");
 			}
 			if ((!text && !p.attachments.count()) || p.send.disabled) return;
 			p.input.value = "";
