@@ -1,7 +1,7 @@
 {
   "name": "@get-ouroboros/ouroboros-terminal",
-  "version": "0.1.1",
-  "description": "Opt-in terminal for Ouroboros: a per-directory shell on the server and an xterm panel in the web UI",
+  "version": "0.2.0",
+  "description": "Opt-in terminal for Ouroboros: a per-directory shell on the server and an xterm panel in the web UI, and a reusable transport-agnostic xterm view",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {
@@ -19,6 +19,7 @@
   "exports": {
     "./server": "./src/server.ts",
     "./web": "./src/web/index.ts",
+    "./web/view": "./src/web/view.ts",
     "./protocol": "./src/protocol.ts"
   },
   "files": [
@@ -33,5 +34,9 @@
     "@get-ouroboros/ouroboros-web": "workspace:*",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
+    "happy-dom": "^21.0.4"
   }
 }

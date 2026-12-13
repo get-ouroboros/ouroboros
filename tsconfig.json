@@ -20,6 +20,7 @@
     "packages/acp/test",
     "packages/server/test",
     "packages/terminal/src/*.ts",
+    "packages/terminal/src/web/env.d.ts",
     "packages/terminal/test",
     "packages/web/index.ts"
   ]
