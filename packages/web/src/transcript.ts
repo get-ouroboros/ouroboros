@@ -1263,8 +1263,20 @@ function wakeupMessage(e: Extract<UserEvent, { source: "wakeup" }>): HTMLElement
 	return wrap;
 }
 
+/** A message another session sent after the user approved it, as a quiet, non-editable note: a header, then the text. */
+function peerMessage(e: Extract<UserEvent, { source: "peer" }>): HTMLElement {
+	const wrap = el("div", `${css.wakeupNote} ${css.peerNote} ${css.msg}`);
+	const head = wrap.appendChild(el("div", css.wakeupHead, `\u2709 Message from ${e.from.label}`));
+	const when = timeLabel(e.ts);
+	if (when) head.append(when);
+	const body = wrap.appendChild(el("div", css.peerText));
+	renderRich(body, e.text);
+	return wrap;
+}
+
 function userMessage(e: UserEvent): HTMLElement {
 	if (e.source === "wakeup") return wakeupMessage(e);
+	if (e.source === "peer") return peerMessage(e);
 	const shots = "images" in e ? e.images : undefined;
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
 	const refs = "files" in e ? e.files : undefined;
@@ -1282,8 +1294,8 @@ function userMessage(e: UserEvent): HTMLElement {
 		const rewind = mid ? { mid, images, files, count: (shots?.length ?? 0) + (refs?.length ?? 0) } : undefined;
 		// Resend needs no text: a chat message may carry attachments alone.
 		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
-		// A review's instructions are not editable: an edit would send a plain chat, not rerun the review.
-		const onEdit = e.source === "review" ? undefined : (edit: HTMLButtonElement) => editInline(e.role, e.text, bubble, actions, edit, rewind);
+		// A review's instructions and another session's message are not editable: an edit would send a plain chat.
+		const onEdit = e.source === "review" || (e.source === "steer" && e.from) ? undefined : (edit: HTMLButtonElement) => editInline(e.role, e.text, bubble, actions, edit, rewind);
 		const loop = e.source === "chat" && !!e.loop;
 		const retry = mid ? (btn: HTMLButtonElement, ev: MouseEvent) => void retryMessage(e.role, mid, e.text, loop, wrap, btn, ev) : undefined;
 		const actions = msgActions(e.text ? () => e.text : undefined, onEdit, resend, retry);
@@ -1312,6 +1324,8 @@ function steerStatus(wrap: HTMLElement, e: Extract<UserEvent, { source: "steer" 
 		const via = roleLabel(e.role);
 		wrap.insertBefore(el("div", css.steerMeta, `To ${e.to.name} via ${via}`), wrap.firstChild);
 	}
+	// Another session's message that arrived while this one was busy.
+	if (e.from) wrap.insertBefore(el("div", css.steerMeta, `\u2709 From ${e.from.label}`), wrap.firstChild);
 	if (!e.queued && e.tracked) wrap.appendChild(statusLine()).append(el("span", null, "Sending\u2026"));
 	if (e.queued) {
 		const meta = wrap.appendChild(statusLine());
