@@ -106,6 +106,24 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  whenever `updater`'s status changes, e.g. a binary that restarts only into a downloaded update. `onRestart` still
 	 *  makes the final call (it can reject). */
 	canRestart?: () => boolean;
+	/** For a server that many users share (an embedding gateway): switches every host-wide control off, whatever the other
+	 *  options say, so the embedder needs no denylist of its own. Off: restart (`onRestart`, `canRestart`; `restart` is
+	 *  refused), self-update (`updater`; no `update` messages, `checkUpdate`/`installUpdate` refused), remote access
+	 *  (`remote`, `remoteControl`, `onEnableRemote`, `onDisableRemote`; no `remote` message, `enableRemote`/`disableRemote`
+	 *  refused), host settings (`settings`, `settingsFor`, `wakeLock`; no `settings` message, `setSettings`/`ntfyTest`
+	 *  refused, no phone notifications), folder workspaces (`listDirs` and `newSession` with a `cwd` refused; `newSession`
+	 *  without one is fine), `setYolo`, and extensions whose handlers say `hostWide: true` (e.g. the terminal), which are
+	 *  stopped and dropped. A refused message gets a `rejected` reply and never reaches `onMessage` or an extension.
+	 *  Default false. */
+	hosted?: boolean;
+	/** Called for every client message after it was parsed and its `id` checked, before the `hosted` check, the server's
+	 *  own handling, the extensions and `onMessage`. `ctx.principal` is what `authenticate` returned; `ctx.sessionId` is
+	 *  the session the client shows. Return `undefined` or `true` to let the message through unchanged; an object with a
+	 *  string `type` to let that message through instead (a rewrite, e.g. `chat` without `spec`/`effort`; replies still
+	 *  carry the original request id); `false` to refuse it (`rejected`: "Not allowed."). A throw or rejection refuses it
+	 *  with the error's message. May be async: a socket's messages are authorized one after another and reach the handling
+	 *  in arrival order, but a slow handler never delays later messages. Without it, messages are handled as they come. */
+	authorizeMessage?: (msg: { type: string; [key: string]: unknown }, ctx: { principal?: Principal; sessionId: string }) => unknown | Promise<unknown>;
 	/** Extensions to add to the server (e.g. the terminal): each is called once, now, and handles the client messages the
 	 *  server doesn't know. */
 	extensions?: ServerExtension[];
@@ -193,6 +211,9 @@ export interface ExtensionHandlers {
 	onSessionRemoved?(e: { id: string; owner?: Principal; cwd: string }): void;
 	/** The server stopped. */
 	stop?(): void;
+	/** The extension acts on the host itself (e.g. a shell). A `hosted` server doesn't add it: right after the factory
+	 *  returns it, `stop` is called and the handlers are dropped. */
+	hostWide?: boolean;
 }
 
 /** One client socket, the same object for the socket's whole life. */
@@ -232,6 +253,8 @@ interface WsData {
 	id: string;
 	active: boolean;
 	principal?: Principal;
+	/** The last pending `authorizeMessage` of this socket: the next message is authorized after it. */
+	authTail?: Promise<void>;
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -269,7 +292,16 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, settings: givenSettings, wakeLock: givenWakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater: givenUpdater, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage }: ServerOptions<M>) {
+	// A hosted server has no host-wide controls: whatever the embedder passed for them is ignored (see HOST_WIDE_TYPES).
+	const settingsFor = hosted ? undefined : givenSettingsFor;
+	const settings = hosted ? undefined : givenSettings;
+	const wakeLock = hosted ? undefined : givenWakeLock;
+	const updater = hosted ? undefined : givenUpdater;
+	const remote = hosted ? undefined : givenRemote;
+	const remoteControl = hosted ? undefined : givenRemoteControl;
+	const onRestart = hosted ? undefined : givenOnRestart;
+	const canRestart = hosted ? undefined : givenCanRestart;
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -292,12 +324,12 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				await remoteControl.enable(server.port!);
 				return remoteUrl()!;
 			}
-		: givenEnableRemote;
+		: hosted ? undefined : givenEnableRemote;
 	const onDisableRemote = remoteControl
 		? async () => {
 				await remoteControl.disable();
 			}
-		: givenDisableRemote;
+		: hosted ? undefined : givenDisableRemote;
 	const remoteAuthority = (p: number) => (p === 443 ? remoteHost : `${remoteHost}:${p}`);
 	const sessions = given ?? new SessionManager();
 	if (!given) {
@@ -596,7 +628,62 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				// Every direct reply echoes the request id, unless it carries an `id` of its own.
 				const reply = (msg: unknown) => send(withId(msg, reqId));
-				handle(handleCtx, ws, m, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				const dispatch = (msg: ClientMessage) => {
+					const refusal = hosted ? hostedRefusal(msg) : undefined;
+					if (refusal) {
+						send(rejected(new Error(refusal), reqId));
+						return;
+					}
+					handle(handleCtx, ws, msg, reply, reqId).catch((e) => send(rejected(e, reqId)));
+				};
+				if (!authorizeMessage) {
+					dispatch(m);
+					return;
+				}
+				// The hook is typed to get an object with a string `type`: anything else is refused before it runs.
+				if (!m || typeof m !== "object" || Array.isArray(m)) {
+					send(rejected(new Error("Expected a JSON object message."), reqId));
+					return;
+				}
+				if (typeof (m as { type?: unknown }).type !== "string") {
+					send(rejected(new Error("A message needs a string `type`."), reqId));
+					return;
+				}
+				const msg = m;
+				// A verdict that settles after the socket closed is dropped: nothing may act for a client that is gone
+				// (an extension would see a message after its onDisconnect).
+				const open = () => sockets.has(ws);
+				// The verdict: proceed unchanged, proceed with a rewrite, or refuse. Never throws.
+				const proceed = (res: unknown) => {
+					if (!open()) return;
+					if (res === undefined || res === true) dispatch(msg);
+					else if (res && typeof res === "object" && typeof (res as { type?: unknown }).type === "string") dispatch(res as ClientMessage);
+					else send(rejected(new Error("Not allowed."), reqId));
+				};
+				const refuse = (e: unknown) => void (open() && send(rejected(e, reqId)));
+				// Skipped once the socket closed (its queued messages are dropped; proceed ignores the false).
+				const authorize = () => (open() ? authorizeMessage(msg as never, { ...(ws.data.principal !== undefined && { principal: ws.data.principal }), sessionId: ws.data.id }) : false);
+				// Authorization is chained per socket so messages reach `handle` in arrival order even with an async hook;
+				// `handle` itself is not awaited, so a slow handler never delays later messages.
+				const chain = (p: Promise<unknown>) => {
+					const tail: Promise<void> = p.then(proceed, refuse).then(() => {
+						if (ws.data.authTail === tail) ws.data.authTail = undefined;
+					});
+					ws.data.authTail = tail;
+				};
+				if (ws.data.authTail) {
+					chain(ws.data.authTail.then(authorize));
+					return;
+				}
+				let res: unknown;
+				try {
+					res = authorize();
+				} catch (e) {
+					refuse(e);
+					return;
+				}
+				if (res && typeof (res as { then?: unknown }).then === "function") chain(Promise.resolve(res));
+				else proceed(res);
 			},
 		},
 	});
@@ -663,6 +750,11 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	try {
 		for (const ext of extensions) {
 			const h = ext({ sessions, publish: (t, msg) => void server.publish(extTopic(t), JSON.stringify(msg)) });
+			if (hosted && h.hostWide) {
+				// It acts on the host itself: a hosted server doesn't add it.
+				h.stop?.();
+				continue;
+			}
 			exts.push(h);
 			if (h.name !== undefined && !/^[a-z0-9][a-z0-9-]*$/i.test(h.name)) throw new Error(`Invalid extension name "${h.name}": expected one path segment (letters, digits, "-").`);
 			if (!h.onRequest) continue;
@@ -824,6 +916,30 @@ interface HandleContext {
 	requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined;
 	installUpdate: (() => Promise<void>) | undefined;
 	checkUpdate: (() => Promise<void>) | undefined;
+}
+
+/** The client message types that act on the host itself rather than on the user's own sessions. A `hosted` server
+ *  refuses them before `onMessage` or an extension sees them. NEW HOST-WIDE CONTROLS MUST BE ADDED HERE, so they are off
+ *  on a hosted server by default. (`newSession` with a `cwd` is the one conditional case, see `hostedRefusal`.) */
+const HOST_WIDE_TYPES: ReadonlySet<string> = new Set([
+	"restart",
+	"checkUpdate",
+	"installUpdate",
+	"enableRemote",
+	"disableRemote",
+	"ntfyTest",
+	"setSettings",
+	"listDirs",
+	"setYolo",
+]);
+
+/** Why a hosted server refuses this message, or undefined to let it through. */
+function hostedRefusal(m: unknown): string | undefined {
+	if (!m || typeof m !== "object") return undefined;
+	const { type, cwd } = m as { type?: unknown; cwd?: unknown };
+	if (typeof type === "string" && HOST_WIDE_TYPES.has(type)) return `"${type}" is not available on this server.`;
+	if (type === "newSession" && cwd !== undefined) return `"newSession" with a cwd is not available on this server.`;
+	return undefined;
 }
 
 /** `ws`: the client's socket. */

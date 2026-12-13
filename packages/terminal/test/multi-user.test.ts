@@ -90,3 +90,24 @@ test("terminals are per user: separate shells in one cwd, and closing disposes o
 		rmSync(other, { recursive: true, force: true });
 	}
 });
+
+test("a hosted server drops the terminal extension: no termAvailable, term messages are unknown", async () => {
+	const { manager: m } = managerWith((cwd) => newSession(cwd));
+	const a1 = m.create(undefined, "alice");
+	for (const hosted of [true, false]) {
+		const t = launch({ sessions: m, hosted, extensions: [terminalExtension({ shell: ["/bin/sh"] })] });
+		try {
+			const a = await t.open("alice", a1.id);
+			await a.waitFor((x) => x.type === "sessions");
+			a.send({ type: "termOpen", cols: 80, rows: 24, id: "t1" });
+			if (hosted) {
+				expect((await a.waitFor((x) => x.type === "rejected" && x.id === "t1")).message).toBe('Unknown message type "termOpen".');
+				expect(a.msgs.some((x) => x.type === "termAvailable")).toBe(false);
+			} else {
+				expect(await a.waitFor((x) => x.type === "termAvailable")).toBeDefined();
+			}
+		} finally {
+			t.srv.stop();
+		}
+	}
+});

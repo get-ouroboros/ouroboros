@@ -24,6 +24,7 @@ export function terminalExtension(opts: { shell?: string[] } = {}): ServerExtens
 		 *  detaches or closes is forgotten, and the next attached socket to send anything (a reply included) takes over. */
 		const responders = new Map<string, ExtensionClient>();
 		return {
+			hostWide: true,
 			onConnect: (client) => client.send({ type: "termAvailable" } satisfies TerminalAvailableMessage),
 			onDisconnect(client) {
 				for (const [key, r] of responders) if (r === client) responders.delete(key);
