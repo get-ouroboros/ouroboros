@@ -2,6 +2,7 @@
 
 import { completeImplementer, implementerModelChoices, implementerModelName } from "./implementerModels.ts";
 import { modelEffortLabel, prettyModel } from "./modelName.ts";
+import { agentCommandRows, isAgentCommand, requestRoleCommands, roleCommands } from "./agentCommands.ts";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, normalizeSessionTitle, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
 import { type Attachments, inlineImages, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
@@ -60,6 +61,14 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 /** The command a typed word names, by its name or one of its aliases. */
 function findCommand(word: string) {
 	return COMMANDS.find((cmd) => cmd.name === word || cmd.aliases?.includes(word));
+}
+/** The app's own command names and aliases: an agent command of the same name is not offered. */
+const OWN_COMMAND_NAMES: ReadonlySet<string> = new Set(COMMANDS.flatMap((cmd) => [cmd.name, ...(cmd.aliases ?? [])]));
+/** Repaints a role's composer (command menu, highlight) after its agent commands changed (set by createPanes). */
+const commandRefresh: Partial<Record<Role, () => void>> = {};
+/** The role's agent commands arrived or were dropped: update its menu and highlight. */
+export function commandsChanged(role: Role) {
+	commandRefresh[role]?.();
 }
 /** How each finish mode a command can set is named in its confirmation. */
 const FINISH_LABELS: Record<CommandFinish, string> = { multi: "a series of atomic commits", pr: "a pull request" };
@@ -726,9 +735,9 @@ function createPane(role: Role) {
 			// Already checked before taking the attachments, so they're never lost to a late refusal.
 			routeMessage(p, text, att);
 		});
-		initCommandHighlight(input, q("mirror"));
+		const syncHighlight = initCommandHighlight(role, input, q("mirror"));
 		const menuList = q<HTMLUListElement>("menu");
-		const menu = initCommandMenu(p, menuList);
+		const menu = initCommandMenu(p, menuList, syncHighlight);
 		p.input.addEventListener("keydown", (ev) => {
 			if (menu(ev)) return;
 			if (ev.key !== "Enter" || ev.shiftKey || ev.isComposing) return;
@@ -892,18 +901,19 @@ function initCtrlCStop() {
 }
 
 /** A leading known command, e.g. "/btw" in "/btw why?": the part the composer highlights. */
-function commandPrefix(text: string): string {
+function commandPrefix(role: Role, text: string): string {
 	const word = text.split(/\s/, 1)[0]!;
 	const cmd = findCommand(word);
-	return cmd && (!cmd.available || cmd.available()) ? word : "";
+	if (cmd) return !cmd.available || cmd.available() ? word : "";
+	return isAgentCommand(roleCommands(role), word, OWN_COMMAND_NAMES) ? word : "";
 }
 
 /** Paints the textarea's text in a mirror behind it, with a leading command highlighted. Catches every
  * write to `value` too (drafts, Resend, btw), not just typing. */
-function initCommandHighlight(input: HTMLTextAreaElement, mirror: HTMLElement) {
+function initCommandHighlight(role: Role, input: HTMLTextAreaElement, mirror: HTMLElement): () => void {
 	const sync = () => {
 		const v = input.value;
-		const cmd = commandPrefix(v);
+		const cmd = commandPrefix(role, v);
 		input.classList.toggle(c.hasCmd!, !!cmd);
 		if (!cmd) return mirror.replaceChildren();
 		// A trailing newline needs a character after it or the mirror is a line short.
@@ -920,6 +930,7 @@ function initCommandHighlight(input: HTMLTextAreaElement, mirror: HTMLElement) {
 	});
 	input.addEventListener("input", sync);
 	input.addEventListener("scroll", () => (mirror.scrollTop = input.scrollTop));
+	return sync;
 }
 
 /** The menu row an event landed in. Older WebKit can target a touch at the Text node inside a row's span. */
@@ -939,7 +950,7 @@ function sizeRooms(p: Pane, menu: HTMLElement) {
 }
 
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
-function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) => boolean {
+function initCommandMenu(p: Pane, list: HTMLUListElement, syncHighlight: () => void): (ev: KeyboardEvent) => boolean {
 	let matches: { name: string; hint: string; value: string }[] = [];
 	let active = 0;
 	const close = () => {
@@ -1082,18 +1093,29 @@ function initCommandMenu(p: Pane, list: HTMLUListElement): (ev: KeyboardEvent) =
 			// A row shows the full name with its aliases in brackets, matches on either, and picks the full name.
 			const available = COMMANDS.filter((entry) => !entry.available || entry.available());
 			const names = (entry: (typeof COMMANDS)[number]) => [entry.name, ...(entry.aliases ?? [])];
-			matches = /^\/\S*$/.test(v) && !available.some((entry) => names(entry).includes(v))
-				? available.filter((entry) => names(entry).some((n) => n.startsWith(v))).map((entry) => {
-						const status = entry.status?.();
-						const name = entry.aliases?.length ? `${entry.name} (${entry.aliases.join(", ")})` : entry.name;
-						return { name, hint: status ? `${entry.hint} (${status})` : entry.hint, value: entry.arg ? `${entry.name} ` : entry.name };
-					})
+			const typing = /^\/\S*$/.test(v);
+			// The agent's own commands (skills), fetched once per session; they follow the app's.
+			if (typing && isOnline() && requestRoleCommands(p.role, store.state?.roles[p.role]?.kind)) send({ type: "listCommands", role: p.role });
+			const agent = typing ? roleCommands(p.role) : [];
+			matches = typing && !available.some((entry) => names(entry).includes(v)) && !isAgentCommand(agent, v, OWN_COMMAND_NAMES)
+				? [
+						...available.filter((entry) => names(entry).some((n) => n.startsWith(v))).map((entry) => {
+							const status = entry.status?.();
+							const name = entry.aliases?.length ? `${entry.name} (${entry.aliases.join(", ")})` : entry.name;
+							return { name, hint: status ? `${entry.hint} (${status})` : entry.hint, value: entry.arg ? `${entry.name} ` : entry.name };
+						}),
+						...agentCommandRows(agent, v, OWN_COMMAND_NAMES),
+					]
 				: [];
 		}
 		active = 0;
 		list.hidden = !matches.length;
 		if (matches.length) sizeRooms(p, list);
 		render();
+	};
+	commandRefresh[p.role] = () => {
+		syncHighlight();
+		if (document.activeElement === p.input) update();
 	};
 	p.input.addEventListener("input", update);
 	p.input.addEventListener("blur", () => pressing || close());

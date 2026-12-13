@@ -9,11 +9,12 @@ import { detachBtw, renderBtw } from "./btw.ts";
 import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
+import { dropPendingCommands, resetCommands, setRoleCommands, syncCommandKinds } from "./agentCommands.ts";
 import { bindDrafts, restoreDrafts, seedDraft, syncDrafts } from "./drafts.ts";
 import { bindLeaveSettings, type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
-import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
+import { commandsChanged, createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { dropPendingDraft, dropRejectedDraft, takeCreatedDraft } from "./newSessionDraft.ts";
@@ -114,7 +115,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 	switch (m.type) {
 		case "state": {
 			store.state = m.state;
+			// A role on another backend kind has other skills.
+			const kindChanged = syncCommandKinds(m.state);
 			if (syncPanes().length) bindDrafts();
+			for (const role of kindChanged) commandsChanged(role);
 			const events = pendingReplay;
 			pendingReplay = undefined;
 			if (events) replay(events);
@@ -127,6 +131,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "replay":
 			// The server sends the state right after the history; replay once the panes for it exist.
 			pendingReplay = m.events;
+			break;
+		case "commands":
+			setRoleCommands(m.role, m.commands);
+			commandsChanged(m.role);
 			break;
 		case "models":
 			store.models = m.models;
@@ -246,6 +254,7 @@ if (canConnect) {
 		switched: () => {
 			// sessionCreated took its draft before switching to the new session; a switch elsewhere abandons it.
 			dropPendingDraft();
+			resetCommands();
 			leaveSettings();
 			detachBtw();
 		},
@@ -260,6 +269,8 @@ if (canConnect) {
 			// A live server sends the remote message right after; without it the badge from before is stale.
 			renderRemote(undefined);
 			send({ type: "listModels" });
+			// Asked again on the next "/": the reply to a request from before the drop is lost.
+			dropPendingCommands();
 			notifyConnection(true);
 			notifyActive(true);
 		},
