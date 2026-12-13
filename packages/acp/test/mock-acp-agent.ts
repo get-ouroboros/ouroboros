@@ -329,6 +329,26 @@ const conn = agent({ name: "mock" })
 			await update({ sessionUpdate: "tool_call_update", toolCallId: "o5", status: "completed", content: [{ type: "content", content: { type: "text", text: '{"toolSummary": "List files", "output": "a.ts"}' } }], rawOutput: meta });
 			return { stopReason: "end_turn" };
 		}
+		if (text.includes("MANAGELATE")) {
+			// agy 1.5.30: manage_task completes with no output; the result lands in a step file a moment later (here: the first call's is already there).
+			const steps = `${process.env.HOME}/.gemini/antigravity-cli/brain/mk/.system_generated/steps`;
+			await Bun.write(`${steps}/3/output.txt`, "Task: mk/task-2\nStatus: RUNNING\nLog output:\ntick 1\n\nLast progress: 0s ago\n");
+			for (const [id, action, step] of [["m1", "status", 0], ["m2", "kill", 5]] as const) {
+				await update({ sessionUpdate: "tool_call", toolCallId: id, title: "Run manage_task", kind: "other", status: "in_progress", rawInput: { Action: action, TaskId: "mk/task-2" } });
+				await update({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed" });
+				if (step) setTimeout(() => Bun.write(`${steps}/${step}/output.txt`, 'Task "mk/task-2" cancelled.'), 150);
+			}
+			await new Promise((r) => setTimeout(r, 700));
+			return { stopReason: "end_turn" };
+		}
+		if (text.includes("MANAGEEND")) {
+			// The call completes and the turn ends before agy writes the step file.
+			const steps = `${process.env.HOME}/.gemini/antigravity-cli/brain/${sessionId}/.system_generated/steps`;
+			await update({ sessionUpdate: "tool_call", toolCallId: "e1", title: "Run manage_task", kind: "other", status: "in_progress", rawInput: { Action: "list" } });
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "e1", status: "completed" });
+			setTimeout(() => Bun.write(`${steps}/8/output.txt`, "No background tasks are currently running."), 300);
+			return { stopReason: "end_turn" };
+		}
 		if (text.includes("BGTASK")) {
 			// agy's backgrounded command and a manage_task call, their input only on the first update (later ones are deltas).
 			await update({ sessionUpdate: "tool_call", toolCallId: "x1", title: "Run tests", kind: "execute", status: "pending", rawInput: { CommandLine: "pnpm test", WaitMsBeforeAsync: 100 } });

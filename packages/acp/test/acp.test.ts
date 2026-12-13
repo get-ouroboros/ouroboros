@@ -198,6 +198,44 @@ test("agy: a backgrounded command becomes a detached task and manage_task rows n
 	expect(events.filter((e) => e.type === "task").at(-1)).toMatchObject({ id: "x1", status: "stopped" });
 });
 
+test("agy: a manage_task result written to a step file reaches the row, at once or a moment after the call completes", async () => {
+	const home = `${import.meta.dir}/.home-${process.pid}`;
+	const prev = process.env.HOME;
+	process.env.HOME = home;
+	try {
+		const b = make();
+		const events: AgentEvent[] = [];
+		await b.send("MANAGELATE", (e) => events.push(e));
+		const last = (id: string) => events.filter((e) => e.type === "tool" && e.id === id).at(-1);
+		expect(last("m1")).toMatchObject({ status: "completed", output: expect.stringContaining("Last progress: 0s ago") });
+		expect(last("m2")).toMatchObject({ status: "completed", output: 'Task "mk/task-2" cancelled.' });
+		await b.close();
+	} finally {
+		process.env.HOME = prev;
+		await Bun.$`rm -rf ${home}`;
+	}
+});
+
+test("agy: a manage_task result written after the turn ended still reaches the turn's onEvent", async () => {
+	const home = `${import.meta.dir}/.home-${process.pid}`;
+	const prev = process.env.HOME;
+	process.env.HOME = home;
+	try {
+		const b = make();
+		const events: AgentEvent[] = [];
+		await b.send("MANAGEEND", (e) => events.push(e));
+		const last = () => events.filter((e) => e.type === "tool" && e.id === "e1").at(-1);
+		expect(last()).toMatchObject({ summary: "List background tasks" });
+		expect((last() as { output?: string }).output).toBeUndefined();
+		await new Promise((r) => setTimeout(r, 900));
+		expect(last()).toMatchObject({ name: "manage_task", status: "completed", output: "No background tasks are currently running." });
+		await b.close();
+	} finally {
+		process.env.HOME = prev;
+		await Bun.$`rm -rf ${home}`;
+	}
+});
+
 test("agy: a schedule call is summarised from its input, before and after it completes", async () => {
 	const b = make();
 	const events: AgentEvent[] = [];
