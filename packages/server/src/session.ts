@@ -388,6 +388,13 @@ export class Session {
 		if (!this.features.loop) throw new Error("The loop is turned off for this session.");
 	}
 
+	/** A loop command (/review, Continue loop) can start: not in research mode, the loop feature on, nothing running. */
+	private assertLoopReady() {
+		if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
+		this.assertLoop();
+		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+	}
+
 	/** Opaque data of the embedding app, reported in SessionState.extra. */
 	get extra(): Record<string, unknown> | undefined {
 		return this.extraData;
@@ -1206,9 +1213,7 @@ export class Session {
 
 	/** Review+apply rounds on the work the builder has already done. focus: the user's instructions for the reviewer. */
 	async startReview(focus?: string): Promise<void> {
-		if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
-		this.assertLoop();
-		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+		this.assertLoopReady();
 		if (this.rounds === 0) throw new Error("Review rounds is set to 0; raise it before running /review.");
 		const reviewFocus = focus?.trim() || undefined;
 		// Shown in the simplifier's pane, not editable: an edit there would rewind the reviewer, not rerun the loop.
@@ -1263,9 +1268,7 @@ export class Session {
 
 	/** Continue the last stopped loop: re-run the interrupted step (with a note saying so), then the remaining ones. */
 	async continueLoop(): Promise<void> {
-		if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
-		this.assertLoop();
-		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
+		this.assertLoopReady();
 		const it = this.interrupted;
 		if (!it) throw new Error("There is no stopped loop to continue.");
 		this.emit({ type: "info", role: this.primary, text: "Continuing the stopped loop." });
