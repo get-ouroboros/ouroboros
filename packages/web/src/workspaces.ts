@@ -32,16 +32,16 @@ export interface SessionGroup {
 }
 
 /**
- * Sessions grouped by folder. With a root: the root's group (even when empty) and the others, `known` folders (seen
- * earlier, in the user's order) first, then session folders by first appearance. The root comes first unless `known`
- * lists it, which gives it its place. `known` folders keep their group even once their last session is closed. Without a root: a single group with every session.
+ * Sessions grouped by folder. With a root: one group per `known` folder (seen earlier, in the user's order) first, then
+ * per session folder by first appearance. The root has a group only when `known` lists it or a session runs there; it
+ * is then labelled by its name and placed like any other. `known` folders keep their group even once their last
+ * session is closed. Without a root: a single group with every session.
  */
 export function groupSessions(sessions: SessionSummary[], root?: string, known: Iterable<string> = []): SessionGroup[] {
 	if (root === undefined) return [{ cwd: "", label: "", sessions: [...sessions] }];
 	const groups = new Map<string, SessionGroup>();
 	const order = [...known];
-	const rootKey = trimEnd(root);
-	for (const cwd of [...(order.some((k) => trimEnd(k) === rootKey) ? [] : [root]), ...order, ...sessions.map((x) => x.cwd)]) {
+	for (const cwd of [...order, ...sessions.map((x) => x.cwd)]) {
 		const key = trimEnd(cwd);
 		if (!groups.has(key)) groups.set(key, { cwd, label: workspaceLabel(root, cwd), sessions: [] });
 	}

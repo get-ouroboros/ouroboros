@@ -1,5 +1,4 @@
-// Left sidebar: the sessions this server runs, under one heading per folder (the launch directory, the root, always
-// shows); each heading's "+" starts a session there, and dragging a heading (or Alt+Up/Down on its "+") reorders the folders. Click one to switch to it; "Open folder…" starts one elsewhere.
+// Left sidebar: the sessions this server runs, under one heading per folder (the launch directory, the root, has one while it is among the folders or a session runs there); each heading's "+" starts a session there, and dragging a heading (or Alt+Up/Down on its "+") reorders the folders. Click one to switch to it; "Open folder…" starts one elsewhere.
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
@@ -622,7 +621,7 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 			}
 			add.append(icon("plus"));
 			add.addEventListener("click", () => newSession(g.cwd));
-			if (root !== undefined && relativeTo(g.cwd, root) !== "") head.append(folderMenu(g.cwd, g.label, g.sessions));
+			if (root !== undefined) head.append(folderMenu(g.cwd, g.label, g.sessions));
 			if (reorderable) {
 				makeDraggable(li, head, g.cwd);
 				add.dataset.cwd = g.cwd;

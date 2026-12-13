@@ -29,17 +29,21 @@ describe("workspaceLabel", () => {
 describe("groupSessions", () => {
 	const root = "/r";
 
-	test("the root group comes first and is present when empty", () => {
+	test("the root has no group unless it is known or a session runs there", () => {
 		const groups = groupSessions([session("a", "/r/x")], root);
-		expect(groups.map((x) => x.cwd)).toEqual(["/r", "/r/x"]);
-		expect(groups.map((x) => x.label)).toEqual(["r", "x"]);
-		expect(ids(groups)).toEqual([[], ["a"]]);
+		expect(groups.map((x) => x.cwd)).toEqual(["/r/x"]);
+		expect(groups.map((x) => x.label)).toEqual(["x"]);
+		expect(ids(groups)).toEqual([["a"]]);
+		const known = groupSessions([session("a", "/r/x")], root, ["/r", "/r/x"]);
+		expect(known.map((x) => x.label)).toEqual(["r", "x"]);
+		expect(ids(known)).toEqual([[], ["a"]]);
+		expect(groupSessions([], root)).toEqual([]);
 	});
 
 	test("other groups follow in order of first appearance; sessions keep server order", () => {
 		const groups = groupSessions([session("a", "/r/y"), session("b", "/r"), session("c", "/r/x"), session("d", "/r/y")], root);
-		expect(groups.map((x) => x.cwd)).toEqual(["/r", "/r/y", "/r/x"]);
-		expect(ids(groups)).toEqual([["b"], ["a", "d"], ["c"]]);
+		expect(groups.map((x) => x.cwd)).toEqual(["/r/y", "/r", "/r/x"]);
+		expect(ids(groups)).toEqual([["a", "d"], ["b"], ["c"]]);
 	});
 
 	test("without a root everything is one group", () => {
@@ -50,8 +54,8 @@ describe("groupSessions", () => {
 
 	test("known folders keep an empty group after their last session closes", () => {
 		const groups = groupSessions([session("b", "/r/y")], root, ["/r/x", "/r/y"]);
-		expect(groups.map((x) => x.cwd)).toEqual(["/r", "/r/x", "/r/y"]);
-		expect(ids(groups)).toEqual([[], [], ["b"]]);
+		expect(groups.map((x) => x.cwd)).toEqual(["/r/x", "/r/y"]);
+		expect(ids(groups)).toEqual([[], ["b"]]);
 	});
 
 	test("a root in the known folders takes its place there, trailing slash or not", () => {
