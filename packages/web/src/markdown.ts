@@ -2,10 +2,10 @@
 
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
-import { el, type IconName, icon } from "./dom.ts";
+import { copyButton, el, type IconName, icon } from "./dom.ts";
 import t from "./transcript.module.css";
 
-/** `runnable: false` leaves out the shell blocks' Run and Paste buttons, for text that isn't about this session's directory. */
+/** Closed code blocks get a Copy button. `runnable: false` leaves out the shell blocks' Run and Paste buttons, for text that isn't about this session's directory. */
 export function renderRich(target: HTMLElement, text: string, { runnable = true } = {}) {
 	target.classList.add(t.rich);
 	target.replaceChildren();
@@ -180,13 +180,15 @@ function fence(parent: HTMLElement, tok: Token, run: CommandRunner | undefined) 
 	const closed = tok.map![1] - tok.map![0] === (tok.content ? body.split("\n").length : 0) + 2;
 	const pre = el("pre", null, body);
 	const lang = tok.info.trim().split(/\s+/)[0]!.toLowerCase();
-	const command = run && SHELL_LANGS.has(lang) && closed ? shellCommand(body) : "";
-	if (!command || !run) {
+	// A fence still streaming, or an empty one, has nothing worth copying or running yet.
+	if (!closed || !body.trim()) {
 		parent.append(pre);
 		return;
 	}
 	const actions = el("div", t.codeActions);
-	actions.append(button(run, command, "Paste", "Paste into terminal", "prompt", false), button(run, command, "Run", "Run in terminal", "play", true));
+	actions.append(copyButton(t.codeBtn, "Copy code", body));
+	const command = run && SHELL_LANGS.has(lang) ? shellCommand(body) : "";
+	if (run && command) actions.append(button(run, command, "Paste", "Paste into terminal", "prompt", false), button(run, command, "Run", "Run in terminal", "play", true));
 	parent.appendChild(el("div", t.codeBlock)).append(pre, actions);
 }
 

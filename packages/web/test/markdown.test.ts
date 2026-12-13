@@ -135,11 +135,11 @@ describe("lists", () => {
 	test("fences and sub-lists indented under an item stay inside it", () => {
 		const md = "1. **One.** Intro:\n   ```ts\n   const a = 1;\n   ```\n\n2. Two.\n   - Sub `x`.\n   - Sub two:\n     ```ts\n     f();\n     ```\n\n3. Three.\n\nAfter.";
 		expect(render(md)).toBe(
-			"<ol><li><strong>One.</strong> Intro:<pre>const a = 1;</pre></li><li>Two.<ul><li>Sub <code>x</code>.</li><li>Sub two:<pre>f();</pre></li></ul></li><li>Three.</li></ol><p>After.</p>",
+			"<ol><li><strong>One.</strong> Intro:<div><pre>const a = 1;</pre><div><button></button></div></div></li><li>Two.<ul><li>Sub <code>x</code>.</li><li>Sub two:<div><pre>f();</pre><div><button></button></div></div></li></ul></li><li>Three.</li></ol><p>After.</p>",
 		);
 	});
 	test("an unindented fence after a list closes it", () => {
-		expect(render("- a\n```\ncode\n```\n- b")).toBe("<ul><li>a</li></ul><pre>code</pre><ul><li>b</li></ul>");
+		expect(render("- a\n```\ncode\n```\n- b")).toBe("<ul><li>a</li></ul><div><pre>code</pre><div><button></button></div></div><ul><li>b</li></ul>");
 	});
 });
 
@@ -179,8 +179,8 @@ describe("shell code blocks", () => {
 			const root = renderTree("```bash\n$ ls\nout\n```");
 			const wrap = root.children[0] as Elem;
 			expect(wrap.tagName).toBe("DIV");
-			expect(wrap.out).toBe("<div><pre>$ ls\nout</pre><div><button>Paste</button><button>Run</button></div></div>");
-			const [paste, run] = (wrap.children[1] as Elem).children as Elem[];
+			expect(wrap.out).toBe("<div><pre>$ ls\nout</pre><div><button></button><button>Paste</button><button>Run</button></div></div>");
+			const [, paste, run] = (wrap.children[1] as Elem).children as Elem[];
 			expect(paste!.type).toBe("button");
 			expect(paste!.title).toBe("Paste into terminal");
 			expect(paste!.attrs["aria-label"]).toBe("Paste into terminal");
@@ -193,25 +193,44 @@ describe("shell code blocks", () => {
 				["ls", false],
 				["ls", true],
 			]);
-			expect(render("```Zsh title\necho hi\n```")).toContain("<button>");
+			expect(render("```Zsh title\necho hi\n```")).toContain("<button>Run</button>");
 		} finally {
 			setCommandRunner(undefined);
 		}
 	});
 
-	test("unclosed, non-shell, empty and runner-less fences stay a bare pre", () => {
+	test("a closed fence's Copy button writes its whole body to the clipboard", async () => {
+		const written: string[] = [];
+		const nav = globalThis.navigator as unknown as { clipboard: unknown };
+		const saved = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
+		Object.defineProperty(nav, "clipboard", { configurable: true, value: { writeText: async (s: string) => void written.push(s) } });
+		try {
+			const wrap = renderTree("```ts\nconst a = 1;\nf(a);\n```").children[0] as Elem;
+			const [copy] = (wrap.children[1] as Elem).children as Elem[];
+			expect(copy!.type).toBe("button");
+			expect(copy!.attrs["aria-label"]).toBe("Copy code");
+			copy!.listeners.click!();
+			await Promise.resolve();
+			expect(written).toEqual(["const a = 1;\nf(a);"]);
+		} finally {
+			if (saved) Object.defineProperty(nav, "clipboard", saved);
+			else delete nav.clipboard;
+		}
+	});
+
+	test("unclosed and empty fences stay a bare pre; non-shell and runner-less ones get only Copy", () => {
 		setCommandRunner(() => {});
 		try {
 			expect(render("```bash\necho hi")).toBe("<pre>echo hi</pre>");
-			expect(render("```ts\nlet x\n```")).toBe("<pre>let x</pre>");
 			expect(render("```bash\n\n```")).toBe("<pre></pre>");
+			expect(render("```ts\nlet x\n```")).toBe("<div><pre>let x</pre><div><button></button></div></div>");
 			const root = new Elem("DIV");
 			renderRich(root as unknown as HTMLElement, "> ```bash\n> echo hi\n> ```", { runnable: false });
-			expect(root.out).toBe("<div><blockquote><pre>echo hi</pre></blockquote></div>");
+			expect(root.out).toBe("<div><blockquote><div><pre>echo hi</pre><div><button></button></div></div></blockquote></div>");
 		} finally {
 			setCommandRunner(undefined);
 		}
-		expect(render("```bash\necho hi\n```")).toBe("<pre>echo hi</pre>");
+		expect(render("```bash\necho hi\n```")).toBe("<div><pre>echo hi</pre><div><button></button></div></div>");
 	});
 });
 
@@ -275,7 +294,7 @@ describe("markdown-it rendering", () => {
 
 	test("a bullet character starts a list item, except inside a fence", () => {
 		expect(render("Intro:\n• one\n  • two\n• three")).toBe("<p>Intro:</p><ul><li>one<ul><li>two</li></ul></li><li>three</li></ul>");
-		expect(render("```\n• keep\n```\n• x")).toBe("<pre>• keep</pre><ul><li>x</li></ul>");
+		expect(render("```\n• keep\n```\n• x")).toBe("<div><pre>• keep</pre><div><button></button></div></div><ul><li>x</li></ul>");
 	});
 
 	test("a code span with a pipe stays in its table cell", () => {
@@ -309,10 +328,10 @@ describe("markdown-it rendering", () => {
 		setCommandRunner(() => {});
 		try {
 			expect(render("1. Run:\n   ```bash\n   ls\n   ```\n2. Done")).toBe(
-				"<ol><li>Run:<div><pre>ls</pre><div><button>Paste</button><button>Run</button></div></div></li><li>Done</li></ol>",
+				"<ol><li>Run:<div><pre>ls</pre><div><button></button><button>Paste</button><button>Run</button></div></div></li><li>Done</li></ol>",
 			);
 			expect(render("1. Run:\n   ```bash\n   ls")).toBe("<ol><li>Run:<pre>ls</pre></li></ol>");
-			expect(render("> ```sh\n> ls\n> ```")).toContain("<button>");
+			expect(render("> ```sh\n> ls\n> ```")).toContain("<button>Run</button>");
 			expect(render("```sh\nls\n``")).toBe("<pre>ls\n``</pre>");
 		} finally {
 			setCommandRunner(undefined);
@@ -324,14 +343,14 @@ describe("markdown-it rendering", () => {
 		try {
 			expect(render("```bash\necho hi\n> ```")).toBe("<pre>echo hi\n> ```</pre>");
 			expect(render("```bash\necho hi\n    ```")).toBe("<pre>echo hi\n    ```</pre>");
-			expect(render("```bash\r\necho hi\r\n```")).toContain("<button>");
+			expect(render("```bash\r\necho hi\r\n```")).toContain("<button>Run</button>");
 		} finally {
 			setCommandRunner(undefined);
 		}
 	});
 
 	test("bullets follow markdown-it's fences, and work in quotes", () => {
-		expect(render("```markdown\n> ```\n```\n• after")).toBe("<pre>> ```</pre><ul><li>after</li></ul>");
+		expect(render("```markdown\n> ```\n```\n• after")).toBe("<div><pre>> ```</pre><div><button></button></div></div><ul><li>after</li></ul>");
 		expect(render("> ```\n> code\n\n• after")).toBe("<blockquote><pre>code</pre></blockquote><ul><li>after</li></ul>");
 		expect(render("    ```\n• after")).toBe("<p>```</p><ul><li>after</li></ul>");
 		expect(render("> • one\n> • two")).toBe("<blockquote><ul><li>one</li><li>two</li></ul></blockquote>");
@@ -349,11 +368,11 @@ describe("markdown-it rendering", () => {
 	});
 
 	test("fences inside • lists are found after the bullets become list items", () => {
-		expect(render("• One:\n    ```bash\n    • keep me\n    ```")).toBe("<ul><li>One:<pre>• keep me</pre></li></ul>");
+		expect(render("• One:\n    ```bash\n    • keep me\n    ```")).toBe("<ul><li>One:<div><pre>• keep me</pre><div><button></button></div></div></li></ul>");
 		expect(render("• One:\n  • Two:\n    ```md\n    | a | b |\n    |---|---|\n    | `x|y` | z |\n    ```")).toBe(
-			"<ul><li>One:<ul><li>Two:<pre>| a | b |\n|---|---|\n| `x|y` | z |</pre></li></ul></li></ul>",
+			"<ul><li>One:<ul><li>Two:<div><pre>| a | b |\n|---|---|\n| `x|y` | z |</pre><div><button></button></div></div></li></ul></li></ul>",
 		);
-		expect(render("• ```bash\n  • keep\n  ```")).toBe("<ul><li><pre>• keep</pre></li></ul>");
+		expect(render("• ```bash\n  • keep\n  ```")).toBe("<ul><li><div><pre>• keep</pre><div><button></button></div></div></li></ul>");
 	});
 
 	test("only markdown-it's table rows get code-span pipes escaped", () => {
