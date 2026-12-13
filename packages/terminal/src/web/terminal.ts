@@ -2,8 +2,8 @@
 // server (it keeps running while the panel is hidden and across reloads); this is just a view onto it through xterm.
 
 import type { TerminalClientMessage, TerminalMessage } from "../protocol.ts";
-import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
+import type { TerminalView } from "./view.ts";
 import { flash } from "@get-ouroboros/ouroboros-web/src/connection.ts";
 import { $, el, ensureShell, icon, ui } from "@get-ouroboros/ouroboros-web/src/dom.ts";
 import { isOnline, send as sendMessage, sessionId } from "@get-ouroboros/ouroboros-web/src/extend.ts";
@@ -12,7 +12,7 @@ import { pref, storageKey } from "@get-ouroboros/ouroboros-web/src/store.ts";
 import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
 import { ReplayGate } from "./replayGate.ts";
 import s from "./terminal.module.css";
-import { isClearKey, isToggleKey, wordMoveKey } from "./terminalKeys.ts";
+import { isToggleKey } from "./terminalKeys.ts";
 
 /** The web package types `send` for its own client messages; the terminal's are this package's. */
 const send = (m: TerminalClientMessage) => sendMessage(m as never);
@@ -30,7 +30,7 @@ let host: HTMLElement;
 let cwdLabel: HTMLElement;
 let toggle: HTMLButtonElement;
 let term: Terminal | undefined;
-let fit: FitAddon | undefined;
+let view: TerminalView | undefined;
 /** The xterm modules load on first open, keeping them out of the page's initial load. */
 let loading: Promise<void> | undefined;
 let isOpen = false;
@@ -50,50 +50,6 @@ const clampHeight = (h: number) => Math.min(maxHeight(), Math.max(MIN_HEIGHT, Ma
 
 function applyHeight() {
 	panel.style.setProperty("--terminal-height", `${clampHeight(height)}px`);
-}
-
-/** The panel's colours and font from the page's tokens, read at call time so a scheme change is picked up. */
-function theme(): { fontFamily: string; theme: NonNullable<ConstructorParameters<typeof Terminal>[0]>["theme"] } {
-	const css = getComputedStyle(document.documentElement);
-	const v = (name: string) => css.getPropertyValue(name).trim();
-	const clay = v("--clay");
-	const hex = /^#([0-9a-f]{6})$/i.exec(clay)?.[1];
-	const selection = hex ? `rgba(${parseInt(hex.slice(0, 2), 16)}, ${parseInt(hex.slice(2, 4), 16)}, ${parseInt(hex.slice(4), 16)}, 0.3)` : clay;
-	const red = v("--danger");
-	const green = v("--ok");
-	const yellow = v("--plan");
-	const blue = v("--simplifier");
-	// ANSI black stays dark and white light in either scheme, whatever the page's text colour is; the terminal's
-	// minimumContrastRatio keeps light-on-light (and dark-on-dark) text readable.
-	const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-	const darkest = dark ? v("--sunken") : v("--text");
-	const lightest = dark ? v("--text") : v("--raised");
-	return {
-		fontFamily: v("--mono"),
-		theme: {
-			background: v("--sunken"),
-			foreground: v("--text"),
-			cursor: clay,
-			cursorAccent: v("--sunken"),
-			selectionBackground: selection,
-			black: darkest,
-			red,
-			green,
-			yellow,
-			blue,
-			magenta: clay,
-			cyan: blue,
-			white: dark ? v("--text-soft") : "#dedcd1",
-			brightBlack: v("--muted"),
-			brightRed: red,
-			brightGreen: green,
-			brightYellow: yellow,
-			brightBlue: blue,
-			brightMagenta: clay,
-			brightCyan: blue,
-			brightWhite: lightest,
-		},
-	};
 }
 
 /** Redraws the overlay's characters and puts it at the cursor; hidden when empty, scrolled away or in a full-screen app. */
@@ -154,66 +110,33 @@ function sendSize() {
 	if (term && isOnline()) send({ type: "termResize", cols: term.cols, rows: term.rows });
 }
 
-/** Creates the xterm instance (once) inside the panel. */
+/** Creates the xterm view (once) inside the panel. */
 function ensureTerm(): Promise<void> {
 	loading ??= (async () => {
-		const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/xterm/css/xterm.css")]);
-		const t = theme();
-		const x = new Terminal({ cursorBlink: true, fontSize: 13, scrollback: 5000, minimumContrastRatio: 4.5, fontFamily: t.fontFamily, theme: t.theme, allowProposedApi: false });
-		const f = new FitAddon();
-		x.loadAddon(f);
-		x.open(host);
-		x.attachCustomKeyEventHandler((ev) => {
+		// The view pulls in xterm and its stylesheet: loaded here, on first open, to keep them out of the page's initial load.
+		const { createTerminalView } = await import("./view.ts");
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const v = createTerminalView(host, {
 			// Ctrl+` and Cmd+J toggle the panel (see initTerminal); keep them from reaching the shell (Ctrl+` as a NUL byte).
-			if (isToggleKey(ev)) return false;
-			// Cmd+K clears the screen and scrollback as in Terminal.app and VS Code, keeping the prompt line; the browser
-			// would otherwise take it (Firefox focuses its search bar). Local to this view: the shell isn't told, and the
-			// server's scrollback, replayed on reopen or reload, keeps it. Not in a full-screen program (vim, less): that
-			// would wipe its screen behind its back. clear() fires onScroll, which repositions the overlay.
-			if (isClearKey(ev)) {
-				ev.preventDefault();
-				if (ev.type === "keydown" && x.buffer.active.type === "normal") {
-					x.clearSelection();
-					x.clear();
-					// Scrolled up before the clear, xterm would otherwise stop following new output.
-					x.scrollToBottom();
-				}
-				return false;
-			}
-			// Option+Left/Right move the shell's cursor by a word (see wordMoveKey). In a full-screen program (vim, less)
-			// xterm's own ESC [1;3D / ESC [1;3C goes through, which those programs read as Alt+arrow.
-			const word = wordMoveKey(ev);
-			if (word !== undefined && x.buffer.active.type === "normal") {
-				ev.preventDefault();
-				// Sent as user input so it takes the onData path (replay gate, local echo).
-				if (ev.type === "keydown") x.input(word, true);
-				return false;
-			}
-			return true;
+			passKey: isToggleKey,
+			shouldFit: () => isOpen,
+			onData: (data) => {
+				// Replies to queries inside replayed scrollback are not input.
+				if (replay.replaying) return;
+				typed(data);
+			},
+			onResize: () => {
+				clearTimeout(timer);
+				timer = setTimeout(sendSize, 100);
+				renderOverlay(false);
+			},
 		});
-		x.onData((data) => {
-			// Replies to queries inside replayed scrollback are not input.
-			if (replay.replaying) return;
-			typed(data);
-		});
+		const x = v.terminal;
 		x.onRender(() => renderOverlay(false));
 		x.onScroll(() => renderOverlay(false));
 		x.onCursorMove(() => renderOverlay(false));
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		x.onResize(() => {
-			clearTimeout(timer);
-			timer = setTimeout(sendSize, 100);
-			renderOverlay(false);
-		});
 		term = x;
-		fit = f;
-		new ResizeObserver(() => {
-			if (isOpen) f.fit();
-		}).observe(host);
-		matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-			const n = theme();
-			x.options.theme = n.theme;
-		});
+		view = v;
 	})();
 	// A failed load (e.g. the server restarting) is retried on the next open.
 	loading.catch(() => (loading = undefined));
@@ -249,8 +172,8 @@ function waitAttach() {
 
 /** Asks the server to attach this client to the shell (starting one if needed), sized to the fitted panel. */
 function attach() {
-	if (!term || !fit || !isOpen || !isOnline()) return;
-	fit.fit();
+	if (!term || !view || !isOpen || !isOnline()) return;
+	view.resize();
 	waitAttach();
 	send({ type: "termOpen", cols: term.cols, rows: term.rows });
 }
