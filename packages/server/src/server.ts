@@ -124,6 +124,17 @@ export interface ExtensionHost {
 
 /** What an extension reacts to; all optional. */
 export interface ExtensionHandlers {
+	/** The extension's URL namespace: a single path segment (letters, digits and `-`, starting with a letter or digit).
+	 *  Required when `onRequest` is set; `startServer` throws when it is invalid, missing, or used by another extension
+	 *  that has `onRequest`. */
+	name?: string;
+	/** Serves HTTP requests to `/ext/<name>` and `/ext/<name>/...` (any method). It runs after the Host check and after
+	 *  the request is identified, like `/read-image`: without `authenticate` the `token` query parameter must match, else
+	 *  the request gets 401 and never reaches this (nor does a request whose Origin header is another origin: 403); `client.principal` is what `authenticate` returned. Returning undefined
+	 *  answers 404; a throw (or rejection) answers 500 with a generic body. Under `/ext/`, a name no extension has is 404.
+	 *  The response is yours as is: the page's Content-Security-Policy is not added, so set your own headers (for example
+	 *  `X-Content-Type-Options: nosniff` and a Content-Type). */
+	onRequest?(req: Request, url: URL, client: { principal?: Principal }): Response | undefined | Promise<Response | undefined>;
 	/** A client message the server doesn't know, before the app's `onMessage`; return true when handled. Called synchronously
 	 *  (messages of one client reach it in order); a throw is the client's `rejected` reply. */
 	onMessage?(m: { type: string; [key: string]: unknown }, client: ExtensionClient): boolean;
@@ -304,6 +315,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 
 	/** The extensions' handlers (filled once the server exists) and the per-socket client objects they get. */
 	const exts: ExtensionHandlers[] = [];
+	/** The extensions with an `onRequest`, by name (validated once the extensions exist). */
+	const extRoutes = new Map<string, NonNullable<ExtensionHandlers["onRequest"]>>();
 	const extClients = new WeakMap<Bun.ServerWebSocket<WsData>, ExtensionClient & { reqId?: string }>();
 	const extClient = (ws: Bun.ServerWebSocket<WsData>) => {
 		let c = extClients.get(ws);
@@ -383,6 +396,21 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				const img = findEventImage(sessions.all(who.principal).map((s) => s.session), url.searchParams.get("ref") ?? "", { owned: who.principal !== undefined });
 				if (!img || !(IMAGE_TYPES as readonly string[]).includes(img.mimeType)) return new Response("Not found\n", { status: 404 });
 				return new Response(img.bytes, { headers: { "Content-Type": img.mimeType, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
+			}
+			if (url.pathname.startsWith("/ext/")) {
+				const name = url.pathname.split("/")[2]!;
+				const ext = extRoutes.get(name);
+				if (!ext) return new Response("Not found\n", { status: 404 });
+				// A cross-origin browser request (e.g. a form POST carrying an auth cookie) is refused; one without Origin passes.
+				const origin = req.headers.get("origin");
+				if (origin !== null && origin !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
+				const who = await identify(req, url);
+				if (who === "denied") return new Response("Unauthorized\n", { status: 401 });
+				try {
+					return (await ext(req, url, who)) ?? new Response("Not found\n", { status: 404 });
+				} catch {
+					return new Response("Internal error\n", { status: 500 });
+				}
 			}
 			const file = webFile(url.pathname);
 			if (!file || req.method !== "GET") return new Response("Not found\n", { status: 404 });
@@ -553,7 +581,27 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	for (const ext of extensions) exts.push(ext({ sessions, publish: (t, msg) => void server.publish(extTopic(t), JSON.stringify(msg)) }));
+	try {
+		for (const ext of extensions) {
+			const h = ext({ sessions, publish: (t, msg) => void server.publish(extTopic(t), JSON.stringify(msg)) });
+			exts.push(h);
+			if (h.name !== undefined && !/^[a-z0-9][a-z0-9-]*$/i.test(h.name)) throw new Error(`Invalid extension name "${h.name}": expected one path segment (letters, digits, "-").`);
+			if (!h.onRequest) continue;
+			if (h.name === undefined) throw new Error("An extension with onRequest needs a name.");
+			if (extRoutes.has(h.name)) throw new Error(`Duplicate extension name "${h.name}".`);
+			extRoutes.set(h.name, h.onRequest.bind(h));
+		}
+	} catch (e) {
+		void server.stop(true);
+		for (const x of exts) {
+			try {
+				x.stop?.();
+			} catch {
+				// the startup error is the one to report
+			}
+		}
+		throw e;
+	}
 	const handleCtx: HandleContext = { sessions, exts, extClient, settingsOf, clickUrl, appName: appName ?? "Ouroboros", feedbackOf, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {

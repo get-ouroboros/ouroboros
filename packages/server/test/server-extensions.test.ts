@@ -127,3 +127,104 @@ test("connect, disconnect, topics, session removal and stop reach the extension"
 	srv.stop();
 	expect(log).toEqual(["connect", "removed:other:/var:undefined", "disconnect", "stop"]);
 });
+
+const get = (srv: { host: string; port: number | undefined }, path: string, init: RequestInit = {}) =>
+	fetch(`http://127.0.0.1:${srv.port}${path}`, { ...init, headers: { Host: `${srv.host}:${srv.port}`, ...(init.headers as object) } });
+
+test("an extension route gets the request with a valid token and a 401 without", async () => {
+	const seen: any[] = [];
+	const t = launch({
+		name: "my-ext",
+		onRequest(req, url, client) {
+			seen.push({ method: req.method, path: url.pathname, q: url.searchParams.get("q"), client });
+			return new Response("hi", { status: 201 });
+		},
+	});
+	try {
+		const ok = await get(t.srv, `/ext/my-ext/a/b?q=1&token=${t.srv.token}`, { method: "POST" });
+		expect(ok.status).toBe(201);
+		expect(await ok.text()).toBe("hi");
+		expect((await get(t.srv, `/ext/my-ext?token=${t.srv.token}`)).status).toBe(201);
+		expect((await get(t.srv, "/ext/my-ext/a")).status).toBe(401);
+		expect((await get(t.srv, "/ext/my-ext/a?token=nope")).status).toBe(401);
+		expect(seen.length).toBe(2);
+		expect(seen[0]).toEqual({ method: "POST", path: "/ext/my-ext/a/b", q: "1", client: {} });
+		expect(seen[1].path).toBe("/ext/my-ext");
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("an extension route gets the principal from authenticate", async () => {
+	const seen: any[] = [];
+	const t = launch({ name: "x", onRequest: (_r, _u, c) => (seen.push(c.principal), new Response("ok")) }, { authenticate: (req) => req.headers.get("x-user") ?? undefined });
+	try {
+		expect((await get(t.srv, "/ext/x/", { headers: { "x-user": "ann" } })).status).toBe(200);
+		expect((await get(t.srv, "/ext/x/")).status).toBe(401);
+		expect(seen).toEqual(["ann"]);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("an extension route answers 404 for undefined or an unknown name, and 500 for a throw", async () => {
+	const t = launch({
+		name: "e",
+		onRequest(_r, url) {
+			if (url.pathname === "/ext/e/boom") throw new Error("secret detail");
+			if (url.pathname === "/ext/e/async") return Promise.reject(new Error("secret detail"));
+			return undefined;
+		},
+	});
+	try {
+		const tk = `?token=${t.srv.token}`;
+		expect((await get(t.srv, `/ext/e/none${tk}`)).status).toBe(404);
+		const boom = await get(t.srv, `/ext/e/boom${tk}`);
+		expect(boom.status).toBe(500);
+		expect(await boom.text()).not.toContain("secret");
+		expect((await get(t.srv, `/ext/e/async${tk}`)).status).toBe(500);
+		expect((await get(t.srv, `/ext/other/x${tk}`)).status).toBe(404);
+		expect((await get(t.srv, `/ext/${tk}`)).status).toBe(404);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("startServer throws on an invalid, duplicate or missing extension name", () => {
+	const onRequest = () => undefined;
+	const make = (...hs: ExtensionHandlers[]) => () => {
+		const sessions = new SessionManager();
+		sessions.add("main", () => newSession());
+		return startServer({ sessions, port: 0, host: randomLocalhost(), extensions: hs.map((h) => () => h) });
+	};
+	expect(make({ onRequest })).toThrow(/needs a name/);
+	for (const name of ["", "a/b", "../x", "-a", "a b", "a.b"]) expect(make({ name, onRequest })).toThrow(/Invalid extension name/);
+	expect(make({ name: "a", onRequest }, { name: "a", onRequest })).toThrow(/Duplicate/);
+	const ok = make({ name: "a", onRequest }, { name: "b", onRequest }, { name: "a" })();
+	ok.stop();
+});
+
+test("an extension route refuses another Origin and accepts its own or none", async () => {
+	let calls = 0;
+	const t = launch({ name: "x", onRequest: () => (calls++, new Response("ok")) });
+	try {
+		const path = `/ext/x/a?token=${t.srv.token}`;
+		expect((await get(t.srv, path, { method: "POST", headers: { Origin: "https://evil.example" } })).status).toBe(403);
+		expect((await get(t.srv, path, { method: "POST", headers: { Origin: `http://${t.srv.host}:${t.srv.port}` } })).status).toBe(200);
+		expect((await get(t.srv, path)).status).toBe(200);
+		expect(calls).toBe(2);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("a failed startup stops the server and every extension even when a stop throws", () => {
+	let stopped = 0;
+	const sessions = new SessionManager();
+	sessions.add("main", () => newSession());
+	const thrower = () => ({ stop() { stopped++; throw new Error("stop failed"); } });
+	const counter = () => ({ stop() { stopped++; } });
+	const bad = () => ({ name: "a b" });
+	expect(() => startServer({ sessions, port: 0, host: randomLocalhost(), extensions: [thrower, counter, bad] })).toThrow(/Invalid extension name/);
+	expect(stopped).toBe(2);
+});
