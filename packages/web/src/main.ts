@@ -5,7 +5,8 @@ import "./global.css";
 import { trackKeyboard } from "./keyboard.ts";
 import { guardPageDrops } from "./attachments.ts";
 import { canConnect, connect, flash, isOnline, send, switchSession } from "./connection.ts";
-import { detachBtw, renderBtw } from "./btw.ts";
+import { detachBtw, renderBtw, restoreBtw } from "./btw.ts";
+import type { BtwEvent } from "@get-ouroboros/ouroboros-protocol";
 import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
@@ -84,6 +85,8 @@ function setTaskTitle(text: string, mid: string | undefined, animate: boolean) {
 
 /** A session's history, held until the state that follows it says which panes there are. */
 let pendingReplay: ServerMessage[] | undefined;
+/** The open side chats' history and the session's id from the replay message, held with it until the state. */
+let pendingBtw: { sid: string; events: BtwEvent[] } | undefined;
 /** The server version and process id first seen by this page load. */
 let seenVersion: string | undefined;
 let seenBoot: string | undefined;
@@ -122,6 +125,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			const events = pendingReplay;
 			pendingReplay = undefined;
 			if (events) replay(events);
+			const btw = pendingBtw;
+			pendingBtw = undefined;
+			if (btw) restoreBtw(btw.sid, btw.events, (role) => panes[role]);
 			renderState(!events);
 			if (!focused) focused = focusPrimaryPane();
 			placeComposerButtons(primaryPane()?.send, primaryPane()?.input);
@@ -129,6 +135,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		}
 		case "replay":
+			// A reconnect to the same session keeps its windows on the page, and the server resends them: rebuild from the history.
+			detachBtw();
+			pendingBtw = { sid: m.sessionId, events: m.btw ?? [] };
 			// The server sends the state right after the history; replay once the panes for it exist.
 			pendingReplay = m.events;
 			break;

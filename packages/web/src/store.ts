@@ -12,7 +12,7 @@ export const KIND_LABEL: Record<string, string> = { claude: "Claude", agy: "Anti
 export type ServerMessage =
 	| SessionEvent
 	| BtwEvent
-	| { type: "replay"; events: SessionEvent[] }
+	| { type: "replay"; events: SessionEvent[]; sessionId: string; btw?: BtwEvent[] }
 	| { type: "version"; version: string; boot?: string }
 	| { type: "models"; models: Partial<Record<BackendKind, ModelInfo[]>> }
 	| { type: "commands"; role: Role; commands: AgentCommand[] }

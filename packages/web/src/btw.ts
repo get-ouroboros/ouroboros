@@ -1,5 +1,5 @@
 // Side chat (/btw): a floating window (draggable, resizable, minimizable) opened from a pane where the user asks side questions on a throwaway read-only backend.
-// Its events are live-only; nothing here touches the pane's transcript, busy state or context meter.
+// The server keeps each chat's events and replays them on connect; nothing here touches the pane's transcript, busy state or context meter.
 
 import type { BtwEvent, Role } from "@get-ouroboros/ouroboros-protocol";
 import s from "./btw.module.css";
@@ -38,6 +38,8 @@ interface Drawer {
 	restore?: { width: number; height: number };
 	/** The running collapse/expand animation. */
 	anim?: Animation;
+	/** The session the window belongs to (the page's session when it opened). */
+	sid: string;
 }
 
 const MINUS = { d: "M3.5 8h9" };
@@ -166,7 +168,7 @@ function syncHide(d: Drawer) {
 }
 
 /** Collapses the window to its title bar or expands it back, animating the size and keeping its right edge (and so the buttons) in place. */
-function toggleMinimized(d: Drawer, force?: boolean) {
+function toggleMinimized(d: Drawer, force?: boolean, instant = false) {
 	const minimized = force ?? !d.minimized;
 	if (minimized === d.minimized) return;
 	const root = d.root;
@@ -195,7 +197,7 @@ function toggleMinimized(d: Drawer, force?: boolean) {
 			saveRect(root);
 		}
 	};
-	if (matchMedia("(prefers-reduced-motion: reduce)").matches) return finish();
+	if (instant || matchMedia("(prefers-reduced-motion: reduce)").matches) return finish();
 	const anim = root.animate([rectPx(from), rectPx(to)], MIN_ANIM);
 	d.anim = anim;
 	anim.finished.then(
@@ -209,6 +211,11 @@ function toggleMinimized(d: Drawer, force?: boolean) {
 }
 
 const drawers: Partial<Record<Role, Drawer>> = {};
+/** Windows that were minimized when the page left their session (`session\0role`), so they come back minimized. */
+const minimizedFor = new Set<string>();
+/** The session the page shows, as the server resolved it (the URL may name none); set when its history arrives. */
+let currentSid = "";
+const memoKey = (sid: string, role: Role) => `${sid}\0${role}`;
 addEventListener("resize", () => {
 	for (const d of Object.values(drawers)) if (d) clamp(d.root);
 });
@@ -216,6 +223,7 @@ addEventListener("resize", () => {
 function open(role: Role, host: BtwHost): Drawer {
 	const existing = drawers[role];
 	if (existing) return existing;
+	const sid = currentSid;
 	const root = el("aside", s.drawer);
 	root.setAttribute("role", "dialog");
 	root.setAttribute("aria-label", "Side question");
@@ -328,9 +336,10 @@ function open(role: Role, host: BtwHost): Drawer {
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(() => saveRect(root), 250);
 	}).observe(root);
-	const d: Drawer = { host, root, log, working, input, busy: false, stick: true, grown, head, hide, minimized: false };
+	const d: Drawer = { host, root, log, working, input, busy: false, stick: true, grown, head, hide, minimized: false, sid };
 	syncHide(d);
 	drawers[role] = d;
+	if (minimizedFor.delete(memoKey(sid, role))) toggleMinimized(d, true, true);
 	return d;
 }
 
@@ -355,8 +364,8 @@ export function closeBtw(role: Role) {
 
 /** Adds an entry to the log, fading it in (the class comes off afterwards so moving it never replays the animation);
  * not in a hidden tab, where the fade would wait and play on return. */
-function append(d: Drawer, node: HTMLElement) {
-	if (!document.hidden) {
+function append(d: Drawer, node: HTMLElement, replay: boolean) {
+	if (!document.hidden && !replay) {
 		node.classList.add(t.enter);
 		node.addEventListener("animationend", () => node.classList.remove(t.enter), { once: true });
 	}
@@ -371,13 +380,31 @@ function endBlock(d: Drawer) {
 	d.block = undefined;
 }
 
-/** Drops every side-chat window without telling the server: the page now shows another session, whose socket they must not talk to. */
+/** Drops every side-chat window without telling the server: the page now shows another session, whose socket they must not talk to.
+ * The server keeps the chats and replays them when the page shows that session again; minimized windows are remembered to come back minimized. */
 export function detachBtw() {
-	for (const d of Object.values(drawers)) d?.root.remove();
+	for (const [role, d] of Object.entries(drawers)) {
+		if (!d) continue;
+		if (d.minimized) minimizedFor.add(memoKey(d.sid, role as Role));
+		else minimizedFor.delete(memoKey(d.sid, role as Role));
+		d.root.remove();
+	}
 	for (const r of Object.keys(drawers) as Role[]) delete drawers[r];
 }
 
-export function renderBtw(e: BtwEvent, host: BtwHost) {
+/** Rebuilds the session's open side chats from the history the server sent on connect (roles without a pane are skipped),
+ * then forgets the minimized memory of every window not among them: a chat that isn't open any more must not leave a later one minimized. */
+export function restoreBtw(sid: string, events: BtwEvent[], hostFor: (role: Role) => BtwHost | undefined) {
+	currentSid = sid;
+	for (const e of events) {
+		const host = hostFor(e.role);
+		if (host) renderBtw(e, host, true);
+	}
+	for (const k of minimizedFor) if (k.startsWith(`${sid}\0`)) minimizedFor.delete(k);
+}
+
+/** `replay` marks history the server sends on connect: shown at once, with no fade-in, word reveal or unread mark. */
+export function renderBtw(e: BtwEvent, host: BtwHost, replay = false) {
 	if (e.kind === "closed") {
 		const d = drawers[e.role];
 		if (d) {
@@ -387,11 +414,11 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 		return;
 	}
 	const d = open(e.role, host);
-	if (d.minimized) d.root.classList.add(s.unread);
+	if (d.minimized && !replay) d.root.classList.add(s.unread);
 	switch (e.kind) {
 		case "user":
 			endBlock(d);
-			append(d, el("div", `${t.user} ${s.user}`, e.text));
+			append(d, el("div", `${t.user} ${s.user}`, e.text), replay);
 			d.busy = true;
 			d.root.classList.add(s.busy);
 			d.working.hidden = false;
@@ -404,7 +431,7 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 			if (a.type !== "thinking" && a.type !== "context" && d.block?.kind === "thinking") endBlock(d);
 			if (a.type === "suggestion") {
 				endBlock(d);
-				append(d, suggestionCard(a));
+				append(d, suggestionCard(a), replay);
 				break;
 			}
 			if ((a.type !== "text" && a.type !== "thinking" && a.type !== "narration") || !a.text) break;
@@ -418,17 +445,17 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 					const trace = el("div", t.thinking);
 					trace.dataset.live = "";
 					d.block = { kind: a.type, node: trace.appendChild(el("div", t.body)) };
-					append(d, trace);
+					append(d, trace, replay);
 				} else if (a.type === "narration") {
 					d.block = { kind: a.type, node: el("div", t.narration) };
-					append(d, d.block.node);
+					append(d, d.block.node, replay);
 				} else {
 					d.block = { kind: a.type, node: el("div", t.text) };
-					append(d, d.block.node);
+					append(d, d.block.node, replay);
 				}
 			}
 			// Revealed like the main pane's replies, the newest words fading in: a thinking trace as trimmed plain text, the answer as rendered markdown.
-			streamText(d.block.node, a.text, false, d.block.kind !== "text");
+			streamText(d.block.node, a.text, replay, d.block.kind !== "text");
 			break;
 		}
 		case "end":
@@ -436,9 +463,9 @@ export function renderBtw(e: BtwEvent, host: BtwHost) {
 			d.root.classList.remove(s.busy);
 			d.working.hidden = true;
 			endBlock(d);
-			if (e.error) append(d, el("div", t.error, e.error));
-			else if (e.stopReason === "cancelled") append(d, el("div", s.stopped, "Stopped"));
-			else if (e.stopReason !== "end_turn") append(d, el("div", t.error, `Stopped: ${e.stopReason}`));
+			if (e.error) append(d, el("div", t.error, e.error), replay);
+			else if (e.stopReason === "cancelled") append(d, el("div", s.stopped, "Stopped"), replay);
+			else if (e.stopReason !== "end_turn") append(d, el("div", t.error, `Stopped: ${e.stopReason}`), replay);
 			break;
 	}
 }
