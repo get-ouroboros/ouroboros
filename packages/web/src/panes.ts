@@ -8,7 +8,7 @@ import { type Attachments, initAttachments, type Taken } from "./attachments.ts"
 import c from "./composer.module.css";
 import { flash, isOnline, send, sessionId } from "./connection.ts";
 import { dropPendingDraft } from "./newSessionDraft.ts";
-import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
+import { $, autoFocus, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import { appendToLog } from "./logFoot.ts";
 import type { ToolData } from "./transcript.ts";
@@ -214,7 +214,7 @@ export function focusPrimaryPane(): boolean {
 	const p = primaryPane();
 	if (!p) return false;
 	selectTab(p.role);
-	p.input.focus();
+	autoFocus(p.input);
 	return true;
 }
 /** The panes on show, in order. */
@@ -398,7 +398,7 @@ function createPane(role: Role) {
 		p.tab.append(el("span", s.roleDot), el("span", null, roleLabel(role)));
 		p.tab.addEventListener("click", () => {
 			selectTab(role);
-			input.focus({ preventScroll: true });
+			autoFocus(input, { preventScroll: true });
 		});
 		panes[role] = p;
 		q("name").textContent = cap(role);
@@ -815,7 +815,7 @@ function initPrimaryControls(b: Pane) {
 		}
 		loopPop.hidden = false;
 		b.loopToggle.setAttribute("aria-expanded", "true");
-		b.rounds.focus();
+		autoFocus(b.rounds);
 	});
 	b.loopSwitch.addEventListener("change", () => setLoop(b.loopSwitch.checked));
 	const continueLoop = b.continueLoop;
@@ -1565,7 +1565,7 @@ function modelAutocomplete(o: {
 		input,
 		/** Focuses the input and, now that the list is on the page, brings the highlighted (current) model into view. */
 		focus: () => {
-			input.focus({ preventScroll: true });
+			autoFocus(input, { preventScroll: true });
 			rows[active]?.li.scrollIntoView({ block: "center" });
 		},
 		/** Shows `text` (a chosen model's name) in the input, listing every model again. */

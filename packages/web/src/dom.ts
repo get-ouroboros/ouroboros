@@ -133,3 +133,13 @@ let spinnerTemplate: SVGSVGElement | undefined;
 
 export const money = (n?: number) => (n == null ? "" : `$${n.toFixed(n < 1 ? 4 : 2)}`);
 export const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
+
+/**
+ * Focuses `target` unless the device is touch-first, where focus the user didn't ask for (a page load, a tab
+ * switch, a drawer opening) would pop up the on-screen keyboard over the page. A tap on the field still focuses it.
+ */
+export function autoFocus(target: HTMLElement | null | undefined, options?: FocusOptions): void {
+	// Touch-first devices (phones, tablets) open the on-screen keyboard when a text field takes focus.
+	if (!target || (typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches)) return;
+	target.focus(options);
+}

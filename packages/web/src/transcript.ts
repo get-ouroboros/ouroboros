@@ -4,7 +4,7 @@ import { type AgentEvent, type FileRef, formatBytes, LOOP_SENTINEL, IMAGE_TYPES,
 import { flash, send, sessionId, token } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
 import { confirmKeys } from "./confirmKeys.ts";
-import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
+import { autoFocus, cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl } from "./attachments.ts";
 import { appendToLog, isFoot, isQueued, lastAboveQueued, setQueued } from "./logFoot.ts";
 import { type AgentCard, type Pane, panes, editSettings, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
@@ -1004,7 +1004,7 @@ function editInline(role: Role, text: string, bubble: HTMLElement | undefined, a
 				x.addEventListener("click", () => {
 					dropped[kind].add(Number(item.dataset.idx));
 					host.hidden = true;
-					input.focus();
+					autoFocus(input);
 				});
 				undo.push(() => {
 					host.hidden = false;
@@ -1156,7 +1156,7 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string
 			pick.onclick = () => {
 				setKept(false);
 				answer.value = o;
-				answer.focus();
+				autoFocus(answer);
 			};
 		}
 		ul.appendChild(el("li")).append(keep);

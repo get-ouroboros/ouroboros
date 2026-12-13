@@ -21,7 +21,7 @@ import {
 } from "@get-ouroboros/ouroboros-protocol";
 import s from "./composer.module.css";
 import { flash, token } from "./connection.ts";
-import { el, icon, ui } from "./dom.ts";
+import { autoFocus, el, icon, ui } from "./dom.ts";
 import { inNestedDropTarget } from "./dropTarget.ts";
 
 /** What a message carries besides its text; empty lists are left out. */
@@ -129,7 +129,7 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 				x.append(icon("cross"));
 				x.addEventListener("click", () => {
 					remove(item);
-					input.focus();
+					autoFocus(input);
 				});
 				thumbs.append(node);
 				items.push(item);
@@ -172,7 +172,7 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 		if (!hasFiles(ev) || input.disabled) return;
 		ev.preventDefault();
 		add([...ev.dataTransfer!.files]);
-		input.focus();
+		autoFocus(input);
 	});
 
 	return {

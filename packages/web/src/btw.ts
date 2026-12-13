@@ -5,7 +5,7 @@ import type { BtwEvent, Role } from "@get-ouroboros/ouroboros-protocol";
 import s from "./btw.module.css";
 import { GRAB, type Rect, clampPos, foldTarget, rectPx } from "./btwRect.ts";
 import { flash, send } from "./connection.ts";
-import { el, icon, spinner, ui } from "./dom.ts";
+import { autoFocus, el, icon, spinner, ui } from "./dom.ts";
 import { storageKey } from "./store.ts";
 import { streamText } from "./stream.ts";
 import { suggestionCard } from "./suggestion.ts";
@@ -186,7 +186,7 @@ function toggleMinimized(d: Drawer, force?: boolean, instant = false) {
 	const to = foldTarget(from, minimized, { restore: d.restore, barHeight: d.head.clientHeight + (root.offsetHeight - root.clientHeight), viewport: viewport() });
 	Object.assign(root.style, rectPx(to));
 	// preventScroll: the drawer clips its overflow, so scrolling the input into view would push the title bar out of it.
-	if (!minimized) d.input.focus({ preventScroll: true });
+	if (!minimized) autoFocus(d.input, { preventScroll: true });
 	const finish = () => {
 		d.anim = undefined;
 		if (minimized) {
@@ -359,7 +359,7 @@ export function closeBtw(role: Role) {
 	d.root.remove();
 	delete drawers[role];
 	send({ type: "btwClose", role });
-	d.host.input.focus();
+	autoFocus(d.host.input);
 }
 
 /** Adds an entry to the log, fading it in (the class comes off afterwards so moving it never replays the animation);
