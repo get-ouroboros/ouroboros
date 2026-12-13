@@ -758,6 +758,49 @@ test("btwClose disposes the side backend and drops its late output; reset and cl
 	expect(created[4]!.closed).toBe(true);
 });
 
+test("btwHistory records each open chat's events, merging streamed deltas, until it closes", async () => {
+	const { session, created } = setup();
+	const btwEvents: BtwEvent[] = [];
+	session.subscribeBtw((e) => btwEvents.push(e));
+	expect(session.btwHistory()).toEqual([]);
+	await session.btw("builder", "q1");
+	created[2]!.replies = [
+		async (_p, onEvent) => {
+			onEvent({ type: "thinking", text: "hm" });
+			onEvent({ type: "thinking", text: "m" });
+			onEvent({ type: "text", text: "a" });
+			onEvent({ type: "text", text: "b" });
+			onEvent({ type: "text", text: "sub", parentId: "t1" });
+			onEvent({ type: "narration", text: "n1" });
+			onEvent({ type: "narration", text: "n2" });
+			return { text: "ab", stopReason: "end_turn" };
+		},
+	];
+	const emittedBefore = btwEvents.length;
+	await session.btw("builder", "q2");
+	expect(session.btwHistory()).toEqual([
+		{ type: "btw", kind: "user", role: "builder", text: "q1" },
+		{ type: "btw", kind: "agent", role: "builder", event: { type: "text", text: "ok" } },
+		{ type: "btw", kind: "end", role: "builder", stopReason: "end_turn" },
+		{ type: "btw", kind: "user", role: "builder", text: "q2" },
+		{ type: "btw", kind: "agent", role: "builder", event: { type: "thinking", text: "hmm" } },
+		{ type: "btw", kind: "agent", role: "builder", event: { type: "text", text: "ab" } },
+		{ type: "btw", kind: "agent", role: "builder", event: { type: "text", text: "sub", parentId: "t1" } },
+		{ type: "btw", kind: "agent", role: "builder", event: { type: "narration", text: "n1" } },
+		{ type: "btw", kind: "agent", role: "builder", event: { type: "narration", text: "n2" } },
+		{ type: "btw", kind: "end", role: "builder", stopReason: "end_turn" },
+	]);
+	// The events already emitted to listeners were not mutated by the merge.
+	const emitted = btwEvents.slice(emittedBefore).filter((e) => e.kind === "agent");
+	expect(emitted.map((e) => (e as { event: { text: string } }).event.text)).toEqual(["hm", "m", "a", "b", "sub", "n1", "n2"]);
+	await session.btw("simplifier", "other");
+	expect(session.btwHistory().at(-3)).toEqual({ type: "btw", kind: "user", role: "simplifier", text: "other" });
+	await session.btwClose("builder");
+	expect(session.btwHistory().every((e) => e.role === "simplifier")).toBe(true);
+	await session.btwClose("simplifier");
+	expect(session.btwHistory()).toEqual([]);
+});
+
 type Forkable = FakeBackend & { fork?: () => Promise<string | undefined> };
 
 /** Makes the builder's fork() controllable: resolves or rejects when the test says so. */

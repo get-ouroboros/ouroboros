@@ -625,6 +625,26 @@ test("btw streams side-chat events live without adding them to the replay", asyn
 	sock.close();
 });
 
+test("a socket that connects while a side chat is open receives its history on the replay", async () => {
+	const first = await connect();
+	first.sock.send(JSON.stringify({ type: "btw", role: "builder", text: "again?" }));
+	await first.waitFor((m) => m.type === "btw" && m.kind === "end");
+	first.sock.close();
+	const { sock, msgs, waitFor } = await connect();
+	await waitFor((m) => m.type === "sessions");
+	expect(msgs.filter((m) => m.type === "btw")).toEqual([]);
+	const replay = msgs.find((m) => m.type === "replay");
+	expect(typeof replay.sessionId).toBe("string");
+	expect(replay.btw).toEqual([
+		{ type: "btw", kind: "user", role: "builder", text: "again?" },
+		{ type: "btw", kind: "agent", role: "builder", event: { type: "text", text: "ok" } },
+		{ type: "btw", kind: "end", role: "builder", stopReason: "end_turn" },
+	]);
+	sock.send(JSON.stringify({ type: "btwClose", role: "builder" }));
+	await waitFor((m) => m.type === "btw" && m.kind === "closed");
+	sock.close();
+});
+
 test("cancelSteer is validated and rejects a steer that is not queued", async () => {
 	const { sock, waitFor } = await connect();
 	sock.send(JSON.stringify({ type: "cancelSteer", role: "nobody", id: "s1" }));

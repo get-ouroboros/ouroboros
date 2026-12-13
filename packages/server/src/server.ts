@@ -545,7 +545,9 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				const { id, session } = found;
 				ws.data.id = id;
 				sockets.add(ws);
-				ws.send(JSON.stringify({ type: "replay", events: replayEvents(session, session.history()) }));
+				// The open side chats' events ride along (sent synchronously before subscribing, so no live event can duplicate or fall between).
+				const btw = session.btwHistory();
+				ws.send(JSON.stringify({ type: "replay", events: replayEvents(session, session.history()), sessionId: id, ...(btw.length && { btw }) }));
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
 				ws.send(sessionsMsg(principal));
 				if (version) ws.send(JSON.stringify({ type: "version", version, boot }));

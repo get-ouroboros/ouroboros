@@ -348,7 +348,7 @@ export class Session {
 	/** Whether the title was set by /rename: nothing generated or reset replaces it. */
 	private titleManual = false;
 	/** Open side chats, one per role; each has its own throwaway backend. */
-	private btws: Partial<Record<Role, { backend?: Backend; busy: boolean }>> = {};
+	private btws: Partial<Record<Role, BtwChat>> = {};
 	private btwListeners = new Set<(e: BtwEvent) => void>();
 	/** The peer note each role last received (see SessionOptions.peers). */
 	private peersSeen: Partial<Record<Role, string>> = {};
@@ -1813,18 +1813,17 @@ export class Session {
 		this.assertPane(role);
 		if (!text.trim()) throw new Error("Type a question after /btw.");
 		let current = this.btws[role];
-		if (current?.busy) throw new Error("The side chat is still answering.");
+		if (current && (current.status === "forking" || current.busy)) throw new Error("The side chat is still answering.");
 		if (!current) {
 			const main = this.backends[role]!;
 			const { kind } = main;
 			// Reserve the slot before the async fork so a concurrent btw is rejected and btwClose can cancel us.
-			const reserved: { backend?: Backend; busy: boolean } = { busy: true };
-			current = reserved;
+			const reserved: BtwChat = { status: "forking" };
 			this.btws[role] = reserved;
 			try {
 				const resumeSessionId = await main.fork?.();
 				if (this.btws[role] !== reserved) return; // closed or reset while forking
-				reserved.backend = this.o.create(kind, {
+				const backend = this.o.create(kind, {
 					role,
 					model: main.getModel(),
 					effort: kind === "claude" ? main.getEffort() : undefined,
@@ -1833,33 +1832,49 @@ export class Session {
 					askPermission: async () => false,
 					suggestSessions: true,
 				});
+				current = { status: "open", backend, busy: true, log: [] };
+				this.btws[role] = current; // replaces the reservation: from here on this object is the chat's identity
 			} catch (e) {
 				if (this.btws[role] === reserved) delete this.btws[role];
 				throw e;
 			}
 		}
 		const chat = current;
-		const backend = chat.backend!;
+		if (chat.status !== "open") return;
+		const { backend } = chat;
 		const live = () => this.btws[role] === chat;
 		chat.busy = true;
-		this.emitBtw({ type: "btw", kind: "user", role, text });
+		const emit = (e: BtwEvent) => {
+			recordBtw(chat.log, e);
+			this.emitBtw(e);
+		};
+		emit({ type: "btw", kind: "user", role, text });
 		try {
-			const r = await backend.send(text, (event) => live() && this.emitBtw({ type: "btw", kind: "agent", role, event }));
-			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: r.stopReason, ...(r.error && { error: r.error }) });
+			const r = await backend.send(text, (event) => live() && emit({ type: "btw", kind: "agent", role, event }));
+			if (live()) emit({ type: "btw", kind: "end", role, stopReason: r.stopReason, ...(r.error && { error: r.error }) });
 		} catch (e) {
-			if (live()) this.emitBtw({ type: "btw", kind: "end", role, stopReason: "error", error: errorText(e) });
+			if (live()) emit({ type: "btw", kind: "end", role, stopReason: "error", error: errorText(e) });
 		} finally {
 			chat.busy = false;
 		}
+	}
+
+	/** The events of every open side chat (pane order), so a socket that connects later can rebuild them. */
+	btwHistory(): BtwEvent[] {
+		return this.panes.flatMap((r) => {
+			const chat = this.btws[r];
+			return chat?.status === "open" ? chat.log : [];
+		});
 	}
 
 	/** Stops the side chat's current answer, keeping the chat open; the running btw() then ends as cancelled. */
 	async btwStop(role: Role): Promise<void> {
 		this.assertPane(role);
 		const chat = this.btws[role];
-		if (!chat?.busy) return;
+		if (!chat) return;
 		// Still forking: there is no backend to interrupt yet, so cancel the whole chat.
-		if (!chat.backend) return this.btwClose(role);
+		if (chat.status === "forking") return this.btwClose(role);
+		if (!chat.busy) return;
 		await chat.backend.interrupt().catch(() => {});
 	}
 
@@ -1870,8 +1885,9 @@ export class Session {
 		if (!chat) return;
 		delete this.btws[role];
 		this.emitBtw({ type: "btw", kind: "closed", role });
-		await chat.backend?.interrupt().catch(() => {});
-		await chat.backend?.close().catch(() => {});
+		if (chat.status !== "open") return;
+		await chat.backend.interrupt().catch(() => {});
+		await chat.backend.close().catch(() => {});
 	}
 
 	async close(): Promise<void> {
@@ -1922,4 +1938,20 @@ export function forwardNote(to: SteerTarget, text: string): string {
 /** The note before a message sent with "Stop & message", so the main agent knows which subagent was stopped. */
 export function stoppedNote(description: string, text: string): string {
 	return `[The user stopped your subagent "${description}" and sent this message about it. It did not finish; act on the message (for example, run it again with new instructions).]\n\n${text}`;
+}
+
+/** A role's side chat: reserved while its backend is being forked (counts as busy), then open with its own backend and event log. */
+type BtwChat = { status: "forking" } | { status: "open"; backend: Backend; busy: boolean; log: BtwEvent[] };
+
+/** Appends to a side chat's log; a streamed text/thinking delta extends the previous one (as a copy: the original was already emitted). */
+function recordBtw(log: BtwEvent[], e: BtwEvent) {
+	const prev = log.at(-1);
+	if (e.kind === "agent" && (e.event.type === "text" || e.event.type === "thinking") && !("parentId" in e.event && e.event.parentId)) {
+		const p = prev?.kind === "agent" ? prev.event : undefined;
+		if (p && p.type === e.event.type && !("parentId" in p && p.parentId)) {
+			log[log.length - 1] = { ...e, event: { ...p, text: (p as { text: string }).text + e.event.text } as typeof e.event };
+			return;
+		}
+	}
+	log.push(e);
 }
