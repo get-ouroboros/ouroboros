@@ -1310,3 +1310,8 @@ test("a steer agy never took is not carried to the fallback model", async () => 
 	expect(res.text).toContain("echo: STEERME NOREPLY\n\nQUOTA please");
 	expect(res.text).not.toContain("REFUSE");
 });
+
+test("a denial with a message is a plain rejection", async () => {
+	const b = make({ askPermission: async () => ({ allow: false, message: "not here" }) });
+	expect(await outcome(b, "PERM execute rm x")).toEqual(REJECT);
+});

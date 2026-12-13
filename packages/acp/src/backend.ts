@@ -1089,7 +1089,7 @@ export class AcpBackend implements Backend {
 			// agy titles a manage_task request with the bare tool name: name the task and the action instead.
 			const row = this.agentName === "agy" ? this.agyTasks.permissionRow(tc.toolCallId, tc.rawInput) : undefined;
 			const allow = await this.opts.askPermission({ tool: row?.name ?? toolName(tc), summary: row?.summary ?? toolSummary(tc, this.opts.cwd), detail });
-			return pick(allow);
+			return pick(allow === true);
 		});
 	}
 

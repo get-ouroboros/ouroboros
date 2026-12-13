@@ -29,7 +29,7 @@ import { isNarration } from "./thinking-kind.ts";
 import { ApiUsageTracker, type ApiUsage } from "../api-usage.ts";
 import { wakeupDelay, wakeupFromInput } from "../wakeup.ts";
 import { formatSeconds } from "@get-ouroboros/ouroboros-protocol/schedule";
-import { type AgentCommand, type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentCommand, type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionAnswer, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Kept here for importers of this module; the policy lives in read-only.ts, shared by every backend. */
 export { isReadOnlyCommand };
@@ -1067,8 +1067,9 @@ export class ClaudeBackend implements Backend {
 		// Always installed, also in a yolo query: /yolo can be turned off mid-turn (back to auto mode), and on mid-turn.
 		const canUseTool: CanUseTool = async (name, input, opts) => {
 			if (this.yolo || name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === CANCEL_QUESTION_TOOL || name === WAIT_TOOL || name === SUGGEST_TOOL) return { behavior: "allow", updatedInput: input };
-			const ok = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
-			return ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user denied this tool call." };
+			const answer: PermissionAnswer = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
+			if (answer === true) return { behavior: "allow", updatedInput: input };
+			return { behavior: "deny", message: typeof answer === "object" ? answer.message : "The user denied this tool call." };
 		};
 		options.canUseTool = canUseTool;
 		if (this.yolo) {

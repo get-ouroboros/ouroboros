@@ -169,3 +169,11 @@ test("claude: turning yolo off mid-turn puts the running query back in auto mode
 	b.q!.close();
 	await turn.catch(() => {});
 });
+
+test("claude: askPermission can deny with a message the agent sees", async () => {
+	const msg = "Tool calls that need approval aren't allowed here.";
+	const deny = new Probe({ ...base, askPermission: async () => ({ allow: false, message: msg }) }).options();
+	expect(await deny.canUseTool!("Bash", { command: "rm x" }, {} as never)).toEqual({ behavior: "deny", message: msg });
+	const plain = new Probe({ ...base, askPermission: async () => false }).options();
+	expect(await plain.canUseTool!("Bash", { command: "rm x" }, {} as never)).toEqual({ behavior: "deny", message: "The user denied this tool call." });
+});

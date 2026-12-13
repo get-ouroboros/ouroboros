@@ -232,6 +232,11 @@ export interface PermissionRequest {
 	agent?: PermissionAgent;
 }
 
+/** How `askPermission` answers: `true` allows; `false` denies with the default message ("The user denied this tool
+ *  call."); `{ allow: false, message }` denies and tells the agent why (Claude backend; ACP backends just deny),
+ *  for an embedder that never asked a user. */
+export type PermissionAnswer = boolean | { allow: false; message: string };
+
 export interface PermissionAgent {
 	id: string;
 	type?: string;
@@ -343,8 +348,9 @@ export interface BackendOptions {
 	research?: boolean;
 	/** Skip permission prompts entirely. */
 	yolo?: boolean;
-	/** Asked before a tool that is not auto-approved runs. Resolve true to allow. */
-	askPermission?: (req: PermissionRequest) => Promise<boolean>;
+	/** Asked before a tool that is not auto-approved runs. Resolve true to allow, false to deny, or
+	 *  `{ allow: false, message }` to deny with a reason the agent sees (see PermissionAnswer). */
+	askPermission?: (req: PermissionRequest) => Promise<PermissionAnswer>;
 	/** Called when the agent schedules its next wakeup (Claude's ScheduleWakeup, used by a self-paced /loop), with
 	 *  undefined when it ends the loop (`stop: true`). The backend's query ends with its turn, so the CLI's own
 	 *  timer never fires: the Session keeps the wakeup and sends its prompt as a turn when it is due. Claude only. */

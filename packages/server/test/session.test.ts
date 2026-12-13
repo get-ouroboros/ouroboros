@@ -303,7 +303,7 @@ test("a stopped loop skips the finish turn", async () => {
 
 test("permission requests are broadcast, answerable, and denied on stop", async () => {
 	const { session, builder, events } = setup();
-	const answers: boolean[] = [];
+	const answers: unknown[] = [];
 	const ask = async () => {
 		answers.push(await builder.opts!.askPermission!({ tool: "Bash", summary: "rm -rf build" }));
 		return { text: "", stopReason: "end_turn" };
