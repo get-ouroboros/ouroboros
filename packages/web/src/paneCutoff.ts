@@ -102,11 +102,8 @@ export function paneCutoffChanged(role: Role) {
 		}
 	// The placeholder stands before the first hidden entry of the log itself (a replay rebuilds and reorders them).
 	// When only entries inside the anchor's own turn are hidden, it stands before that turn.
-	const everything = !!cut && "all" in cut;
-	const first = pane && everything
-		? (Array.from(pane.log.children).find((n) => n !== s.ph && !isPaneBanner(role, n)) as HTMLElement | undefined) ?? null
-		: pane && want.size ? ((Array.from(pane.log.children).find((n) => want.has(n as HTMLElement)) ?? top) as HTMLElement | undefined) : undefined;
-	if (cut && pane && (first || (everything && first === null))) {
+	// With `all` it stands before the first entry after the banner, or last in a log that has none.
+	if (cut && pane && ("all" in cut || want.size)) {
 		if (!s.ph) {
 			try {
 				s.ph = cut.placeholder();
@@ -115,9 +112,12 @@ export function paneCutoffChanged(role: Role) {
 				return;
 			}
 		}
+		const ph = s.ph;
+		const children = Array.from(pane.log.children);
+		const first = "all" in cut ? children.find((n) => n !== ph && !isPaneBanner(role, n)) : (children.find((n) => want.has(n as HTMLElement)) ?? top);
 		if (first) {
-			if (s.ph.nextElementSibling !== first || s.ph.parentElement !== pane.log) first.before(s.ph);
-		} else if (s.ph.parentElement !== pane.log || s.ph.nextElementSibling) pane.log.append(s.ph);
+			if (ph.nextElementSibling !== first || ph.parentElement !== pane.log) first.before(ph);
+		} else if (ph.parentElement !== pane.log || ph.nextElementSibling) pane.log.append(ph);
 	} else s.ph?.remove();
 }
 

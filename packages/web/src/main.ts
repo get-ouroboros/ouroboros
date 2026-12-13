@@ -103,9 +103,10 @@ function replay(events: ServerMessage[]) {
 	taskTitle.clear();
 	showTitle(undefined);
 	restoreDrafts();
-	for (const p of Object.values(panes)) clearPane(p);
+	// Replaying already while the panes are cleared, so a tool renderer's `removed` is told the replay caused it.
 	setReplaying(true);
 	try {
+		for (const p of Object.values(panes)) clearPane(p);
 		for (const e of events) handle(e, true);
 	} finally {
 		setReplaying(false);
