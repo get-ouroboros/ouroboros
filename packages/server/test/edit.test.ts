@@ -399,6 +399,19 @@ test("a title still on its way for the edited first message is dropped", async (
 
 const titler = (asked: string[] = []) => ({ generateTitle: async (text: string) => (asked.push(text), `T ${text}`) });
 
+test("the title generator sees the message's images, and an image-only message is titled", async () => {
+	const seen: [string, unknown][] = [];
+	const { session } = setup(false, { generateTitle: async (text, _cwd, images) => (seen.push([text, images]), `T ${text}`) });
+	await session.chat("builder", "", [IMG]);
+	await settle();
+	expect(seen).toEqual([["", [IMG]]]);
+	expect(session.summary().title).toBe("T ");
+	await session.edit("builder", mid(session, ""), "fix this");
+	await settle();
+	expect(seen.at(-1)).toEqual(["fix this", [IMG]]);
+	expect(session.summary().title).toBe("T fix this");
+});
+
 test("a stale title goes when the title generator fails for the edited first message", async () => {
 	let fail = false;
 	const { session } = setup(false, { generateTitle: async (text) => (fail ? Promise.reject(new Error("down")) : `T ${text}`) });
@@ -426,7 +439,7 @@ test("editing the first message into /tag clears the title; the next message tit
 test("the message that titled the session is the first with text that is not a /tag", async () => {
 	const asked: string[] = [];
 	const { session } = setup(false, titler(asked));
-	await session.chat("builder", "", [IMG]);
+	await session.chat("builder", "", undefined, undefined, [TXT]);
 	await session.chat("builder", "/tag v1");
 	await session.chat("builder", "one");
 	await settle();
@@ -682,10 +695,10 @@ test("an edit may have empty text while an attachment remains, but not when none
 	expect(builder.sentImages.at(-1)).toEqual([IMG]);
 });
 
-test("editing the first message down to its attachments clears the title; the next message titles the session", async () => {
+test("editing the first message down to its files clears the title; the next message titles the session", async () => {
 	const asked: string[] = [];
 	const { session } = setup(false, titler(asked));
-	await session.chat("builder", "one", [IMG]);
+	await session.chat("builder", "one", undefined, undefined, [TXT]);
 	await settle();
 	expect(session.summary().title).toBe("T one");
 	await session.edit("builder", loopMsg(session.history(), "one").mid!, "");
