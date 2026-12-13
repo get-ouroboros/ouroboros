@@ -169,10 +169,15 @@ export interface ExtensionHandlers {
 	 *  Required when `onRequest` is set; `startServer` throws when it is invalid, missing, or used by another extension
 	 *  that has `onRequest`. */
 	name?: string;
-	/** Serves HTTP requests to `/ext/<name>` and `/ext/<name>/...` (any method). It runs after the Host check and after
-	 *  the request is identified, like `/read-image`: without `authenticate` the `token` query parameter must match, else
+	/** Serves HTTP requests to `/ext/<name>` and `/ext/<name>/...` (any method), and to `/t/<token>/ext/<name>` and
+	 *  `/t/<token>/ext/<name>/...`, for a client that builds URLs by appending a path to a fixed base and so can't add
+	 *  `?token=`. It runs after the Host check and after
+	 *  the request is identified, like `/read-image`: without `authenticate` the `token` query parameter or the token
+	 *  in the path must match (the path token is ignored with `authenticate`, which decides alone), else
 	 *  the request gets 401 and never reaches this (nor does a request whose Origin header is another origin: 403); `client.principal` is what `authenticate` returned. Returning undefined
-	 *  answers 404; a throw (or rejection) answers 500 with a generic body. Under `/ext/`, a name no extension has is 404.
+	 *  answers 404; a throw (or rejection) answers 500 with a generic body. Under `/ext/`, a name no extension has is 404, and so is any other path under `/t/<token>/`.
+	 *  `url` always has the `/t/<token>` prefix stripped (its pathname is `/ext/<name>/...`, the query is unchanged); `req.url` still has it.
+	 *  The token in a path ends up in logs like the query one does.
 	 *  The response is yours as is: the page's Content-Security-Policy is not added, so set your own headers (for example
 	 *  `X-Content-Type-Options: nosniff` and a Content-Type). */
 	onRequest?(req: Request, url: URL, client: { principal?: Principal }): Response | undefined | Promise<Response | undefined>;
@@ -329,8 +334,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	/** Whether the shared settings/feedback reach every client: not when each user has their own. */
 	const sharedBroadcast = (own: unknown) => !(authenticate && own);
 	/** Who a request is from: the principal (undefined without `authenticate`), or "denied" for a 401. */
-	const identify = async (req: Request, url: URL): Promise<{ principal?: Principal } | "denied"> => {
-		if (!authenticate) return url.searchParams.get("token") === token ? {} : "denied";
+	const identify = async (req: Request, url: URL, pathToken?: string): Promise<{ principal?: Principal } | "denied"> => {
+		if (!authenticate) return url.searchParams.get("token") === token || pathToken === token ? {} : "denied";
 		let principal: Principal | undefined;
 		try {
 			principal = await authenticate(req);
@@ -442,17 +447,32 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				if (!img || !(IMAGE_TYPES as readonly string[]).includes(img.mimeType)) return new Response("Not found\n", { status: 404 });
 				return new Response(img.bytes, { headers: { "Content-Type": img.mimeType, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
 			}
-			if (url.pathname.startsWith("/ext/")) {
-				const name = url.pathname.split("/")[2]!;
+			// `/t/<token>/ext/<name>...`: an extension route whose token is in the path, for clients that can only append a
+			// path to a fixed base URL. Nothing else is served under `/t/`.
+			let pathToken: string | undefined;
+			let extUrl = url;
+			if (url.pathname.startsWith("/t/")) {
+				const m = /^\/t\/([^/]+)(\/ext\/.*)$/.exec(url.pathname);
+				if (!m) return new Response("Not found\n", { status: 404 });
+				try {
+					pathToken = decodeURIComponent(m[1]!);
+				} catch {
+					// Malformed: no path token, so the usual checks decide (404, 403, `authenticate`, else 401).
+				}
+				extUrl = new URL(url);
+				extUrl.pathname = m[2]!;
+			}
+			if (extUrl.pathname.startsWith("/ext/")) {
+				const name = extUrl.pathname.split("/")[2]!;
 				const ext = extRoutes.get(name);
 				if (!ext) return new Response("Not found\n", { status: 404 });
 				// A cross-origin browser request (e.g. a form POST carrying an auth cookie) is refused; one without Origin passes.
 				const origin = req.headers.get("origin");
 				if (origin !== null && origin !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
-				const who = await identify(req, url);
+				const who = await identify(req, extUrl, pathToken);
 				if (who === "denied") return new Response("Unauthorized\n", { status: 401 });
 				try {
-					return (await ext(req, url, who)) ?? new Response("Not found\n", { status: 404 });
+					return (await ext(req, extUrl, who)) ?? new Response("Not found\n", { status: 404 });
 				} catch {
 					return new Response("Internal error\n", { status: 500 });
 				}

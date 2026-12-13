@@ -248,6 +248,7 @@ test("an extension route refuses another Origin and accepts its own or none", as
 	try {
 		const path = `/ext/x/a?token=${t.srv.token}`;
 		expect((await get(t.srv, path, { method: "POST", headers: { Origin: "https://evil.example" } })).status).toBe(403);
+		expect((await get(t.srv, "/t/%E0%A4%A/ext/x/a", { method: "POST", headers: { Origin: "https://evil.example" } })).status).toBe(403);
 		expect((await get(t.srv, path, { method: "POST", headers: { Origin: `http://${t.srv.host}:${t.srv.port}` } })).status).toBe(200);
 		expect((await get(t.srv, path)).status).toBe(200);
 		expect(calls).toBe(2);
@@ -361,4 +362,59 @@ test("a failed startup stops the server and every extension even when a stop thr
 	const bad = () => ({ name: "a b" });
 	expect(() => startServer({ sessions, port: 0, host: randomLocalhost(), extensions: [thrower, counter, bad] })).toThrow(/Invalid extension name/);
 	expect(stopped).toBe(2);
+});
+
+test("an extension route accepts the token as a path prefix and hands onRequest the stripped URL", async () => {
+	const seen: any[] = [];
+	const t = launch({ name: "x", onRequest: (req, url) => (seen.push({ path: url.pathname, q: url.searchParams.get("q"), reqUrl: req.url }), new Response("ok")) });
+	try {
+		const tok = t.srv.token;
+		expect((await get(t.srv, `/t/${tok}/ext/x/a/b?q=1`)).status).toBe(200);
+		expect((await get(t.srv, `/t/${tok}/ext/x`)).status).toBe(200);
+		expect(seen[0].path).toBe("/ext/x/a/b");
+		expect(seen[0].q).toBe("1");
+		expect(seen[0].reqUrl).toContain(`/t/${tok}/ext/x/a/b`);
+		expect(seen[1].path).toBe("/ext/x");
+		// Wrong or malformed path token: 401; unknown name: 404; the web UI is not served under the prefix.
+		expect((await get(t.srv, "/t/nope/ext/x/a")).status).toBe(401);
+		expect((await get(t.srv, "/t/%E0%A4%A/ext/x/a")).status).toBe(401);
+		expect((await get(t.srv, `/t/${tok}/ext/other/a`)).status).toBe(404);
+		// A malformed path token is no token: the name check (404) and the query token still apply.
+		expect((await get(t.srv, "/t/%E0%A4%A/ext/other/a")).status).toBe(404);
+		expect((await get(t.srv, `/t/%E0%A4%A/ext/x/a?token=${tok}`)).status).toBe(200);
+		expect((await get(t.srv, `/t/${tok}/index.html`)).status).toBe(404);
+		expect((await get(t.srv, `/t/${tok}`)).status).toBe(404);
+		expect((await get(t.srv, `/t/${tok}/`)).status).toBe(404);
+		expect(seen.length).toBe(3);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("a path-prefixed extension route still refuses another Origin", async () => {
+	let calls = 0;
+	const t = launch({ name: "x", onRequest: () => (calls++, new Response("ok")) });
+	try {
+		const path = `/t/${t.srv.token}/ext/x/a`;
+		expect((await get(t.srv, path, { method: "POST", headers: { Origin: "https://evil.example" } })).status).toBe(403);
+		expect((await get(t.srv, path, { method: "POST", headers: { Origin: `http://${t.srv.host}:${t.srv.port}` } })).status).toBe(200);
+		expect(calls).toBe(1);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("with authenticate the path token is ignored", async () => {
+	const seen: any[] = [];
+	const t = launch({ name: "x", onRequest: (_r, _u, c) => (seen.push(c.principal), new Response("ok")) }, { authenticate: (req) => req.headers.get("x-user") ?? undefined });
+	try {
+		const path = `/t/${t.srv.token}/ext/x/a`;
+		expect((await get(t.srv, path)).status).toBe(401);
+		expect((await get(t.srv, path, { headers: { "x-user": "ann" } })).status).toBe(200);
+		// A malformed path token doesn't stop `authenticate` from deciding.
+		expect((await get(t.srv, "/t/%E0%A4%A/ext/x/a", { headers: { "x-user": "bob" } })).status).toBe(200);
+		expect(seen).toEqual(["ann", "bob"]);
+	} finally {
+		t.srv.stop();
+	}
 });
