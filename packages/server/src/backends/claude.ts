@@ -26,6 +26,8 @@ import { type SessionSuggestion, SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL, su
 import { WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook, waitServer } from "./wait-tool.ts";
 import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
 import { isNarration } from "./thinking-kind.ts";
+import { wakeupDelay, wakeupFromInput } from "../wakeup.ts";
+import { formatSeconds } from "@get-ouroboros/ouroboros-protocol/schedule";
 import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Kept here for importers of this module; the policy lives in read-only.ts, shared by every backend. */
@@ -507,6 +509,7 @@ export class ClaudeBackend implements Backend {
 		const streamed = new Set<string>(); // message ids whose text arrived as deltas
 		const subContext = new Map<string, number>(); // Agent tool id -> its subagent's last reported context
 		const commands = new Map<string, string>(); // Bash/Monitor tool id -> its command
+		const wakeups = new Map<string, Record<string, unknown>>(); // top-level ScheduleWakeup tool id -> its input
 		let text = ""; // top-level assistant text, exactly as emitted
 		let newBlock = false;
 		// Top-level thinking blocks (by stream index) held back until their signature, which says whether the block is
@@ -665,6 +668,7 @@ export class ClaudeBackend implements Backend {
 						if (block.type === "tool_use") {
 							const args = (block.input ?? {}) as Record<string, unknown>;
 							if (typeof args.command === "string") commands.set(block.id, args.command);
+							if (block.name === "ScheduleWakeup" && top) wakeups.set(block.id, args);
 							const sent = agentMessage(block.name, args);
 							if (sent) {
 								messages.add(block.id);
@@ -718,6 +722,16 @@ export class ClaudeBackend implements Backend {
 						if (messages.has(block.tool_use_id)) {
 							if (block.is_error) onEvent({ type: "notice", text: `Message not delivered: ${toolOutput(block.content) ?? "unknown error"}` });
 							continue;
+						}
+						const scheduled = wakeups.get(block.tool_use_id);
+						if (scheduled) {
+							wakeups.delete(block.tool_use_id);
+							// The CLI's own timer dies with this query, so the session keeps the wakeup and fires it. A stopped
+							// turn's late result must not schedule one after Stop cleared it.
+							if (!block.is_error && !run.cancelled) {
+								const w = wakeupFromInput(scheduled, Date.now());
+								if (w !== null) this.opts.onWakeup?.(w);
+							}
 						}
 						const tool = tools.get(block.tool_use_id) ?? { name: "tool", summary: "" };
 						const agentText = tool.name.startsWith("Agent(") && !block.is_error ? toolText(block.content) : undefined;
@@ -1250,6 +1264,11 @@ function summarize(name: string, input: Record<string, unknown>, cwd?: string): 
 	if (name === "Grep" && s) {
 		const scope = [input.glob, input.type, input.path].map(str).filter(Boolean).join(" ");
 		if (scope) s = `${s} in ${scope}`;
+	}
+	if (name === "ScheduleWakeup") {
+		if (input.stop === true) return "Stop loop";
+		const delay = typeof input.delaySeconds === "number" && Number.isFinite(input.delaySeconds) ? `In ${formatSeconds(wakeupDelay(input.delaySeconds))}` : "";
+		return oneLineSummary([delay, str(input.reason)].filter(Boolean).join(": "));
 	}
 	// ListAgents has no summary of its own (its cursor is no title); the result supplies one.
 	if (name === "ListAgents") return str(input.cursor) ? "next page" : "";

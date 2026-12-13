@@ -786,6 +786,8 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 			return session.edit(m.role, String(m.mid ?? ""), String(m.text ?? ""), editDrop(m.drop));
 		case "cancelSteer":
 			return session.cancelSteer(m.role, String(m.id ?? ""));
+		case "cancelWakeup":
+			return session.cancelWakeup(m.role);
 		case "loop":
 			return typeof m.review === "string" ? session.startReview(m.review) : session.startLoop(m.task, m.images, m.files);
 		case "stop":

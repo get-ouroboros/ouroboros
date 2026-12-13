@@ -1,13 +1,14 @@
 // UI-free session state: the two agents, the loop, permissions, and an event stream with history.
 
 import { resolve as resolvePath } from "node:path";
+import { wakeupPrompt } from "./wakeup.ts";
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseFiles, saveFiles, withFileNote } from "./files.ts";
 import { parseImages } from "./images.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -74,9 +75,13 @@ export function tagPrompt(push: boolean, name?: string): string {
 
 const RESEARCH_LOOP_ERROR = "Research mode is on: send /research to turn it off before running the loop.";
 
+/** A role's scheduled wakeup: waiting on its timer, or due (its time came while the role was busy; it fires once the
+ *  role is idle). */
+type PendingWakeup = { wakeup: Wakeup; timer: ReturnType<typeof setTimeout> } | { wakeup: Wakeup; due: true };
+
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "yolo" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onNewConversation" | "outstandingQuestions" | "suggestSessions">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "yolo" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onNewConversation" | "outstandingQuestions" | "suggestSessions" | "onWakeup">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -265,6 +270,9 @@ export class Session {
 	private bgTasks = new Map<string, { role: Role; description: string; detached?: boolean }>();
 	private turnSeq = 0;
 	private loopCtl?: AbortController;
+	/** The wakeup each role's agent scheduled (ScheduleWakeup) and has not fired yet. Not persisted: a wakeup does not
+	 *  survive a server restart. */
+	private wakeups: Partial<Record<Role, PendingWakeup>> = {};
 	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
 	private handingOver = false;
 	/** The simplifier's conversation was cleared since its last loop review: its next review is a first-round one. */
@@ -550,7 +558,7 @@ export class Session {
 			};
 		};
 		const roles: Partial<Record<Role, RoleState>> = {};
-		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role], ...(this.continuable[role] && { canContinue: true }) };
+		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role], ...(this.continuable[role] && { canContinue: true }), ...(this.wakeups[role] && { wakeup: this.wakeups[role].wakeup }) };
 		return {
 			cwd: this.o.cwd,
 			yolo: this.yolo,
@@ -643,11 +651,14 @@ export class Session {
 		const own = this.roleDefs.find((r) => r.id === role)?.fallbacks;
 		// An explicit [] keeps the creator from attaching its own default chain.
 		const fallbackModels = fallbacks ? (own ? [...own] : undefined) : [];
-		return this.o.create(kind, {
+		const backend: Backend = this.o.create(kind, {
 			role,
 			model,
 			yolo: this.yolo,
 			...(fallbackModels && { fallbackModels }),
+			onWakeup: (w) => {
+				if (this.backends[role] === backend) this.setWakeup(role, w);
+			},
 			onNewConversation: () => {
 				this.newConversation.add(role);
 				if (role === SIMPLIFIER) this.reviewerCleared = true;
@@ -679,6 +690,63 @@ export class Session {
 			},
 			suggestSessions: true,
 		});
+		return backend;
+	}
+
+	// --- wakeups ---
+
+	/** Keeps the role's wakeup (replacing any earlier one), or drops it when `w` is undefined (the agent ended its loop). */
+	private setWakeup(role: Role, w: Wakeup | undefined) {
+		this.clearWakeup(role, false);
+		if (w) {
+			const timer = setTimeout(() => {
+				if (this.wakeups[role]?.wakeup !== w) return;
+				const due: PendingWakeup = { wakeup: w, due: true };
+				this.wakeups[role] = due;
+				this.fireWakeup(role, due);
+			}, Math.max(0, w.at - Date.now()));
+			(timer as { unref?: () => void }).unref?.();
+			this.wakeups[role] = { wakeup: w, timer };
+		}
+		this.emitState();
+	}
+
+	/** Forgets the role's pending wakeup; true when there was one. */
+	private clearWakeup(role: Role, emit = true): boolean {
+		const entry = this.wakeups[role];
+		if (!entry) return false;
+		if ("timer" in entry) clearTimeout(entry.timer);
+		delete this.wakeups[role];
+		if (emit) this.emitState();
+		return true;
+	}
+
+	/** Withdraw the role's pending wakeup (its agent's scheduled next iteration). */
+	cancelWakeup(role: Role): void {
+		this.assertPane(role);
+		this.clearWakeup(role);
+	}
+
+	/** Runs the role's due wakeup as a turn when the role is idle; otherwise it waits for the end of the busy turn
+	 *  or loop (see afterBusy). */
+	private fireWakeup(role: Role, entry: Extract<PendingWakeup, { due: true }>) {
+		if (this.wakeups[role] !== entry) return;
+		if (this.loopCtl || this.running[role] !== undefined || this.resetting[role]) return;
+		const { wakeup } = entry;
+		this.clearWakeup(role);
+		this.emit({ type: "user", role, text: wakeup.prompt, source: "wakeup", ...(wakeup.reason && { reason: wakeup.reason }) });
+		void this.chatTurn(role, wakeupPrompt(wakeup)).catch(() => {});
+	}
+
+	/** After a turn or loop ended: lets its own follow-ups (queued steers, /after messages) run first, then fires
+	 *  the wakeups that fell due meanwhile. */
+	private afterBusy() {
+		setTimeout(() => {
+			for (const role of this.panes) {
+				const entry = this.wakeups[role];
+				if (entry && "due" in entry) this.fireWakeup(role, entry);
+			}
+		}, 0);
 	}
 
 	private beginTurn(role: Role): number {
@@ -713,6 +781,7 @@ export class Session {
 		if (result.stopReason === "error" && result.error) this.emit({ type: "error", role, message: result.error });
 		this.emitState();
 		if (this.usageTimer) void this.refreshUsage(role);
+		this.afterBusy();
 	}
 
 	// --- usage ---
@@ -983,6 +1052,7 @@ export class Session {
 		await this.checkImages(role, images);
 		assertReady();
 		await b.rewind(old.checkpoint);
+		this.clearWakeup(role);
 		assertReady();
 		const sent = this.log.indexOf(old);
 		if (sent < 0) throw new Error("That message can no longer be edited.");
@@ -1360,6 +1430,7 @@ export class Session {
 		}
 		this.flushQuestions();
 		await Promise.all(this.panes.map((role) => this.flushAfter(role, ctl.signal.aborted)));
+		this.afterBusy();
 	}
 
 	/** Stop the loop's simplifier at once and hand what it wrote so far to the builder; the loop carries on. */
@@ -1375,7 +1446,10 @@ export class Session {
 
 	/** Interrupt whatever runs, abort the loop, deny pending permission requests. */
 	async stop(): Promise<void> {
-		for (const role of this.panes) this.sendNowPending[role] = false;
+		for (const role of this.panes) {
+			this.sendNowPending[role] = false;
+			this.clearWakeup(role);
+		}
 		// Interrupt first so a backend waiting on a permission answer sees the turn is cancelled, not just denied.
 		this.loopCtl?.abort();
 		const interrupts = this.panes.filter((r) => this.running[r] !== undefined).map((r) => this.backends[r]!.interrupt());
@@ -1465,6 +1539,7 @@ export class Session {
 		if (role === SIMPLIFIER) this.reviewerCleared = true;
 		this.interrupted = undefined;
 		this.continuable[role] = false;
+		this.clearWakeup(role);
 		if (role === this.primary) this.lastBuilderText = undefined;
 	}
 
@@ -1592,6 +1667,7 @@ export class Session {
 			}
 		}
 		await this.backends[r]!.reset();
+		this.clearWakeup(r);
 		for (const [id, t] of this.bgTasks) if (t.role === r) this.bgTasks.delete(id);
 		this.steerQueue[r] = [];
 		this.afterQueue[r] = [];
@@ -1730,6 +1806,7 @@ export class Session {
 	async close(): Promise<void> {
 		await Promise.all(this.panes.map((r) => this.btwClose(r)));
 		this.stopUsagePolling();
+		for (const r of this.panes) this.clearWakeup(r, false);
 		await this.stop().catch(() => {});
 		await Promise.all(this.panes.map((r) => this.backends[r]!.close().catch(() => {})));
 	}
