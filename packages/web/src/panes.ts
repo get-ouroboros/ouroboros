@@ -34,7 +34,7 @@ type CommandFinish = Exclude<Finish, "custom">;
 /** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). path: the choices are folders, and
  *  typing "/" after part of a name picks the selected one and adds the slash. status: the current setting, shown after the hint.
  *  aliases: shorter names that run the same command; the menu lists them in brackets after the name and matches them too. */
-const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; path?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: () => boolean }[] = [
+const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; path?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: (role: Role) => boolean }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/rename", hint: "Rename this chat; /rename <name>, or /rename alone to show its name", arg: true },
@@ -43,17 +43,17 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/exit", hint: "Close this chat" },
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh), path: true, available: hasWorkspace },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
-	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
+	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true, available: (role) => !store.state?.roles[role]?.sideChatOff },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
 	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done; /review <prompt> also gives the reviewer instructions", arg: true },
 	{ name: "/ship", hint: "Deliver the changes now as the finish setting says (commits or a pull request), without more review rounds", available: hasLoop },
-	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined },
+	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined && store.state.features?.research !== false },
 	{ name: "/yolo", hint: "Toggle YOLO for this chat: agents run tools without asking for permission", status: yoloStatus },
-	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
-	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices },
-	{ name: "/implementer", hint: "Show or set the implementer subagents' model and effort; /implementer <model> [effort]", arg: true, complete: implementerChoices, twoWords: true },
+	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true, available: (role) => !store.state?.roles[role]?.fixed?.model },
+	{ name: "/effort", hint: "Show or set this agent's effort; /effort <level>", arg: true, complete: effortChoices, available: (role) => !store.state?.roles[role]?.fixed?.effort },
+	{ name: "/implementer", hint: "Show or set the implementer subagents' model and effort; /implementer <model> [effort]", arg: true, complete: implementerChoices, twoWords: true, available: () => !fixedWhy(primaryRole(), "model") },
 	// Below /model so that "/m" still completes to it first.
 	{ name: "/multi-commit", aliases: ["/mc"], hint: "Finish loops with a series of atomic commits, one concern each", finish: "multi" },
 	{ name: "/pr", hint: "Finish loops by opening a pull request", finish: "pr" },
@@ -535,6 +535,7 @@ function createPane(role: Role) {
 			// "/research": toggle research mode; "/research <question>" turns it on and asks.
 			const researchCmd = /^\/research(?:\s+([\s\S]*))?$/.exec(text);
 			if (researchCmd) {
+				if (store.state?.features?.research === false) return flash("Research mode is off for this session.");
 				if (role !== primaryRole()) return flash(`/research works in the ${primaryRole()}'s composer only.`);
 				const on = store.state?.research;
 				if (on === undefined) return flash("This model's backend has no research mode.");
@@ -596,6 +597,8 @@ function createPane(role: Role) {
 			// "/model implementer": show the builder's implementer model; "/model implementer <model>": set it.
 			const implModel = /^\/model\s+implementer(?:\s+(\S+))?$/i.exec(text);
 			if (implModel) {
+				const implFixed = fixedWhy(primaryRole(), "model");
+				if (implFixed) return flash(implFixed);
 				const cur = store.state?.implementer;
 				if (role !== primaryRole() || !cur) return flash(`/model implementer works in the ${primaryRole()}'s composer when it has implementers.`);
 				const want = implModel[1]?.toLowerCase();
@@ -614,6 +617,8 @@ function createPane(role: Role) {
 			if (modelCmd) {
 				const r = store.state?.roles[role];
 				if (!r) return;
+				const modelFixed = fixedWhy(role, "model");
+				if (modelFixed) return flash(modelFixed);
 				const want = modelCmd[1];
 				if (want === undefined) {
 					p.input.value = "";
@@ -629,6 +634,8 @@ function createPane(role: Role) {
 			if (effortCmd) {
 				const r = store.state?.roles[role];
 				if (!r) return;
+				const effortFixed = fixedWhy(role, "effort");
+				if (effortFixed) return flash(effortFixed);
 				const offered = roleEfforts(r);
 				if (!offered.length) return flash(`${modelLabel(r.spec)} has no effort setting.`);
 				const want = effortCmd[1]?.toLowerCase();
@@ -646,6 +653,8 @@ function createPane(role: Role) {
 			// "/implementer <effort>": set it.
 			const implCmd = /^\/implementer(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(text);
 			if (implCmd) {
+				const implFixed = fixedWhy(primaryRole(), "model");
+				if (implFixed) return flash(implFixed);
 				const cur = store.state?.implementer;
 				if (role !== primaryRole() || !cur) return flash(`/implementer works in the ${primaryRole()}'s composer when it has implementers.`);
 				const [a, b] = [implCmd[1]?.toLowerCase(), implCmd[2]?.toLowerCase()];
@@ -708,6 +717,8 @@ function createPane(role: Role) {
 			// "/btw question": a side chat; never sent to the agent or as a steer. Attachments stay in the composer.
 			const btw = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
 			if (btw) {
+				const off = store.state?.roles[role]?.sideChatOff;
+				if (off) return flash(off.reason ?? "The side chat is off right now.");
 				if (!isOnline()) return;
 				p.input.value = "";
 				pinLog(p);
@@ -907,7 +918,7 @@ function initCtrlCStop() {
 function commandPrefix(role: Role, text: string): string {
 	const word = text.split(/\s/, 1)[0]!;
 	const cmd = findCommand(word);
-	if (cmd) return !cmd.available || cmd.available() ? word : "";
+	if (cmd) return !cmd.available || cmd.available(role) ? word : "";
 	return isAgentCommand(roleCommands(role), word, OWN_COMMAND_NAMES) ? word : "";
 }
 
@@ -1100,7 +1111,7 @@ function initCommandMenu(p: Pane, list: HTMLUListElement, syncHighlight: () => v
 			// Commands that take an argument leave a space after the name, ready for it. An exact match is complete
 			// (Enter sends it): don't offer the longer names that start with it, e.g. /clear-all for /clear.
 			// A row shows the full name with its aliases in brackets, matches on either, and picks the full name.
-			const available = COMMANDS.filter((entry) => !entry.available || entry.available());
+			const available = COMMANDS.filter((entry) => !entry.available || entry.available(p.role));
 			const names = (entry: (typeof COMMANDS)[number]) => [entry.name, ...(entry.aliases ?? [])];
 			const typing = /^\/\S*$/.test(v);
 			// The agent's own commands (skills), fetched once per session; they follow the app's.
@@ -1233,7 +1244,7 @@ export function renderPanes() {
 		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-retry]")) btn.disabled = resendLocked(role);
 		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
 		// The loop's simplifier can change model between its turns.
-		p.picker.disabled = !online || busy || (role !== "simplifier" && inLoop) || !!p.viewing;
+		p.picker.disabled = !online || busy || (role !== "simplifier" && inLoop) || !!p.viewing || !!r.fixed?.model;
 		if (p.picker.disabled) closePicker(p);
 		const label = baseLabel(r.spec);
 		const sub = p.viewing;
@@ -1243,10 +1254,16 @@ export function renderPanes() {
 		} else {
 			p.picker.textContent = r.effortSupported && r.effort ? `${label} \u00b7 ${r.effort}` : label;
 			const impl = role === primaryRole() ? store.state?.implementer : undefined;
-			p.picker.title = `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}${impl ? `; implementers: ${implementerLabel(impl, ", ")} effort` : ""}`;
+			p.picker.title = r.fixed?.model ? (fixedWhy(role, "model") ?? "") : `${r.spec}${r.effortSupported ? `, ${r.effort ?? "default"} effort` : " (no effort setting)"}${impl ? `; implementers: ${implementerLabel(impl, ", ")} effort` : ""}`;
 		}
 		renderUsage(p.usage, r.usage, KIND_LABEL[r.kind] ?? r.kind);
 	}
+}
+
+/** Why the role's model or effort can't be changed (RoleOption.fixed), or undefined when it can. */
+function fixedWhy(role: Role | undefined, what: "model" | "effort"): string | undefined {
+	const f = role ? store.state?.roles[role]?.fixed : undefined;
+	return f?.[what] ? f.reason ?? `The ${roleLabel(role!)}'s ${what} is fixed.` : undefined;
 }
 
 /** A model spec's display name: the listed name, else a prettified id. */
@@ -1615,6 +1632,9 @@ function initPicker(p: Pane): () => void {
 			return { efforts, ...effortSliderStops(efforts, r?.effortSupported ? r.effort : undefined, same) };
 		};
 		const showEffort = () => {
+			// A fixed effort: no control at all (the model may well have an effort setting).
+			effortBox.hidden = !!currentRole()?.fixed?.effort;
+			if (effortBox.hidden) return effortBox.replaceChildren();
 			if (!hasEffort(shown)) {
 				effortBox.replaceChildren(el("div", c.pickNote, "No effort setting for this model"));
 				return;
@@ -1634,8 +1654,9 @@ function initPicker(p: Pane): () => void {
 			current: () => shown,
 			only: runnable(p.role),
 			onPick: (spec, typed) => {
+				const effortFixed = !!currentRole()?.fixed?.effort;
 				// A listed agy model is a family of sibling ids, one per effort: take the one at the slider's start stop.
-				const base = typed ? undefined : agyBase(spec);
+				const base = typed || effortFixed ? undefined : agyBase(spec);
 				const stops = base && hasEffort(spec) ? stopsFor(spec) : undefined;
 				const target = stops ? `${base}-${stops.efforts[stops.start]}` : spec;
 				if (target !== shown) {
@@ -1643,7 +1664,7 @@ function initPicker(p: Pane): () => void {
 					picked = true;
 				}
 				shown = target;
-				if (hasEffort(target)) {
+				if (hasEffort(target) && !effortFixed) {
 					// keep the popover open: the effort slider now shows this model's efforts
 					showEffort();
 					ac.refresh();
@@ -2066,17 +2087,20 @@ export function editSettings(role: Role): { root: HTMLElement; value: () => { sp
 		const prev = effort.value || currentEffort || "";
 		const efforts = effortsFor(spec);
 		effort.replaceChildren(...efforts.map((e) => Object.assign(el("option", null, e), { value: e })));
-		effort.disabled = !hasEffort(spec);
+		effort.disabled = !hasEffort(spec) || !!r?.fixed?.effort;
 		if (effort.disabled) effort.replaceChildren(Object.assign(el("option", null, "n/a"), { value: "" }));
 		else effort.value = efforts.includes(prev as Effort) ? prev : (parseAgyEffort(spec.slice(4))?.effort ?? efforts[0]!);
 		sync();
 	}
 	fillEfforts();
 	root.append(editField("Model", model.root), editField("Effort", effort));
+	// Neither can change: no fields to show.
+	root.hidden = !!r?.fixed?.model && !!r.fixed.effort;
 	function sync() {
+		const now = store.state?.roles[role];
 		const locked = resendLocked(role);
-		model.input.disabled = locked;
-		effort.disabled = locked || !hasEffort(spec);
+		model.input.disabled = locked || !!now?.fixed?.model;
+		effort.disabled = locked || !hasEffort(spec) || !!now?.fixed?.effort;
 	}
 	// renderPanes calls sync as the role's state changes (a turn ending, going offline) while the editor is open.
 	root.dataset.editSettings = "";
