@@ -7,8 +7,9 @@ import { flash } from "@get-ouroboros/ouroboros-web/src/connection.ts";
 import { $, el, ensureShell, icon, ui } from "@get-ouroboros/ouroboros-web/src/dom.ts";
 import { isOnline, send as sendMessage, sessionId } from "@get-ouroboros/ouroboros-web/src/extend.ts";
 import { primaryPane } from "@get-ouroboros/ouroboros-web/src/panes.ts";
-import { pref, storageKey } from "@get-ouroboros/ouroboros-web/src/store.ts";
+import { storageKey } from "@get-ouroboros/ouroboros-web/src/store.ts";
 import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
+import { createDirStore } from "./dirState.ts";
 import { ReplayGate } from "./replayGate.ts";
 import s from "./terminal.module.css";
 import { isToggleKey } from "./terminalKeys.ts";
@@ -17,10 +18,14 @@ import { isToggleKey } from "./terminalKeys.ts";
 const send = (m: TerminalClientMessage) => sendMessage(m as never);
 
 const replay = new ReplayGate();
-const openPref = pref("ouroboros.terminal", "closed", ["open", "closed"]);
-const HEIGHT_KEY = storageKey("ouroboros.terminalHeight");
 const MIN_HEIGHT = 120;
 const DEFAULT_HEIGHT = 280;
+/** Open/closed and height per working directory; the global keys (from before it was per directory) hold the last used, which a directory without a record starts from. */
+const dirs = createDirStore(
+	localStorage,
+	{ dirs: storageKey("ouroboros.terminalDirs"), open: storageKey("ouroboros.terminal"), height: storageKey("ouroboros.terminalHeight") },
+	DEFAULT_HEIGHT,
+);
 /** Largest share of the viewport the panel may take, so the panes (and the composer) stay usable. */
 const MAX_SHARE = 0.8;
 
@@ -33,6 +38,11 @@ let view: TerminalView | undefined;
 let loading: Promise<void> | undefined;
 let isOpen = false;
 let height = DEFAULT_HEIGHT;
+/** The directory whose record the panel shows. Known once this connection's state has arrived: the shell is only attached
+ *  after it, so it starts in the right directory. Until then `last` is the previous connection's, to tell a change and to save
+ *  user changes to. */
+let where: { known: false; last?: string } | { known: true; cwd: string } = { known: false };
+const shownCwd = () => (where.known ? where.cwd : where.last);
 
 // Predictive local echo (see localEcho.ts): typed printable characters are shown dimmed in an overlay at the cursor
 // (never written into xterm's buffer) until the shell's echo confirms them, so a slow connection shows that the input
@@ -49,6 +59,9 @@ const clampHeight = (h: number) => Math.min(maxHeight(), Math.max(MIN_HEIGHT, Ma
 function applyHeight() {
 	panel.style.setProperty("--terminal-height", `${clampHeight(height)}px`);
 }
+
+/** Saves the panel's state as the last used and as the shown directory's record. */
+const remember = () => dirs.set(shownCwd(), { open: isOpen, height });
 
 /** Redraws the overlay's characters and puts it at the cursor; hidden when empty, scrolled away or in a full-screen app. */
 function renderOverlay(rebuild = true) {
@@ -170,18 +183,19 @@ function waitAttach() {
 
 /** Asks the server to attach this client to the shell (starting one if needed), sized to the fitted panel. */
 function attach() {
-	if (!view || !isOpen || !isOnline()) return;
+	if (!view || !isOpen || !isOnline() || !where.known) return;
 	view.resize();
 	waitAttach();
 	send({ type: "termOpen", cols: view.cols, rows: view.rows });
 }
 
-async function setOpen(open: boolean, focus = true) {
+/** `record`: a user action (or the shell ending), saved to the directory's record; not applying a directory's own record. */
+async function setOpen(open: boolean, focus = true, record = true) {
 	if (open === isOpen) return;
 	isOpen = open;
 	panel.hidden = !open;
 	toggle.setAttribute("aria-expanded", String(open));
-	openPref.set(open ? "open" : "closed");
+	if (record) remember();
 	if (!open) {
 		attachDone();
 		echo.clear();
@@ -196,7 +210,7 @@ async function setOpen(open: boolean, focus = true) {
 		await ensureTerm();
 	} catch {
 		flash("Couldn't load the terminal; try again.");
-		if (isOpen) await setOpen(false, false);
+		if (isOpen) await setOpen(false, false, false);
 		return;
 	}
 	// Closed again while the modules loaded.
@@ -239,7 +253,7 @@ function initResize(handle: HTMLElement) {
 			handle.removeEventListener("pointermove", move);
 			handle.removeEventListener("pointerup", end);
 			handle.removeEventListener("pointercancel", end);
-			localStorage.setItem(HEIGHT_KEY, String(height));
+			remember();
 		};
 		handle.addEventListener("pointermove", move);
 		handle.addEventListener("pointerup", end);
@@ -250,7 +264,7 @@ function initResize(handle: HTMLElement) {
 		ev.preventDefault();
 		height = clampHeight(panel.getBoundingClientRect().height + (ev.key === "ArrowUp" ? 24 : -24));
 		applyHeight();
-		localStorage.setItem(HEIGHT_KEY, String(height));
+		remember();
 	});
 	// A smaller window can leave the stored height too tall.
 	addEventListener("resize", () => {
@@ -269,8 +283,7 @@ export function initTerminal(opts: { onShow: () => boolean }) {
 		else if (isOpen) view?.focus();
 		else void setOpen(true);
 	};
-	const stored = Number(localStorage.getItem(HEIGHT_KEY));
-	if (Number.isFinite(stored) && stored > 0) height = stored;
+	height = dirs.get().height;
 
 	panel = el("section", s.panel);
 	panel.id = "terminal";
@@ -338,27 +351,43 @@ export function initTerminal(opts: { onShow: () => boolean }) {
 		},
 		true,
 	);
-
-	if (openPref.get() === "open") void setOpen(true, false);
+	// Whether it starts open comes from the directory's record, once syncTerminalCwd knows the directory.
 }
 
-/** Shows the session's working directory in the panel header. */
-export function syncTerminalCwd(cwd: string) {
+/**
+ * The session's working directory (from the state sent on every connect, and when it changes): shows it in the header and applies
+ * its record (height, open or closed, without taking focus). The first one after a (re)connect also attaches, then sends what was
+ * typed offline; attaching earlier could start a shell in the previous session's directory.
+ */
+export async function syncTerminalCwd(cwd: string) {
 	cwdLabel.textContent = cwd;
 	cwdLabel.title = cwd;
-}
-
-/** The socket (re)connected: attach again, which replays the scrollback, then send what was typed while offline. */
-export function terminalConnected() {
-	attach();
+	const changed = cwd !== shownCwd();
+	const first = !where.known;
+	where = { known: true, cwd };
+	if (changed) {
+		const rec = dirs.get(cwd);
+		height = rec.height;
+		applyHeight();
+		// Not a user action: the other directory's record and the last used values stay as they are.
+		if (rec.open !== isOpen) await setOpen(rec.open, false, false);
+		else attach();
+	} else if (first) attach();
+	if (!first || shownCwd() !== cwd) return;
 	// Offline input goes to the session it was typed in, or nowhere.
 	const queued = echo.reconnect(sessionId, isOpen);
 	if (queued) send({ type: "termInput", data: queued });
 	renderOverlay();
 }
 
+/** The socket (re)connected: wait for its state (syncTerminalCwd) before attaching, which replays the scrollback. */
+export function terminalConnected() {
+	if (where.known) where = { known: false, last: where.cwd };
+}
+
 /** The socket dropped: typed input is queued from now on, and predictions show regardless of latency. */
 export function terminalDisconnected() {
+	if (where.known) where = { known: false, last: where.cwd };
 	// No reply is coming; a Run waiting for one goes ahead, its input queued.
 	attachDone();
 	renderOverlay();

@@ -13,7 +13,7 @@ let cwd: string | undefined;
 
 onState((state) => {
 	cwd = state.cwd;
-	if (active) syncTerminalCwd(state.cwd);
+	if (active) void syncTerminalCwd(state.cwd);
 });
 
 onServerMessage<TerminalAvailableMessage>("termAvailable", () => {
@@ -21,15 +21,17 @@ onServerMessage<TerminalAvailableMessage>("termAvailable", () => {
 	active = true;
 	initTerminal({ onShow: leaveSettings });
 	setCommandRunner((cmd, submit) => void runInTerminal(cmd, submit));
-	if (cwd !== undefined) syncTerminalCwd(cwd);
-	// The socket opened before this message arrived: attach now (a no-op while the panel is closed).
+	// The socket opened before this message arrived; its state may have too: attach once the directory is known.
 	terminalConnected();
+	if (cwd !== undefined) void syncTerminalCwd(cwd);
 });
 
 onServerMessage<TerminalMessage>("termData", (m) => active && handleTerminalMessage(m));
 onServerMessage<TerminalMessage>("termExit", (m) => active && handleTerminalMessage(m));
 
 onConnection((online) => {
+	// A directory from an earlier connection must not stand in for this one's (its state comes after the open).
+	cwd = undefined;
 	if (!active) return;
 	if (online) terminalConnected();
 	else terminalDisconnected();
