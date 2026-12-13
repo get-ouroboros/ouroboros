@@ -1048,3 +1048,142 @@ test("closeFolder: closing the only folder, the root, leaves a fresh root sessio
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("skipReview: a peer left with only its reviewer running does not block; without it the wait still blocks", async () => {
+	const created = new Map<string, FakeBackend>();
+	const m = new SessionManager(
+		(id, peers, cwd = "/w/repo") =>
+			new Session({
+				create: (kind, o) => {
+					const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+					created.set(`${id}:${o.role}`, b);
+					return b;
+				},
+				parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
+				cwd,
+				builder: { spec: "claude:opus" },
+				simplifier: { spec: "agy:gemini" },
+				rounds: 1,
+				generateTitle: async (text) => text,
+				peers,
+			}),
+	);
+	m.add("a");
+	const b = m.add("b");
+	await b.session.chat("builder", "task b");
+	await Bun.sleep(10);
+	for (const r of ["builder", "simplifier"]) created.get(`b:${r}`)!.replies = ["hang"];
+	const runs = [b.session.chat("builder", "more"), b.session.chat("simplifier", "review")];
+	await Bun.sleep(0);
+	expect(b.session.busyBesidesReview).toBe(true);
+	expect(m.peerNote("a")).toContain("busy");
+
+	const sig = new AbortController().signal;
+	const skip = m.waitForPeers("a", ["b"], 5000, sig, undefined, { skipReview: true });
+	const plain = m.waitForPeers("a", ["b"], 5000, sig);
+	let skipped = false;
+	let plained = false;
+	void skip.then(() => (skipped = true));
+	void plain.then(() => (plained = true));
+	await Bun.sleep(10);
+	expect([skipped, plained]).toEqual([false, false]);
+
+	// The builder stops, the reviewer keeps going: only the skipping wait resolves.
+	await created.get("b:builder")!.interrupt();
+	await Bun.sleep(10);
+	expect(b.session.busy).toBe(true);
+	expect(b.session.busyBesidesReview).toBe(false);
+	expect(m.peerNote("a")).toContain("reviewing");
+	expect((await skip).ended).toBe("idle");
+	expect(plained).toBe(false);
+	// Already reviewing at the start: no wait at all.
+	expect((await m.waitForPeers("a", ["b"], 5000, sig, undefined, { skipReview: true })).ended).toBe("idle");
+
+	await b.session.stop();
+	expect((await plain).ended).toBe("idle");
+	await Promise.all(runs);
+	await m.closeAll();
+});
+
+/** Sessions "a" and "b" whose backends are kept in `created` by "id:role". */
+const backendSetup = () => {
+	const created = new Map<string, FakeBackend>();
+	const m = new SessionManager(
+		(id, peers, cwd = "/w/repo") =>
+			new Session({
+				create: (kind, o) => {
+					const b = new FakeBackend(kind, o.role, o.model, o.effort, [], o);
+					created.set(`${id}:${o.role}`, b);
+					return b;
+				},
+				parseSpec: (s) => ({ kind: s.split(":")[0] as BackendKind, model: s.split(":")[1]! }),
+				cwd,
+				builder: { spec: "claude:opus" },
+				simplifier: { spec: "agy:gemini" },
+				rounds: 1,
+				generateTitle: async (text) => text,
+				peers,
+			}),
+	);
+	m.add("a");
+	return { m, b: m.add("b"), created };
+};
+const gate = () => {
+	let open!: () => void;
+	const p = new Promise<void>((r) => (open = r));
+	return { p, open };
+};
+
+test("skipReview in a loop: busy while the builder builds, not while the simplifier reviews", async () => {
+	const { m, b, created } = backendSetup();
+	const build = gate();
+	const review = gate();
+	created.get("b:builder")!.replies = [async () => (await build.p, { text: "built", stopReason: "end_turn" })];
+	created.get("b:simplifier")!.replies = [async () => (await review.p, { text: "NO_SUGGESTIONS", stopReason: "end_turn" })];
+	const loop = b.session.startLoop("make it");
+	await Bun.sleep(10);
+	expect(b.session.busyBesidesReview).toBe(true);
+
+	const sig = new AbortController().signal;
+	const skip = m.waitForPeers("a", ["b"], 5000, sig, undefined, { skipReview: true });
+	const plain = m.waitForPeers("a", ["b"], 5000, sig);
+	let plained = false;
+	void plain.then(() => (plained = true));
+	await Bun.sleep(10);
+
+	build.open();
+	expect((await skip).ended).toBe("idle");
+	expect(b.session.busyBesidesReview).toBe(false);
+	expect(b.session.busy).toBe(true);
+	expect(plained).toBe(false);
+
+	review.open();
+	await loop;
+	expect((await plain).ended).toBe("idle");
+	await m.closeAll();
+});
+
+test("skipReview wait resolves when a non-review role's reset ends without a summary change", async () => {
+	const { m, b, created } = backendSetup();
+	created.get("b:simplifier")!.replies = ["hang"];
+	const review = b.session.chat("simplifier", "review");
+	await Bun.sleep(0);
+	const reset = gate();
+	created.get("b:builder")!.resetGate = reset.p;
+	const resetting = b.session.reset("builder");
+	await Bun.sleep(10);
+	expect(b.session.busyBesidesReview).toBe(true);
+
+	const skip = m.waitForPeers("a", ["b"], 5000, new AbortController().signal, undefined, { skipReview: true });
+	let skipped = false;
+	void skip.then(() => (skipped = true));
+	await Bun.sleep(10);
+	expect(skipped).toBe(false);
+
+	reset.open();
+	await resetting;
+	expect(await Promise.race([skip.then(() => "idle"), Bun.sleep(500).then(() => "stuck")])).toBe("idle");
+	await b.session.stop();
+	await review;
+	await m.closeAll();
+});

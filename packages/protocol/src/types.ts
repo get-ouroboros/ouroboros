@@ -387,8 +387,9 @@ export interface BackendOptions {
 	 *  unknown id (or an empty list) rejects. Giving it turns the wait_for_sessions
 	 *  tool on (Claude builder only). `onPending` is called with the labels of the busy peers being waited on when the
 	 *  wait starts (only if there are any) and again whenever that list changes while the wait is pending; never with an
-	 *  empty list. */
-	waitForPeers?: (sessions: string[], timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void) => Promise<PeerWaitResult>;
+	 *  empty list. With `opts.skipReview`, a peer whose only working agent is its reviewer (the simplifier, which can't
+	 *  edit files) counts as idle. */
+	waitForPeers?: (sessions: string[], timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void, opts?: { skipReview?: boolean }) => Promise<PeerWaitResult>;
 	/** Sends `message` to another session, once the user approves it. `session` is the id of another live session of
 	 *  the same user, as the peer note lists it; an unknown or own id rejects with a readable Error. Resolves to the
 	 *  text the agent gets as the tool result (also when the user declines). Giving it turns the send_message tool on

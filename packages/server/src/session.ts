@@ -654,6 +654,12 @@ export class Session {
 		return !!this.loopCtl || this.panes.some((r) => this.running[r] !== undefined || this.resetting[r] !== undefined);
 	}
 
+	/** Like `busy`, but not when the only thing running is the reviewer (the simplifier role), which can't edit files.
+	 *  A loop between turns, with no role running, still counts. */
+	get busyBesidesReview(): boolean {
+		return this.panes.some((r) => this.resetting[r] !== undefined || (r !== SIMPLIFIER && this.running[r] !== undefined)) || (!!this.loopCtl && this.running[SIMPLIFIER] === undefined);
+	}
+
 	// --- turns ---
 
 	/** fallbacks: false for an explicitly chosen model, which gets no fallback chain. */

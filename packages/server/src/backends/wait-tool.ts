@@ -24,7 +24,7 @@ const DESCRIPTION =
 	"Wait until the ouroboros sessions with the given ids, working in this directory (or one overlapping it), are idle, then return. " +
 	"Give the ids of the sessions whose work you need finished, as the peer note lists them. Use it before running the whole test " +
 	"suite, committing, or touching files another session is editing, instead of polling with sleep. Returns at once " +
-	"when none of them is busy.";
+	"when none of them is busy. With skip_review, a session whose only working agent is its reviewer (which can't edit files) counts as done.";
 
 const shape = {
 	sessions: z
@@ -33,6 +33,10 @@ const shape = {
 		.describe(
 			"The ids of the sessions to wait for, as the peer note lists them (`id: …` in the parentheses). List only the sessions whose work you need finished.",
 		),
+	skip_review: z
+		.boolean()
+		.optional()
+		.describe("true: don't wait for a session whose only working agent is its reviewer (which can't edit files); it counts as done. Default false."),
 	timeout_minutes: z
 		.number()
 		.optional()
@@ -69,7 +73,7 @@ export function waitTool(wait: Wait, signal?: AbortSignal, onPending?: OnPending
 		const combined = signals.length ? AbortSignal.any(signals) : new AbortController().signal;
 		const id = toolUseIdOf(extra);
 		try {
-			return { content: [{ type: "text", text: waitResultText(await wait(args.sessions, minutes * 60_000, combined, id && onPending ? (p) => onPending(id, p) : undefined), minutes) }] };
+			return { content: [{ type: "text", text: waitResultText(await wait(args.sessions, minutes * 60_000, combined, id && onPending ? (p) => onPending(id, p) : undefined, args.skip_review ? { skipReview: true } : undefined), minutes) }] };
 		} catch (e) {
 			return { content: [{ type: "text", text: `Could not wait for sessions: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
 		}

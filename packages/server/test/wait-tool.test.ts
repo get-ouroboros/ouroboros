@@ -65,7 +65,7 @@ test("the hook approves the session agent's calls and denies a subagent's", asyn
 });
 
 const call = (wait: (ids: string[], ms: number, s: AbortSignal) => Promise<PeerWaitResult>, args: { sessions?: string[]; timeout_minutes?: number }, signal?: AbortSignal, extra: object = {}) =>
-	waitTool(wait, signal).handler({ sessions: ['x'], ...args } as { sessions: string[]; timeout_minutes: number | undefined }, extra) as Promise<{ content: { text: string }[]; isError?: boolean }>;
+	waitTool(wait, signal).handler({ sessions: ['x'], ...args } as { sessions: string[]; timeout_minutes: number | undefined; skip_review: boolean | undefined }, extra) as Promise<{ content: { text: string }[]; isError?: boolean }>;
 
 test("the handler clamps the timeout, forwards aborts and reports errors", async () => {
 	let ms = 0;
@@ -101,7 +101,7 @@ test("the handler clamps the timeout, forwards aborts and reports errors", async
 const reportingWait = async (_n: string[], _ms: number, _s: AbortSignal, onPending?: (p: string[]) => void) => (onPending?.(["x", "y"]), result({}));
 
 const runReporting = (extra: object, onPending?: (id: string, p: string[]) => void) =>
-	waitTool(reportingWait, undefined, onPending).handler({ sessions: ["x"] } as { sessions: string[]; timeout_minutes: number | undefined }, extra as never);
+	waitTool(reportingWait, undefined, onPending).handler({ sessions: ["x"] } as { sessions: string[]; timeout_minutes: number | undefined; skip_review: boolean | undefined }, extra as never);
 
 test("the handler passes the tool use id from extra._meta to onPending", async () => {
 	const seen: [string, string[]][] = [];
@@ -218,4 +218,15 @@ test("pending sessions reported after the turn ended or was stopped are dropped"
 	await waiting2;
 	stopped.b.q!.push(okResult);
 	await stopped.turn;
+});
+
+test("the tool passes skip_review through to the wait", async () => {
+	const seen: unknown[] = [];
+	const t = waitTool(async (_s, _ms, _sig, _p, opts) => (seen.push(opts), result({})));
+	const shape = t.inputSchema as Record<string, { safeParse: (v: unknown) => { success: boolean } }>;
+	expect(shape.skip_review!.safeParse(true).success).toBe(true);
+	expect(shape.skip_review!.safeParse(undefined).success).toBe(true);
+	await t.handler({ sessions: ["x"], skip_review: true, timeout_minutes: undefined }, {});
+	await t.handler({ sessions: ["x"], skip_review: undefined, timeout_minutes: undefined }, {});
+	expect(seen).toEqual([{ skipReview: true }, undefined]);
 });

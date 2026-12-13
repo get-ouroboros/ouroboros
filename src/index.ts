@@ -218,7 +218,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 				listFeedback: () => feedback.list(),
 				// Runs only at tool-call time, long after `sessions` is initialized.
 				...(o.role === "builder" && {
-					waitForPeers: (names, ms, signal, onPending) => sessions.waitForPeers(id, names, ms, signal, onPending),
+					waitForPeers: (names, ms, signal, onPending, w) => sessions.waitForPeers(id, names, ms, signal, onPending, w),
 					// Always asks, also in YOLO mode: the user approves every message another session gets.
 					sendToPeer: (to, text) =>
 						sessions.sendMessage(id, to, text, (peer, msg) =>

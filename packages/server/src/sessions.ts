@@ -66,10 +66,17 @@ export class SessionManager {
 		if (this.entries.has(id)) throw new Error(`Session ${id} already exists.`);
 		const session = build(id, () => this.peerNote(id), cwd, fork, owner);
 		let key = this.keyOf(id, session);
+		// Not in the summary, but skip_review waits hang on it: a change re-checks them without a sidebar update.
+		let busyBesidesReview = session.busyBesidesReview;
 		const unsub = session.subscribe((e) => {
 			if (e.type !== "state" && e.type !== "permission" && e.type !== "question" && e.type !== "permission-resolved" && e.type !== "question-resolved") return;
 			const next = this.keyOf(id, session);
-			if (next === key) return;
+			const reviewChanged = session.busyBesidesReview !== busyBesidesReview;
+			busyBesidesReview = session.busyBesidesReview;
+			if (next === key) {
+				if (reviewChanged) this.recheckWaits();
+				return;
+			}
 			key = next;
 			this.emit({ type: "changed", id, owner });
 		});
@@ -255,7 +262,7 @@ export class SessionManager {
 		if (!peers.length) return undefined;
 		const same = peers.every((e) => e.session.cwd === cwd);
 		const lines = peers.map(
-			(e) => `- ${peerLabel(e.session, cwd, e.session.busy ? (this.waiting.has(e.id) ? "waiting" : "busy") : "idle", e.id)}`,
+			(e) => `- ${peerLabel(e.session, cwd, e.session.busy ? (this.waiting.has(e.id) ? "waiting" : e.session.busyBesidesReview ? "busy" : "reviewing") : "idle", e.id)}`,
 		);
 		// Tagged as context so the listed tasks aren't read as part of (or instead of) the user's request that follows.
 		return (
@@ -272,8 +279,9 @@ export class SessionManager {
 	 *  or an empty list rejects. The set of sessions is fixed when the wait starts. Waits are served in the order they
 	 *  began: a busy peer in the list whose agent started waiting after this session did, and whose own waits lead back to
 	 *  this session (see skips), is not waited for, so sessions waiting on each other go one at a time and never
-	 *  deadlock. */
-	waitForPeers(id: string, sessions: string[], timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void): Promise<PeerWaitResult> {
+	 *  deadlock. With `skipReview`, a peer whose only working agent is its reviewer (see Session.busyBesidesReview) is
+	 *  not waited for. */
+	waitForPeers(id: string, sessions: string[], timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void, { skipReview }: { skipReview?: boolean } = {}): Promise<PeerWaitResult> {
 		const none = { finished: [], busy: [], waiting: [] };
 		// A progress report only: a throwing listener must not stall this wait's bookkeeping or other sessions' rechecks.
 		const tell = (labels: string[]) => {
@@ -296,7 +304,7 @@ export class SessionManager {
 		const ticket = this.waiting.get(id)?.ticket ?? this.waitSeq + 1;
 		const label = ({ session }: ManagedSession) => peerLabel(session, cwd);
 		const peers = () => {
-			const busy = [...targets].map((t) => this.entries.get(t)).filter((e): e is Entry => !!e && e.session.busy);
+			const busy = [...targets].map((t) => this.entries.get(t)).filter((e): e is Entry => !!e && (skipReview ? e.session.busyBesidesReview : e.session.busy));
 			const later = (e: ManagedSession) => this.skips(id, ticket, e.id);
 			return { blocking: busy.filter((e) => !later(e)), waiting: busy.filter(later) };
 		};
