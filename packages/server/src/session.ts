@@ -705,7 +705,7 @@ export class Session {
 					return false;
 				},
 			},
-			suggestSessions: true,
+			suggestSessions: { folders: () => this.openFolders?.() ?? [] },
 		});
 		return backend;
 	}
@@ -1025,6 +1025,10 @@ export class Session {
 		this.steerQueue[role]!.push(...items.map((n) => ({ ...n, plain: !stopped })));
 		if (!stopped) await this.chatTurn(role, "");
 	}
+
+	/** The folders open in the owner's sidebar (absolute paths), for the agents' suggest_new_session `folder`; set by
+	 *  SessionManager when the server has a workspace root. */
+	openFolders?: () => string[];
 
 	get cwd(): string {
 		return this.o.cwd;
@@ -1847,7 +1851,7 @@ export class Session {
 					side: true,
 					resumeSessionId,
 					askPermission: async () => false,
-					suggestSessions: true,
+					suggestSessions: { folders: () => this.openFolders?.() ?? [] },
 				});
 				current = { status: "open", backend, busy: true, log: [] };
 				this.btws[role] = current; // replaces the reservation: from here on this object is the chat's identity

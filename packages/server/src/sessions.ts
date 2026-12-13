@@ -65,6 +65,8 @@ export class SessionManager {
 		if (!build) throw new Error("New sessions are not available.");
 		if (this.entries.has(id)) throw new Error(`Session ${id} already exists.`);
 		const session = build(id, () => this.peerNote(id), cwd, fork, owner);
+		// New sessions can open only inside the root, so without one there is no other folder to suggest.
+		if (this.root !== undefined) session.openFolders = () => this.folders(owner);
 		let key = this.keyOf(id, session);
 		// Not in the summary, but skip_review waits hang on it: a change re-checks them without a sidebar update.
 		let busyBesidesReview = session.busyBesidesReview;

@@ -154,8 +154,8 @@ export type AgentEvent =
 	| { type: "image"; mimeType: string; data: string; parentId?: string; ref?: string; width?: number; height?: number }
 	| { type: "notice"; text: string } // retries, model fallbacks, etc.
 	/** The agent suggests the user start a new session with this prompt as its first message (suggest_new_session);
-	 *  title: a short label for it. */
-	| { type: "suggestion"; prompt: string; title?: string }
+	 *  title: a short label for it; cwd: the open folder (absolute path) the agent picked for it, when it picked one. */
+	| { type: "suggestion"; prompt: string; title?: string; cwd?: string }
 	/** A background task (a backgrounded shell command or subagent, a Monitor, ...) started, progressed or ended.
 	 *  Each event carries the task's state so far; later events for the same id replace earlier ones. */
 	| ({ type: "task" } & BackgroundTask)
@@ -380,8 +380,10 @@ export interface BackendOptions {
 	 *  when the id is unknown, belongs to another pane or the user already answered or dismissed it. */
 	outstandingQuestions?: { submit: (q: OutstandingQuestion) => string; cancel: (id: string) => "queued" | "shown" | false };
 	/** Turns on the suggest_new_session tool (Claude only): the agent can offer the user a new session with a prompt
-	 *  of its writing as the first message. Each call comes back as a `suggestion` event in the turn's stream. */
-	suggestSessions?: boolean;
+	 *  of its writing as the first message. Each call comes back as a `suggestion` event in the turn's stream.
+	 *  `folders`: the folders (absolute paths) open in the user's sidebar, read at each query and each call; with two
+	 *  or more, the tool takes a `folder` (one of them) for the new session to run in. */
+	suggestSessions?: boolean | { folders?: () => string[] };
 	/** Waits until the given sessions are idle, at most `timeoutMs`, or until `signal` aborts. `sessions` are ids of
 	 *  other sessions working in this session's directory (or one overlapping it), as the peer note lists them; an
 	 *  unknown id (or an empty list) rejects. Giving it turns the wait_for_sessions

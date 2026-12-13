@@ -158,6 +158,18 @@ test("a manager without a root rejects workspaces", () => {
 	expect(() => manager.dirs()).toThrow("Workspaces are not available.");
 });
 
+test("sessions read the open folders for suggest_new_session, only when there is a root", async () => {
+	const m = new SessionManager((id, peers, cwd = "/repo") => peerSession(id, peers, cwd, `f-${id}`), undefined, "/repo");
+	const a = m.add("a");
+	m.add("b", undefined, "/repo/packages/web");
+	expect(a.session.openFolders?.()).toEqual(m.folders());
+	expect(a.session.openFolders?.()).toContain("/repo/packages/web");
+	const lone = new SessionManager((id, peers) => peerSession(id, peers, "/tmp/lone", `l-${id}`));
+	expect(lone.add("x").session.openFolders).toBeUndefined();
+	await m.closeAll();
+	await lone.closeAll();
+});
+
 test("the peer note lists sessions in overlapping directories, with where they are", async () => {
 	const m = new SessionManager((id, peers, cwd = "/repo") => peerSession(id, peers, cwd, `o-${id}`), undefined, "/repo");
 	const parent = m.add("parent");

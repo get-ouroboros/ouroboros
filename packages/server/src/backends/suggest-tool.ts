@@ -38,15 +38,41 @@ const shape = {
 	title: z.string().optional().describe("A short label for the suggestion, a few words"),
 };
 
-export type SessionSuggestion = { prompt: string; title?: string };
+/** `folders` as the `folder` argument's description lists them. */
+const folderShape = (folders: string[]) => ({
+	folder: z
+		.string()
+		.optional()
+		.describe(
+			`The folder the new session runs in: one of the folders the user has open, as listed here (${folders.join(", ")}). ` +
+				"Pick the one the work belongs in; omit it for this session's folder.",
+		),
+});
 
-/** The tool definition: `onSuggest` gets each non-empty suggestion. */
-export function suggestTool(onSuggest: (s: SessionSuggestion) => void) {
-	return tool("suggest_new_session", DESCRIPTION, shape, async (args) => {
+export type SessionSuggestion = { prompt: string; title?: string; cwd?: string };
+
+const trimSlash = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
+
+/** The tool definition: `onSuggest` gets each non-empty suggestion. `folders` lists the folders open in the user's
+ *  sidebar; with two or more, the tool takes a `folder`, which must be one of them (as listed when it is called). */
+export function suggestTool(onSuggest: (s: SessionSuggestion) => void, folders?: () => string[]) {
+	const open = folders?.() ?? [];
+	const fullShape = open.length >= 2 ? { ...shape, ...folderShape(open) } : shape;
+	return tool("suggest_new_session", DESCRIPTION, fullShape, async (args: { prompt: string; title?: string; folder?: string }) => {
 		const prompt = args.prompt.trim();
 		const title = args.title?.trim();
 		if (!prompt) return { content: [{ type: "text", text: "Not suggested: the prompt is empty." }], isError: true };
-		onSuggest({ prompt, ...(title && { title }) });
+		const asked = args.folder?.trim();
+		let cwd: string | undefined;
+		if (asked) {
+			const now = folders?.() ?? [];
+			cwd = now.find((f) => trimSlash(f) === trimSlash(asked));
+			if (cwd === undefined) {
+				const list = now.length ? `The open folders are: ${now.join(", ")}.` : "No other folders are open.";
+				return { content: [{ type: "text", text: `Not suggested: ${asked} is not a folder the user has open. ${list}` }], isError: true };
+			}
+		}
+		onSuggest({ prompt, ...(title && { title }), ...(cwd && { cwd }) });
 		return {
 			content: [
 				{
@@ -59,8 +85,8 @@ export function suggestTool(onSuggest: (s: SessionSuggestion) => void) {
 }
 
 /** An in-process MCP server holding the suggest tool, never deferred behind tool search. Build one per query. */
-export const suggestServer = (onSuggest: (s: SessionSuggestion) => void) =>
-	createSdkMcpServer({ name: SUGGEST_SERVER, version: "1.0.0", alwaysLoad: true, tools: [suggestTool(onSuggest)] });
+export const suggestServer = (onSuggest: (s: SessionSuggestion) => void, folders?: () => string[]) =>
+	createSdkMcpServer({ name: SUGGEST_SERVER, version: "1.0.0", alwaysLoad: true, tools: [suggestTool(onSuggest, folders)] });
 
 /** PreToolUse hook: the session's main agent may suggest, its subagents may not (they report the follow-up instead). */
 export const suggestHook: HookCallback = async (h) => ({

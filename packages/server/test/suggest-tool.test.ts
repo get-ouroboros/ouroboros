@@ -5,7 +5,9 @@ import { Scripted, result as okResult } from "./scripted-query.ts";
 import { SUGGEST_SERVER, type SessionSuggestion, suggestTool } from "../src/backends/suggest-tool.ts";
 
 type Handler = (a: unknown, e: unknown) => Promise<{ isError?: boolean }>;
-const handlerOf = (onSuggest: (s: SessionSuggestion) => void) => (suggestTool(onSuggest) as unknown as { handler: Handler }).handler;
+type Tool = { handler: Handler; inputSchema: Record<string, unknown> };
+const toolOf = (onSuggest: (s: SessionSuggestion) => void, folders?: () => string[]) => suggestTool(onSuggest, folders) as unknown as Tool;
+const handlerOf = (onSuggest: (s: SessionSuggestion) => void, folders?: () => string[]) => toolOf(onSuggest, folders).handler;
 
 test("the handler trims the prompt, omits a blank title and refuses an empty prompt", async () => {
 	const got: SessionSuggestion[] = [];
@@ -15,6 +17,24 @@ test("the handler trims the prompt, omits a blank title and refuses an empty pro
 	expect(got).toEqual([{ prompt: "do it", title: "Do it" }, { prompt: "again" }]);
 	expect((await h({ prompt: "  \n" }, {})).isError).toBe(true);
 	expect(got).toHaveLength(2);
+});
+
+test("the folder argument is offered only with two or more open folders", () => {
+	expect(Object.keys(toolOf(() => {}).inputSchema)).not.toContain("folder");
+	expect(Object.keys(toolOf(() => {}, () => ["/w"]).inputSchema)).not.toContain("folder");
+	expect(Object.keys(toolOf(() => {}, () => ["/w", "/w/a"]).inputSchema)).toContain("folder");
+});
+
+test("a folder must be one the user has open (as listed when called), and comes back as the suggestion's cwd", async () => {
+	const got: SessionSuggestion[] = [];
+	let open = ["/w", "/w/a"];
+	const h = handlerOf((s) => got.push(s), () => open);
+	expect((await h({ prompt: "x", folder: "/w/a/" }, {})).isError).toBeUndefined();
+	expect((await h({ prompt: "y", folder: "/elsewhere" }, {})).isError).toBe(true);
+	open = ["/w", "/w/b"];
+	expect((await h({ prompt: "z", folder: "/w/a" }, {})).isError).toBe(true);
+	expect((await h({ prompt: "z", folder: "/w/b" }, {})).isError).toBeUndefined();
+	expect(got).toEqual([{ prompt: "x", cwd: "/w/a" }, { prompt: "z", cwd: "/w/b" }]);
 });
 
 class Rig extends Scripted {
@@ -44,6 +64,17 @@ test("a suggestion becomes a suggestion event of the turn, and is dropped once t
 	await Bun.sleep(10);
 	await b.call({ prompt: "late" });
 	expect(events.filter((e) => e.type === "suggestion")).toHaveLength(2);
+	b.q!.push(okResult);
+	await turn;
+});
+
+test("the backend passes suggestSessions.folders to the tool and the picked folder onto the event", async () => {
+	const events: AgentEvent[] = [];
+	const b = new Rig({ suggestSessions: { folders: () => ["/w", "/w/a"] } });
+	const turn = b.send("go", (e) => events.push(e)).catch(() => {});
+	await b.ready;
+	await b.call({ prompt: "fix", folder: "/w/a" });
+	expect(events.filter((e) => e.type === "suggestion")).toEqual([{ type: "suggestion", prompt: "fix", cwd: "/w/a" }]);
 	b.q!.push(okResult);
 	await turn;
 });

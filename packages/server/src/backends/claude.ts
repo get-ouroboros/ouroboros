@@ -527,7 +527,7 @@ export class ClaudeBackend implements Backend {
 		const onSuggest = (s: SessionSuggestion) => {
 			// Dropped once the turn is stopped or ends, so a call during the interrupt's wind-down doesn't show after "Stopped".
 			if (waits.signal.aborted) return;
-			onEvent({ type: "suggestion", prompt: s.prompt, ...(s.title && { title: s.title }) });
+			onEvent({ type: "suggestion", prompt: s.prompt, ...(s.title && { title: s.title }), ...(s.cwd && { cwd: s.cwd }) });
 		};
 		const options = this.buildOptions(abort, AbortSignal.any([abort.signal, waits.signal]), onWaitPending, onSuggest);
 		const q = this.startQuery(input.messages(), options);
@@ -1028,7 +1028,7 @@ export class ClaudeBackend implements Backend {
 		}
 		if (this.questions) options.mcpServers = { ...options.mcpServers, [QUESTION_SERVER]: this.questions.server() };
 		if (waitForPeers || sendToPeer) options.mcpServers = { ...options.mcpServers, [WAIT_SERVER]: sessionsServer({ wait: waitForPeers, signal: waits, onPending: onWaitPending, send: sendToPeer }) };
-		if (this.opts.suggestSessions) options.mcpServers = { ...options.mcpServers, [SUGGEST_SERVER]: suggestServer(onSuggest) };
+		if (this.opts.suggestSessions) options.mcpServers = { ...options.mcpServers, [SUGGEST_SERVER]: suggestServer(onSuggest, typeof this.opts.suggestSessions === "object" ? this.opts.suggestSessions.folders : undefined) };
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
