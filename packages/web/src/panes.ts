@@ -17,6 +17,7 @@ import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
+import { slashCompletes } from "./openDir.ts";
 import { type Reply, request, RequestRejected } from "./extend.ts";
 import { confirmDialog } from "./confirm.ts";
 import type { CustomCall } from "./toolRenderers.ts";
@@ -29,16 +30,17 @@ import { type StopControls, wakeupState } from "./tasks.ts";
 type Complete = (role: Role, typed: string, raw: string, refresh: () => void) => { name: string; hint: string }[];
 /** The finish modes a composer command can set (`finish`: the mode it sets, as the finish selector does). */
 type CommandFinish = Exclude<Finish, "custom">;
-/** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). status: the current setting, shown after the hint.
+/** twoWords: `complete` also gets a second word (e.g. "/model implementer <model>"). path: the choices are folders, and
+ *  typing "/" after part of a name picks the selected one and adds the slash. status: the current setting, shown after the hint.
  *  aliases: shorter names that run the same command; the menu lists them in brackets after the name and matches them too. */
-const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: () => boolean }[] = [
+const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean; complete?: Complete; twoWords?: boolean; path?: boolean; finish?: CommandFinish; status?: () => string | undefined; available?: () => boolean }[] = [
 	{ name: "/new", hint: "Open a new chat in this folder; /new <prompt> also sends it there", arg: true },
 	{ name: "/fork", hint: "Continue this chat in a new one, leaving this one as it is; /fork <prompt> also sends it there", arg: true },
 	{ name: "/rename", hint: "Rename this chat; /rename <name>, or /rename alone to show its name", arg: true },
 	{ name: "/clear", hint: "Reset this agent" },
 	{ name: "/clear-all", aliases: ["/ca"], hint: "Reset every agent" },
 	{ name: "/exit", hint: "Close this chat" },
-	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh), available: hasWorkspace },
+	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh), path: true, available: hasWorkspace },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true },
 	{ name: "/after", hint: "Send once the loop or current turn finishes", arg: true },
@@ -949,18 +951,22 @@ function sizeRooms(p: Pane, menu: HTMLElement) {
 	if (!p.pickerPop.hidden) p.pickerPop.style.setProperty("--room", `${Math.max(0, p.pickerPop.getBoundingClientRect().bottom - top)}px`);
 }
 
+const caretAtEnd = (input: HTMLTextAreaElement) => input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
+
 /** Wires the slash-command menu; returns a keydown handler that reports whether it consumed the key. */
 function initCommandMenu(p: Pane, list: HTMLUListElement, syncHighlight: () => void): (ev: KeyboardEvent) => boolean {
 	let matches: { name: string; hint: string; value: string }[] = [];
 	let active = 0;
+	// The menu lists the folders of a `path` command.
+	let pathMenu = false;
 	const close = () => {
 		list.hidden = true;
 		matches = [];
 	};
-	const pick = (i: number) => {
+	const pick = (i: number, suffix = "") => {
 		const cmd = matches[i];
 		if (!cmd) return;
-		p.input.value = cmd.value;
+		p.input.value = cmd.value + suffix;
 		if (document.activeElement !== p.input) p.input.focus({ preventScroll: true });
 		// As if typed: the draft is saved, and update() offers what comes next, e.g. the models after "/model ".
 		p.input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1081,12 +1087,14 @@ function initCommandMenu(p: Pane, list: HTMLUListElement, syncHighlight: () => v
 		const arg = /^(\/\S+)\s+(\S*(?:\s+\S*)?)$/.exec(v);
 		const argCmd = arg?.[1];
 		const cmd = argCmd ? findCommand(argCmd) : undefined;
+		pathMenu = false;
 		if (arg && cmd?.complete && (cmd.twoWords || !/\s/.test(arg[2]!))) {
 			// One space between words, so an exact match is recognised however many were typed.
 			const typed = arg[2]!.toLowerCase().replace(/\s+/g, " ");
 			const choices = cmd.complete(p.role, typed, arg[2]!, () => document.activeElement === p.input && update());
 			// An exact match is complete: don't offer the longer specs that contain it.
 			matches = choices.some((m) => m.name.toLowerCase() === typed) ? [] : choices.map((m) => ({ ...m, value: `${cmd.name} ${m.name}` }));
+			pathMenu = cmd.path === true;
 		} else {
 			// Commands that take an argument leave a space after the name, ready for it. An exact match is complete
 			// (Enter sends it): don't offer the longer names that start with it, e.g. /clear-all for /clear.
@@ -1126,6 +1134,8 @@ function initCommandMenu(p: Pane, list: HTMLUListElement, syncHighlight: () => v
 		const n = matches.length;
 		if (ev.key === "ArrowDown" || ev.key === "ArrowUp") select((active + (ev.key === "ArrowDown" ? 1 : n - 1)) % n, true);
 		else if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey && !ev.altKey)) pick(active);
+		// "/" with the caret at the end picks the selected folder and goes into it (see slashCompletes).
+		else if (ev.key === "/" && pathMenu && !ev.ctrlKey && !ev.metaKey && !ev.altKey && caretAtEnd(p.input) && slashCompletes(p.input.value)) pick(active, "/");
 		else if (ev.key === "Escape") close();
 		else return false;
 		ev.preventDefault();

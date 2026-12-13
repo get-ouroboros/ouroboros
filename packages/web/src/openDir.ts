@@ -25,9 +25,10 @@ export function openTarget(root: string, cwd: string | undefined, typed: string)
 /** Subfolder listings by absolute folder; undefined while loading (a failed load lists none). */
 const dirs = new Map<string, string[] | undefined>();
 
-/** "/open" completions: the subfolders of the typed parent folder whose names start with the last typed segment.
- *  Returns none until the listing arrives, then calls `refresh`. */
-export function dirChoices(root: string, cwd: string | undefined, raw: string, refresh: () => void): { name: string; hint: string }[] {
+/** "/open" completions: the subfolders of the typed parent folder whose names start with the last typed segment,
+ *  without a trailing slash (typing one lists the picked folder's subfolders). Returns none until the listing arrives,
+ *  then calls `refresh`. `list` fetches a listing (tests pass their own). */
+export function dirChoices(root: string, cwd: string | undefined, raw: string, refresh: () => void, list: (path: string) => Promise<{ dirs: string[] }> = listDirs): { name: string; hint: string }[] {
 	const i = raw.lastIndexOf("/");
 	const parent = raw.slice(0, i + 1);
 	const want = raw.slice(i + 1).toLowerCase();
@@ -35,10 +36,14 @@ export function dirChoices(root: string, cwd: string | undefined, raw: string, r
 	if (dir === undefined) return [];
 	if (!dirs.has(dir)) {
 		dirs.set(dir, undefined);
-		listDirs(relativeTo(root, dir) ?? "").then(
+		list(relativeTo(root, dir) ?? "").then(
 			(r) => dirs.set(dir, r.dirs),
 			() => dirs.set(dir, []),
 		).then(refresh);
 	}
-	return (dirs.get(dir) ?? []).filter((d) => d.toLowerCase().startsWith(want)).map((d) => ({ name: `${parent}${d}/`, hint: absolute(dir, d) }));
+	return (dirs.get(dir) ?? []).filter((d) => d.toLowerCase().startsWith(want)).map((d) => ({ name: `${parent}${d}`, hint: absolute(dir, d) }));
 }
+
+/** Whether typing "/" after `typed` (the composer's text, caret at its end) picks the selected folder: not right
+ *  after a space (a bare "/" starts from the root) or after a "." or ".." segment. */
+export const slashCompletes = (typed: string) => !/(?:\s|(?:^|[\s/])\.{1,2})$/.test(typed);
