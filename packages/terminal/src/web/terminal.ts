@@ -12,6 +12,7 @@ import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
 import { createDirStore } from "./dirState.ts";
 import { ReplayGate } from "./replayGate.ts";
 import s from "./terminal.module.css";
+import { installFocusGuard } from "./focusGuard.ts";
 import { isToggleKey } from "./terminalKeys.ts";
 
 /** The web package types `send` for its own client messages; the terminal's are this package's. */
@@ -328,6 +329,8 @@ export function initTerminal(opts: { onShow: () => boolean }) {
 	host.append(overlay);
 	panel.append(handle, head, host);
 	document.body.append(panel);
+	// Another text field took focus, or the panel hides it: hide the terminal (the shell keeps running), leaving focus where the user put it.
+	installFocusGuard(panel, { isOpen: () => isOpen, hide: () => void setOpen(false, false) });
 
 	toggle = el("button", `${ui.ghost} ${s.toggle}`);
 	toggle.type = "button";
