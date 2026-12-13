@@ -647,3 +647,30 @@ export function setComposerText(text: string, { focus = true, keepDraft = false 
  *   setPaneBanner("builder", undefined); // later: remove it
  */
 export { setPaneBanner } from "./paneBanner.ts";
+
+/**
+ * Pin an element to the end of a role's pane log, below the conversation: it stays last as entries are added, replayed,
+ * rewound or cleared, and across session switches, and the pane's log follows it like any other entry. Queued steers
+ * ("Queued for when this turn ends") still sit below it as the very last thing, so they keep reading as about to be
+ * sent. Pass undefined to remove it. The element is yours to update; keep one element rather than replacing it (it is
+ * kept attached across rebuilds, so a focused input in it survives). An element is the foot of one role: setting it for
+ * a second role moves it. Works for a pane created later.
+ *
+ *   setPaneFoot("tester", answerForm);
+ *   setPaneFoot("tester", undefined); // later: remove it
+ */
+export { setPaneFoot } from "./paneBanner.ts";
+
+/**
+ * Hide a role's transcript before one tool call, for a closed-book test where the learner must not scroll back. Every
+ * entry before the one holding the call (its tool row or group, or the element a setToolRenderer renderer returned for it)
+ * is hidden (`hidden` and `inert`, so also unfocusable, unselectable and out of find-in-page), including what came
+ * earlier in the same turn, and `placeholder()` is shown in their place (called once per cutoff; the element is reused
+ * after rebuilds). It is applied again after every replay, rewind, session switch and new entry. A pane banner stays
+ * visible. While the call id is not in the log (yet, or after a rewind removed it) nothing is hidden. Pass undefined to
+ * restore everything. Hidden entries carry a `data-cutoff` attribute.
+ *
+ *   setPaneCutoff("tester", { before: call.id, placeholder: () => notice("Earlier messages are hidden during the test.") });
+ *   setPaneCutoff("tester", undefined); // later: show them again
+ */
+export { setPaneCutoff, type PaneCutoff } from "./paneCutoff.ts";

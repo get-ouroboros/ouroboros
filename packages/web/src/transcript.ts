@@ -6,7 +6,7 @@ import { confirmDialog } from "./confirm.ts";
 import { confirmKeys } from "./confirmKeys.ts";
 import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl } from "./attachments.ts";
-import { appendToLog, isQueued, lastAboveQueued, setQueued } from "./logFoot.ts";
+import { appendToLog, isFoot, isQueued, lastAboveQueued, setQueued } from "./logFoot.ts";
 import { type AgentCard, type Pane, panes, editSettings, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
 import { modelEffortLabel } from "./modelName.ts";
@@ -19,6 +19,7 @@ import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { pruneCustomCalls, renderCustomCall, stopCustomCalls } from "./toolRenderers.ts";
 import { clearLog } from "./paneBanner.ts";
+import { paneCutoffChanged } from "./paneCutoff.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
 import { eventTime } from "./time.ts";
@@ -271,7 +272,7 @@ function handbackCard(role: Role, turn: number, e: ToolEvent) {
 
 /** Gives a main-agent call to its tool's renderer (on its first event and each later one). Returns false when upstream's row should show. */
 function customToolRow(role: Role, turn: number, e: ToolEvent): boolean {
-	return renderCustomCall(panes[role].custom, role, turn, e, replaying, (node) => {
+	const handled = renderCustomCall(panes[role].custom, role, turn, e, replaying, (node) => {
 		// Its own item: calls of the same tool around it are not grouped.
 		const t = turnBox(role, turn);
 		t.box.append(enter(node));
@@ -279,6 +280,9 @@ function customToolRow(role: Role, turn: number, e: ToolEvent): boolean {
 		t.kind = "custom-tool";
 		touched();
 	});
+	// A renderer's element may be the call a pane cutoff waits for, or have replaced it.
+	paneCutoffChanged(role);
+	return handled;
 }
 
 function toolRow(role: Role, turn: number, e: ToolEvent, ts?: number) {
@@ -308,6 +312,8 @@ function toolRow(role: Role, turn: number, e: ToolEvent, ts?: number) {
 			}
 			pd.children.append(row);
 		} else addTopLevel(turnBox(role, turn), e.name, row);
+		// It may be the call a pane cutoff waits for (nested in a turn box, so the log's observer did not see it).
+		paneCutoffChanged(role);
 		touched();
 	}
 	const row = d.row;
@@ -1498,7 +1504,12 @@ function rewindPane(p: Pane, mid: string) {
 	if (!from) return;
 	// Leave any subagent view first, so its window is back inside the transcript before it goes.
 	for (const t of p.turns.values()) if (t.agents?.selected) selectSubagent(p.role, t.agents, undefined);
-	while (from.nextSibling) from.nextSibling.remove();
+	// The pinned foot (setPaneFoot) stays attached, so a focused input in it keeps its focus.
+	for (let n = from.nextSibling; n; ) {
+		const next = n.nextSibling;
+		if (!(n instanceof Element && isFoot(n))) n.remove();
+		n = next;
+	}
 	from.remove();
 	let cardGone = false;
 	for (const [n, t] of p.turns) {

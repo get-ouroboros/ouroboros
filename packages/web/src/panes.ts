@@ -24,6 +24,7 @@ import { confirmDialog } from "./confirm.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
 import { bannerAlone, paneLogChanged, registerPaneLog } from "./paneBanner.ts";
+import { paneCutoffChanged, registerCutoffPane } from "./paneCutoff.ts";
 import { type StopControls, wakeupState } from "./tasks.ts";
 
 /** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far
@@ -441,8 +442,10 @@ function createPane(role: Role) {
 		new MutationObserver((records) => {
 			for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) resized.observe(n);
 			paneLogChanged(role);
+			paneCutoffChanged(role);
 		}).observe(p.log, { childList: true });
 		registerPaneLog(role, p);
+		registerCutoffPane(role, { log: p.log, anchor: (id) => p.custom.get(id)?.node ?? p.tools.get(id)?.row });
 		initSubagentReturn(p);
 
 		p.form.addEventListener("submit", async (ev) => {

@@ -3,6 +3,7 @@
 // MutationObserver and the banner is put back after each rebuild. Whether the banner is alone is read from the DOM.
 
 import type { Role } from "@get-ouroboros/ouroboros-protocol";
+import { firstQueued } from "./logFoot.ts";
 
 /** A role's banner, and whether its log held only the banner at the last change (the next content then pins the
  *  pane to the bottom once). A role has one banner element and an element is the banner of one role. */
@@ -11,12 +12,17 @@ interface Banner {
 	alone: boolean;
 }
 const banners = new Map<Role, Banner>();
+/** Pane foots: an element an embedding app keeps at the end of a role's pane log, above its queued steers (see setPaneFoot). */
+const foots = new Map<Role, HTMLElement>();
 /** The part of a pane this module drives: its log and whether it follows the bottom. */
 interface BannerPane {
 	log: HTMLElement;
 	stick: boolean;
 }
 const panes = new Map<Role, BannerPane>();
+
+/** Whether the element is the role's banner. */
+export const isPaneBanner = (role: Role, node: Element): boolean => banners.get(role)?.el === node;
 
 /** Whether the role's log holds nothing but its banner (so a tall banner must not be scrolled away). */
 export function bannerAlone(role: Role): boolean {
@@ -42,6 +48,7 @@ export function paneLogChanged(role: Role) {
 	const pane = panes.get(role);
 	if (!pane) return;
 	const { log } = pane;
+	placeFoot(role, log);
 	const reinserted = !!banner && log.firstElementChild !== banner.el;
 	if (reinserted) log.prepend(banner.el);
 	if (!banner) return;
@@ -63,8 +70,9 @@ export function clearLog(role: Role, log: HTMLElement) {
 	// left alone by this clear from the top, and leaves one that already was alone (a reconnect) where the user is.
 	if (b) b.alone = bannerAlone(role);
 	const banner = b?.el;
+	const foot = foots.get(role);
 	// A copy: removing from the live collection while walking it would skip children.
-	for (const c of Array.from(log.children)) if (c !== banner) c.remove();
+	for (const c of Array.from(log.children)) if (c !== banner && c !== foot) c.remove();
 }
 
 /** panes.ts: a pane exists; apply any banner set before it was created. */
@@ -85,4 +93,30 @@ export function setPaneBanner(role: Role, banner: HTMLElement | undefined) {
 		banners.set(role, { el: banner, alone: false });
 	} else banners.delete(role);
 	paneLogChanged(role);
+}
+
+/** Puts the role's foot back at the end of its log, above the queued steers (a no-op when it already is). */
+function placeFoot(role: Role, log: HTMLElement) {
+	const foot = foots.get(role);
+	if (!foot) return;
+	const at = firstQueued(log);
+	if (at ? foot.nextElementSibling === at && foot.parentElement === log : foot.parentElement === log && log.lastElementChild === foot) return;
+	if (at) at.before(foot);
+	else log.append(foot);
+}
+
+/** Set or (undefined) remove the role's foot. An element moved to another role leaves the first one. */
+export function setPaneFoot(role: Role, foot: HTMLElement | undefined) {
+	const old = foots.get(role);
+	if (old === foot) return;
+	old?.remove();
+	if (foot) {
+		for (const [r, f] of foots) if (f === foot) foots.delete(r);
+		foot.remove();
+		foot.dataset.foot = "";
+		foots.set(role, foot);
+	} else foots.delete(role);
+	if (old) delete old.dataset.foot;
+	const log = panes.get(role)?.log;
+	if (log) paneLogChanged(role);
 }
