@@ -864,6 +864,11 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		if (!Array.isArray(m.folders) || m.folders.some((f) => typeof f !== "string")) throw new Error("folders must be an array of strings.");
 		return sessions.reorderFolders(m.folders, principal);
 	}
+	if (m.type === "closeFolder") {
+		if (typeof m.folder !== "string") throw new Error("folder must be a string.");
+		await sessions.closeFolder(m.folder, principal);
+		return;
+	}
 	if (m.type === "listDirs") {
 		if (m.path !== undefined && typeof m.path !== "string") throw new Error("path must be a string.");
 		return reply({ type: "dirs", ...sessions.dirs(m.path) });

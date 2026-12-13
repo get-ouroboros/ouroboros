@@ -85,7 +85,7 @@ export class SessionManager {
 		return entry;
 	}
 
-	/** The folders (absolute paths) that have had a session, in the user's order (oldest first until reorderFolders). Closing sessions never removes one. With a
+	/** The folders (absolute paths) that have had a session, in the user's order (oldest first until reorderFolders). Closing sessions never removes one; closeFolder does. With a
 	 *  principal: only the folders their sessions used. Without: every folder (the unowned ones first). */
 	folders(principal?: Principal): string[] {
 		if (principal !== undefined) return [...(this.ownerFolders.get(principal) ?? [])];
@@ -108,6 +108,28 @@ export class SessionManager {
 		set.clear();
 		for (const f of next) set.add(f);
 		this.emit({ type: "reordered", owner: principal });
+	}
+
+	/** Closes the principal's sessions in `folder` (trailing slashes ignored) and removes it from their folders. The root
+	 *  can't be closed. When that would leave them without a session, a fresh one opens in the root first. Emits
+	 *  "removed" for each session and "reordered" (the folders changed). Returns the closed sessions (none, and no
+	 *  change, for an unknown folder). */
+	async closeFolder(folder: string, principal?: Principal): Promise<ManagedSession[]> {
+		const root = this.requireRoot();
+		const key = trim(folder);
+		if (key === trim(root)) throw new Error("The workspace root can't be closed.");
+		const set = principal === undefined ? this.seenFolders : this.ownerFolders.get(principal);
+		const known = [...(set ?? [])].filter((f) => trim(f) === key);
+		const owned = [...this.entries.values()].filter((e) => e.owner === principal);
+		const mine = owned.filter((e) => trim(e.session.cwd) === key);
+		if (!known.length && !mine.length) return [];
+		if (mine.length && mine.length === owned.length) this.add(this.newId(), undefined, root, undefined, principal);
+		for (const e of mine) this.detach(e);
+		for (const f of known) set!.delete(f);
+		for (const e of mine) this.emit({ type: "removed", id: e.id, cwd: e.session.cwd, owner: e.owner });
+		this.emit({ type: "reordered", owner: principal });
+		await Promise.all(mine.map((e) => e.session.close()));
+		return mine;
 	}
 
 	/** The owner of session `id`, if it has one (undefined too for an unknown id). */

@@ -871,3 +871,78 @@ test("owners: peer notes and waitForPeers never cross owners", async () => {
 	expect((await m.waitForPeers("c", ["a"], 100, new AbortController().signal)).ended).toBe("idle");
 	await m.closeAll();
 });
+
+test("closeFolder: closes only that folder's sessions, removes the folder, and reports the change", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	for (const d of ["a", "b"]) mkdirSync(join(root, d));
+	try {
+		const wm = folderManager(root);
+		const r = wm.create();
+		const a1 = wm.create("a");
+		const a2 = wm.create("a");
+		const b = wm.create("b");
+		const events: string[] = [];
+		wm.subscribe((e) => events.push(e.type));
+		const closed = await wm.closeFolder(`${join(root, "a")}/`);
+		expect(closed.map((e) => e.id).toSorted()).toEqual([a1.id, a2.id].toSorted());
+		expect(wm.list().map((x) => x.id).toSorted()).toEqual([r.id, b.id].toSorted());
+		expect(wm.folders()).toEqual([root, join(root, "b")]);
+		expect(events).toEqual(["removed", "removed", "reordered"]);
+		expect(await wm.closeFolder(join(root, "nope"))).toEqual([]);
+		expect(events).toHaveLength(3);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("closeFolder: per principal, and a replacement opens in the root when none would be left", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	mkdirSync(join(root, "a"));
+	try {
+		const wm = folderManager(root);
+		wm.create("a", "ann");
+		wm.create("a", "ann");
+		const bob = wm.create("a", "bob");
+		await wm.closeFolder(join(root, "a"), "ann");
+		const ann = wm.list("ann");
+		expect(ann).toHaveLength(1);
+		expect(ann[0]!.cwd).toBe(root);
+		expect(wm.folders("ann")).toEqual([root]);
+		expect(wm.list("bob").map((x) => x.id)).toEqual([bob.id]);
+		expect(wm.folders("bob")).toEqual([join(root, "a")]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("closeFolder: an empty folder is removed with only a reordered event", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	mkdirSync(join(root, "a"));
+	try {
+		const wm = folderManager(root);
+		wm.create();
+		const a = wm.create("a");
+		await wm.close(a.id);
+		expect(wm.folders()).toEqual([root, join(root, "a")]);
+		const events: string[] = [];
+		wm.subscribe((e) => events.push(e.type));
+		expect(await wm.closeFolder(join(root, "a"))).toEqual([]);
+		expect(wm.folders()).toEqual([root]);
+		expect(events).toEqual(["reordered"]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("closeFolder: refuses the root and needs a root", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	try {
+		const wm = folderManager(root);
+		wm.create();
+		await expect(wm.closeFolder(`${root}/`)).rejects.toThrow();
+		expect(wm.list()).toHaveLength(1);
+		await expect(folderManager().closeFolder("/x")).rejects.toThrow();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

@@ -477,6 +477,39 @@ test("/event-image: a ref saved in a store shared by all sessions is not served 
 	}
 });
 
+test("closeFolder: closes the user's own sessions in the folder only; a malformed one is rejected", async () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "ouro-folders-")));
+	for (const d of ["a", "b"]) mkdirSync(join(root, d));
+	let n = 0;
+	const m = new SessionManager((_id, _peers, cwd) => newSession(cwd ?? root), () => `c${++n}`, root);
+	for (const who of ["alice", "bob"]) {
+		m.create("a", who);
+		m.create("b", who);
+	}
+	const t = launch({ sessions: m });
+	try {
+		const a = await t.open("alice");
+		const a2 = await t.open("alice");
+		const b = await t.open("bob");
+		for (const c of [a, a2, b]) await c.waitFor((x) => x.type === "sessions");
+		a.send({ type: "closeFolder", folder: join(root, "a") });
+		const gone = (x: any) => x.type === "sessions" && JSON.stringify(x.folders) === JSON.stringify([join(root, "b")]) && x.sessions.every((s: any) => s.cwd === join(root, "b"));
+		expect(await a.waitFor(gone)).toBeTruthy();
+		expect(await a2.waitFor(gone)).toBeTruthy();
+		await Bun.sleep(30);
+		expect(m.folders("bob")).toEqual([join(root, "a"), join(root, "b")]);
+		expect(m.list("bob")).toHaveLength(2);
+		expect(b.msgs.filter((x) => x.type === "sessions").every((x) => x.folders.includes(join(root, "a")))).toBe(true);
+		a.send({ type: "closeFolder", folder: 1 });
+		for (let i = 0; i < 100 && !a.msgs.some((x) => x.type === "rejected"); i++) await Bun.sleep(10);
+		expect(a.msgs.filter((x) => x.type === "rejected" && x.message === "folder must be a string.")).toHaveLength(1);
+		for (const c of [a, a2, b]) c.sock.close();
+	} finally {
+		t.srv.stop();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("reorderFolders: the new order goes to the user's own clients only; a malformed one is rejected", async () => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "ouro-folders-")));
 	for (const d of ["a", "b"]) mkdirSync(join(root, d));
