@@ -50,17 +50,6 @@ const FILE_MB = MAX_FILE_BYTES / 1024 / 1024;
  *  URL names no session: one cached copy serves every session (and fork) showing the image. */
 export const eventImageUrl = (ref: string) => `/event-image?token=${encodeURIComponent(token ?? "")}&ref=${encodeURIComponent(ref)}`;
 
-/** Images ready to send back to the server: any that came as a reference are fetched and base64ed (a resend
- *  must carry the bytes, not the empty `data` of a replayed image). */
-export function inlineImages(images: ImageAttachment[]): Promise<ImageAttachment[]> {
-	return Promise.all(images.map(async ({ mimeType, data, ref }) => {
-		if (!ref) return { mimeType, data };
-		const res = await fetch(eventImageUrl(ref));
-		if (!res.ok) throw new Error("Could not load an attached image to resend.");
-		return { mimeType, data: await readBase64(await res.blob()) };
-	}));
-}
-
 function readBase64(file: Blob): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const r = new FileReader();

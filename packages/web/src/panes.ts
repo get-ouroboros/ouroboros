@@ -4,7 +4,7 @@ import { completeImplementer, implementerModelChoices, implementerModelName } fr
 import { modelEffortLabel, prettyModel } from "./modelName.ts";
 import { agentCommandRows, isAgentCommand, requestRoleCommands, roleCommands } from "./agentCommands.ts";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, normalizeSessionTitle, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
-import { type Attachments, inlineImages, initAttachments, type Taken } from "./attachments.ts";
+import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
 import { flash, isOnline, send, sessionId } from "./connection.ts";
 import { dropPendingDraft } from "./newSessionDraft.ts";
@@ -1229,7 +1229,8 @@ export function renderPanes() {
 		p.input.placeholder = placeholder(role, busy, inLoop);
 		p.send.disabled = !online;
 		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-edit-send]")) btn.disabled = p.send.disabled;
-		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-resend], [data-retry]")) btn.disabled = resendLocked(role);
+		for (const box of p.log.querySelectorAll("[data-edit-settings]")) editSettingsSync.get(box)?.();
+		for (const btn of p.log.querySelectorAll<HTMLButtonElement>("[data-retry]")) btn.disabled = resendLocked(role);
 		// While a subagent's window is viewed, the picker shows its model (else the main label), read-only.
 		// The loop's simplifier can change model between its turns.
 		p.picker.disabled = !online || busy || (role !== "simplifier" && inLoop) || !!p.viewing;
@@ -2027,14 +2028,25 @@ export function sendMessage(role: Role, text: string): boolean {
 	return true;
 }
 
-/** Resend a message with another model and effort: a model autocomplete (as in the picker)
- *  and an effort select, prefilled with the role's current choice. Sends a chat that switches first; done() runs
- *  once sent or cancelled. */
-export function resendForm(role: Role, text: string, attachments: Taken, done: () => void): HTMLFormElement {
+const editField = (label: string, f: HTMLElement) => {
+	const l = el("label", c.editField, label);
+	l.append(f);
+	return l;
+};
+
+/** The model and effort fields of the inline message editor: a model autocomplete (its list drops down only while the
+ *  field is focused) and an effort select for the chosen model, both prefilled with the role's current choice.
+ *  `value()` is what an edit should send besides the text (agy: the effort is part of the spec), or undefined while
+ *  nothing differs from the role's settings; it also takes text typed in the model field without picking a row.
+ *  Both fields are off while resendLocked(role). */
+/** Each open editor's settings fields → their enable/disable sync (see editSettings). */
+const editSettingsSync = new WeakMap<Element, () => void>();
+
+export function editSettings(role: Role): { root: HTMLElement; value: () => { spec?: string; effort?: Effort } | undefined } {
 	const r = store.state?.roles[role];
 	const current = r?.spec ?? "";
-	const form = el("form", c.resendForm);
-	form.setAttribute("aria-label", "Resend with another model");
+	const currentEffort = r?.effortSupported ? r.effort : undefined;
+	const root = el("div", c.editSettings);
 	const effort = el("select");
 	effort.setAttribute("aria-label", "Effort");
 	let spec = current;
@@ -2050,75 +2062,42 @@ export function resendForm(role: Role, text: string, attachments: Taken, done: (
 		},
 	});
 	model.setText(current ? baseLabel(current) : "");
-	// The caller puts the form on the page right after this returns: then focus the model field (showing the current model).
-	queueMicrotask(() => form.isConnected && model.focus());
 	function fillEfforts() {
-		const prev = effort.value || (r?.effortSupported ? r.effort : undefined) || "";
-		effort.replaceChildren(...effortsFor(spec).map((e) => Object.assign(el("option", null, e), { value: e })));
+		const prev = effort.value || currentEffort || "";
+		const efforts = effortsFor(spec);
+		effort.replaceChildren(...efforts.map((e) => Object.assign(el("option", null, e), { value: e })));
 		effort.disabled = !hasEffort(spec);
 		if (effort.disabled) effort.replaceChildren(Object.assign(el("option", null, "n/a"), { value: "" }));
-		else effort.value = effortsFor(spec).includes(prev as Effort) ? prev : (parseAgyEffort(spec.slice(4))?.effort ?? effortsFor(spec)[0]!);
+		else effort.value = efforts.includes(prev as Effort) ? prev : (parseAgyEffort(spec.slice(4))?.effort ?? efforts[0]!);
+		sync();
 	}
 	fillEfforts();
-	const bar = el("div", c.resendBar);
-	const cancel = bar.appendChild(el("button", ui.ghost, "Cancel"));
-	cancel.type = "button";
-	cancel.addEventListener("click", done);
-	const ok = bar.appendChild(el("button", ui.primary, "Resend"));
-	ok.type = "submit";
-	ok.disabled = resendLocked(role);
-	form.append(resendRow("Model", model.root), resendRow("Effort", effort), bar);
-	form.addEventListener("submit", async (ev) => {
-		ev.preventDefault();
-		// ok.disabled also covers a resend still fetching its images (a second submit would send twice).
-		if (ok.disabled || resendLocked(role)) return;
-		// Text typed without picking a row: resend with what it matches (or as a spec), as the field shows.
-		model.commit();
-		let sent = attachments;
-		if (attachments.images?.some((i) => i.ref)) {
-			ok.disabled = true;
-			let images: Taken["images"];
-			try {
-				images = await inlineImages(attachments.images);
-			} catch (err) {
-				if (!form.isConnected) return;
-				ok.disabled = resendLocked(role);
-				return flash(err instanceof Error ? err.message : String(err));
-			}
-			// Cancelled (Escape, a click away) or another session shown while fetching: send nothing.
-			if (!form.isConnected) return;
-			ok.disabled = resendLocked(role);
-			if (ok.disabled) return;
-			sent = { ...attachments, images };
-		}
-		const e = effort.disabled ? undefined : (effort.value as Effort);
-		const base = agyBase(spec);
-		const p = panes[role];
-		if (p) pinLog(p);
-		send({
-			type: "chat",
-			role,
-			text,
-			...sent,
-			...(base ? { spec: e ? `${base}-${e}` : spec } : { spec, ...(e && { effort: e }) }),
-		});
-		done();
-	});
-	form.addEventListener("keydown", (ev) => {
-		if (ev.key !== "Escape") return;
-		ev.preventDefault();
-		done();
-	});
-	return form;
+	root.append(editField("Model", model.root), editField("Effort", effort));
+	function sync() {
+		const locked = resendLocked(role);
+		model.input.disabled = locked;
+		effort.disabled = locked || !hasEffort(spec);
+	}
+	// renderPanes calls sync as the role's state changes (a turn ending, going offline) while the editor is open.
+	root.dataset.editSettings = "";
+	editSettingsSync.set(root, sync);
+	return {
+		root,
+		value() {
+			// Text typed without picking a row: use what it matches (or as a spec), as the field shows.
+			model.commit();
+			const e = effort.disabled ? undefined : (effort.value as Effort);
+			const base = agyBase(spec);
+			const sent = base && e ? `${base}-${e}` : spec;
+			const specChanged = sent !== current;
+			const effortChanged = !base && !!e && e !== currentEffort;
+			if (!specChanged && !effortChanged) return undefined;
+			return { ...(specChanged && { spec: sent }), ...(effortChanged && { effort: e }) };
+		},
+	};
 }
 
-function resendRow(label: string, field: HTMLElement): HTMLLabelElement {
-	const l = el("label", c.resendRow, label);
-	l.append(field);
-	return l;
-}
-
-/** Resend changes the model, which needs the role idle: off when offline, mid-turn or in a loop, like the picker. */
+/** Retrying or editing with another model needs the role idle: off when offline, mid-turn or in a loop, like the picker. */
 export function resendLocked(role: Role): boolean {
 	const state = store.state;
 	return !isOnline() || !state?.roles[role] || state.roles[role].turn != null || !!state.loop;

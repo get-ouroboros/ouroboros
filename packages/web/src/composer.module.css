@@ -74,7 +74,10 @@
 .acInput { width: 100%; min-width: 0; box-sizing: border-box; font-size: 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); }
 .acInput:focus-visible { outline: 2px solid var(--clay); outline-offset: -1px; }
 .acList { margin: 0; padding: 0; list-style: none; min-height: 0; max-height: min(18rem, 45dvh); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-touch-callout: none; }
-.acInline .acList { max-height: 11rem; border: 1px solid var(--line); border-radius: 8px; }
+.acInline { position: relative; }
+.acInline .acList { position: absolute; top: calc(100% + 2px); left: 0; right: 0; z-index: 6; max-height: 11rem; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-focus); }
+.acInline .acInput { font-size: 13px; padding: 3px 8px; }
+.acList[hidden] { display: none; }
 .acRow { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; min-width: 0; }
 .acRow[aria-selected="true"] { background: var(--sunken); }
 .acRow[data-current="true"] .acName { color: var(--clay); font-weight: 500; }
@@ -220,13 +223,10 @@
 	transition: stroke-dasharray 0.4s var(--ease), stroke 0.25s;
 }
 
-/* Resend a message with another model/effort: a small card under the message's actions. */
-.resendForm {
-	display: grid; gap: 6px; min-width: min(14rem, 100%); max-width: min(22rem, 100%); padding: 8px;
-	background: var(--raised); color: var(--text);
-	border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-focus);
-	animation: pickIn 0.18s var(--ease) both;
-}
-.resendRow { display: grid; grid-template-columns: 3.5rem 1fr; align-items: center; gap: 8px; font-size: 0.85em; color: var(--muted); }
-.resendRow select { min-width: 0; font: inherit; color: var(--text); }
-.resendBar { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+/* the model and effort fields of the inline message editor; the model list drops down over what follows while focused */
+.editSettings { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.editField { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.editField:first-child { flex: 1 1 14rem; }
+.editField select { font: inherit; color: var(--text); min-width: 0; }
+.editField select:disabled { opacity: 0.6; }
+.editField .acInline { flex: 1; }

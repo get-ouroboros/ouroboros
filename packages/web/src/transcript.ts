@@ -5,9 +5,9 @@ import { flash, send, sessionId, token } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
 import { confirmKeys } from "./confirmKeys.ts";
 import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
-import { eventImageUrl, type Taken } from "./attachments.ts";
+import { eventImageUrl } from "./attachments.ts";
 import { appendToLog, isQueued, lastAboveQueued, setQueued } from "./logFoot.ts";
-import { type AgentCard, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
+import { type AgentCard, type Pane, panes, editSettings, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
 import { modelEffortLabel } from "./modelName.ts";
 import { setRoleAgents } from "./sidebar.ts";
@@ -688,11 +688,10 @@ function replyMessage(id: string, text: string): HTMLElement {
 	return enter(node);
 }
 
-/** Hover actions under a message: Copy (its raw markdown; left out without text) and, for the user's messages, Retry, Edit (in place) and Resend. */
+/** Hover actions under a message: Copy (its raw markdown; left out without text) and, for the user's messages, Retry and Edit (in place; a chat message's edit can also change the model and effort). */
 function msgActions(
 	text: (() => string) | undefined,
 	onEdit?: (edit: HTMLButtonElement) => void,
-	onResend?: (resend: HTMLButtonElement) => void,
 	onRetry?: (retry: HTMLButtonElement, ev: MouseEvent) => void,
 ): HTMLElement {
 	const bar = el("div", css.msgActions);
@@ -713,16 +712,6 @@ function msgActions(
 		edit.setAttribute("aria-label", "Edit message");
 		edit.append(icon("edit"));
 		edit.addEventListener("click", () => onEdit(edit));
-	}
-	if (onResend) {
-		const resend = bar.appendChild(el("button", css.msgAction));
-		resend.type = "button";
-		resend.title = "Resend with another model or effort";
-		resend.setAttribute("aria-label", "Resend with another model");
-		resend.setAttribute("aria-haspopup", "dialog");
-		resend.dataset.resend = "";
-		resend.append(icon({ d: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M12.5 1.5v3h-3" }));
-		resend.addEventListener("click", () => onResend(resend));
 	}
 	return bar;
 }
@@ -975,6 +964,9 @@ function editInline(role: Role, text: string, bubble: HTMLElement | undefined, a
 	input.value = text;
 	input.setAttribute("aria-label", "Edit message");
 	input.title = "Enter to send, Shift+Enter or Option+Enter for a new line, Escape to cancel";
+	// A rewindable message can also switch the role's model and effort (applied after the rewind).
+	const settings = mid ? editSettings(role) : undefined;
+	if (settings) form.append(settings.root);
 	const bar = form.appendChild(el("div", css.userEditBar));
 	const cancel = bar.appendChild(el("button", ui.ghost, "Cancel"));
 	cancel.type = "button";
@@ -1037,8 +1029,10 @@ function editInline(role: Role, text: string, bubble: HTMLElement | undefined, a
 		// Rewinding under a running turn would race the agent still writing to its conversation.
 		if (store.state?.busy) return flash("Stop the running turn before editing a message.");
 		const drop = { ...(dropped.images.size && { images: [...dropped.images] }), ...(dropped.files.size && { files: [...dropped.files] }) };
-		if (t === text && !dropped.images.size && !dropped.files.size) return close(true);
-		send({ type: "edit", role, mid, text: t, ...(Object.keys(drop).length && { drop }) });
+		// Text typed in the model field without picking a row counts as the choice.
+		const change = settings?.value();
+		if (t === text && !dropped.images.size && !dropped.files.size && !change) return close(true);
+		send({ type: "edit", role, mid, text: t, ...(Object.keys(drop).length && { drop }), ...change });
 		close(false);
 	});
 	// Escape cancels.
@@ -1085,28 +1079,6 @@ async function retryMessage(role: Role, mid: string, text: string, loop: boolean
 		}
 	}
 	if (!send({ type: "edit", role, mid, text })) btn.disabled = resendLocked(role);
-}
-
-/** Toggle the resend card under a message's actions; it closes on send, Cancel, Escape or a click outside. */
-function openResend(role: Role, text: string, attachments: Taken, actions: HTMLElement, btn: HTMLButtonElement) {
-	const open = actions.nextElementSibling;
-	if (open instanceof HTMLFormElement) return close(false);
-	let form: HTMLFormElement | undefined;
-	function close(refocus: boolean) {
-		const f = form ?? (actions.nextElementSibling as HTMLFormElement);
-		f.remove();
-		btn.setAttribute("aria-expanded", "false");
-		document.removeEventListener("pointerdown", outside, true);
-		if (refocus) btn.focus();
-	}
-	const outside = (ev: PointerEvent) => {
-		if (!form!.contains(ev.target as Node) && !btn.contains(ev.target as Node)) close(false);
-	};
-	form = resendForm(role, text, attachments, () => close(true));
-	actions.after(form);
-	btn.setAttribute("aria-expanded", "true");
-	document.addEventListener("pointerdown", outside, true);
-	touched();
 }
 
 const ANSWERS_HEAD = "Answers to your outstanding question";
@@ -1302,7 +1274,6 @@ function userMessage(e: UserEvent): HTMLElement {
 	const shots = "images" in e ? e.images : undefined;
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
 	const refs = "files" in e ? e.files : undefined;
-	const attached: Taken = { ...(shots?.length && { images: shots }), ...(refs?.length && { files: refs }) };
 	// The bubble, with images above it, Copy/Edit actions under it and, for a steer, a quiet status line.
 	const wrap = el("div", `${css.userWrap} ${css.msg}`);
 	const mid = e.source === "chat" ? e.mid : undefined;
@@ -1314,14 +1285,12 @@ function userMessage(e: UserEvent): HTMLElement {
 		// A message with a mid stays editable without text (attachments only); Copy needs text.
 		const bubble = e.text ? userBubble(e.text) : undefined;
 		const rewind = mid ? { mid, images, files, count: (shots?.length ?? 0) + (refs?.length ?? 0) } : undefined;
-		// Resend needs no text: a chat message may carry attachments alone.
-		const resend = e.source === "chat" ? (btn: HTMLButtonElement) => openResend(e.role, e.text, attached, actions, btn) : undefined;
 		// A review's instructions and another session's message are not editable: an edit would send a plain chat.
 		const onEdit = e.source === "review" || (e.source === "steer" && e.from) ? undefined : (edit: HTMLButtonElement) => editInline(e.role, e.text, bubble, actions, edit, rewind);
 		const loop = e.source === "chat" && !!e.loop;
 		const retry = mid ? (btn: HTMLButtonElement, ev: MouseEvent) => void retryMessage(e.role, mid, e.text, loop, wrap, btn, ev) : undefined;
-		const actions = msgActions(e.text ? () => e.text : undefined, onEdit, resend, retry);
-		for (const btn of actions.querySelectorAll<HTMLButtonElement>("[data-resend], [data-retry]")) btn.disabled = resendLocked(e.role);
+		const actions = msgActions(e.text ? () => e.text : undefined, onEdit, retry);
+		for (const btn of actions.querySelectorAll<HTMLButtonElement>("[data-retry]")) btn.disabled = resendLocked(e.role);
 		const when = timeLabel(e.ts);
 		if (when) actions.append(when);
 		if (bubble) wrap.append(bubble);
