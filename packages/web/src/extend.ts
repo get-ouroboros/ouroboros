@@ -47,9 +47,17 @@ export { setAgentGrouping } from "./agentGroups.ts";
  * one the element it returned before stays. Only calls rendered after the change are affected; pass undefined to
  * remove the renderer.
  *
+ * `options.removed(call)` is called when upstream drops a call whose element was in the transcript: a rewind that
+ * removed its turn, or a clear, session switch or replay that rebuilt the pane (the call may be rendered again
+ * afterwards, as a new call). `call` is what the renderer was last told (`replay` is true when a replay caused it).
+ * The element is detached by then. It is not called for calls that returned no element, nor when the renderer
+ * replaces or removes its own element, nor on ordinary re-renders. The callback belongs to the renderer a call was
+ * rendered with: setting or removing the renderer later does not change it. A callback that throws is logged.
+ *
  *   setToolRenderer("ask_form", (call) => (call.status === "completed" ? resultCard(call.output) : formCard(call.id, call.input)));
+ *   setToolRenderer("ask_form", render, { removed: (call) => moveCardToPreviousCall(call.id) });
  */
-export { setToolRenderer, type ToolCallInfo, type ToolRenderer } from "./toolRenderers.ts";
+export { setToolRenderer, type ToolCallInfo, type ToolRenderer, type ToolRendererOptions } from "./toolRenderers.ts";
 
 let sessionGroupLabel = "Current directory";
 let onSessionGroupLabel: ((label: string) => void) | undefined;
@@ -670,7 +678,14 @@ export { setPaneFoot } from "./paneBanner.ts";
  * visible. While the call id is not in the log (yet, or after a rewind removed it) nothing is hidden. Pass undefined to
  * restore everything. Hidden entries carry a `data-cutoff` attribute.
  *
+ * `{ all: true, placeholder }` hides the whole transcript instead, for when there is no call to anchor on (the other
+ * chats of a workspace while a test is open in one of them): every entry of the log is hidden, including the ones
+ * that arrive later, except the pane banner, the pane foot (setPaneFoot), queued steers (the learner's own just-sent
+ * messages, which are not history) and the placeholder. The placeholder is shown even when the log is empty, right
+ * after the banner and before the first entry (or the foot).
+ *
  *   setPaneCutoff("tester", { before: call.id, placeholder: () => notice("Earlier messages are hidden during the test.") });
  *   setPaneCutoff("tester", undefined); // later: show them again
+ *   setPaneCutoff("builder", { all: true, placeholder: () => notice("Closed-book test in progress.") });
  */
 export { setPaneCutoff, type PaneCutoff } from "./paneCutoff.ts";

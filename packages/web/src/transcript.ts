@@ -17,7 +17,7 @@ import { dismissSuggestion, isSuggestionDismissed, suggestionKey } from "./dismi
 import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
-import { pruneCustomCalls, renderCustomCall, stopCustomCalls } from "./toolRenderers.ts";
+import { clearCustomCalls, pruneCustomCalls, renderCustomCall, stopCustomCalls } from "./toolRenderers.ts";
 import { clearLog } from "./paneBanner.ts";
 import { paneCutoffChanged } from "./paneCutoff.ts";
 import { notifyEvent } from "./notify.ts";
@@ -1518,7 +1518,7 @@ function rewindPane(p: Pane, mid: string) {
 		p.turns.delete(n);
 	}
 	for (const [id, d] of p.tools) if (!d.row.isConnected) p.tools.delete(id);
-	pruneCustomCalls(p.custom, (turn) => p.turns.has(turn));
+	pruneCustomCalls(p.custom, (turn) => p.turns.has(turn), replaying);
 	for (const [id, sub] of p.subagents) if (!sub.root.isConnected) p.subagents.delete(id);
 	for (const [id, sub] of p.messaged) if (!sub.root.isConnected) p.messaged.delete(id);
 	// The sidebar shows the latest turn's subagents; that turn is gone, so is its list.
@@ -1541,7 +1541,7 @@ export function clearPane(p: Pane) {
 	answered.delete(p.role);
 	p.turns.clear();
 	p.tools.clear();
-	p.custom.clear();
+	clearCustomCalls(p.custom, replaying);
 	p.subagents.clear();
 	p.messaged.clear();
 	setRoleAgents(p.role, null);

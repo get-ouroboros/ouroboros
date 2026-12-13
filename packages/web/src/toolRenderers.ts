@@ -18,12 +18,18 @@ export interface ToolCallInfo {
 /** Builds the element that stands for a tool call; see setToolRenderer in extend.ts. */
 export type ToolRenderer = (call: ToolCallInfo) => HTMLElement | undefined | null | false | void;
 
-const renderers = new Map<string, ToolRenderer>();
+const renderers = new Map<string, { render: ToolRenderer; removed?: (call: ToolCallInfo) => void }>();
 
 /** Set (or with undefined remove) the renderer of the tool called `name`; see setToolRenderer in extend.ts. */
-export function setToolRenderer(name: string, render: ToolRenderer | undefined) {
-	if (render) renderers.set(name, render);
+export function setToolRenderer(name: string, render: ToolRenderer | undefined, options?: ToolRendererOptions) {
+	if (render) renderers.set(name, { render, removed: options?.removed });
 	else renderers.delete(name);
+}
+
+/** Optional callbacks of a tool renderer; see setToolRenderer in extend.ts. */
+export interface ToolRendererOptions {
+	/** Called when upstream drops a call whose element was in the transcript (a rewind, a clear, a replay or session switch rebuilding the pane). */
+	removed?: (call: ToolCallInfo) => void;
 }
 
 type Status = ToolCallInfo["status"];
@@ -36,6 +42,8 @@ export interface CustomCall {
 	turn: number;
 	name: string;
 	render: ToolRenderer;
+	/** The renderer's `removed` callback, kept with `render` so replacing the renderer later doesn't change it. */
+	removed?: (call: ToolCallInfo) => void;
 	/** Adds a new element to the transcript (a later call's new element replaces the earlier one where it stands). */
 	place: (node: HTMLElement) => void;
 	status: Status;
@@ -94,9 +102,9 @@ export function renderCustomCall(
 	let c = calls.get(e.id);
 	const known = !!c;
 	if (!c) {
-		const render = e.parentId ? undefined : renderers.get(e.name);
-		if (!render) return false;
-		c = { role, id: e.id, turn, name: e.name, render, place, status: e.status };
+		const r = e.parentId ? undefined : renderers.get(e.name);
+		if (!r) return false;
+		c = { role, id: e.id, turn, name: e.name, render: r.render, removed: r.removed, place, status: e.status };
 	} else {
 		const changed = c.status !== e.status || (e.input !== undefined && !same(e.input, c.input)) || (e.output !== undefined && e.output !== c.output);
 		if (!changed) return true;
@@ -118,7 +126,28 @@ export function stopCustomCalls(calls: Map<string, CustomCall>, replay: boolean)
 	}
 }
 
-/** Forget the calls of turns that are gone (a rewind removed them). */
-export function pruneCustomCalls(calls: Map<string, CustomCall>, keep: (turn: number) => boolean) {
-	for (const [id, c] of calls) if (!keep(c.turn)) calls.delete(id);
+/** Tells the call's renderer its element is gone (only calls that had one). A throwing callback is logged. */
+function notifyRemoved(c: CustomCall, replay: boolean) {
+	if (!c.node || !c.removed) return;
+	try {
+		c.removed({ role: c.role, id: c.id, name: c.name, input: c.input, output: c.output, status: c.status, replay });
+	} catch (err) {
+		console.error(`Tool renderer removal callback for "${c.name}" failed:`, err);
+	}
+}
+
+/** Forget the calls of turns that are gone (a rewind removed them; their elements are detached already). */
+export function pruneCustomCalls(calls: Map<string, CustomCall>, keep: (turn: number) => boolean, replay = false) {
+	for (const [id, c] of calls)
+		if (!keep(c.turn)) {
+			calls.delete(id);
+			notifyRemoved(c, replay);
+		}
+}
+
+/** Forget every call (the pane was cleared; the elements are detached already). */
+export function clearCustomCalls(calls: Map<string, CustomCall>, replay = false) {
+	const all = [...calls.values()];
+	calls.clear();
+	for (const c of all) notifyRemoved(c, replay);
 }

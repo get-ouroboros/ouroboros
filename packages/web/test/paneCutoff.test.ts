@@ -199,6 +199,71 @@ describe("setPaneCutoff", () => {
 	});
 });
 
+describe("setPaneCutoff all", () => {
+	test("hides every entry, keeps banner, foot and queued steers, and restores on clear", () => {
+		const { log } = pane("tester");
+		const banner = make("banner");
+		setPaneBanner("tester", banner);
+		const [a, b] = ["a", "b"].map(make) as El[];
+		log.append(a, b);
+		const foot = make("foot");
+		setPaneFoot("tester", foot);
+		const q = make("q");
+		setQueued(q, true);
+		log.append(q);
+		const ph = make("ph");
+		setPaneCutoff("tester", { all: true, placeholder: () => ph });
+		expect(names(log)).toEqual(["banner", "ph", "a", "b", "foot", "q"]);
+		expect([banner, a, b, foot, q, ph].map((n) => n.hidden && n.inert && n.displayNone)).toEqual([false, true, true, false, false, false]);
+		expect(a.dataset.cutoff).toBe("");
+		setPaneCutoff("tester", undefined);
+		expect([a, b].map((n) => n.hidden || n.inert || n.displayNone)).toEqual([false, false]);
+		expect(names(log)).toEqual(["banner", "a", "b", "foot", "q"]);
+	});
+
+	test("shows the placeholder in an empty log, before the foot, and hides entries that arrive later", () => {
+		const { log, observed } = pane("tester");
+		const banner = make("banner");
+		setPaneBanner("tester", banner);
+		setPaneFoot("tester", make("foot"));
+		setPaneCutoff("tester", { all: true, placeholder: () => make("ph") });
+		expect(names(log)).toEqual(["banner", "ph", "foot"]);
+		const x = make("x");
+		appendToLog(log, x);
+		observed();
+		expect(x.hidden).toBe(true);
+		expect(names(log)).toEqual(["banner", "ph", "x", "foot"]);
+	});
+
+	test("shows the placeholder in a log with nothing else, and re-applies after a rebuild with one placeholder", () => {
+		const { log, observed } = pane("builder");
+		let built = 0;
+		setPaneCutoff("builder", { all: true, placeholder: () => (built++, make("ph")) });
+		expect(names(log)).toEqual(["ph"]);
+		for (let i = 0; i < 2; i++) {
+			for (const c of log.children.slice()) c.remove();
+			const y = make("y");
+			log.append(y);
+			observed();
+			expect(y.hidden).toBe(true);
+			expect(names(log)).toEqual(["ph", "y"]);
+		}
+		expect(built).toBe(1);
+	});
+
+	test("switching between before and all moves the placeholder", () => {
+		const { log, calls } = pane("tester");
+		const [a, b] = ["a", "b"].map(make) as El[];
+		log.append(a, b);
+		calls.set("t1", b);
+		setPaneCutoff("tester", { before: "t1", placeholder: () => make("ph1") });
+		expect([a.hidden, b.hidden]).toEqual([true, false]);
+		setPaneCutoff("tester", { all: true, placeholder: () => make("ph2") });
+		expect([a.hidden, b.hidden]).toEqual([true, true]);
+		expect(names(log)).toEqual(["ph2", "a", "b"]);
+	});
+});
+
 describe("setPaneFoot", () => {
 	test("stays at the end, above queued steers, through appends and rebuilds", () => {
 		const { log, observed } = pane("tester");

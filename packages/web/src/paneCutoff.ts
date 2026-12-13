@@ -4,15 +4,23 @@
 // stored in the DOM.
 
 import type { Role } from "@get-ouroboros/ouroboros-protocol";
+import { isFoot, isQueued } from "./logFoot.ts";
 import { isPaneBanner } from "./paneBanner.ts";
 
-/** What an embedding app asked for: hide everything before the call `before`, show `placeholder()` in its place. */
-export interface PaneCutoff {
-	/** The tool call's id. Everything before the entry that holds it is hidden; nothing is hidden while the id is not in the log. */
-	before: string;
-	/** Builds the element shown where the hidden entries were (called once per cutoff, the element is reused after rebuilds). */
-	placeholder: () => HTMLElement;
-}
+/** What an embedding app asked for: hide everything before the call `before` (or, with `all`, everything), show `placeholder()` in its place. */
+export type PaneCutoff =
+	| {
+			/** The tool call's id. Everything before the entry that holds it is hidden; nothing is hidden while the id is not in the log. */
+			before: string;
+			/** Builds the element shown where the hidden entries were (called once per cutoff, the element is reused after rebuilds). */
+			placeholder: () => HTMLElement;
+	  }
+	| {
+			/** Hide every entry of the log (also those that arrive later), except the banner, the foot and queued steers. */
+			all: true;
+			/** Builds the element shown at the top of the conversation, even when the log has no entries (once per cutoff). */
+			placeholder: () => HTMLElement;
+	  };
 
 /** The part of a pane this module drives: its log and where a tool call's element is (its row, or a renderer's element). */
 export interface CutoffPane {
@@ -71,7 +79,10 @@ export function paneCutoffChanged(role: Role) {
 	let target: HTMLElement[] = [];
 	/** The log's child that holds the anchor (the anchor itself when it is one). */
 	let top: Element | undefined;
-	if (cut && pane) {
+	if (cut && pane && "all" in cut) {
+		for (const n of Array.from(pane.log.children))
+			if (n !== s.ph && !isPaneBanner(role, n) && !isFoot(n) && !isQueued(n)) target.push(n as HTMLElement);
+	} else if (cut && pane && "before" in cut) {
 		const a = pane.anchor(cut.before);
 		if (a && pane.log !== a && pane.log.contains(a)) {
 			target = before(role, s, pane.log, a);
@@ -91,8 +102,11 @@ export function paneCutoffChanged(role: Role) {
 		}
 	// The placeholder stands before the first hidden entry of the log itself (a replay rebuilds and reorders them).
 	// When only entries inside the anchor's own turn are hidden, it stands before that turn.
-	const first = pane && want.size ? ((Array.from(pane.log.children).find((n) => want.has(n as HTMLElement)) ?? top) as HTMLElement | undefined) : undefined;
-	if (cut && pane && first) {
+	const everything = !!cut && "all" in cut;
+	const first = pane && everything
+		? (Array.from(pane.log.children).find((n) => n !== s.ph && !isPaneBanner(role, n)) as HTMLElement | undefined) ?? null
+		: pane && want.size ? ((Array.from(pane.log.children).find((n) => want.has(n as HTMLElement)) ?? top) as HTMLElement | undefined) : undefined;
+	if (cut && pane && (first || (everything && first === null))) {
 		if (!s.ph) {
 			try {
 				s.ph = cut.placeholder();
@@ -101,7 +115,9 @@ export function paneCutoffChanged(role: Role) {
 				return;
 			}
 		}
-		if (s.ph.nextElementSibling !== first || s.ph.parentElement !== pane.log) first.before(s.ph);
+		if (first) {
+			if (s.ph.nextElementSibling !== first || s.ph.parentElement !== pane.log) first.before(s.ph);
+		} else if (s.ph.parentElement !== pane.log || s.ph.nextElementSibling) pane.log.append(s.ph);
 	} else s.ph?.remove();
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { type CustomCall, pruneCustomCalls, renderCustomCall, setToolRenderer, stopCustomCalls, type ToolCallInfo } from "../src/toolRenderers.ts";
+import { type CustomCall, clearCustomCalls, pruneCustomCalls, renderCustomCall, setToolRenderer, stopCustomCalls, type ToolCallInfo } from "../src/toolRenderers.ts";
 
 // A turn box as a list; fake elements know how to leave and replace themselves in it.
 class Node {
@@ -195,4 +195,53 @@ describe("setToolRenderer", () => {
 		expect(seen).toEqual([{ q: 1 }, { q: 1 }]);
 		expect(box).toHaveLength(1); // the new element was placed again
 	});
+
+	test("removed fires on prune and clear, with the last-known info, only for calls that had an element", () => {
+		const { box, calls, feed } = setup();
+		const gone: ToolCallInfo[] = [];
+		setToolRenderer("form", (c) => (c.id === "none" ? undefined : (new Node(c.id, box) as never)), { removed: (c) => gone.push(c) });
+		feed({ id: "a", status: "started", input: { q: 1 } });
+		feed({ id: "a", status: "completed", output: "yes" });
+		feed({ id: "none", status: "started" });
+		pruneCustomCalls(calls, () => false);
+		expect(gone).toEqual([{ role: "main", id: "a", name: "form", input: { q: 1 }, output: "yes", status: "completed", replay: false }]);
+		feed({ id: "b", status: "started" });
+		feed({ id: "c", status: "started" });
+		clearCustomCalls(calls, true);
+		expect(gone.slice(1).map((c) => [c.id, c.replay])).toEqual([["b", true], ["c", true]]);
+		expect(calls.size).toBe(0);
+	});
+
+	test("removed does not fire on re-renders, replaced or dropped elements, or for kept turns", () => {
+		const { box, calls, feed } = setup();
+		let n = 0;
+		let fire = 0;
+		setToolRenderer("form", () => (n++ === 2 ? undefined : (new Node("x", box) as never)), { removed: () => fire++ });
+		feed({ id: "a", status: "started" });
+		feed({ id: "a", status: "completed" });
+		feed({ id: "a", status: "failed" });
+		pruneCustomCalls(calls, () => true);
+		expect(fire).toBe(0);
+	});
+
+	test("the callback is the one the call was rendered with, and a throwing one is logged", () => {
+		const { box, calls, feed } = setup();
+		const orig = console.error;
+		const logged: unknown[] = [];
+		console.error = (...a: unknown[]) => void logged.push(a);
+		const first: string[] = [];
+		setToolRenderer("form", () => new Node("x", box) as never, { removed: (c) => first.push(c.id) });
+		feed({ id: "a", status: "started" });
+		setToolRenderer("form", () => new Node("y", box) as never, { removed: () => assertNever() });
+		feed({ id: "b", status: "started" });
+		setToolRenderer("form", undefined);
+		pruneCustomCalls(calls, () => false);
+		console.error = orig;
+		expect(first).toEqual(["a"]);
+		expect(logged).toHaveLength(1);
+	});
 });
+
+function assertNever(): never {
+	throw new Error("boom");
+}
