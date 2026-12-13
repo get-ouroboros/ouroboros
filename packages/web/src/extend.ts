@@ -348,7 +348,8 @@ export const dockFits = (viewport: number, sidebar: number) => dockWidth(viewpor
 
 /** While a panel is open: tracks the header's height (it can wrap) and, for a docked one, whether and how wide it docks. */
 function layoutPanel(docking: boolean) {
-	document.body.style.setProperty("--panel-top", `${$("top").getBoundingClientRect().bottom}px`);
+	// Relative to the body, which an on-screen keyboard can offset (keyboard.ts adds that back in the CSS).
+	document.body.style.setProperty("--panel-top", `${$("top").getBoundingClientRect().bottom - document.body.getBoundingClientRect().top}px`);
 	if (!docking) return;
 	const sidebar = $("sessions");
 	const width = dockWidth(document.documentElement.clientWidth, sidebar?.getBoundingClientRect().width ?? 0);

@@ -56,6 +56,9 @@ body {
 	margin: 0;
 	/* --viewport-height tracks the visual viewport (keyboard.ts) so the composer stays above an on-screen keyboard */
 	height: var(--viewport-height, 100dvh);
+	/* and follows it wherever WebKit pans it to reveal the caret (keyboard.ts) */
+	position: relative;
+	top: var(--viewport-top, 0px);
 	overflow: hidden;
 	display: grid;
 	/* minmax(0, ...) so the panes row never grows past the viewport and pushes the composer off-screen */
