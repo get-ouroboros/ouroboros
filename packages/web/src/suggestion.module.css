@@ -11,3 +11,4 @@ button.suggestMore:hover:not(:disabled) { background: none; color: inherit; text
 .suggestActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .suggestGo { padding: 5px 12px; border-radius: 8px; font-size: 13px; }
 .suggestGo:disabled { opacity: 0.6; cursor: default; }
+.suggestFolder { font-weight: 400; }

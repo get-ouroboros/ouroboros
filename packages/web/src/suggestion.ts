@@ -1,14 +1,14 @@
 // The "Chat in a new session" card shown where the agent suggests continuing in a fresh session.
 
 import { el, icon, ui } from "./dom.ts";
-import { newSessionHere } from "./sidebar.ts";
+import { newSession, newSessionHere } from "./sidebar.ts";
 import s from "./suggestion.module.css";
 
 /** How long the button stays disabled after a request went out, against a double click. */
 const GUARD_MS = 3000;
 
 /** The card. Its dismiss button removes it, after calling `onDismiss` (to remember the dismissal, say). */
-export function suggestionCard(sug: { prompt: string; title?: string }, onDismiss?: () => void): HTMLElement {
+export function suggestionCard(sug: { prompt: string; title?: string; cwd?: string }, onDismiss?: () => void): HTMLElement {
 	const card = el("div", s.suggest);
 	const body = el("div", s.suggestBody, sug.prompt);
 	const more = el("button", s.suggestMore);
@@ -45,7 +45,11 @@ export function suggestionCard(sug: { prompt: string; title?: string }, onDismis
 	create.title = "Start a new session with this prompt in its composer, to edit before sending";
 	const buttons = [go, create];
 	const start = (draft: boolean) => {
-		if (!(draft ? newSessionHere({ draft: sug.prompt }) : newSessionHere(sug.prompt))) return;
+		// The folder the agent picked, else the one on show's.
+		const dir = sug.cwd;
+		const d = { draft: sug.prompt };
+		const sent = draft ? (dir ? newSession(dir, d) : newSessionHere(d)) : dir ? newSession(dir, sug.prompt) : newSessionHere(sug.prompt);
+		if (!sent) return;
 		for (const b of buttons) b.disabled = true;
 		setTimeout(() => buttons.forEach((b) => (b.disabled = false)), GUARD_MS);
 	};
@@ -54,7 +58,14 @@ export function suggestionCard(sug: { prompt: string; title?: string }, onDismis
 	const row = el("div", s.suggestActions);
 	row.append(go, create);
 	const head = el("div", s.suggestHead);
-	head.append(el("div", s.suggestLabel, sug.title || "Suggested new session"));
+	const label = el("div", s.suggestLabel, sug.title || "Suggested new session");
+	// Where the agent picked for it to run, when it picked a folder.
+	const where = sug.cwd?.split("/").filter(Boolean).at(-1);
+	if (where) {
+		label.append(el("span", s.suggestFolder, ` · in ${where}`));
+		label.title = `Runs in ${sug.cwd}`;
+	}
+	head.append(label);
 	const x = el("button", `${ui.ghost} ${ui.round} ${s.suggestDismiss}`);
 	x.type = "button";
 	x.title = "Dismiss";
