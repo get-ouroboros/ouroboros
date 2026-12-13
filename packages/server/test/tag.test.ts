@@ -188,3 +188,104 @@ test("a refused /tag doesn't switch the model it was resent with", async () => {
 	expect(session.snapshot().roles.builder?.spec).toBe("claude:opus");
 	expect(builder.prompts).toEqual([]);
 });
+
+/** A builder reply that waits until the returned release is called. */
+function gated(builder: FakeBackend, ...rest: string[]) {
+	let release!: () => void;
+	const gate = new Promise<void>((r) => (release = r));
+	builder.replies = [async () => (await gate, { text: "built", stopReason: "end_turn" }), ...rest];
+	return () => release();
+}
+
+test("/after /tag push waits for the running turn, then tags as a turn of its own", async () => {
+	const { session, builder, events } = setup();
+	const release = gated(builder);
+	const running = session.chat("builder", "build it");
+	await session.after("builder", "/tag push v1.0.0");
+	expect(events.find((e) => e.type === "user" && e.source === "steer")).toMatchObject({ text: "/tag push v1.0.0", queued: true, after: true });
+	expect(builder.prompts).toEqual(["build it"]);
+	release();
+	await running;
+	expect(builder.prompts).toEqual(["build it", tagPrompt(true, "v1.0.0")]);
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("/after /tag waits for the whole loop", async () => {
+	const { session, builder } = setup();
+	const release = gated(builder);
+	const loop = session.startLoop("make it");
+	await session.after("builder", "/tag push");
+	release();
+	await loop;
+	expect(builder.prompts.at(-1)).toBe(tagPrompt(true));
+	expect(builder.prompts.slice(0, -1).some((p) => p.includes("Create a new tag"))).toBe(false);
+});
+
+test("a queued /tag runs apart from the /after messages around it, in order", async () => {
+	const { session, builder } = setup();
+	const release = gated(builder);
+	const running = session.chat("builder", "build it");
+	await session.after("builder", "bump the version");
+	await session.after("builder", "and commit it");
+	await session.after("builder", "/tag push");
+	await session.after("builder", "then update the changelog");
+	release();
+	await running;
+	expect(builder.prompts).toEqual(["build it", "bump the version\n\nand commit it", tagPrompt(true), "then update the changelog"]);
+});
+
+test("/after /tag is refused like /tag, before anything is queued", async () => {
+	const { session, builder, simplifier, events } = setup();
+	const release = gated(builder);
+	const running = session.chat("builder", "build it");
+	await expect(session.after("builder", "/tag a b")).rejects.toThrow("Usage: /tag [push] [name]");
+	await expect(session.after("builder", "/tag", [{ mimeType: "image/png", data: "iVBORw0KGgo=" }])).rejects.toThrow("Send /tag without attachments.");
+	await expect(session.after("simplifier", "/tag push")).rejects.toThrow("/tag works in the builder's composer only");
+	expect(events.some((e) => e.type === "user" && e.source === "steer")).toBe(false);
+	release();
+	await running;
+	expect(builder.prompts).toEqual(["build it"]);
+	expect(simplifier.prompts).toEqual([]);
+});
+
+test("/after /tag with nothing running tags at once", async () => {
+	const { session, builder } = setup();
+	await session.after("builder", "/tag push");
+	expect(builder.prompts).toEqual([tagPrompt(true)]);
+});
+
+test("/after /tag is refused in research mode", async () => {
+	const { session, builder } = setup();
+	session.setResearch(true);
+	await expect(session.after("builder", "/tag push")).rejects.toThrow("Research mode is on: /tag is unavailable");
+	expect(builder.prompts).toEqual([]);
+});
+
+test("stopping the work cancels a queued /tag; queued messages still wait for the next prompt", async () => {
+	const { session, builder, events } = setup();
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build it");
+	await session.after("builder", "remember the changelog");
+	await session.after("builder", "/tag push");
+	const tagId = (events.filter((e) => e.type === "user" && e.source === "steer").at(-1) as { id: string }).id;
+	await session.stop();
+	await running;
+	expect(events).toContainEqual(expect.objectContaining({ type: "steer-cancelled", role: "builder", id: tagId }));
+	await session.chat("builder", "fix the failing test first");
+	expect(builder.prompts).toHaveLength(2);
+	expect(builder.prompts[1]).toContain("remember the changelog");
+	expect(builder.prompts[1]).toContain("fix the failing test first");
+	expect(builder.prompts.some((p) => p.includes("Create a new tag"))).toBe(false);
+});
+
+test("a /tag queued before a stop never reaches the builder once research mode is on", async () => {
+	const { session, builder } = setup();
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build it");
+	await session.after("builder", "/tag push");
+	await session.stop();
+	await running;
+	session.setResearch(true);
+	await session.chat("builder", "how does it work?");
+	expect(builder.prompts.some((p) => p.includes("Create a new tag"))).toBe(false);
+});

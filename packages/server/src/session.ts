@@ -309,8 +309,9 @@ export class Session {
 	private detailed: SessionEvent[] = []; // logged tool events that still carry input/output
 	/** Steers the backend could not take mid-turn; prepended to the role's next prompt. */
 	private steerQueue: Record<string, { id: string; text: string; images?: ImageAttachment[]; plain?: boolean }[]> = {};
-	/** Messages sent with /after: each role gets them as a turn of its own once the loop (or its running turn) ends. */
-	private afterQueue: Record<string, { id: string; text: string; images?: ImageAttachment[] }[]> = {};
+	/** Messages sent with /after: each role gets them as a turn of its own once the loop (or its running turn) ends.
+	 *  A "tag" item is a queued /tag (text holds its expanded prompt): it runs as a turn of its own, apart from the others. */
+	private afterQueue: Record<string, ({ kind: "message"; id: string; text: string; images?: ImageAttachment[] } | { kind: "tag"; id: string; text: string })[]> = {};
 	/** Questions agents queued with submit_question; emitted once the loop (or the turn, with no loop) ends. */
 	private outstanding: { id: string; q: OutstandingQuestion }[] = [];
 	private steerSeq = 0;
@@ -1032,10 +1033,24 @@ export class Session {
 	private async flushAfter(role: Role, stopped: boolean): Promise<void> {
 		// A role mid-reset gets none: the reset drops its queue anyway, and a turn started now would be reset under it.
 		if (this.loopCtl || this.running[role] !== undefined || this.resetting[role]) return;
-		const items = this.afterQueue[role]!.splice(0);
+		const queue = this.afterQueue[role]!;
+		if (stopped) {
+			// Work the user stopped is no commit to tag: a queued /tag is cancelled (it would otherwise ride along as a note
+			// on the next prompt, even one sent in research mode). The messages wait for the next prompt as notes.
+			const tags = queue.filter((n) => n.kind === "tag");
+			for (const n of tags) this.emit({ type: "steer-cancelled", role, id: n.id });
+			if (tags.length) this.emit({ type: "info", role, text: "The work was stopped, so the queued /tag was cancelled." });
+			const items = queue.splice(0).filter((n) => n.kind === "message");
+			this.steerQueue[role]!.push(...items.map(({ kind: _kind, ...n }) => n));
+			return;
+		}
+		// A /tag goes as a turn of its own: the messages before it run first, the ones after it once it ends
+		// (chatTurn flushes the rest).
+		const tagAt = queue.findIndex((n) => n.kind === "tag");
+		const items = queue.splice(0, tagAt === -1 ? queue.length : Math.max(tagAt, 1));
 		if (!items.length) return;
-		this.steerQueue[role]!.push(...items.map((n) => ({ ...n, plain: !stopped })));
-		if (!stopped) await this.chatTurn(role, "");
+		this.steerQueue[role]!.push(...items.map(({ kind: _kind, ...n }) => ({ ...n, plain: true })));
+		await this.chatTurn(role, "");
 	}
 
 	/** The folders open in the owner's sidebar (absolute paths), for the agents' suggest_new_session `folder`; set by
@@ -1281,11 +1296,13 @@ export class Session {
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		if (!text && !images && !pending) throw new Error("Empty message.");
 		if (this.resetting[role]) throw new Error(`The ${role} is busy.`);
+		// "/after /tag [push] [name]": checked now, so a refused /tag is never queued.
+		const tag = this.checkTag(role, text, !!(images || pending));
 		if (!this.loopCtl && this.running[role] === undefined) return this.chat(role, text, images, hidden ? { hidden } : undefined, rawFiles);
 		if (images) await this.checkImages(role, images);
 		const files = await saveFiles(pending, this.o.cwd);
 		const id = `s${++this.steerSeq}`;
-		this.afterQueue[role]!.push({ id, text: withFileNote(text, files), ...(images && { images }) });
+		this.afterQueue[role]!.push(tag ? { kind: "tag", id, text: tagPrompt(tag.push, tag.name) } : { kind: "message", id, text: withFileNote(text, files), ...(images && { images }) });
 		this.emit({ type: "user", role, text, source: "steer", id, queued: true, after: true, ...(hidden && { hidden: true as const }), ...this.turnOf(role), ...(images && { images }), ...(files && { files }) });
 		// The work may have ended while the images were checked.
 		await this.flushAfter(role, false);
