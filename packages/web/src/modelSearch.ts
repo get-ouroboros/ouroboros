@@ -91,26 +91,3 @@ export function effortSliderStops(efforts: readonly Effort[], effort: Effort | u
 	const high = efforts.indexOf("high");
 	return { start: kept >= 0 ? kept : high >= 0 ? high : (efforts.length - 1) >> 1, current: same ? kept : -1 };
 }
-
-/** A row of the model list: a model (`efforts` set when it takes one: "expanded" while its efforts show) or
- *  one of an expanded model's efforts (`start` is the one a keyboard expand highlights, `current` the role's own). */
-export type ModelRow =
-	| { kind: "model"; entry: ModelEntry; efforts?: "collapsed" | "expanded" }
-	| { kind: "effort"; entry: ModelEntry; effort: Effort; start: boolean; current: boolean };
-
-/** The rows for `entries` (already filtered): each model, followed by its efforts when it is the `expanded` spec.
- *  `efforts(spec)` is undefined for a model that takes none. */
-export function buildModelRows(
-	entries: readonly ModelEntry[],
-	expanded: string | undefined,
-	efforts?: (spec: string) => { efforts: readonly Effort[]; start: number; current: number } | undefined,
-): ModelRow[] {
-	const rows: ModelRow[] = [];
-	for (const entry of entries) {
-		const info = efforts?.(entry.spec);
-		const open = !!info && entry.spec === expanded;
-		rows.push({ kind: "model", entry, ...(info && { efforts: open ? "expanded" : "collapsed" }) });
-		if (info && open) info.efforts.forEach((effort, i) => rows.push({ kind: "effort", entry, effort, start: i === info.start, current: i === info.current }));
-	}
-	return rows;
-}

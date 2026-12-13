@@ -80,16 +80,14 @@
 .acRow[data-current="true"] .acName { color: var(--clay); font-weight: 500; }
 .acRow[data-current="true"] .acName::after { content: " (current)"; font-weight: 400; color: var(--muted); font-size: 12px; }
 .acText { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-.acChevron { flex: none; color: var(--muted); font-size: 16px; line-height: 1; transition: transform 0.12s; }
-.acRow[aria-expanded="true"] .acChevron { transform: rotate(90deg); }
-.acSub { padding: 3px 10px 3px 22px; font-size: 13px; }
-.acSub .acName { text-transform: capitalize; }
 .acName, .acSpec { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acSpec { color: var(--muted); font-size: 11.5px; }
 .acEmpty { padding: 8px 10px; color: var(--muted); font-size: 13px; }
 .pickHead { display: flex; align-items: center; gap: 6px; padding: 2px 2px 4px; }
 .pickBack { padding: 3px 8px; font-size: 12.5px; }
 .pickTitle { font-weight: 500; font-size: 13.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pickNote { padding: 8px 10px 4px; color: var(--muted); font-size: 12.5px; }
+.pickEffort { border-top: 1px solid var(--line); margin-top: 4px; }
 .pickLabelRow { display: flex; justify-content: space-between; gap: 8px; }
 .pickValue { color: var(--clay); text-transform: none; letter-spacing: 0; font-size: 13px; }
 /* effort slider: --f (0..1) is the thumb position along the rail; the side padding leaves room for end labels */

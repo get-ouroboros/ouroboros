@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { agyBaseOf, buildModelRows, customSpec, effortSliderStops, filterEntries, modelEntries, readOnlyCanRun } from "../src/modelSearch.ts";
+import { expect, test } from "bun:test";
+import { agyBaseOf, customSpec, effortSliderStops, filterEntries, modelEntries, readOnlyCanRun } from "../src/modelSearch.ts";
 import { EFFORTS } from "@get-ouroboros/ouroboros-protocol";
 
 const models = {
@@ -80,22 +80,4 @@ test("the effort slider starts at the role's effort, marked current only on its 
 	// An effort the picked model does not offer: high, else the middle.
 	expect(effortSliderStops(["low", "high"], "max", false).start).toBe(1);
 	expect(effortSliderStops(["low", "medium", "xhigh"], "max", false).start).toBe(1);
-});
-
-const e = (spec: string) => ({ spec, key: spec, name: spec, group: "claude" as const });
-const efforts = (spec: string) => (spec === "claude:c" ? undefined : { efforts: ["low", "high"] as const, start: 1, current: 0 });
-
-describe("buildModelRows", () => {
-	const entries = [e("claude:a"), e("claude:b"), e("claude:c")];
-	test("expands only the given model, after it", () => {
-		const rows = buildModelRows(entries, "claude:b", efforts);
-		expect(rows.map((r) => (r.kind === "model" ? r.entry.spec : `${r.entry.spec}/${r.effort}`))).toEqual(["claude:a", "claude:b", "claude:b/low", "claude:b/high", "claude:c"]);
-		expect(rows.map((r) => r.kind === "model" && (r.efforts ?? "none"))).toEqual(["collapsed", "expanded", false, false, "none"]);
-		expect(rows[2]).toMatchObject({ start: false, current: true });
-		expect(rows[3]).toMatchObject({ start: true, current: false });
-	});
-	test("nothing expands without efforts or for a model without any", () => {
-		expect(buildModelRows(entries, "claude:a")).toHaveLength(3);
-		expect(buildModelRows(entries, "claude:c", efforts)).toHaveLength(3);
-	});
 });
