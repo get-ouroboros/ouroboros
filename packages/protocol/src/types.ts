@@ -17,10 +17,17 @@ export interface RoleInfo {
 	label: string;
 }
 
+/** What the user may not change for a role (RoleOption.fixed, RoleState.fixed): its model, its effort or both.
+ *  reason: the refusal's text, instead of "The <label>'s model is fixed." (or effort). */
+export type FixedRole = ({ model: true; effort?: true } | { model?: true; effort: true }) & { reason?: string };
 /** Optional parts of a session. loop: builder/simplifier review rounds and finish modes (needs a "simplifier"
- *  role). */
+ *  role). questions: the agents' outstanding-questions tool. suggestions: the agents' suggest-sessions tool.
+ *  research: research mode (/research). The last three default on. */
 export interface SessionFeatures {
 	loop: boolean;
+	questions: boolean;
+	suggestions: boolean;
+	research: boolean;
 }
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 

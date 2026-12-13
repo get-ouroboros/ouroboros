@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PeerSender, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PeerSender, FixedRole, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -27,6 +27,12 @@ export interface RoleState {
 	canContinue?: boolean;
 	/** The wakeup the role's agent scheduled for itself and that has not fired yet (see BackendOptions.onWakeup). Absent otherwise. */
 	wakeup?: Wakeup;
+	/** What the user may not change for this role (RoleOption.fixed). Absent when nothing is fixed. reason: why, shown
+	 *  instead of the default refusal. The page hides the model picker and /model for model, the effort control and
+	 *  /effort for effort. */
+	fixed?: FixedRole;
+	/** The role's side chat (/btw) is off (Session.setSideChat). reason: why, shown when the user tries. Absent while it is on. */
+	sideChatOff?: { reason?: string };
 }
 
 export interface SessionState {

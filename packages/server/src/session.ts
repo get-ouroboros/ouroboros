@@ -8,7 +8,7 @@ import { parseImages } from "./images.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PeerSender, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, type FixedRole, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PeerSender, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -24,6 +24,10 @@ export interface RoleOption {
 	explicit?: boolean;
 	/** Models to try when spec's model is unavailable, while the role runs it. */
 	fallbacks?: string[];
+	/** The user may not change the role's model (setModel, chat's spec, and for the primary agent setImplementer)
+	 *  and/or effort (setEffort, chat's effort): the Session refuses, the page hides the controls. Fallbacks still apply.
+	 *  reason: the refusal's text (default "The <label>'s model is fixed."). */
+	fixed?: FixedRole;
 }
 
 const SIMPLIFIER = "simplifier";
@@ -175,7 +179,9 @@ export interface SessionOptions {
 	/** Without roles: the builder (required), and optionally the simplifier. */
 	builder?: { spec: string; effort?: Effort };
 	simplifier?: { spec: string; effort?: Effort };
-	/** Default: loop when there is a simplifier role. */
+	/** Default: loop when there is a simplifier role; questions, suggestions and research on. Off, the agents get no
+	 *  outstanding-questions / suggest-sessions tool, and research mode is unavailable (this option, forks and
+	 *  setResearch included). */
 	features?: Partial<SessionFeatures>;
 	/** Opaque data reported in SessionState.extra (see setExtra). */
 	extra?: Record<string, unknown>;
@@ -332,6 +338,8 @@ export class Session {
 	/** Research mode: the primary only reads and answers in the chat (see Backend.setResearch). Kept in step with the
 	 *  primary's backend: change it through setResearch only. */
 	private research = false;
+	/** Roles whose side chat is off (setSideChat), with the reason given. */
+	private sideChatOff: Partial<Record<Role, { reason?: string }>> = {};
 	/** YOLO: agents run tools without asking permission (see Backend.setYolo). Backends made later get it from make(). */
 	private yolo = false;
 	private loopEnabled = true;
@@ -373,8 +381,9 @@ export class Session {
 		if (!this.panes.length) throw new Error("A session needs at least one role.");
 		this.primary = this.panes[0]!;
 		const hasSimplifier = this.panes.includes(SIMPLIFIER) && this.primary !== SIMPLIFIER;
-		this.features = { loop: o.features?.loop ?? hasSimplifier };
+		this.features = { loop: o.features?.loop ?? hasSimplifier, questions: o.features?.questions ?? true, suggestions: o.features?.suggestions ?? true, research: o.features?.research ?? true };
 		if (this.features.loop && !hasSimplifier) throw new Error('The loop needs a "simplifier" role besides the primary one.');
+		if (!this.features.research) this.research = false;
 		for (const r of this.panes) {
 			this.lastTurn[r] = 0;
 			this.steerQueue[r] = [];
@@ -567,7 +576,7 @@ export class Session {
 			};
 		};
 		const roles: Partial<Record<Role, RoleState>> = {};
-		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role], ...(this.continuable[role] && { canContinue: true }), ...(this.wakeups[role] && { wakeup: this.wakeups[role].wakeup }) };
+		for (const role of this.panes) roles[role] = { ...info(role), turn: this.running[role], ...(this.continuable[role] && { canContinue: true }), ...(this.wakeups[role] && { wakeup: this.wakeups[role].wakeup }), ...(this.config(role).fixed && { fixed: { ...this.config(role).fixed! } }), ...(this.sideChatOff[role] && { sideChatOff: { ...this.sideChatOff[role] } }) };
 		return {
 			cwd: this.o.cwd,
 			yolo: this.yolo,
@@ -582,7 +591,7 @@ export class Session {
 				canHandOver: !!this.loopCtl && this.running[SIMPLIFIER] !== undefined,
 			}),
 			...(this.backends[this.primary]?.setImplementer && { implementer: { ...this.implementer } }),
-			...(this.backends[this.primary]?.setResearch && { research: this.research }),
+			...(this.features.research && this.backends[this.primary]?.setResearch && { research: this.research }),
 			lastTask: this.lastTask,
 			title: this.title,
 			roles,
@@ -684,7 +693,7 @@ export class Session {
 			...(role === this.primary && { implementer: { ...this.implementer }, ...(this.research && { research: true }) }),
 			askPermission: (req) => this.askPermission(role, req),
 			askQuestion: (questions) => this.askQuestion(role, questions),
-			outstandingQuestions: {
+			...(this.features.questions && { outstandingQuestions: {
 				submit: (q) => {
 					const id = `oq_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
 					this.outstanding.push({ id, q });
@@ -704,8 +713,8 @@ export class Session {
 					}
 					return false;
 				},
-			},
-			suggestSessions: { folders: () => this.openFolders?.() ?? [] },
+			} }),
+			...(this.features.suggestions && { suggestSessions: { folders: () => this.openFolders?.() ?? [] } }),
 		});
 		return backend;
 	}
@@ -916,6 +925,9 @@ export class Session {
 		if (with_?.research && role !== this.primary) throw new Error(`/research works in the ${this.primary}'s composer only.`);
 		if (with_?.research && parseTagCommand(text)) throw new Error("/tag is unavailable in research mode.");
 		const tag = this.checkTag(role, text, !!(images || pending));
+		if (with_?.research && !this.features.research) throw new Error("Research mode is off for this session.");
+		// Likewise a fixed model or effort: refuse before anything changes (a spec or effort the role already has is no change).
+		this.assertCanSwitch(role, with_);
 		if (with_?.spec !== undefined || with_?.effort !== undefined) await this.switchTo(role, with_);
 		if (with_?.research) this.setResearch(true);
 		const reset = this.resetIfCommand(role, text, !!(images || pending));
@@ -1046,7 +1058,9 @@ export class Session {
 	async edit(role: Role, mid: string, text: string, drop?: { images?: number[]; files?: number[] }, with_?: { spec?: string; effort?: Effort }): Promise<void> {
 		this.assertPane(role);
 		this.assertIdle(role);
-		// A spec or effort that setModel / setEffort would refuse once rewound is refused first.
+		// A fixed model or effort refuses the edit before the conversation is rewound.
+		this.assertCanSwitch(role, with_);
+		// So is a spec or effort that setModel / setEffort would refuse once rewound.
 		if (with_?.spec !== undefined) this.o.parseSpec(with_.spec.trim());
 		if (with_?.effort !== undefined && !EFFORTS.includes(with_.effort)) throw new Error(`Unknown effort "${with_.effort}".`);
 		const old = this.log.find((e) => e.type === "user" && e.source === "chat" && e.role === role && e.mid === mid);
@@ -1566,8 +1580,23 @@ export class Session {
 
 	// --- settings ---
 
+	/** Throws when the role's model or effort is fixed (RoleOption.fixed). */
+	private assertNotFixed(role: Role, what: "model" | "effort") {
+		const cfg = this.config(role);
+		if (cfg.fixed?.[what]) throw new Error(cfg.fixed.reason ?? `The ${cfg.label}'s ${what} is fixed.`);
+	}
+
+	/** Throws when a switch to `to` (chat's or edit's spec/effort) would change a fixed model or effort; a spec or
+	 *  effort the role already runs is no change. */
+	private assertCanSwitch(role: Role, to: { spec?: string; effort?: Effort } | undefined) {
+		const b = this.backends[role]!;
+		if (to?.spec !== undefined && to.spec.trim() !== `${b.kind}:${b.getModel()}`) this.assertNotFixed(role, "model");
+		if (to?.effort !== undefined && to.effort !== b.getEffort()) this.assertNotFixed(role, "effort");
+	}
+
 	async setModel(role: Role, spec: string): Promise<void> {
 		const cfg = this.config(role);
+		this.assertNotFixed(role, "model");
 		this.assertIdle(role, role === SIMPLIFIER);
 		const { kind, model } = this.o.parseSpec(spec.trim());
 		const old = this.backends[role]!;
@@ -1612,6 +1641,7 @@ export class Session {
 	async setEffort(role: Role, effort: Effort): Promise<void> {
 		if (!EFFORTS.includes(effort)) throw new Error(`Unknown effort "${effort}".`);
 		this.assertPane(role);
+		this.assertNotFixed(role, "effort");
 		this.assertIdle(role, role === SIMPLIFIER);
 		await this.backends[role]!.setEffort(effort);
 		this.emit({ type: "info", role, text: `Effort set to ${effort}.`, setting: `effort:${role}` });
@@ -1628,6 +1658,8 @@ export class Session {
 	/** Changes the model and/or effort of the primary agent's implementer subagents; applies from its next query, so
 	 *  it works mid-turn. Omitted fields keep their value. */
 	setImplementer(change: { model?: string; effort?: Effort }) {
+		// The implementers are part of the primary agent's model choice.
+		this.assertNotFixed(this.primary, "model");
 		const backend = this.backends[this.primary]!;
 		if (!backend.setImplementer) throw new Error(`The ${this.primary}'s backend has no implementer subagents.`);
 		const model = change.model ?? this.implementer.model;
@@ -1646,6 +1678,7 @@ export class Session {
 	setResearch(on: boolean) {
 		const role = this.primary;
 		const backend = this.backends[role]!;
+		if (!this.features.research) throw new Error("Research mode is off for this session.");
 		this.assertIdle(role);
 		if (!backend.setResearch) throw new Error(`The ${role}'s backend (${backend.kind}:${backend.getModel()}) has no research mode.`);
 		if (on === this.research) return;
@@ -1832,6 +1865,8 @@ export class Session {
 	 */
 	async btw(role: Role, text: string): Promise<void> {
 		this.assertPane(role);
+		const off = this.sideChatOff[role];
+		if (off) throw new Error(off.reason ?? "The side chat is off right now.");
 		if (!text.trim()) throw new Error("Type a question after /btw.");
 		let current = this.btws[role];
 		if (current && (current.status === "forking" || current.busy)) throw new Error("The side chat is still answering.");
@@ -1851,7 +1886,7 @@ export class Session {
 					side: true,
 					resumeSessionId,
 					askPermission: async () => false,
-					suggestSessions: { folders: () => this.openFolders?.() ?? [] },
+					...(this.features.suggestions && { suggestSessions: { folders: () => this.openFolders?.() ?? [] } }),
 				});
 				current = { status: "open", backend, busy: true, log: [] };
 				this.btws[role] = current; // replaces the reservation: from here on this object is the chat's identity
@@ -1897,6 +1932,17 @@ export class Session {
 		if (chat.status === "forking") return this.btwClose(role);
 		if (!chat.busy) return;
 		await chat.backend.interrupt().catch(() => {});
+	}
+
+	/** Turns the role's side chat (/btw) off or on. While off, btw throws `reason` (default "The side chat is off right now.")
+	 *  and an open side chat is closed now. Reported as RoleState.sideChatOff. */
+	async setSideChat(role: Role, enabled: boolean, reason?: string): Promise<void> {
+		this.assertPane(role);
+		const was = this.sideChatOff[role];
+		if (enabled) delete this.sideChatOff[role];
+		else this.sideChatOff[role] = { ...(reason && { reason }) };
+		if (!enabled) await this.btwClose(role);
+		if (enabled !== !was || (!enabled && was?.reason !== reason)) this.emitState();
 	}
 
 	/** Closes the role's side chat, if open, and disposes of its backend. */
