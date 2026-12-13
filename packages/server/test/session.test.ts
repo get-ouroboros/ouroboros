@@ -270,6 +270,17 @@ test("custom finish hands the builder the task, which says how to deliver", asyn
 	expect(events).toContainEqual({ type: "phase", text: "Delivering the changes", role: "builder" });
 });
 
+test("custom finish after a /review with no loop task delivers as the conversation asks", async () => {
+	const { session, builder, simplifier } = setup();
+	session.setFinish("custom");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.startReview();
+	const prompt = builder.prompts.at(-1)!;
+	expect(prompt).toStartWith("The loop is finished.");
+	expect(prompt).toContain("the way the user asked for in this conversation");
+	expect(prompt).not.toContain("Original task");
+});
+
 test("multi-commit finish asks for separate atomic commits", async () => {
 	const { session, builder, simplifier } = setup();
 	session.setFinish("pr");

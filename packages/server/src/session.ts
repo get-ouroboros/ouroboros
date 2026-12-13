@@ -93,14 +93,14 @@ const ATOMIC_COMMITS =
 /** Sent by Session.continueTurn to an agent whose chat turn was interrupted. */
 export const CONTINUE_TURN_NOTE = "Your previous turn was interrupted before it finished. Continue from where you left off.";
 
-/** The builder's last turn of a finished loop, by finish mode. */
-export const FINISH_PROMPTS: Record<Finish, string> = {
+/** What the builder does to deliver its changes, by finish mode; custom has its own wording (customSteps). */
+const FINISH_STEPS: Record<Exclude<Finish, "custom">, string> = {
 	multi:
-		"The loop is finished. If this is a git repository with uncommitted changes from this session, commit them " +
+		"If this is a git repository with uncommitted changes from this session, commit them " +
 		ATOMIC_COMMITS +
 		" If the tree is clean or this isn't a git repository, do nothing. Reply with one line per commit you made.",
 	pr:
-		"The loop is finished. Deliver the changes as a pull request. If you already opened a pull request earlier in " +
+		"Deliver the changes as a pull request. If you already opened a pull request earlier in " +
 		"this conversation and it is still open (check with `gh pr view <number or branch> --json state`), update it " +
 		"instead of opening a new one: switch to its branch if you aren't on it, commit there, push, and don't run " +
 		"`gh pr create`; edit its title or body with `gh pr edit` only if they no longer describe the changes. " +
@@ -110,13 +110,33 @@ export const FINISH_PROMPTS: Record<Finish, string> = {
 		" Use a single commit when the changes form one concern. Push the branch with -u and, for a new pull request, " +
 		"open it with `gh pr create` and a clear title and body. Reply with the pull request URL. If a step fails, " +
 		"stop and say which step failed and why.",
-	custom:
-		"The loop is finished. Deliver the changes the way the user's original task (repeated below) asks for, for " +
-		"example a commit, a pull request, or leaving them uncommitted. When committing, stage only " +
-		"changes made in this session, never ones you didn't make. Follow any commit conventions of the repository " +
-		"or user. If the task doesn't say how to deliver the changes, do nothing. Reply with one line saying what you " +
-		"did (with the pull request URL if you opened one). If a step fails, stop and say which step failed and why.",
 };
+
+/** Custom delivery, as the task repeated below the prompt says or, with no task to repeat, as the conversation does. */
+const customSteps = (fromTask: boolean) =>
+	(fromTask
+		? "Deliver the changes the way the user's original task (repeated below) asks for, "
+		: "Deliver the changes the way the user asked for in this conversation, ") +
+	"for example a commit, a pull request, or leaving them uncommitted. When committing, stage only " +
+	"changes made in this session, never ones you didn't make. Follow any commit conventions of the repository " +
+	`or user. If ${fromTask ? "the task doesn't" : "the user didn't"} say how to deliver the changes, do nothing. Reply with one line saying what you ` +
+	"did (with the pull request URL if you opened one). If a step fails, stop and say which step failed and why.";
+
+const LOOP_FINISHED = "The loop is finished.";
+
+/** The opener, then the delivery steps for the finish mode; custom points at the task (fromTask) or the conversation. */
+function finishHead(opener: string, finish: Finish, fromTask: boolean): string {
+	return `${opener} ${finish === "custom" ? customSteps(fromTask) : FINISH_STEPS[finish]}`;
+}
+
+/** The delivery turn's prompt; custom repeats the task below it when there is one. */
+function finishPrompt(opener: string, finish: Finish, task?: string): string {
+	const head = finishHead(opener, finish, !!task);
+	return finish === "custom" && task ? `${head}\n\nOriginal task:\n${task}` : head;
+}
+
+/** The builder's last turn of a finished loop that has a task, by finish mode (custom is followed by that task). */
+export const FINISH_PROMPTS = Object.fromEntries(FINISHES.map((f) => [f, finishHead(LOOP_FINISHED, f, true)])) as Record<Finish, string>;
 
 const FINISH_PHASES: Record<Finish, string> = { multi: "Committing", pr: "Opening the pull request", custom: "Delivering the changes" };
 
@@ -1154,7 +1174,7 @@ export class Session {
 		const b = this.primary;
 		this.emit({ type: "phase", text: FINISH_PHASES[this.finish], role: b });
 		// Custom mode carries the task, since it says how to deliver.
-		const prompt = this.finish === "custom" && task ? `${FINISH_PROMPTS.custom}\n\nOriginal task:\n${task}` : FINISH_PROMPTS[this.finish];
+		const prompt = finishPrompt(LOOP_FINISHED, this.finish, task);
 		this.beginTurn(b);
 		try {
 			// The loop has ended, so there is no Continue loop for this turn: a stopped one gets Continue.
