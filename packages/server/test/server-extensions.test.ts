@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { randomLocalhost, startServer, type ExtensionClient, type ExtensionHandlers } from "../src/server.ts";
+import { formatCsp, randomLocalhost, startServer, type CspDirectives, type ExtensionClient, type ExtensionHandlers } from "../src/server.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Session } from "../src/session.ts";
 import { SessionManager } from "../src/sessions.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
@@ -204,6 +207,41 @@ test("startServer throws on an invalid, duplicate or missing extension name", ()
 	ok.stop();
 });
 
+test("contentSecurityPolicy rewrites the page policy; the default stays without it", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-web-"));
+	writeFileSync(join(dir, "index.html"), "<html><head><title>x</title></head><body></body></html>");
+	try {
+		const plain = launch({}, { webDir: dir });
+		try {
+			const csp = (await get(plain.srv, "/")).headers.get("content-security-policy")!;
+			expect(csp).toStartWith("default-src 'self'; script-src 'self'; ");
+			expect(csp).not.toContain("wasm-unsafe-eval");
+		} finally {
+			plain.srv.stop();
+		}
+		let seen: CspDirectives | undefined;
+		const custom = launch({}, {
+			webDir: dir,
+			contentSecurityPolicy: (d) => ((seen = d), { ...d, "script-src": [...d["script-src"]!, "'wasm-unsafe-eval'"], "upgrade-insecure-requests": [] }),
+		});
+		try {
+			const csp = (await get(custom.srv, "/")).headers.get("content-security-policy")!;
+			expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+			expect(csp).toEndWith("; upgrade-insecure-requests");
+			expect(seen!["connect-src"]!.some((s) => s.startsWith("ws://"))).toBe(true);
+		} finally {
+			custom.srv.stop();
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("formatCsp refuses tokens that would break out of a directive", () => {
+	expect(formatCsp({ "img-src": ["'self'", "data:"] })).toBe("img-src 'self' data:");
+	for (const bad of ["a;b", "a b", "a,b", "a\nb", ""]) expect(() => formatCsp({ "img-src": [bad] })).toThrow(/Invalid Content-Security-Policy/);
+});
+
 test("an extension route refuses another Origin and accepts its own or none", async () => {
 	let calls = 0;
 	const t = launch({ name: "x", onRequest: () => (calls++, new Response("ok")) });
@@ -215,6 +253,26 @@ test("an extension route refuses another Origin and accepts its own or none", as
 		expect(calls).toBe(2);
 	} finally {
 		t.srv.stop();
+	}
+});
+
+test("a bad contentSecurityPolicy answers a generic 500, and missing assets stay 404", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-web-"));
+	writeFileSync(join(dir, "index.html"), "<html><head><title>x</title></head><body></body></html>");
+	try {
+		for (const contentSecurityPolicy of [(d: CspDirectives) => ({ ...d, "img-src": ["bad; value"] }), () => { throw new Error("secret"); }]) {
+			const t = launch({}, { webDir: dir, contentSecurityPolicy });
+			try {
+				const res = await get(t.srv, "/");
+				expect(res.status).toBe(500);
+				expect(await res.text()).toBe("Internal error\n");
+				expect((await get(t.srv, "/assets/missing.js")).status).toBe(404);
+			} finally {
+				t.srv.stop();
+			}
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
 });
 

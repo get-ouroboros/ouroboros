@@ -109,6 +109,39 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** Extensions to add to the server (e.g. the terminal): each is called once, now, and handles the client messages the
 	 *  server doesn't know. */
 	extensions?: ServerExtension[];
+	/** The page's own Content-Security-Policy (index.html, its assets and the other files of the web UI): gets the default
+	 *  policy's directives (a fresh copy per response; `connect-src` names this server's WebSocket origins) and returns
+	 *  the directives to send, e.g. `(d) => ({ ...d, "script-src": [...d["script-src"]!, "'wasm-unsafe-eval'"] })` to let
+	 *  the page compile WebAssembly. A directive with no sources is sent bare (e.g. `upgrade-insecure-requests`). Names
+	 *  and sources containing whitespace, `;` or `,` throw (500). Not applied to /read-image, /event-image or extension
+	 *  routes, which set their own. */
+	contentSecurityPolicy?: (directives: CspDirectives) => CspDirectives;
+}
+
+/** A Content-Security-Policy as directive name -> sources, e.g. { "img-src": ["'self'", "data:"] }. */
+export type CspDirectives = Record<string, string[]>;
+
+/** The default policy of the page: `connect-src` names the WebSocket origins it is served on. */
+function defaultPageCsp(wsOrigins: string[]): CspDirectives {
+	return {
+		"default-src": ["'self'"],
+		"script-src": ["'self'"],
+		"style-src": ["'self'", "'unsafe-inline'"],
+		"img-src": ["'self'", "data:", "blob:"],
+		"connect-src": ["'self'", ...wsOrigins],
+		"frame-ancestors": ["'none'"],
+	};
+}
+
+const CSP_TOKEN = /^[^\s;,]+$/;
+/** A policy's header value; throws on a name or source that would break out of its directive. */
+export function formatCsp(directives: CspDirectives): string {
+	return Object.entries(directives)
+		.map(([name, sources]) => {
+			for (const t of [name, ...sources]) if (!CSP_TOKEN.test(t)) throw new Error(`Invalid Content-Security-Policy token "${t}".`);
+			return [name, ...sources].join(" ");
+		})
+		.join("; ");
 }
 
 /** An extension of the server: called once by startServer with the host, returns its handlers. */
@@ -223,7 +256,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, extensions = [] }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -338,6 +371,10 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		}
 		return c;
 	};
+	const pagePolicy = (wsOrigins: string[]) => {
+		const d = defaultPageCsp(wsOrigins);
+		return formatCsp(contentSecurityPolicy ? contentSecurityPolicy(d) : d);
+	};
 	/** Open sockets; ntfy notifications are only sent while none of them is active (a page in the foreground notifies itself). */
 	const sockets = new Set<Bun.ServerWebSocket<WsData>>();
 	/** Whether a page is active: one of `owner`'s, or any when the session has no owner. */
@@ -417,13 +454,21 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			// The compiled executable serves its embedded copy; nothing else in it is reachable by name.
 			const path = compiled ? compiled.web[file] : webDir && `${webDir}/${file}`;
 			const body = path ? Bun.file(path) : undefined;
+			const found = !!body && (await body.exists());
+			if (!found && file !== "index.html") return new Response("Not found\n", { status: 404 });
+			let policy: string;
+			try {
+				policy = pagePolicy([`ws://${host}`, ...(remoteHost !== undefined ? [`wss://${remoteAuthority(srv.port!)}`] : [])]);
+			} catch {
+				// A bad `contentSecurityPolicy`: a generic error, not Bun's error page.
+				return new Response("Internal error\n", { status: 500 });
+			}
 			const headers = {
-				"Content-Security-Policy": `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://${host}${remoteHost !== undefined ? ` wss://${remoteAuthority(srv.port!)}` : ""}; frame-ancestors 'none'`,
+				"Content-Security-Policy": policy,
 				"Cache-Control": "no-store",
 				"X-Content-Type-Options": "nosniff",
 			};
-			if (!body || !(await body.exists())) {
-				if (file !== "index.html") return new Response("Not found\n", { status: 404 });
+			if (!body || !found) {
 				return new Response("The web UI is not built (or no webDir was given). Build it, then reload.\n", {
 					status: 500,
 					headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
