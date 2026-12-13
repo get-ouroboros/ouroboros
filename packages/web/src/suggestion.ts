@@ -10,19 +10,31 @@ const GUARD_MS = 3000;
 export function suggestionCard(sug: { prompt: string; title?: string }): HTMLElement {
 	const card = el("div", s.suggest);
 	const body = el("div", s.suggestBody, sug.prompt);
+	const more = el("button", s.suggestMore);
+	more.type = "button";
+	more.hidden = true;
 	const sync = () => {
 		const open = body.classList.contains(s.open);
 		const clamped = !open && body.scrollHeight > body.clientHeight + 1;
 		body.classList.toggle(s.clamped, clamped);
 		body.title = clamped ? "Click to expand" : open ? "Click to collapse" : "";
+		more.hidden = !clamped && !open;
+		more.textContent = open ? "Show less" : "Show more";
+		more.setAttribute("aria-expanded", String(open));
 	};
 	// Whether the text is cut off is known only once it has a size; it changes with the width.
 	new ResizeObserver(sync).observe(body);
-	body.addEventListener("click", () => {
+	const toggle = () => {
 		if (!body.classList.contains(s.clamped) && !body.classList.contains(s.open)) return;
 		body.classList.toggle(s.open);
 		sync();
+	};
+	body.addEventListener("click", () => {
+		// Selecting text to copy it is not a click to expand or collapse.
+		if (getSelection()?.toString()) return;
+		toggle();
 	});
+	more.addEventListener("click", toggle);
 	const go = el("button", `${ui.primary} ${s.suggestGo}`, "Chat in a new session");
 	go.type = "button";
 	go.title = "Start a new session and send this prompt";
@@ -40,6 +52,6 @@ export function suggestionCard(sug: { prompt: string; title?: string }): HTMLEle
 	create.addEventListener("click", () => start(true));
 	const row = el("div", s.suggestActions);
 	row.append(go, create);
-	card.append(el("div", s.suggestLabel, sug.title || "Suggested new session"), body, row);
+	card.append(el("div", s.suggestLabel, sug.title || "Suggested new session"), body, more, row);
 	return card;
 }
