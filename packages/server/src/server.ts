@@ -116,6 +116,14 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  and sources containing whitespace, `;` or `,` throw (500). Not applied to /read-image, /event-image or extension
 	 *  routes, which set their own. */
 	contentSecurityPolicy?: (directives: CspDirectives) => CspDirectives;
+	/** The headers of the web UI's responses (index.html, its assets and the other files, and the "not built" error):
+	 *  gets the default headers (a fresh object per response: Content-Security-Policy, already run through
+	 *  `contentSecurityPolicy`, Cache-Control, X-Content-Type-Options and, where the server sets one, Content-Type) and
+	 *  the web file's name (`index.html`, `assets/x.js`, `sw.js`, ...), and returns the headers to send, e.g.
+	 *  `(h) => ({ ...h, "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" })`
+	 *  to make the page cross-origin isolated. Leave a header out of the result to remove it. A throw or an invalid
+	 *  header name or value answers a generic 500. Not applied to /read-image, /event-image, extension routes or 404s. */
+	pageHeaders?: (headers: Record<string, string>, file: string) => Record<string, string>;
 }
 
 /** A Content-Security-Policy as directive name -> sources, e.g. { "img-src": ["'self'", "data:"] }. */
@@ -256,7 +264,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -463,24 +471,28 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				// A bad `contentSecurityPolicy`: a generic error, not Bun's error page.
 				return new Response("Internal error\n", { status: 500 });
 			}
-			const headers = {
+			const defaults = {
 				"Content-Security-Policy": policy,
 				"Cache-Control": "no-store",
 				"X-Content-Type-Options": "nosniff",
 			};
-			if (!body || !found) {
-				return new Response("The web UI is not built (or no webDir was given). Build it, then reload.\n", {
-					status: 500,
-					headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
-				});
-			}
+			// Every response of the web UI goes through `pageHeaders`; a bad result (`Headers` throws) is a generic error.
+			const respond = (content: BodyInit, contentType?: string, status?: number) => {
+				try {
+					const base = { ...defaults, ...(contentType ? { "Content-Type": contentType } : {}) };
+					return new Response(content, { status, headers: new Headers(pageHeaders ? pageHeaders(base, file) : base) });
+				} catch {
+					return new Response("Internal error\n", { status: 500 });
+				}
+			};
+			if (!body || !found) return respond("The web UI is not built (or no webDir was given). Build it, then reload.\n", "text/plain; charset=utf-8", 500);
 			if (file === "index.html" && (appName || authenticate)) {
 				// The page reads its base title from <title> and the heading; the name is injected once, here. With
 				// `authenticate` the page is marked (a meta tag, so no inline script) and needs no token.
 				let html = await body.text();
 				if (appName) html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(appName)}</title>`).replace(/<h1>[^<]*<\/h1>/, `<h1>${escapeHtml(appName)}</h1>`);
 				if (authenticate) html = injectAuthMarker(html);
-				return new Response(html, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+				return respond(html, "text/html; charset=utf-8");
 			}
 			if (file === "manifest.webmanifest") {
 				let text = await body.text();
@@ -491,10 +503,10 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 						// served as is
 					}
 				}
-				return new Response(text, { headers: { ...headers, "Content-Type": "application/manifest+json" } });
+				return respond(text, "application/manifest+json");
 			}
-			if (file === "sw.js") return new Response(body, { headers: { ...headers, "Content-Type": "text/javascript; charset=utf-8" } });
-			return new Response(body, { headers });
+			if (file === "sw.js") return respond(body, "text/javascript; charset=utf-8");
+			return respond(body, file === "index.html" ? "text/html; charset=utf-8" : undefined);
 		},
 		websocket: {
 			data: {} as WsData,

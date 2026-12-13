@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { formatCsp, randomLocalhost, startServer, type CspDirectives, type ExtensionClient, type ExtensionHandlers } from "../src/server.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session } from "../src/session.ts";
@@ -262,6 +262,82 @@ test("a bad contentSecurityPolicy answers a generic 500, and missing assets stay
 	try {
 		for (const contentSecurityPolicy of [(d: CspDirectives) => ({ ...d, "img-src": ["bad; value"] }), () => { throw new Error("secret"); }]) {
 			const t = launch({}, { webDir: dir, contentSecurityPolicy });
+			try {
+				const res = await get(t.srv, "/");
+				expect(res.status).toBe(500);
+				expect(await res.text()).toBe("Internal error\n");
+				expect((await get(t.srv, "/assets/missing.js")).status).toBe(404);
+			} finally {
+				t.srv.stop();
+			}
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("pageHeaders adds, removes and sees the defaults of the page's responses", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-web-"));
+	writeFileSync(join(dir, "index.html"), "<html><head><title>x</title></head><body></body></html>");
+	mkdirSync(join(dir, "assets"));
+	writeFileSync(join(dir, "assets", "a.js"), "export {};");
+	try {
+		const plain = launch({}, { webDir: dir });
+		try {
+			const res = await get(plain.srv, "/");
+			expect(res.headers.get("cross-origin-opener-policy")).toBeNull();
+			expect(res.headers.get("cache-control")).toBe("no-store");
+		} finally {
+			plain.srv.stop();
+		}
+		const seen: { headers: Record<string, string>; file: string }[] = [];
+		const t = launch({}, {
+			webDir: dir,
+			appName: "App",
+			pageHeaders: (h, file) => (seen.push({ headers: { ...h }, file }), { ...h, "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" }),
+		});
+		try {
+			for (const path of ["/", "/assets/a.js"]) {
+				const res = await get(t.srv, path);
+				expect(res.status).toBe(200);
+				expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+				expect(res.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
+				expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+			}
+			expect(seen.map((s) => s.file)).toEqual(["index.html", "assets/a.js"]);
+			expect(seen[0]!.headers["Content-Security-Policy"]).toStartWith("default-src 'self'; ");
+			expect(seen[0]!.headers["Cache-Control"]).toBe("no-store");
+			expect(seen[0]!.headers["Content-Type"]).toBe("text/html; charset=utf-8");
+			expect(seen[1]!.headers["Content-Type"]).toBeUndefined();
+			expect((await get(t.srv, "/assets/missing.js")).status).toBe(404);
+			expect(seen).toHaveLength(2);
+		} finally {
+			t.srv.stop();
+		}
+		const removing = launch({}, { webDir: dir, pageHeaders: (h) => Object.fromEntries(Object.entries(h).filter(([k]) => k !== "Cache-Control")) });
+		try {
+			const res = await get(removing.srv, "/");
+			expect(res.headers.get("cache-control")).toBeNull();
+			expect(res.headers.get("content-security-policy")).not.toBeNull();
+		} finally {
+			removing.srv.stop();
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a bad pageHeaders answers a generic 500, and missing assets stay 404", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "ouro-web-"));
+	writeFileSync(join(dir, "index.html"), "<html><head><title>x</title></head><body></body></html>");
+	try {
+		const bad: ((h: Record<string, string>) => Record<string, string>)[] = [
+			() => { throw new Error("secret"); },
+			(h) => ({ ...h, "Bad Name": "x" }),
+			(h) => ({ ...h, "X-Bad": "a\nb" }),
+		];
+		for (const pageHeaders of bad) {
+			const t = launch({}, { webDir: dir, pageHeaders });
 			try {
 				const res = await get(t.srv, "/");
 				expect(res.status).toBe(500);
