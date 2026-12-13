@@ -28,7 +28,7 @@ import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, qu
 import { isNarration } from "./thinking-kind.ts";
 import { wakeupDelay, wakeupFromInput } from "../wakeup.ts";
 import { formatSeconds } from "@get-ouroboros/ouroboros-protocol/schedule";
-import { type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentCommand, type AgentEvent, type Backend, type BackendOptions, DEFAULTS, type Effort, EFFORTS, type FeedbackInput, type ImageAttachment, type ImplementerSettings, type ModelInfo, OTHER_OPTION, type PermissionRequest, type Question, type QuestionAnswer, relativePath, type Role, type TurnResult, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** Kept here for importers of this module; the policy lives in read-only.ts, shared by every backend. */
 export { isReadOnlyCommand };
@@ -368,6 +368,16 @@ export class ClaudeBackend implements Backend {
 			q.close();
 		}
 		return STATIC_MODELS.map((id) => ({ id, name: id }));
+	}
+
+	/** The agent's skills and custom slash commands (not the CLI's built-in ones); rejects when they can't be listed. */
+	async listCommands(): Promise<AgentCommand[]> {
+		const q = this.idleQuery();
+		try {
+			return (await q.supportedCommands()).filter((c) => !c.builtin).map((c) => ({ name: c.name, description: c.description, ...(c.argumentHint && { argumentHint: c.argumentHint }) }));
+		} finally {
+			q.close();
+		}
 	}
 
 	/** A session whose input stream never sends a message: no paid turn runs. */

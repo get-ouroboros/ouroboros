@@ -1,6 +1,6 @@
 // In-memory Backend for tests. Replies are scripted; "hang" waits until interrupt().
 
-import type { AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ImplementerSettings, ModelInfo, Role, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
+import type { AgentCommand, AgentEvent, Backend, BackendKind, BackendOptions, Effort, ImageAttachment, ImplementerSettings, ModelInfo, Role, TurnResult } from "@get-ouroboros/ouroboros-protocol/types";
 import { parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import type { SessionEvent } from "../src/session.ts";
@@ -67,6 +67,14 @@ export class FakeBackend implements Backend {
 	}
 	/** setModel() starts a new conversation (a hop to another agent). */
 	newConversationOnSetModel = false;
+
+	/** listCommands() result and how often it was asked; undefined leaves the method out like a backend without any. */
+	commandList: AgentCommand[] | undefined;
+	commandCalls = 0;
+	listCommands? = async (): Promise<AgentCommand[]> => {
+		this.commandCalls++;
+		return this.commandList ?? [];
+	};
 
 	async listModels(): Promise<ModelInfo[]> {
 		return [{ id: `${this.kind}-a`, name: "A" }];

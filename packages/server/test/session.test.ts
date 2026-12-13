@@ -884,6 +884,41 @@ test("a role's own fallback chain applies to its configured model only; an expli
 	await other.close();
 });
 
+test("listCommands asks the role's backend once, until the backend is replaced", async () => {
+	const { session, created } = setup();
+	const b = created.find((x) => x.role === "builder")!;
+	b.commandList = [{ name: "simplify", description: "Review changed code" }];
+	expect(await session.listCommands("builder")).toEqual(b.commandList);
+	await session.listCommands("builder");
+	expect(b.commandCalls).toBe(1);
+	await session.setModel("builder", "agy:gemini-4-neon-high");
+	const next = created.findLast((x) => x.role === "builder")!;
+	expect(next).not.toBe(b);
+	next.commandList = [{ name: "other", description: "d", argumentHint: "<x>" }];
+	expect(await session.listCommands("builder")).toEqual(next.commandList);
+});
+
+test("a failed listCommands gives none and is not cached", async () => {
+	const { session, created } = setup();
+	const b = created.find((x) => x.role === "builder")!;
+	let fail = true;
+	b.listCommands = async () => {
+		if (fail) throw new Error("no cli");
+		return [{ name: "simplify", description: "d" }];
+	};
+	expect(await session.listCommands("builder")).toEqual([]);
+	fail = false;
+	expect(await session.listCommands("builder")).toEqual([{ name: "simplify", description: "d" }]);
+});
+
+test("listCommands is empty for a backend without any and rejects an unknown role", async () => {
+	const { session, created } = setup();
+	const b = created.find((x) => x.role === "builder")!;
+	b.listCommands = undefined;
+	expect(await session.listCommands("builder")).toEqual([]);
+	await expect(session.listCommands("nobody" as any)).rejects.toThrow(/Unknown role/);
+});
+
 test("listModels offers agy even when no role runs it, so the builder can switch to it", async () => {
 	const { session, created } = setup();
 	await session.setModel("simplifier", "claude:sonnet");

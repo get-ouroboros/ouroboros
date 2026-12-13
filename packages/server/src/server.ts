@@ -915,6 +915,8 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 			return session.setImplementer({ model: m.model, effort: m.effort });
 		case "listModels":
 			return reply({ type: "models", models: await session.listModels() });
+		case "listCommands":
+			return reply({ type: "commands", role: m.role, commands: await session.listCommands(m.role) });
 		case "permission":
 			return session.answerPermission(String(m.id), m.allow === true);
 		case "setSettings":

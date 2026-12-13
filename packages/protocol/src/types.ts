@@ -216,6 +216,13 @@ export interface ModelInfo {
 	name: string;
 }
 
+/** A slash command the agent itself offers (a skill or custom command), e.g. "simplify" (no leading slash). */
+export interface AgentCommand {
+	name: string;
+	description: string;
+	argumentHint?: string;
+}
+
 export interface PermissionRequest {
 	tool: string;
 	summary: string;
@@ -404,6 +411,8 @@ export interface Backend {
 	readonly role: Role;
 	/** Models selectable on this backend. */
 	listModels(): Promise<ModelInfo[]>;
+	/** Slash commands (skills, custom commands) the agent offers beyond the app's own; absent when it has none. */
+	listCommands?(): Promise<AgentCommand[]>;
 	getModel(): string;
 	/** Takes effect on the next turn; the conversation is kept. */
 	setModel(id: string): Promise<void>;
@@ -497,7 +506,7 @@ export const isValidRounds = (n: unknown): n is number => typeof n === "number" 
 /** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
  *  client: { type: "replay", events: SessionEvent[] } and { type: "state" } of that session on connect, then every
  *  SessionEvent of it live; { type: "feedback", entries, path } to every client on connect and whenever an agent
- *  files feedback (only when the server has a feedback store); { type: "models", id? } and { type: "rejected", message, id? } go only to the sender. Any client
+ *  files feedback (only when the server has a feedback store); { type: "models", id? }, { type: "commands", role, commands, id? } and { type: "rejected", message, id? } go only to the sender. Any client
  *  message may carry a string `id` (a non-string `id` is rejected); every direct reply to it (models, rejected,
  *  sessionCreated excepted: its `id` is the new session's) echoes that id (for messages whose `id` names a target, such as
  *  closeSession or permission, that is the id echoed). */
@@ -567,6 +576,8 @@ export type ClientMessage = { id?: string } & (
 	/** Change the primary agent's implementer subagents' model and/or effort (omitted fields keep their value). */
 	| { type: "setImplementer"; model?: string; effort?: Effort }
 	| { type: "listModels" }
+	/** The agent's own slash commands (skills) for a role; answered with { type: "commands", role, commands }. */
+	| { type: "listCommands"; role: Role }
 	/** Change global settings (saved to settings.json); unknown keys are ignored. */
 	| { type: "setSettings"; settings: Partial<Settings> }
 	| { type: "permission"; id: string; allow: boolean }

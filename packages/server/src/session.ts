@@ -8,7 +8,7 @@ import { parseImages } from "./images.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -294,6 +294,8 @@ export class Session {
 	/** The ids of the not yet withdrawn questions of each open block (those that have one), by block id. Apart from the
 	 *  log like openOutstanding; a block whose set empties (every question withdrawn) is closed. */
 	private openQuestionIds = new Map<string, Set<string>>();
+	/** Each role's agent commands, kept until its backend is replaced. */
+	private commandCache: Partial<Record<Role, AgentCommand[]>> = {};
 	private modelCache: Partial<Record<BackendKind, ModelInfo[]>> = {};
 	private listeners = new Set<(e: SessionEvent) => void>();
 	private log: SessionEvent[] = [];
@@ -655,6 +657,7 @@ export class Session {
 
 	/** fallbacks: false for an explicitly chosen model, which gets no fallback chain. */
 	private make(role: Role, kind: BackendKind, model: string, effort?: Effort, fallbacks = true): Backend {
+		delete this.commandCache[role];
 		const own = this.roleDefs.find((r) => r.id === role)?.fallbacks;
 		// An explicit [] keeps the creator from attaching its own default chain.
 		const fallbackModels = fallbacks ? (own ? [...own] : undefined) : [];
@@ -1743,6 +1746,24 @@ export class Session {
 			}
 		}
 		return { ...this.modelCache };
+	}
+
+	/** The slash commands (skills) the role's agent offers, cached until its backend is replaced; [] for a backend without any or when listing fails (not cached). */
+	async listCommands(role: Role): Promise<AgentCommand[]> {
+		this.assertPane(role);
+		const cached = this.commandCache[role];
+		if (cached) return cached;
+		const backend = this.backends[role]!;
+		let commands: AgentCommand[];
+		try {
+			commands = (await backend.listCommands?.()) ?? [];
+		} catch {
+			// A failed listing may be transient: offer none for now, and try again next time.
+			return [];
+		}
+		// Not cached if the backend was replaced while listing.
+		if (this.backends[role] === backend) this.commandCache[role] = commands;
+		return commands;
 	}
 
 	// --- side chat (/btw) ---
