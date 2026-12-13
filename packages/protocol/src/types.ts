@@ -389,6 +389,17 @@ export interface BackendOptions {
 	 *  wait starts (only if there are any) and again whenever that list changes while the wait is pending; never with an
 	 *  empty list. */
 	waitForPeers?: (sessions: string[], timeoutMs: number, signal: AbortSignal, onPending?: (pending: string[]) => void) => Promise<PeerWaitResult>;
+	/** Sends `message` to another session, once the user approves it. `session` is the id of another live session of
+	 *  the same user, as the peer note lists it; an unknown or own id rejects with a readable Error. Resolves to the
+	 *  text the agent gets as the tool result (also when the user declines). Giving it turns the send_message tool on
+	 *  (Claude builder only). */
+	sendToPeer?: (session: string, message: string) => Promise<string>;
+}
+
+/** Another session, as named in a message it sends or receives: its id and a one-line label (title or task). */
+export interface PeerSender {
+	id: string;
+	label: string;
 }
 
 /** How a BackendOptions.waitForPeers wait ended. Peers are the sessions waited for, as one-line labels: a title or task, with the directory when

@@ -23,7 +23,7 @@ import { CORRECTNESS_CHECK, DESIGN_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
 import { type SessionSuggestion, SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL, suggestHook, suggestServer } from "./suggest-tool.ts";
-import { WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook, waitServer } from "./wait-tool.ts";
+import { MESSAGE_NOTE, MESSAGE_TOOL, messageHook, sessionsServer, WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook } from "./wait-tool.ts";
 import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
 import { isNarration } from "./thinking-kind.ts";
 import { wakeupDelay, wakeupFromInput } from "../wakeup.ts";
@@ -943,12 +943,14 @@ export class ClaudeBackend implements Backend {
 		const bashNote = sandboxed ? SIMPLIFIER_SANDBOX : bash ? SIMPLIFIER_BASH : "";
 		const role = this.opts.side ? SIDE_APPEND : research ? `${RESEARCH_APPEND}${bashNote}${RESEARCH_END}` : readOnly ? `${SIMPLIFIER_ROLE}${bashNote}${SIMPLIFIER_END}` : BUILDER_APPEND;
 		const waitForPeers = limited ? undefined : this.opts.waitForPeers;
+		const sendToPeer = limited ? undefined : this.opts.sendToPeer;
 		const suggestNote = this.opts.side ? SUGGEST_NOTES.side : readOnly ? SUGGEST_NOTES.simplifier : SUGGEST_NOTES.builder;
 		const append = [
 			reviewers ? `${role} ${REVIEWERS_NOTE}` : role,
 			SHELL_FENCE_NOTE,
 			this.questions && QUESTION_NOTE,
 			waitForPeers && WAIT_NOTE,
+			sendToPeer && MESSAGE_NOTE,
 			this.opts.suggestSessions && suggestNote,
 			onFeedback && `${FEEDBACK_NOTE}${listFeedback ? ` ${FEEDBACK_LIST_NOTE}` : ""}`,
 		]
@@ -993,7 +995,7 @@ export class ClaudeBackend implements Backend {
 			options.mcpServers = { [FEEDBACK_SERVER]: feedbackServer((i, id) => this.submitFeedback(i, this.feedbackCallers.subagentOf(i, id, agents)), listFeedback) };
 		}
 		if (this.questions) options.mcpServers = { ...options.mcpServers, [QUESTION_SERVER]: this.questions.server() };
-		if (waitForPeers) options.mcpServers = { ...options.mcpServers, [WAIT_SERVER]: waitServer(waitForPeers, waits, onWaitPending) };
+		if (waitForPeers || sendToPeer) options.mcpServers = { ...options.mcpServers, [WAIT_SERVER]: sessionsServer({ wait: waitForPeers, signal: waits, onPending: onWaitPending, send: sendToPeer }) };
 		if (this.opts.suggestSessions) options.mcpServers = { ...options.mcpServers, [SUGGEST_SERVER]: suggestServer(onSuggest) };
 
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
@@ -1012,6 +1014,7 @@ export class ClaudeBackend implements Backend {
 			preToolUse.push({ matcher: CANCEL_QUESTION_TOOL, hooks: [allowOwnTool] });
 		}
 		if (waitForPeers) preToolUse.push({ matcher: WAIT_TOOL, hooks: [waitHook] });
+		if (sendToPeer) preToolUse.push({ matcher: MESSAGE_TOOL, hooks: [messageHook] });
 		if (this.opts.suggestSessions) preToolUse.push({ matcher: SUGGEST_TOOL, hooks: [suggestHook] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
@@ -1220,6 +1223,7 @@ function toolName(name: string, input: Record<string, unknown>): string {
 	if (name === CANCEL_QUESTION_TOOL) return "Cancel question";
 	if (name === WAIT_TOOL) return WAIT_TOOL_NAME;
 	if (name === SUGGEST_TOOL) return "Suggest session";
+	if (name === MESSAGE_TOOL) return "Message session";
 	return name;
 }
 

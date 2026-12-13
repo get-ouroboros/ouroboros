@@ -1,4 +1,5 @@
-// The wait_for_sessions MCP tool: the builder waits until the sessions whose ids it gives, working in overlapping directories, are idle.
+// The "sessions" MCP server: wait_for_sessions (the builder waits until the sessions whose ids it gives, working in
+// overlapping directories, are idle) and send_message (it messages another session, once the user approves it).
 
 import { createSdkMcpServer, tool, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -7,6 +8,7 @@ import type { BackendOptions, PeerWaitResult } from "@get-ouroboros/ouroboros-pr
 
 export const WAIT_SERVER = "sessions";
 export const WAIT_TOOL = `mcp__${WAIT_SERVER}__wait_for_sessions`;
+export const MESSAGE_TOOL = `mcp__${WAIT_SERVER}__send_message`;
 /** Appended to the system prompt when the tool is on. */
 export const WAIT_NOTE =
 	"Other agent sessions may be working in the same directory; the peer note in your prompt lists them. When you need " +
@@ -74,19 +76,65 @@ export function waitTool(wait: Wait, signal?: AbortSignal, onPending?: OnPending
 	});
 }
 
-/** An in-process MCP server holding the wait tool, never deferred behind tool search. Build one per query. Its call
- *  timeout is just above the longest wait, so the tool's own timeout always answers first. */
-export const waitServer = (wait: Wait, signal?: AbortSignal, onPending?: OnPending) =>
-	createSdkMcpServer({ name: WAIT_SERVER, version: "1.0.0", alwaysLoad: true, timeout: MAX_WAIT_MINUTES * 60_000 + 30_000, tools: [waitTool(wait, signal, onPending)] });
+/** Appended to the system prompt when the send_message tool is on. */
+export const MESSAGE_NOTE =
+	"The other agent sessions listed in the peer note in your prompt can be messaged with the `send_message` tool, to coordinate " +
+	"(ask a question, hand over information, tell them you are done with shared files). The user must approve each message before " +
+	"it is delivered. Don't use it for things the user should decide, and keep each message self-contained: the other session " +
+	"has not seen your conversation. Any reply arrives as a message from that session.";
 
-/** The PreToolUse hook for WAIT_TOOL (register with that matcher): approves the session agent's calls and denies a
- *  subagent's, since a subagent's wait would mark the whole session as waiting while its other agents keep working. */
-export const waitHook: HookCallback = async (h) => ({
-	hookSpecificOutput: (h as { agent_id?: unknown }).agent_id
-		? {
-				hookEventName: "PreToolUse",
-				permissionDecision: "deny",
-				permissionDecisionReason: "Only the session's main agent may wait for other sessions; leave the wait to it.",
-			}
-		: { hookEventName: "PreToolUse", permissionDecision: "allow" },
-});
+const MESSAGE_DESCRIPTION =
+	"Send a message to another ouroboros session, as listed in the peer note, to coordinate with it: ask a question, hand over " +
+	"information, or tell it you are done with shared files. The user must approve each message before it is delivered, and the call " +
+	"returns once they have answered. Don't use it for things the user should decide. Write the message so it is self-contained: " +
+	"the other session has not seen your conversation. Any reply arrives as a message from that session.";
+
+const messageShape = {
+	session: z.string().describe("The id of the session to message, as the peer note lists it (`id: …` in the parentheses)."),
+	message: z.string().describe("The message, self-contained: what you need from the session or what it should know."),
+};
+
+type Send = NonNullable<BackendOptions["sendToPeer"]>;
+
+/** The tool definition. */
+export function messageTool(send: Send) {
+	return tool("send_message", MESSAGE_DESCRIPTION, messageShape, async (args) => {
+		const message = args.message.trim();
+		if (!message) return { content: [{ type: "text", text: "The message is empty." }], isError: true };
+		try {
+			return { content: [{ type: "text", text: await send(args.session.trim(), message) }] };
+		} catch (e) {
+			return { content: [{ type: "text", text: `Could not send the message: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
+		}
+	});
+}
+
+/** An in-process MCP server named WAIT_SERVER ("sessions") holding the session tools that are on: wait_for_sessions
+ *  with `wait` (`signal` and `onPending` as for waitTool), send_message with `send`. Never deferred behind tool search;
+ *  build one per query. Its call timeout is just above the longest wait, so the wait tool's own timeout always answers
+ *  first. */
+export const sessionsServer = (o: { wait?: Wait; signal?: AbortSignal; onPending?: OnPending; send?: Send }) =>
+	createSdkMcpServer({
+		name: WAIT_SERVER,
+		version: "1.0.0",
+		alwaysLoad: true,
+		timeout: MAX_WAIT_MINUTES * 60_000 + 30_000,
+		tools: [...(o.wait ? [waitTool(o.wait, o.signal, o.onPending)] : []), ...(o.send ? [messageTool(o.send)] : [])],
+	});
+
+/** A PreToolUse hook that approves the session agent's calls, so the SDK asks nothing itself, and denies a subagent's
+ *  with `reason`. */
+const mainAgentOnly =
+	(reason: string): HookCallback =>
+	async (h) => ({
+		hookSpecificOutput: (h as { agent_id?: unknown }).agent_id
+			? { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }
+			: { hookEventName: "PreToolUse", permissionDecision: "allow" },
+	});
+
+/** The PreToolUse hook for WAIT_TOOL (register with that matcher): denies a subagent's calls, since a subagent's wait
+ *  would mark the whole session as waiting while its other agents keep working. */
+export const waitHook = mainAgentOnly("Only the session's main agent may wait for other sessions; leave the wait to it.");
+
+/** The PreToolUse hook for MESSAGE_TOOL: the user's approval is asked inside the tool; a subagent's calls are denied. */
+export const messageHook = mainAgentOnly("Only the session's main agent may message other sessions; mention it in your report instead.");

@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PeerSender, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -79,7 +79,7 @@ type SessionEventBody =
 	 *  steer-delivered (injected) or steer-undelivered event will follow once the backend knows its fate. after: sent
 	 *  with /after; it waits for the loop (or the running turn) to end and then goes as a turn of its own. hidden: sent
 	 *  for the agent only; saved with the history, but the page shows no bubble for it. */
-	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; tracked?: boolean; after?: boolean; hidden?: true }
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; tracked?: boolean; after?: boolean; hidden?: true; from?: PeerSender }
 	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
 	/** The user's instructions for the reviewer in a review-only loop (`/review <prompt>`), shown in the reviewer's pane.
@@ -88,6 +88,9 @@ type SessionEventBody =
 	/** A wakeup the role's agent scheduled for itself fired (RoleState.wakeup): text is the prompt it scheduled
 	 *  (the `<<autonomous-loop-dynamic>>` sentinel as sent), reason its reason. Not editable or resendable. */
 	| { type: "user"; role: Role; text: string; source: "wakeup"; reason?: string }
+	/** A message another session's agent sent, which the user approved: text is the message as written (not the prompt
+	 *  the agent got), from the sending session. Starts a turn on an idle role; not editable or resendable. */
+	| { type: "user"; role: Role; text: string; source: "peer"; from: PeerSender }
 	/** Steers the model has received: queued ones handed to the backend (turn is the turn that carries them; they
 	 *  move there in the transcript), or tracked ones it took mid-turn (they stay in place). */
 	| { type: "steer-delivered"; role: Role; ids: string[]; turn?: number }

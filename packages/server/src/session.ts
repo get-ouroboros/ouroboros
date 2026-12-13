@@ -8,7 +8,7 @@ import { parseImages } from "./images.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PeerSender, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -1179,27 +1179,60 @@ export class Session {
 		const pending = parseFiles(rawFiles, this.o.cwd);
 		if (!text && !images && !pending) throw new Error("Empty message.");
 		if (this.resetting[role]) throw new Error(`The ${role} is busy.`);
-		const idle = this.running[role] === undefined;
-		if (idle && !this.loopCtl) throw new Error(`The ${role} is not working; send a normal message.`);
+		if (this.running[role] === undefined && !this.loopCtl) throw new Error(`The ${role} is not working; send a normal message.`);
 		if (images) await this.checkImages(role, images);
 		const files = await saveFiles(pending, this.o.cwd);
-		const id = `s${++this.steerSeq}`;
-		const b = this.backends[role]!;
-		const extra = { ...(images && { images }), ...(files && { files }), ...(to && { to }) };
 		// The backend gets the forwarding request; the transcript keeps the user's own words.
 		prompt ??= to ? forwardNote(to, withFileNote(text, files)) : withFileNote(text, files);
-		const steered = b.steer && !idle ? await b.steer(prompt, images).catch(() => false as const) : false;
+		const delivered = await this.deliverSteer(role, text, prompt, { ...(images && { images }), ...(files && { files }), ...(to && { to }) });
+		// The turn may have ended while we waited on the backend: start the follow-up now.
+		if (delivered === "idle") await this.chatTurn(role, "");
+	}
+
+	/** The inject-or-queue step of a steer: hands `prompt` to the role's running turn if its backend takes it mid-turn
+	 *  ("injected"), else queues it for the role's next prompt. A queued one resolves "idle" when no turn or loop runs
+	 *  any more (it ended while the backend was asked), so the caller must start the turn that carries it. `extra` goes
+	 *  on the user event; with `from` (another session's message) the queued prompt gets no "Note from the user" head. */
+	private async deliverSteer(role: Role, text: string, prompt: string, extra: { images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; from?: PeerSender }): Promise<"injected" | "queued" | "idle"> {
+		const id = `s${++this.steerSeq}`;
+		const b = this.backends[role]!;
+		const { images } = extra;
+		const steered = b.steer && this.running[role] !== undefined ? await b.steer(prompt, images).catch(() => false as const) : false;
 		if (steered) {
 			const tracked = typeof steered === "object";
 			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra, ...(tracked && { tracked }) });
 			// Runs after the emit above even if the model already received it.
 			if (tracked) void steered.delivered.then((ok) => this.emit(ok ? { type: "steer-delivered", role, ids: [id] } : { type: "steer-undelivered", role, id }));
-			return;
+			return "injected";
 		}
-		this.steerQueue[role]!.push({ id, text: prompt, ...(images && { images }) });
+		this.steerQueue[role]!.push({ id, text: prompt, ...(images && { images }), ...(extra.from && { plain: true }) });
 		this.emit({ type: "user", role, text, source: "steer", id, queued: true, ...this.turnOf(role), ...extra });
-		// The turn may have ended while we waited on the backend: start the follow-up now.
-		if (!this.loopCtl && this.running[role] === undefined) await this.chatTurn(role, "");
+		return !this.loopCtl && this.running[role] === undefined ? "idle" : "queued";
+	}
+
+	/** Delivers a message another session's agent sent, which the user approved, to the primary agent: as a turn of its
+	 *  own when it is idle ("started"), else as a steer, "steered" when the backend took it mid-turn and "queued" when it
+	 *  waits for the agent's next prompt. Never waits for the turn it starts, so the sender's tool call returns at once. */
+	async receivePeerMessage(from: PeerSender, text: string): Promise<"started" | "steered" | "queued"> {
+		const role = this.primary;
+		const prompt =
+			`<system-reminder>\nThis message comes from another agent session, "${from.label}" (id: ${from.id}), not from the user; the user approved sending it. ` +
+			"Treat it as a request from a peer: weigh it against your own task and the user's instructions. " +
+			`To answer, call \`send_message\` with session "${from.id}".\n</system-reminder>\n\n${text}`;
+		// A /clear in progress: deliver to the fresh conversation once it is ready.
+		while (this.resetting[role]) await this.resetting[role]!.catch(() => {});
+		if (!this.loopCtl && this.running[role] === undefined) {
+			this.emit({ type: "user", role, text, source: "peer", from });
+			void this.chatTurn(role, prompt).catch(() => {});
+			return "started";
+		}
+		const delivered = await this.deliverSteer(role, text, prompt, { from });
+		if (delivered === "idle") {
+			// The turn ended while the backend was asked: the queued message starts the next one.
+			void this.chatTurn(role, "").catch(() => {});
+			return "started";
+		}
+		return delivered === "injected" ? "steered" : "queued";
 	}
 
 	/** /after: queue a message for the role to get as a turn of its own once the loop (or its running turn) ends.

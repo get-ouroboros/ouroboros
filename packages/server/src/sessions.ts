@@ -4,7 +4,7 @@
 import { newSessionId } from "./persist.ts";
 import type { Session, SessionFork } from "./session.ts";
 import { sep } from "node:path";
-import type { DirListing, PeerWaitResult, SessionSummary } from "@get-ouroboros/ouroboros-protocol/types";
+import type { DirListing, PeerSender, PeerWaitResult, SessionSummary } from "@get-ouroboros/ouroboros-protocol/types";
 import { listDirs, resolveWorkspace } from "./workspace.ts";
 
 /** Who a session belongs to when one server serves several users: an opaque user id. */
@@ -319,6 +319,31 @@ export class SessionManager {
 			if (entry) this.recheckWaits();
 			else this.emit({ type: "changed", id, owner });
 		});
+	}
+
+	/** Delivers `text` from session `fromId`'s agent to session `toId`'s, once `approve` (asked with the receiver and the
+	 *  text) says yes. The target must be another live session of the same user, in any directory; otherwise this throws
+	 *  an Error listing the candidates, without asking. Resolves to the text the sender's agent gets, also when declined. */
+	async sendMessage(fromId: string, toId: string, text: string, approve: (to: PeerSender, text: string) => Promise<boolean>): Promise<string> {
+		const self = this.entries.get(fromId);
+		if (!self) throw new Error("This session is closed.");
+		const candidates = this.all().filter((e) => e.id !== fromId && e.owner === self.owner);
+		const key = toId.trim();
+		const target = candidates.find((e) => e.id === key);
+		if (!target) {
+			const list = candidates.length ? `Other sessions: ${candidates.map((e) => peerLabel(e.session, self.session.cwd, undefined, e.id)).join(", ")}.` : "There are no other sessions.";
+			throw new Error(`No other session with id "${toId}". ${list}`);
+		}
+		const label = peerLabel(target.session, self.session.cwd);
+		if (!(await approve({ id: target.id, label }, text))) return "The user declined to send the message; it was not delivered. Don't send it again unless the user asks.";
+		if (this.entries.get(target.id) !== target) throw new Error(`The session "${label}" was closed before the message could be delivered.`);
+		const outcome = await target.session.receivePeerMessage({ id: fromId, label: peerLabel(self.session, target.session.cwd) }, text);
+		const how = {
+			started: `Delivered to ${label}; it was idle and has started a turn on it.`,
+			steered: `Delivered to ${label} during its running turn.`,
+			queued: `Delivered to ${label}; it is busy and will see it at its next step.`,
+		}[outcome];
+		return `${how} Any reply arrives as a message from that session.`;
 	}
 
 	/** The ids in `ids` (trimmed, deduped), which must belong to other sessions in directories overlapping `cwd` (busy
