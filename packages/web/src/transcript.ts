@@ -3,6 +3,7 @@
 import { type AgentEvent, type FileRef, formatBytes, LOOP_SENTINEL, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, turnOk, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
+import { confirmKeys } from "./confirmKeys.ts";
 import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl, type Taken } from "./attachments.ts";
 import { type AgentCard, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
@@ -1100,6 +1101,8 @@ function openResend(role: Role, text: string, attachments: Taken, actions: HTMLE
 }
 
 const ANSWERS_HEAD = "Answers to your outstanding question";
+/** Cmd+Enter (Ctrl+Enter off the Mac) in an answer sends the outstanding-question answers. */
+const SEND_KEYS = confirmKeys(navigator.platform);
 /** Non-primary roles (the reviewer) the user just answered: their reply to the answers gets a "Send to builder" button. */
 const answered = new Set<Role>();
 /** Each pending permission card's turn, if that turn was open when it asked; a turn leaves `openTurns` at its
@@ -1176,6 +1179,16 @@ function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string
 	const actions = box.appendChild(el("div", css.permActions));
 	const submit = actions.appendChild(el("button", ui.primary, "Send answers"));
 	submit.type = "submit";
+	submit.title = `Send answers (${SEND_KEYS.okHint})`;
+	submit.setAttribute("aria-keyshortcuts", SEND_KEYS.okKeys);
+	// Plain Enter adds a line to the answer; the shortcut sends the form (its auto-repeat is swallowed, not sent twice).
+	box.onkeydown = (ev) => {
+		if (!(ev.target instanceof HTMLTextAreaElement)) return;
+		const k = SEND_KEYS.keyDown(ev);
+		if (k !== "ok" && k !== "ignore") return;
+		ev.preventDefault();
+		if (k === "ok" && !submit.disabled) box.requestSubmit(submit);
+	};
 	const dismiss = actions.appendChild(el("button", ui.ghost, "Dismiss"));
 	dismiss.type = "button";
 	dismiss.title = "Close these questions without answering";
