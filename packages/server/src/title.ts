@@ -16,12 +16,25 @@ const MAX_TITLE = 60;
 /** Images past this many are left out: the first few are enough to tell what the task is about. */
 const MAX_IMAGES = 3;
 
-/** Tidy a model reply into a title: first line, no wrapping quotes or trailing period, capped. */
+/** Tidy a model reply into a title: first non-empty line, no wrapping quotes or trailing period, capped.
+ *  The model sometimes echoes the <task> framing (or wraps the reply in <title>): those tags go first, so a reply of
+ *  "<task>\nFix the thing\n</task>" gives "Fix the thing", not "<task>". */
 export function cleanTitle(raw: string): string | undefined {
-	let t = raw.trim().split("\n", 1)[0]!.trim();
-	t = t.replace(/^(title:\s*)/i, "").replace(/^["'`“‘*]+|["'`”’*]+$/g, "").replace(/[.\s]+$/, "").trim();
+	let t = raw.split("\n").map(unwrapTags).find(Boolean) ?? "";
+	t = unwrapTags(t.replace(/^(title:\s*)/i, "")).replace(/^["'`“‘*]+|["'`”’*]+$/g, "").replace(/[.\s]+$/, "").trim();
 	if (t.length > MAX_TITLE) t = `${t.slice(0, MAX_TITLE - 1).trimEnd()}…`;
 	return t || undefined;
+}
+
+/** The line without <task>/<title> tags at its start or end; tags mid-line (a title about a <title> tag) stay. */
+function unwrapTags(line: string): string {
+	let prev: string;
+	let t = line.trim();
+	do {
+		prev = t;
+		t = t.replace(/^<\/?(?:task|title)>/i, "").replace(/<\/?(?:task|title)>$/i, "").trim();
+	} while (t !== prev);
+	return t;
 }
 
 export interface TitleOptions {
