@@ -123,3 +123,25 @@ test("an edit that changes a fixed model or effort is refused before anything is
 	await session.edit("root", one.mid, "ONE", undefined, { spec: "claude:opus", effort: "high" });
 	expect(backend.rewinds).toEqual(["0"]);
 });
+
+test("setFixed fixes and lifts a role's model and effort on a live session", async () => {
+	const { session } = setup({ roles: [{ id: "root", label: "Root", spec: "claude:opus", effort: "high" }] });
+	let states = 0;
+	session.subscribe((e) => void (e.type === "state" && states++));
+	session.setFixed("root", { model: true, effort: true, reason: "Plan." });
+	expect(states).toBe(1);
+	expect(session.snapshot().roles.root!.fixed).toEqual({ model: true, effort: true, reason: "Plan." });
+	await rejects(session.setModel("root", "claude:sonnet"), /Plan\./);
+	await rejects(session.setEffort("root", "low"), /Plan\./);
+	await rejects(session.chat("root", "hi", undefined, { spec: "claude:sonnet" }), /Plan\./);
+	session.setFixed("root", { model: true, effort: true, reason: "Plan." });
+	expect(states).toBe(1);
+	session.setFixed("root", undefined);
+	expect(states).toBe(2);
+	expect(session.snapshot().roles.root!.fixed).toBeUndefined();
+	await session.setModel("root", "claude:sonnet");
+	const after = states;
+	session.setFixed("root", undefined);
+	expect(states).toBe(after);
+	expect(() => session.setFixed("nope", { model: true })).toThrow();
+});

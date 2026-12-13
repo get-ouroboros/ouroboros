@@ -1945,6 +1945,18 @@ export class Session {
 		if (enabled !== !was || (!enabled && was?.reason !== reason)) this.emitState();
 	}
 
+	/** Changes the role's fixed model and/or effort while the session lives (RoleOption.fixed): `undefined` lifts it.
+	 *  The refusals and RoleState.fixed follow at once; the model and effort the role runs are left as they are. */
+	setFixed(role: Role, fixed: FixedRole | undefined): void {
+		this.assertPane(role);
+		const cfg = this.config(role);
+		const was = cfg.fixed;
+		if (!!was === !!fixed && was?.model === fixed?.model && was?.effort === fixed?.effort && was?.reason === fixed?.reason) return;
+		if (fixed) cfg.fixed = { ...fixed };
+		else delete cfg.fixed;
+		this.emitState();
+	}
+
 	/** Closes the role's side chat, if open, and disposes of its backend. */
 	async btwClose(role: Role): Promise<void> {
 		this.assertPane(role);
