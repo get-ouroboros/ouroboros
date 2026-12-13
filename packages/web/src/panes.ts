@@ -10,6 +10,7 @@ import { flash, isOnline, send, sessionId } from "./connection.ts";
 import { dropPendingDraft } from "./newSessionDraft.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
+import { appendToLog } from "./logFoot.ts";
 import type { ToolData } from "./transcript.ts";
 import { agyBaseOf, buildModelRows, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
 import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
@@ -2143,7 +2144,7 @@ async function runCommand<R extends { type: string; error?: string }>(
 	const said = el("div", `${tr.userWrap} ${tr.msg}`);
 	said.append(el("div", tr.user, command));
 	const note = el("div", tr.notice, pending);
-	log.append(said, note);
+	appendToLog(log, said, note);
 	try {
 		const reply = await request<R>(msg, { timeoutMs });
 		return { note, reply, error: reply.error, rejected: false };

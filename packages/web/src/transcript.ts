@@ -6,6 +6,7 @@ import { confirmDialog } from "./confirm.ts";
 import { confirmKeys } from "./confirmKeys.ts";
 import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl, type Taken } from "./attachments.ts";
+import { appendToLog, isQueued, lastAboveQueued, setQueued } from "./logFoot.ts";
 import { type AgentCard, type Pane, panes, resendForm, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
 import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
 import { modelEffortLabel } from "./modelName.ts";
@@ -85,7 +86,7 @@ function touched() {
 onStreamFrame(touched);
 
 function append<T extends Element>(role: Role, node: T): T {
-	panes[role].log.append(enter(node));
+	appendToLog(panes[role].log, enter(node));
 	touched();
 	return node;
 }
@@ -97,7 +98,7 @@ function settingNote(role: Role | undefined, setting: string, text: string) {
 	for (const r of role ? [role] : paneRoles()) {
 		const log = panes[r]?.log;
 		if (!log?.querySelector(`.${css.user}, .${css.turn}`)) continue;
-		for (let n = log.lastElementChild; n instanceof HTMLElement && n.dataset.setting; n = n.previousElementSibling) {
+		for (let n = lastAboveQueued(log); n instanceof HTMLElement && n.dataset.setting; n = n.previousElementSibling) {
 			if (n.dataset.setting === setting) {
 				n.remove();
 				break;
@@ -1350,7 +1351,7 @@ function steerStatus(wrap: HTMLElement, e: Extract<UserEvent, { source: "steer" 
 	if (!e.queued && e.tracked) wrap.appendChild(statusLine()).append(el("span", null, "Sending\u2026"));
 	if (e.queued) {
 		const meta = wrap.appendChild(statusLine());
-		wrap.classList.add(css.queued);
+		setQueued(wrap, true);
 		meta.append(el("span", null, e.after ? "Queued for after the loop or turn finishes" : "Queued for when this turn ends"));
 		if (!e.after) {
 			const now = meta.appendChild(el("button", css.sendNow, "Send now"));
@@ -1387,8 +1388,18 @@ function placeSteer(role: Role, turn: number | undefined, node: HTMLElement) {
 		t.box.append(node);
 		t.block = null;
 		t.kind = "steer";
-	} else panes[role].log.append(node);
+	} else appendToLog(panes[role].log, node);
 	touched();
+}
+
+/** Glide a node from where it was (`from`, its rect before it moved) to where it is now. */
+function glide(node: HTMLElement, from: DOMRect) {
+	if (replaying || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+	const to = node.getBoundingClientRect();
+	const dx = from.left - to.left;
+	const dy = from.top - to.top;
+	if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+	node.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
 }
 
 function steerDelivered(role: Role, ids: string[], turn: number | undefined) {
@@ -1398,9 +1409,16 @@ function steerDelivered(role: Role, ids: string[], turn: number | undefined) {
 		// One taken mid-turn already sits where it was sent. A queued one goes with a later turn: move it to the
 		// point it was actually sent. One for a subagent stays in its window (unless that window was unknown and it
 		// fell back to the main transcript).
-		if (wrap.classList.contains(css.queued)) {
-			if (!wrap.dataset.to || !panes[role].subagents.has(wrap.dataset.to)) placeSteer(role, turn, wrap);
-			wrap.classList.remove(css.queued);
+		// A queued one waited at the foot of the log; it glides up to where it was delivered.
+		if (isQueued(wrap)) {
+			const from = wrap.getBoundingClientRect();
+			setQueued(wrap, false);
+			if (!wrap.dataset.to || !panes[role].subagents.has(wrap.dataset.to)) {
+				// Moving it would replay its fade-in if that is still running.
+				wrap.classList.remove(css.enter);
+				placeSteer(role, turn, wrap);
+				glide(wrap, from);
+			}
 		}
 		wrap.querySelector(":scope > [data-steer-status]")?.replaceChildren(el("span", null, "Delivered"));
 	}
@@ -1410,6 +1428,17 @@ function steerCancelled(role: Role, id: string, label = "Cancelled") {
 	const wrap = document.getElementById(`steer-${role}-${id}`);
 	if (!wrap) return;
 	wrap.classList.add(css.cancelled);
+	// No longer pinned at the foot of the log: it moves up above any steers still queued, and later output goes under it.
+	if (isQueued(wrap)) {
+		setQueued(wrap, false);
+		const log = panes[role].log;
+		if (wrap.parentElement === log) {
+			const from = wrap.getBoundingClientRect();
+			wrap.classList.remove(css.enter);
+			appendToLog(log, wrap);
+			glide(wrap, from);
+		}
+	}
 	wrap.querySelector(":scope > [data-steer-status]")?.replaceChildren(el("span", null, label));
 }
 
@@ -1574,6 +1603,11 @@ export function renderEvent(e: SessionEvent): void {
 				const node = enter(userMessage(e));
 				const sub = e.to && panes[e.role].subagents.get(e.to.id);
 				if (sub) placeIn(sub, node);
+				// Queued, it waits at the foot of the log (later output goes above it) until it is delivered.
+				else if (e.queued) {
+					panes[e.role].log.append(node);
+					touched();
+				}
 				else placeSteer(e.role, e.turn, node);
 			}
 			else if (e.source === "question") {
