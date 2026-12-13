@@ -2,7 +2,6 @@
 // server (it keeps running while the panel is hidden and across reloads); this is just a view onto it through xterm.
 
 import type { TerminalClientMessage, TerminalMessage } from "../protocol.ts";
-import type { Terminal } from "@xterm/xterm";
 import type { TerminalView } from "./view.ts";
 import { flash } from "@get-ouroboros/ouroboros-web/src/connection.ts";
 import { $, el, ensureShell, icon, ui } from "@get-ouroboros/ouroboros-web/src/dom.ts";
@@ -29,7 +28,6 @@ let panel: HTMLElement;
 let host: HTMLElement;
 let cwdLabel: HTMLElement;
 let toggle: HTMLButtonElement;
-let term: Terminal | undefined;
 let view: TerminalView | undefined;
 /** The xterm modules load on first open, keeping them out of the page's initial load. */
 let loading: Promise<void> | undefined;
@@ -58,11 +56,12 @@ function renderOverlay(rebuild = true) {
 	const { pending } = echo.view(isOnline());
 	if (rebuild) overlay.replaceChildren(...[...pending].map((ch) => el("span", null, ch)));
 	updateIndicator();
-	if (!pending || !term) {
+	if (!pending || !view) {
 		overlay.hidden = true;
 		return;
 	}
 	screen ??= host.querySelector<HTMLElement>(".xterm-screen");
+	const term = view.terminal;
 	const b = term.buffer.active;
 	const row = b.baseY + b.cursorY - b.viewportY;
 	if (!screen || b.type !== "normal" || row < 0 || row >= term.rows || !screen.clientWidth) {
@@ -96,7 +95,7 @@ function updateIndicator() {
 function typed(data: string) {
 	const { send: out } = echo.input(data, {
 		online: isOnline(),
-		normalBuffer: term?.buffer.active.type === "normal",
+		normalBuffer: view?.terminal.buffer.active.type === "normal",
 		open: isOpen,
 		session: sessionId,
 		now: performance.now(),
@@ -107,7 +106,7 @@ function typed(data: string) {
 }
 
 function sendSize() {
-	if (term && isOnline()) send({ type: "termResize", cols: term.cols, rows: term.rows });
+	if (view && isOnline()) send({ type: "termResize", cols: view.cols, rows: view.rows });
 }
 
 /** Creates the xterm view (once) inside the panel. */
@@ -135,7 +134,6 @@ function ensureTerm(): Promise<void> {
 		x.onRender(() => renderOverlay(false));
 		x.onScroll(() => renderOverlay(false));
 		x.onCursorMove(() => renderOverlay(false));
-		term = x;
 		view = v;
 	})();
 	// A failed load (e.g. the server restarting) is retried on the next open.
@@ -172,10 +170,10 @@ function waitAttach() {
 
 /** Asks the server to attach this client to the shell (starting one if needed), sized to the fitted panel. */
 function attach() {
-	if (!term || !view || !isOpen || !isOnline()) return;
+	if (!view || !isOpen || !isOnline()) return;
 	view.resize();
 	waitAttach();
-	send({ type: "termOpen", cols: term.cols, rows: term.rows });
+	send({ type: "termOpen", cols: view.cols, rows: view.rows });
 }
 
 async function setOpen(open: boolean, focus = true) {
@@ -205,7 +203,7 @@ async function setOpen(open: boolean, focus = true) {
 	if (!isOpen) return;
 	updateIndicator();
 	attach();
-	if (focus) term!.focus();
+	if (focus) view!.focus();
 }
 
 /** Pastes a command into the terminal (opening the panel first, and waiting for the shell) and, if `submit`, presses Enter. */
@@ -217,10 +215,10 @@ export async function runInTerminal(command: string, submit = true) {
 		await wait;
 		if (wait === attached) break;
 	}
-	if (!isOpen || !term) return;
-	term.paste(command);
+	if (!isOpen || !view) return;
+	view.terminal.paste(command);
 	if (submit) typed("\r");
-	term.focus();
+	view.focus();
 }
 
 /** Drag the top edge to resize; arrow keys on the focused handle too. */
@@ -268,7 +266,7 @@ export function initTerminal(opts: { onShow: () => boolean }) {
 	// Over a page that hides the terminal, the toggle shows it (open) rather than closing it unseen.
 	const toggleOpen = () => {
 		if (!opts.onShow()) void setOpen(!isOpen);
-		else if (isOpen) term?.focus();
+		else if (isOpen) view?.focus();
 		else void setOpen(true);
 	};
 	const stored = Number(localStorage.getItem(HEIGHT_KEY));
@@ -294,10 +292,10 @@ export function initTerminal(opts: { onShow: () => boolean }) {
 	restart.setAttribute("aria-label", "Restart the shell");
 	restart.append(icon("loop"));
 	restart.addEventListener("click", () => {
-		if (!term || !isOnline()) return;
+		if (!view || !isOnline()) return;
 		waitAttach();
-		send({ type: "termRestart", cols: term.cols, rows: term.rows });
-		term.focus();
+		send({ type: "termRestart", cols: view.cols, rows: view.rows });
+		view.focus();
 	});
 	const close = el("button", `${ui.ghost} ${s.action}`);
 	close.type = "button";
@@ -374,7 +372,8 @@ export function handleTerminalMessage(m: TerminalMessage) {
 		if (isOpen) void setOpen(false, panel.contains(document.activeElement));
 		return;
 	}
-	if (!term) return;
+	if (!view) return;
+	const term = view.terminal;
 	if (m.reset) {
 		term.reset();
 		replay.reset();
@@ -391,7 +390,7 @@ export function handleTerminalMessage(m: TerminalMessage) {
 		renderOverlay(commit());
 		if (!awaitingOutput) return;
 		clearTimeout(quietTimer);
-		if (term?.modes.bracketedPasteMode) attachDone();
+		if (term.modes.bracketedPasteMode) attachDone();
 		else quietTimer = setTimeout(attachDone, STARTUP_QUIET);
 	});
 }
