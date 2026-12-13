@@ -12,3 +12,15 @@ export const isToggleKey = (ev: Keys) =>
 
 /** Cmd+K: clears the screen and scrollback. */
 export const isClearKey = (ev: Keys) => isCmdKey(ev, "k");
+
+/**
+ * Option+Left / Option+Right (Alt elsewhere): the bytes that move the shell's cursor by a word, as Terminal.app and
+ * iTerm2 send them. xterm.js 6 sends ESC [1;3D / ESC [1;3C, which neither zsh nor bash binds by default; ESC b and
+ * ESC f are backward-word and forward-word in both (and in any readline or emacs-style prompt). Undefined otherwise.
+ */
+export const wordMoveKey = (ev: Keys): string | undefined => {
+	if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.isComposing) return undefined;
+	if (ev.key === "ArrowLeft") return "\x1bb";
+	if (ev.key === "ArrowRight") return "\x1bf";
+	return undefined;
+};

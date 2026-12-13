@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isClearKey, isToggleKey } from "../../src/web/terminalKeys.ts";
+import { isClearKey, isToggleKey, wordMoveKey } from "../../src/web/terminalKeys.ts";
 
 type Mods = Partial<Record<"metaKey" | "altKey" | "shiftKey" | "ctrlKey" | "isComposing", boolean>>;
 const press = (key: string, code: string, mods: Mods = {}) => ({ key, code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });
@@ -48,5 +48,19 @@ describe("isClearKey", () => {
 		expect(isClearKey(press("k", "KeyK", { ctrlKey: true }))).toBe(false);
 		expect(isClearKey(press("k", "KeyK", { metaKey: true, shiftKey: true }))).toBe(false);
 		expect(isClearKey(press("j", "KeyJ", { metaKey: true }))).toBe(false);
+	});
+});
+
+describe("wordMoveKey", () => {
+	test("Option+Left/Right send backward-word and forward-word", () => {
+		expect(wordMoveKey(press("ArrowLeft", "ArrowLeft", { altKey: true }))).toBe("\x1bb");
+		expect(wordMoveKey(press("ArrowRight", "ArrowRight", { altKey: true }))).toBe("\x1bf");
+	});
+
+	test("plain arrows and other modifier combinations are left to xterm", () => {
+		expect(wordMoveKey(press("ArrowLeft", "ArrowLeft"))).toBeUndefined();
+		for (const mods of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }]) expect(wordMoveKey(press("ArrowLeft", "ArrowLeft", { altKey: true, ...mods }))).toBeUndefined();
+		expect(wordMoveKey(press("ArrowUp", "ArrowUp", { altKey: true }))).toBeUndefined();
+		expect(wordMoveKey(press("b", "KeyB", { altKey: true }))).toBeUndefined();
 	});
 });

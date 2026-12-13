@@ -12,7 +12,7 @@ import { pref, storageKey } from "@get-ouroboros/ouroboros-web/src/store.ts";
 import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
 import { ReplayGate } from "./replayGate.ts";
 import s from "./terminal.module.css";
-import { isClearKey, isToggleKey } from "./terminalKeys.ts";
+import { isClearKey, isToggleKey, wordMoveKey } from "./terminalKeys.ts";
 
 /** The web package types `send` for its own client messages; the terminal's are this package's. */
 const send = (m: TerminalClientMessage) => sendMessage(m as never);
@@ -178,6 +178,15 @@ function ensureTerm(): Promise<void> {
 					// Scrolled up before the clear, xterm would otherwise stop following new output.
 					x.scrollToBottom();
 				}
+				return false;
+			}
+			// Option+Left/Right move the shell's cursor by a word (see wordMoveKey). In a full-screen program (vim, less)
+			// xterm's own ESC [1;3D / ESC [1;3C goes through, which those programs read as Alt+arrow.
+			const word = wordMoveKey(ev);
+			if (word !== undefined && x.buffer.active.type === "normal") {
+				ev.preventDefault();
+				// Sent as user input so it takes the onData path (replay gate, local echo).
+				if (ev.type === "keydown") x.input(word, true);
 				return false;
 			}
 			return true;
