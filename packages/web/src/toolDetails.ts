@@ -118,6 +118,9 @@ function agentListBlocks(list: AgentList, input: unknown): HTMLElement[] {
 /** What a manage_task result says: a kill confirmation, or a status report whose fields vary by agy version. */
 export type ManageTaskResult =
 	| { kind: "cancelled"; taskId: string }
+	| { kind: "not-running"; taskId: string; status: string }
+	| { kind: "input-sent"; taskId: string }
+	| { kind: "list"; tasks: { taskId: string; summary?: string; description?: string; startTime?: string }[] }
 	| {
 			kind: "status";
 			taskId?: string;
@@ -131,6 +134,8 @@ export type ManageTaskResult =
 			log?: string;
 			/** N of a leading "<truncated N lines>" marker. */
 			truncated?: number;
+			/** The trailing "Last progress: …" line's text, e.g. "0s ago". */
+			lastProgress?: string;
 	  };
 
 function decodePath(u: string): string {
@@ -148,6 +153,26 @@ export function parseManageTask(output: string | undefined): ManageTaskResult | 
 	const text = output.replace(/\r\n?/g, "\n");
 	const kill = /^\s*Task "([^"]+)" (?:cancelled|canceled)\.?\s*$/.exec(text);
 	if (kill) return { kind: "cancelled", taskId: kill[1]! };
+	const idle = /^\s*Task "([^"]+)" is not running \(status: ([^)]*)\); nothing to kill\.?\s*$/.exec(text);
+	if (idle) return { kind: "not-running", taskId: idle[1]!, status: idle[2]!.trim().toUpperCase() };
+	const sent = /^\s*Input sent to task "([^"]+)"\.?\s*$/.exec(text);
+	if (sent) return { kind: "input-sent", taskId: sent[1]! };
+	if (/^\s*No background tasks are currently running\.?\s*$/.test(text)) return { kind: "list", tasks: [] };
+	const listed = /^\s*You have \d+ background task\(s\) currently running:\s*\n(\[[\s\S]*\])\s*$/.exec(text);
+	if (listed) {
+		try {
+			const arr: unknown = JSON.parse(listed[1]!);
+			if (!Array.isArray(arr)) return undefined;
+			const tasks: Extract<ManageTaskResult, { kind: "list" }>["tasks"] = [];
+			for (const t of arr) {
+				if (!isObj(t) || typeof t.taskId !== "string") return undefined;
+				tasks.push({ taskId: t.taskId, summary: str(t.toolSummary), description: str(t.description), startTime: str(t.startTime) });
+			}
+			return { kind: "list", tasks };
+		} catch {
+			return undefined;
+		}
+	}
 	const res: Extract<ManageTaskResult, { kind: "status" }> = { kind: "status" };
 	const lines = text.split("\n");
 	let i = 0;
@@ -160,6 +185,11 @@ export function parseManageTask(output: string | undefined): ManageTaskResult | 
 			if (m) {
 				res.truncated = Number(m[1]);
 				log = log.slice(m[0].length);
+			}
+			const lp = /(?:^|\n)\n*Last progress: ([^\n]*)\s*$/.exec(log);
+			if (lp) {
+				res.lastProgress = lp[1]!.trim();
+				log = log.slice(0, lp.index);
 			}
 			if (log.trim()) res.log = log.replace(/\n+$/, "");
 			i = lines.length;
@@ -207,23 +237,46 @@ function manageTaskBlocks(input: unknown, output: string | undefined, failed: bo
 	const res = failed ? undefined : parseManageTask(output);
 	const inp = isObj(input) ? input : {};
 	const action = str(inp.Action) ?? str(inp.action);
-	const taskId = str(inp.TaskId) ?? str(inp.taskId) ?? res?.taskId;
+	const taskId = str(inp.TaskId) ?? str(inp.taskId) ?? (res && res.kind !== "list" ? res.taskId : undefined);
 	const out: HTMLElement[] = [];
-	if (action) out.push(block("Action", action.toLowerCase() === "kill" ? "Stop" : action.toLowerCase() === "status" ? "Check status" : action));
+	const label: Record<string, string> = { kill: "Stop", status: "Check status", list: "List tasks", send_input: "Send input" };
+	if (action) out.push(block("Action", label[action.toLowerCase()] ?? action));
 	if (taskId) {
 		const b = block("Task", shortRef(taskId));
 		(b.lastElementChild as HTMLElement).title = taskId;
 		out.push(b);
 	}
+	const sent = str(inp.Input);
+	if (sent !== undefined) out.push(block("Input", sent));
 	if (failed) {
 		if (output) out.push(block("Error", output, "err"));
 	} else if (!res) {
 		if (output) out.push(block("Output", output));
 	} else if (res.kind === "cancelled") {
 		out.push(statusBlock(toneChip("Cancelled", "idle")));
+	} else if (res.kind === "not-running") {
+		out.push(statusBlock(toneChip(res.status.toLowerCase(), manageTaskTone(res.status)), "Nothing to stop: it had already ended"));
+	} else if (res.kind === "input-sent") {
+		out.push(statusBlock(toneChip("Sent", "ok")));
+	} else if (res.kind === "list") {
+		const box = el("div");
+		const head = el("div", s.label, "Tasks");
+		head.append(el("span", s.chip, String(res.tasks.length)));
+		const rows = el("div", `${s.pre} ${s.agentRows}`);
+		for (const t of res.tasks) {
+			const line = el("div", s.agentRow);
+			const ref = el("span", s.agentMuted, shortRef(t.taskId));
+			ref.title = t.taskId;
+			line.append(el("span", s.agentName, t.summary || t.description || shortRef(t.taskId)), ref);
+			if (t.startTime) line.append(el("span", s.agentMuted, t.startTime));
+			rows.append(line);
+		}
+		if (!res.tasks.length) rows.append(el("div", s.agentMuted, "none running"));
+		box.append(head, rows);
+		out.push(box);
 	} else {
 		const chip = res.status ? toneChip(res.status.toLowerCase(), manageTaskTone(res.status)) : undefined;
-		const when = res.completedAt ? `Completed ${res.completedAt}` : res.createdAt ? `Created ${res.createdAt}` : undefined;
+		const when = res.completedAt ? `Completed ${res.completedAt}` : res.createdAt ? `Created ${res.createdAt}` : res.lastProgress ? `Last progress ${res.lastProgress}` : undefined;
 		if (chip || when) out.push(statusBlock(chip, when));
 		if (res.logPath) out.push(block("Log file", res.logPath));
 		if (res.log || res.truncated) {
