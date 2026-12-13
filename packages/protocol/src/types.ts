@@ -528,6 +528,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "handOver" }
 	/** Continue the last stopped loop from the step it was interrupted at. */
 	| { type: "continueLoop" }
+	/** Run the delivery stage now: one builder turn that delivers the changes per the finish setting. */
+	| { type: "ship" }
 	/** Continue the role's interrupted chat turn (see RoleState.canContinue). */
 	| { type: "continueTurn"; role: Role }
 	| { type: "setModel"; role: Role; spec: string }

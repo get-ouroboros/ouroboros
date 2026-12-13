@@ -796,6 +796,8 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 			return session.stopTask(m.role, String(m.taskId ?? ""), typeof m.message === "string" ? m.message : undefined);
 		case "continueLoop":
 			return session.continueLoop();
+		case "ship":
+			return session.ship();
 		case "continueTurn":
 			return session.continueTurn(m.role);
 		case "setModel":

@@ -7,7 +7,7 @@ import { parseImages } from "./images.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -123,6 +123,7 @@ const customSteps = (fromTask: boolean) =>
 	"did (with the pull request URL if you opened one). If a step fails, stop and say which step failed and why.";
 
 const LOOP_FINISHED = "The loop is finished.";
+const SHIP_NOW = "The user asked you to deliver your changes now.";
 
 /** The opener, then the delivery steps for the finish mode; custom points at the task (fromTask) or the conversation. */
 function finishHead(opener: string, finish: Finish, fromTask: boolean): string {
@@ -388,7 +389,7 @@ export class Session {
 		if (!this.features.loop) throw new Error("The loop is turned off for this session.");
 	}
 
-	/** A loop command (/review, Continue loop) can start: not in research mode, the loop feature on, nothing running. */
+	/** A loop command (/review, Continue loop, /ship) can start: not in research mode, the loop feature on, nothing running. */
 	private assertLoopReady() {
 		if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
 		this.assertLoop();
@@ -849,7 +850,10 @@ export class Session {
 			this.assertIdle(role);
 		}
 		this.emitChat(role, text, images, files, undefined, with_?.hidden);
-		if (tag) return this.chatTurn(role, tagPrompt(tag.push, tag.name));
+		if (tag) {
+			await this.chatTurn(role, tagPrompt(tag.push, tag.name));
+			return;
+		}
 		if (role === this.primary && !with_?.hidden) this.requestTitle(text);
 		await this.chatTurn(role, withFileNote(text, files), images);
 	}
@@ -864,7 +868,8 @@ export class Session {
 		this.emit({ type: "user", role, text, source: "chat", ...(hidden && { hidden: true as const }), ...(images && { images }), ...(files && { files }), ...editable });
 	}
 
-	private async chatTurn(role: Role, text: string, images?: ImageAttachment[]): Promise<void> {
+	/** Returns the turn's stop reason ("error" when it threw). */
+	private async chatTurn(role: Role, text: string, images?: ImageAttachment[]): Promise<string> {
 		this.beginTurn(role);
 		let stopReason = "error";
 		try {
@@ -885,6 +890,7 @@ export class Session {
 		}
 		this.flushQuestions();
 		await this.flushAfter(role, stopReason === "cancelled");
+		return stopReason;
 	}
 
 	/** Emit the questions agents queued, one event per pane, once no loop and no turn is running. */
@@ -1157,7 +1163,10 @@ export class Session {
 		this.assertPane(role);
 		if (this.loopCtl) throw new Error("A loop is running; queued messages go with the role's next loop prompt.");
 		if (!this.steerQueue[role]!.length) throw new Error("Nothing is waiting to be sent.");
-		if (this.running[role] === undefined) return this.chatTurn(role, "");
+		if (this.running[role] === undefined) {
+			await this.chatTurn(role, "");
+			return;
+		}
 		this.sendNowPending[role] = true;
 		await this.backends[role]!.interrupt();
 	}
@@ -1273,6 +1282,22 @@ export class Session {
 		if (!it) throw new Error("There is no stopped loop to continue.");
 		this.emit({ type: "info", role: this.primary, text: "Continuing the stopped loop." });
 		await this.runLoop({ task: it.task, reviewFocus: it.reviewFocus, resume: it.resume });
+	}
+
+	/** Run the delivery stage now (/ship): the builder turn a finished loop ends with, as a plain chat turn, without
+	 *  any review rounds. Custom mode delivers as the conversation asks: the last loop's task may since have been
+	 *  followed by other instructions, and it is in the conversation anyway. */
+	async ship(): Promise<void> {
+		this.assertLoopReady();
+		const b = this.primary;
+		this.emit({ type: "phase", text: FINISH_PHASES[this.finish], role: b });
+		const stopReason = await this.chatTurn(b, finishPrompt(SHIP_NOW, this.finish));
+		// Delivered: continuing a stopped loop now would review what is already shipped. A delivery that was stopped,
+		// failed or hit a limit keeps it.
+		if (turnOk(stopReason)) {
+			this.interrupted = undefined;
+			this.emitState();
+		}
 	}
 
 	/** Pick up a chat turn that was stopped (or cut off by a server restart): the agent gets a note and carries on. */

@@ -44,6 +44,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done; /review <prompt> also gives the reviewer instructions", arg: true },
+	{ name: "/ship", hint: "Deliver the changes now as the finish setting says (commits or a pull request), without more review rounds", available: hasLoop },
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined },
 	{ name: "/yolo", hint: "Toggle YOLO for this chat: agents run tools without asking for permission", status: yoloStatus },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true },
@@ -497,17 +498,31 @@ function createPane(role: Role) {
 				send({ type: "setFinish", finish });
 				return flash(`Loops finish with: ${FINISH_LABELS[finish]}.`);
 			}
+			// /review and /ship run on the primary's work in a loop-capable session: flashes why not (silent offline).
+			const loopCommandReady = (name: string): boolean => {
+				let why: string | undefined;
+				if (role !== primaryRole()) why = `${name} works in the ${primaryRole()}'s composer only.`;
+				else if (store.state?.research) why = "Research mode is on: send /research to turn it off first.";
+				else if (!hasLoop()) why = "This session has no loop.";
+				else if (!isOnline()) return false;
+				else if (store.state?.busy) why = "Wait for the current turn to finish.";
+				if (why) flash(why);
+				return !why;
+			};
 			const reviewCmd = /^\/review(?:\s+([\s\S]*))?$/.exec(text);
 			if (reviewCmd) {
-				if (role !== primaryRole()) return flash(`/review works in the ${primaryRole()}'s composer only.`);
-				if (store.state?.research) return flash("Research mode is on: send /research to turn it off first.");
-				if (!hasLoop()) return flash("This session has no loop.");
-				if (!isOnline()) return;
-				if (store.state?.busy) return flash("Wait for the current turn to finish.");
+				if (!loopCommandReady("/review")) return;
 				if (store.state?.rounds === 0) return flash("Review rounds is set to 0; raise it before running /review.");
 				p.input.value = "";
 				const focus = reviewCmd[1]?.trim();
 				return send(focus ? { type: "loop", review: focus } : { type: "loop" });
+			}
+			// "/ship": the delivery stage a finished loop ends with, on demand.
+			if (/^\/ship(\s|$)/.test(text)) {
+				if (text !== "/ship") return flash("Usage: /ship");
+				if (!loopCommandReady("/ship")) return;
+				p.input.value = "";
+				return send({ type: "ship" });
 			}
 			// "/research": toggle research mode; "/research <question>" turns it on and asks.
 			const researchCmd = /^\/research(?:\s+([\s\S]*))?$/.exec(text);
