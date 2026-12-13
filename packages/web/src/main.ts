@@ -11,6 +11,7 @@ import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
 import { dropPendingCommands, resetCommands, setRoleCommands, syncCommandKinds } from "./agentCommands.ts";
+import { pruneDismissedSuggestions } from "./dismissedSuggestions.ts";
 import { bindDrafts, restoreDrafts, seedDraft, syncDrafts } from "./drafts.ts";
 import { bindLeaveSettings, type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
@@ -23,7 +24,7 @@ import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
 import { createTaskTitle } from "./taskTitle.ts";
 import { renderUpdate } from "./update.ts";
 import { badgeLabel } from "./updateText.ts";
-import { clearPane, renderEvent, setReplaying } from "./transcript.ts";
+import { clearPane, renderEvent, setReplaying, setShownSession } from "./transcript.ts";
 
 /** `animateTitle` is false for the state that follows a session's history, so its title appears without typing. */
 function renderState(animateTitle = true) {
@@ -138,6 +139,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			// A reconnect to the same session keeps its windows on the page, and the server resends them: rebuild from the history.
 			detachBtw();
 			pendingBtw = { sid: m.sessionId, events: m.btw ?? [] };
+			setShownSession(m.sessionId);
 			// The server sends the state right after the history; replay once the panes for it exist.
 			pendingReplay = m.events;
 			break;
@@ -194,6 +196,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "sessions":
 			syncDrafts(m.sessions.map((x) => x.id));
+			pruneDismissedSuggestions(m.sessions.map((x) => x.id));
 			notifySessions(m.sessions);
 			store.busySessions = m.sessions.filter((x) => x.busy).length;
 			renderSessions(m.sessions, m.root, m.folders);

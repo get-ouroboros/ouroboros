@@ -1,13 +1,14 @@
 // The "Chat in a new session" card shown where the agent suggests continuing in a fresh session.
 
-import { el, ui } from "./dom.ts";
+import { el, icon, ui } from "./dom.ts";
 import { newSessionHere } from "./sidebar.ts";
 import s from "./suggestion.module.css";
 
 /** How long the button stays disabled after a request went out, against a double click. */
 const GUARD_MS = 3000;
 
-export function suggestionCard(sug: { prompt: string; title?: string }): HTMLElement {
+/** The card. Its dismiss button removes it, after calling `onDismiss` (to remember the dismissal, say). */
+export function suggestionCard(sug: { prompt: string; title?: string }, onDismiss?: () => void): HTMLElement {
 	const card = el("div", s.suggest);
 	const body = el("div", s.suggestBody, sug.prompt);
 	const more = el("button", s.suggestMore);
@@ -52,6 +53,18 @@ export function suggestionCard(sug: { prompt: string; title?: string }): HTMLEle
 	create.addEventListener("click", () => start(true));
 	const row = el("div", s.suggestActions);
 	row.append(go, create);
-	card.append(el("div", s.suggestLabel, sug.title || "Suggested new session"), body, more, row);
+	const head = el("div", s.suggestHead);
+	head.append(el("div", s.suggestLabel, sug.title || "Suggested new session"));
+	const x = el("button", `${ui.ghost} ${ui.round} ${s.suggestDismiss}`);
+	x.type = "button";
+	x.title = "Dismiss";
+	x.setAttribute("aria-label", "Dismiss suggestion");
+	x.append(icon("cross"));
+	x.addEventListener("click", () => {
+		onDismiss?.();
+		card.remove();
+	});
+	head.append(x);
+	card.append(head, body, more, row);
 	return card;
 }

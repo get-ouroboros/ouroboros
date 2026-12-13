@@ -12,6 +12,7 @@ import { modelEffortLabel } from "./modelName.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
+import { dismissSuggestion, isSuggestionDismissed, suggestionKey } from "./dismissedSuggestions.ts";
 import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
 import { agentGroup } from "./agentGroups.ts";
@@ -45,6 +46,13 @@ const noSuggestions: Intercept = (text) => {
 	if (bare && NO_SUGGESTIONS.startsWith(bare) && text.length < 40) return "hold";
 	return undefined;
 };
+
+/** The session the transcript shows, as the server's replay names it: the URL has none when the server picked the
+ *  default session. */
+let shownSession: string | undefined;
+export function setShownSession(id: string | undefined) {
+	shownSession = id;
+}
 
 /** True while history is replayed: no reveal or entrance animations. */
 let replaying = false;
@@ -1609,8 +1617,12 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
 			else if (a.type === "suggestion") {
+				// A card the user dismissed stays gone when the transcript is replayed.
+				const sid = shownSession ?? sessionId;
+				const key = suggestionKey(e.role, e.turn, a.prompt);
+				if (isSuggestionDismissed(sid, key)) break;
 				const t = turnBox(e.role, e.turn);
-				t.box.append(enter(suggestionCard(a)));
+				t.box.append(enter(suggestionCard(a, () => dismissSuggestion(sid, key))));
 				t.kind = "suggestion";
 				touched();
 			}
