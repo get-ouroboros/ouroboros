@@ -43,10 +43,10 @@ export interface TerminalView {
 	readonly rows: number;
 	/** Writes program output; `callback` runs once xterm has parsed it (writes are asynchronous). */
 	write(data: string | Uint8Array, callback?: () => void): void;
-	/** Fits the grid to the container now; a no-op while the container has no size. */
+	/** Fits the grid to the container now; a no-op while the container has no size (or no resolved px size) and after dispose. */
 	resize(): void;
 	focus(): void;
-	/** Clears the screen and scrollback, keeping the prompt line (what Cmd+K does). */
+	/** Clears the screen and scrollback, keeping the prompt line (what Cmd+K does); a no-op after dispose. */
 	clear(): void;
 	/** Disposes xterm, stops watching the container and the colour scheme. Idempotent; leaves the container free of xterm's DOM. */
 	dispose(): void;
@@ -96,6 +96,9 @@ export function terminalTheme(): { fontFamily: string; theme: ITheme } {
 	};
 }
 
+/** A computed length that is a positive px value (not "0px", "auto" or an unresolved "100%"). */
+const px = (v: string) => v.endsWith("px") && Number.parseFloat(v) > 0;
+
 /** Mounts a terminal in `container`. Several views on one page are independent: all state is per view. */
 export function createTerminalView(container: HTMLElement, options: TerminalViewOptions = {}): TerminalView {
 	const { onData, onBinary, onResize, passKey, fontSize = 13, scrollback = 5000, cursorBlink = true, readOnly = false, shouldFit } = options;
@@ -113,12 +116,7 @@ export function createTerminalView(container: HTMLElement, options: TerminalView
 		// (vim, less): that would wipe its screen behind its back. clear() fires onScroll, which hosts may listen to.
 		if (isClearKey(ev)) {
 			ev.preventDefault();
-			if (ev.type === "keydown" && x.buffer.active.type === "normal") {
-				x.clearSelection();
-				x.clear();
-				// Scrolled up before the clear, xterm would otherwise stop following new output.
-				x.scrollToBottom();
-			}
+			if (ev.type === "keydown" && x.buffer.active.type === "normal") clear();
 			return false;
 		}
 		// Option+Left/Right move the shell's cursor by a word (see wordMoveKey). In a full-screen program (vim, less)
@@ -135,8 +133,25 @@ export function createTerminalView(container: HTMLElement, options: TerminalView
 	if (onData) x.onData(onData);
 	if (onBinary) x.onBinary(onBinary);
 	if (onResize) x.onResize(({ cols, rows }) => onResize({ cols, rows }));
-	const observer = new ResizeObserver(() => {
-		if (shouldFit?.() ?? true) f.fit();
+	let disposed = false;
+	// The fit addon floors at 2x1 and parses the container's computed width/height as px: a collapsed container, or an
+	// unresolved one ("auto", "100%" under a display:none ancestor), would shrink the grid and tell the program so.
+	const fit = () => {
+		if (disposed) return;
+		const cs = getComputedStyle(container);
+		if (px(cs.width) && px(cs.height)) f.fit();
+	};
+	const clear = () => {
+		if (disposed) return;
+		x.clearSelection();
+		x.clear();
+		// Scrolled up before the clear, xterm would otherwise stop following new output.
+		x.scrollToBottom();
+	};
+	const observer = new ResizeObserver((entries) => {
+		// A px-sized container inside a display:none ancestor reports a 0x0 box but keeps its computed size.
+		if (entries.some((e) => !e.contentRect.width || !e.contentRect.height)) return;
+		if (shouldFit?.() ?? true) fit();
 	});
 	observer.observe(container);
 	const scheme = matchMedia("(prefers-color-scheme: dark)");
@@ -145,7 +160,6 @@ export function createTerminalView(container: HTMLElement, options: TerminalView
 	};
 	scheme.addEventListener("change", onScheme);
 
-	let disposed = false;
 	return {
 		terminal: x,
 		element: container,
@@ -156,15 +170,9 @@ export function createTerminalView(container: HTMLElement, options: TerminalView
 			return x.rows;
 		},
 		write: (data, callback) => x.write(data, callback),
-		resize: () => {
-			if (!disposed) f.fit();
-		},
+		resize: fit,
 		focus: () => x.focus(),
-		clear: () => {
-			x.clearSelection();
-			x.clear();
-			x.scrollToBottom();
-		},
+		clear,
 		dispose: () => {
 			if (disposed) return;
 			disposed = true;

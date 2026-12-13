@@ -16,7 +16,7 @@ let schemeListeners = new Set<() => void>();
 class FakeResizeObserver {
 	targets = new Set<Element>();
 	connected = true;
-	constructor(private cb: () => void) {
+	constructor(private cb: (entries: { target: Element; contentRect: { width: number; height: number } }[]) => void) {
 		observers.push(this);
 	}
 	observe(el: Element) {
@@ -29,8 +29,9 @@ class FakeResizeObserver {
 		this.connected = false;
 		this.targets.clear();
 	}
-	fire() {
-		if (this.connected) this.cb();
+	/** Reports each target with a `width`x`height` content box (0x0: hidden or collapsed). */
+	fire(width = 800, height = 400) {
+		if (this.connected) this.cb([...this.targets].map((target) => ({ target, contentRect: { width, height } })));
 	}
 }
 
@@ -71,8 +72,8 @@ function sizeCells(v: { terminal: import("@xterm/xterm").Terminal }) {
 
 const written = (v: { write(d: string | Uint8Array, cb?: () => void): void }, data: string | Uint8Array) => new Promise<void>((r) => v.write(data, r));
 const line = (v: { terminal: import("@xterm/xterm").Terminal }, y: number) => v.terminal.buffer.active.getLine(y)?.translateToString(true);
-const key = (v: { terminal: import("@xterm/xterm").Terminal }, init: KeyboardEventInit & { keyCode?: number }) => {
-	const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+const key = (v: { terminal: import("@xterm/xterm").Terminal }, init: KeyboardEventInit & { keyCode?: number }, type = "keydown") => {
+	const ev = new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
 	if (init.keyCode !== undefined) Object.defineProperty(ev, "keyCode", { value: init.keyCode });
 	v.terminal.textarea!.dispatchEvent(ev);
 	return ev;
@@ -160,6 +161,30 @@ describe("createTerminalView", () => {
 		v.dispose();
 	});
 
+	test("a collapsed or hidden container keeps the grid size instead of shrinking it to 2x1", () => {
+		observers = [];
+		const sizes: { cols: number; rows: number }[] = [];
+		const c = mount();
+		const v = createTerminalView(c, { onResize: (s) => sizes.push(s) });
+		sizeCells(v);
+		v.resize();
+		expect(sizes).toEqual([{ cols: 78, rows: 20 }]);
+		// Inside a display:none ancestor: the observer reports 0x0 while the computed px size stays.
+		c.style.width = "400px";
+		observers[0]!.fire(0, 0);
+		// Collapsed to zero, or sized in % that doesn't resolve: neither the observer nor resize() fits.
+		c.style.width = "0px";
+		c.style.height = "0px";
+		observers[0]!.fire();
+		v.resize();
+		c.style.width = "100%";
+		c.style.height = "300px";
+		v.resize();
+		expect(sizes).toEqual([{ cols: 78, rows: 20 }]);
+		expect([v.cols, v.rows]).toEqual([78, 20]);
+		v.dispose();
+	});
+
 	test("passKey leaves keys to the page: xterm doesn't take them", () => {
 		const got: string[] = [];
 		const passed: string[] = [];
@@ -203,6 +228,13 @@ describe("createTerminalView", () => {
 		key(v, { key: "k", code: "KeyK", metaKey: true, keyCode: 75 });
 		expect(line(v, 0)).toBe("full screen");
 		v.dispose();
+		const n = createTerminalView(mount());
+		await written(n, Array.from({ length: 40 }, (_, i) => `l${i}`).join("\r\n"));
+		const up = key(n, { key: "k", code: "KeyK", metaKey: true, keyCode: 75 }, "keyup");
+		expect(up.defaultPrevented).toBe(true);
+		expect(n.terminal.buffer.active.length).toBe(40);
+		expect(line(n, 0)).toBe("l0");
+		n.dispose();
 	});
 
 	test("clear() does what Cmd+K does", async () => {
@@ -249,6 +281,7 @@ describe("createTerminalView", () => {
 		expect(c.querySelector(".xterm")).toBeNull();
 		expect(c.children).toHaveLength(0);
 		expect(() => v.resize()).not.toThrow();
+		expect(() => v.clear()).not.toThrow();
 	});
 
 	test("two views side by side are independent", async () => {
