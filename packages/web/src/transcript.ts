@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, turnOk, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
+import { type AgentEvent, type FileRef, formatBytes, LOOP_SENTINEL, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, turnOk, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
 import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
@@ -1252,7 +1252,19 @@ function timeLabel(ts: number | undefined): HTMLElement | undefined {
 	return t;
 }
 
+/** The agent's own scheduled prompt, as a quiet, non-editable note: a header, the prompt and the reason. */
+function wakeupMessage(e: Extract<UserEvent, { source: "wakeup" }>): HTMLElement {
+	const wrap = el("div", `${css.wakeupNote} ${css.msg}`);
+	const head = wrap.appendChild(el("div", css.wakeupHead, "\u23F0 Scheduled wakeup"));
+	const when = timeLabel(e.ts);
+	if (when) head.append(when);
+	wrap.append(el("div", css.wakeupPrompt, e.text.trim() === LOOP_SENTINEL ? "Continue the loop" : e.text));
+	if (e.reason) wrap.append(el("div", css.wakeupReason, e.reason));
+	return wrap;
+}
+
 function userMessage(e: UserEvent): HTMLElement {
+	if (e.source === "wakeup") return wakeupMessage(e);
 	const shots = "images" in e ? e.images : undefined;
 	const images = shots?.length ? imageThumbs(shots, css.userImages, "Attached image") : undefined;
 	const refs = "files" in e ? e.files : undefined;

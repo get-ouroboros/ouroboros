@@ -21,7 +21,7 @@ import { confirmDialog } from "./confirm.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
 import { bannerAlone, paneLogChanged, registerPaneLog } from "./paneBanner.ts";
-import type { StopControls } from "./tasks.ts";
+import { type StopControls, wakeupState } from "./tasks.ts";
 
 /** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far
  *  (lowercased; `raw` as typed); one that has to fetch them returns what it has and calls `refresh` once they arrive. */
@@ -1181,6 +1181,7 @@ export function renderPanes() {
 		p.root.hidden = !r;
 		p.root.querySelector('[data-q="name"]')!.textContent = roleLabel(role);
 		p.tab.lastElementChild!.textContent = roleLabel(role);
+		wakeupState(p, r?.wakeup);
 		if (!r) continue;
 		const busy = r.turn != null;
 		const starting = p.busy.hidden && busy;

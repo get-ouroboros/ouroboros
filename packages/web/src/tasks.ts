@@ -4,7 +4,7 @@
 // Subagents are not listed here: they are always in the sessions sidebar (see transcript.ts), and the stop controls
 // of their windows' title bars are made here.
 
-import type { BackgroundTask, Role } from "@get-ouroboros/ouroboros-protocol";
+import { type BackgroundTask, countdownText, type Role, type Wakeup } from "@get-ouroboros/ouroboros-protocol";
 import { send } from "./connection.ts";
 import { copyButton, el } from "./dom.ts";
 import css from "./tasks.module.css";
@@ -209,6 +209,7 @@ export function clearTasks(p: TaskPane) {
 	const s = strips.get(p.role);
 	if (s) emptyStrip(s);
 	cards.delete(p.role);
+	wakeupState(p, undefined);
 }
 
 function render(s: Strip) {
@@ -298,11 +299,64 @@ function elapsed(t: BackgroundTask): string {
 	return t.status === "running" ? text : `${statusText(t)} · ${text}`;
 }
 
-/** Ticks the elapsed time of running tasks once a second, only while there are any. */
+/** A role's pending-wakeup row (a ScheduleWakeup of the agent): a countdown, the reason and a cancel button. */
+interface WakeupRow {
+	root: HTMLElement;
+	label: HTMLElement;
+	reason: HTMLElement;
+	cancel: HTMLButtonElement;
+	at: number;
+}
+
+const wakeups = new Map<Role, WakeupRow>();
+
+const wakeupLabel = (at: number) => {
+	const left = at - Date.now();
+	return left <= 0 ? "Wakes up now" : countdownText(left, "Wakes up in");
+};
+
+/** Shows, updates or removes the role's pending wakeup row, per its state (call on every state event). */
+export function wakeupState(p: TaskPane, wakeup: Wakeup | undefined) {
+	let w = wakeups.get(p.role);
+	if (!wakeup) {
+		w?.root.remove();
+		wakeups.delete(p.role);
+		return syncTicker();
+	}
+	if (!w || !w.root.isConnected) {
+		const root = el("div", css.wakeup);
+		root.setAttribute("role", "status");
+		const label = root.appendChild(el("span", css.wakeupLabel));
+		const reason = root.appendChild(el("span", css.desc));
+		const cancel = root.appendChild(el("button", css.stop, "\u00d7"));
+		cancel.type = "button";
+		cancel.setAttribute("aria-label", "Cancel scheduled wakeup");
+		cancel.title = "Cancel the scheduled wakeup";
+		cancel.addEventListener("click", () => {
+			cancel.disabled = true;
+			send({ type: "cancelWakeup", role: p.role });
+		});
+		p.busy.before(root);
+		w = { root, label, reason, cancel, at: wakeup.at };
+		wakeups.set(p.role, w);
+	}
+	w.at = wakeup.at;
+	w.cancel.disabled = false;
+	w.label.textContent = wakeupLabel(wakeup.at);
+	w.label.title = `Wakes up at ${new Date(wakeup.at).toLocaleString()}`;
+	w.root.title = w.label.title;
+	w.reason.textContent = wakeup.reason ?? "";
+	w.reason.title = wakeup.reason ?? "";
+	w.reason.hidden = !wakeup.reason;
+	syncTicker();
+}
+
+/** Ticks the elapsed time of running tasks and the wakeup countdowns once a second, only while there are any. */
 function syncTicker() {
-	const live = [...strips.values()].some((s) => s.tasks.size > 0);
+	const live = wakeups.size > 0 || [...strips.values()].some((s) => s.tasks.size > 0);
 	if (live && !ticker)
 		ticker = setInterval(() => {
+			for (const w of wakeups.values()) w.label.textContent = wakeupLabel(w.at);
 			for (const s of strips.values())
 				for (const [id, t] of s.tasks)
 					if (t.status === "running") {

@@ -91,7 +91,7 @@ mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession
 // CSS modules are file paths under bun test; make each class name its own key.
 mock.module("../src/tasks.module.css", () => ({ default: new Proxy({}, { get: (_t, k) => String(k) }) }));
 mock.module("../src/controls.module.css", () => ({ default: new Proxy({}, { get: (_t, k) => String(k) }) }));
-const { clearTasks, endTasks, removeTask, taskEvent } = await import("../src/tasks.ts");
+const { clearTasks, endTasks, removeTask, taskEvent, wakeupState } = await import("../src/tasks.ts");
 
 let n = 0;
 function makePane() {
@@ -335,5 +335,48 @@ describe("a finished shell task's summary", () => {
 		const c = card({ command: "ls", summary: '"ls"' });
 		expect(c.querySelector(".summary")).toBeNull();
 		expect(c.querySelector(".empty")!.textContent).toBe("Completed; no output.");
+	});
+});
+
+const wk = (p: ReturnType<typeof makePane>) => p.top.children.find((c) => c.className === "wakeup");
+
+describe("pending wakeup row", () => {
+	afterEach(() => {
+		for (const p of panes) wakeupState(p, undefined);
+	});
+
+	test("appears with a countdown and reason, updates in place and disappears", () => {
+		const p = mk();
+		wakeupState(p, { at: Date.now() + 725_000, prompt: "go", reason: "waiting for CI" });
+		const row = wk(p)!;
+		expect(row.textContent).toContain("Wakes up in 12:0");
+		expect(row.textContent).toContain("waiting for CI");
+		expect(row.querySelector(".desc")!.title).toBe("waiting for CI");
+		wakeupState(p, { at: Date.now() + 60_000, prompt: "go" });
+		expect(wk(p)).toBe(row);
+		expect(row.textContent).toContain("Wakes up in 1:00");
+		expect(row.textContent).not.toContain("waiting for CI");
+		wakeupState(p, undefined);
+		expect(wk(p)).toBeUndefined();
+	});
+
+	test("stays at now once the time has passed", () => {
+		const p = mk();
+		wakeupState(p, { at: Date.now() - 5000, prompt: "go" });
+		expect(wk(p)!.textContent).toContain("Wakes up now");
+	});
+
+	test("clearTasks removes the row (a session switch to one without the role)", () => {
+		const p = mk();
+		wakeupState(p, { at: Date.now() + 60_000, prompt: "go" });
+		clearTasks(p);
+		expect(wk(p)).toBeUndefined();
+	});
+
+	test("the cancel button sends cancelWakeup", () => {
+		const p = mk();
+		wakeupState(p, { at: Date.now() + 60_000, prompt: "go" });
+		wk(p)!.querySelector(".stop")!.click();
+		expect(sent).toEqual([{ type: "cancelWakeup", role: p.role }]);
 	});
 });

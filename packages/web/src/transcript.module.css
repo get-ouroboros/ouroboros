@@ -379,3 +379,9 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 /* the time of a message or turn end: quiet, with the actions row or the turn-end line */
 .time { padding: 0 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .msgActions .time { align-self: center; }
+
+/* a wakeup the agent scheduled for itself: a muted note, not a user bubble */
+.wakeupNote { align-self: center; max-width: 85%; margin: 6px 0; padding: 6px 12px; border-left: 2px solid var(--line-strong); color: var(--text-soft); font-size: 13px; }
+.wakeupHead { color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: baseline; }
+.wakeupPrompt { margin-top: 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wakeupReason { margin-top: 2px; color: var(--muted); font-size: 12px; }

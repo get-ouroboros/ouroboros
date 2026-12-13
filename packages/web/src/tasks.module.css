@@ -41,3 +41,10 @@
 @media (prefers-reduced-motion: reduce) {
 	.task[data-status="running"] .dot { animation: none; }
 }
+/* a pending wakeup of the agent (ScheduleWakeup): one row above the composer */
+.wakeup { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 8px; margin: 0 auto 6px; max-width: calc(44rem - 40px); width: calc(100% - 40px); box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font-size: 13px; }
+.wakeup[hidden] { display: none; }
+.wakeupLabel { flex: none; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.wakeupLabel::before { content: "\23F0\FE0E  "; }
+.wakeup .desc { color: var(--muted); font-size: 12px; }
+.wakeup .desc[hidden] { display: none; }
