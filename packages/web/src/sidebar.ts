@@ -66,25 +66,51 @@ function closeMenu(refocus = false) {
 	openMenu = null;
 }
 
-/**
- * The row's "⋯" button and its dropdown: Copy session ID, and Close session (see `closeSession`).
- */
-function sessionMenu(session: SessionSummary, name: string): HTMLElement {
+/** A "⋯" button (styled `triggerClass`) with its dropdown, which focuses its first item on open. Returns the wrapper and the
+ *  menu, for the caller to fill with `menuItem`s. */
+function menuShell(label: string, triggerClass: string): { wrap: HTMLElement; menu: HTMLElement } {
 	const wrap = el("div", s.menuWrap);
-	const trigger = wrap.appendChild(el("button", `${ui.ghost} ${s.rowAction}`));
+	const trigger = wrap.appendChild(el("button", `${ui.ghost} ${triggerClass}`));
 	trigger.type = "button";
 	trigger.title = "More";
-	trigger.setAttribute("aria-label", `More actions for ${name}`);
+	trigger.setAttribute("aria-label", label);
 	trigger.setAttribute("aria-haspopup", "menu");
 	trigger.setAttribute("aria-expanded", "false");
 	trigger.append(icon("more"));
 	const menu = wrap.appendChild(el("div", s.menu));
 	menu.setAttribute("role", "menu");
 	menu.hidden = true;
-	const copy = menu.appendChild(el("button", s.menuItem));
-	copy.type = "button";
-	copy.setAttribute("role", "menuitem");
-	copy.append(icon("copy"), el("span", null, "Copy session ID"));
+	trigger.addEventListener("click", () => {
+		const wasOpen = openMenu?.menu === menu;
+		closeMenu();
+		if (wasOpen) return;
+		menu.hidden = false;
+		trigger.setAttribute("aria-expanded", "true");
+		openMenu = { trigger, menu };
+		menu.querySelector<HTMLElement>(`.${s.menuItem}`)?.focus();
+	});
+	menu.addEventListener("keydown", (e) => {
+		if (e.key !== "Escape") return;
+		e.stopPropagation();
+		closeMenu(true);
+	});
+	return { wrap, menu };
+}
+
+function menuItem(menu: HTMLElement, glyph: Parameters<typeof icon>[0], text: string): HTMLButtonElement {
+	const item = menu.appendChild(el("button", s.menuItem));
+	item.type = "button";
+	item.setAttribute("role", "menuitem");
+	item.append(icon(glyph), el("span", null, text));
+	return item;
+}
+
+/**
+ * The row's "⋯" button and its dropdown: Copy session ID, and Close session (see `closeSession`).
+ */
+function sessionMenu(session: SessionSummary, name: string): HTMLElement {
+	const { wrap, menu } = menuShell(`More actions for ${name}`, s.rowAction!);
+	const copy = menuItem(menu, "copy", "Copy session ID");
 	copy.addEventListener("click", () => {
 		void navigator.clipboard.writeText(session.id).then(
 			() => {
@@ -94,27 +120,19 @@ function sessionMenu(session: SessionSummary, name: string): HTMLElement {
 			() => closeMenu(true),
 		);
 	});
-	trigger.addEventListener("click", () => {
-		const wasOpen = openMenu?.menu === menu;
-		closeMenu();
-		if (wasOpen) return;
-		menu.hidden = false;
-		trigger.setAttribute("aria-expanded", "true");
-		openMenu = { trigger, menu };
-		copy.focus();
-	});
-	const close = menu.appendChild(el("button", s.menuItem));
-	close.type = "button";
-	close.setAttribute("role", "menuitem");
-	close.append(icon("cross"), el("span", null, "Close session"));
-	close.addEventListener("click", () => {
+	menuItem(menu, "cross", "Close session").addEventListener("click", () => {
 		closeMenu();
 		void closeSession(session);
 	});
-	menu.addEventListener("keydown", (e) => {
-		if (e.key !== "Escape") return;
-		e.stopPropagation();
-		closeMenu(true);
+	return wrap;
+}
+
+/** The folder heading's "⋯" button: Close folder (see `closeFolder`). */
+function folderMenu(cwd: string, label: string, sessions: SessionSummary[]): HTMLElement {
+	const { wrap, menu } = menuShell(`More actions for ${label || "this folder"}`, s.groupMore!);
+	menuItem(menu, "cross", "Close folder").addEventListener("click", () => {
+		closeMenu();
+		void closeFolder(cwd, sessions);
 	});
 	return wrap;
 }
@@ -378,6 +396,22 @@ async function closeSession(session: SessionSummary) {
 	if (fallback) switchSession(fallback);
 }
 
+/** Close a folder and its listed sessions, confirming first when it has any; leaves the session on show if it is in the folder. */
+async function closeFolder(cwd: string, sessions: SessionSummary[]) {
+	const inFolder = (x: SessionSummary) => relativeTo(x.cwd, cwd) === "";
+	const leaving = onShow !== undefined && inFolder(onShow.session);
+	// The first listed session outside the folder, in display order.
+	const fallback = leaving ? displayedIds.map((id) => last?.[0].find((x) => x.id === id)).find((x) => x && !inFolder(x)) : undefined;
+	if (sessions.length) {
+		const busy = sessions.some((x) => x.busy);
+		const n = sessions.length;
+		const body = `Its ${n === 1 ? "session" : `${n} sessions`} will close.${busy ? " Closing stops their current turns." : ""}`;
+		if (!(await confirmDialog({ title: "Close this folder?", body, confirmLabel: busy ? "Stop and close" : "Close folder" }))) return;
+	}
+	// Not connected: the folder stays, and so does the session on show.
+	if (send({ type: "closeFolder", folder: cwd }) && fallback) switchSession(fallback.id);
+}
+
 /** Close the drawer on narrow screens (a new session is on its way); the wide-screen sidebar stays as it is. */
 export function closeDrawer() {
 	if (narrow.matches && isShown()) setShown(false);
@@ -588,6 +622,7 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 			}
 			add.append(icon("plus"));
 			add.addEventListener("click", () => newSession(g.cwd));
+			if (root !== undefined && relativeTo(g.cwd, root) !== "") head.append(folderMenu(g.cwd, g.label, g.sessions));
 			if (reorderable) {
 				makeDraggable(li, head, g.cwd);
 				add.dataset.cwd = g.cwd;
