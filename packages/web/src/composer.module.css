@@ -41,7 +41,7 @@
    The model and loop popovers are anchored to the bar, not their buttons, so they size to it (100%) and stay
    within the pane: a split pane can be far narrower than the viewport. */
 .bar { position: relative; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; margin-left: -6px; }
-/* model + effort picker: a summary button over a two-step popover (models, then an effort slider) */
+/* model + effort picker: a summary button over a popover (models, each expanding to its efforts) */
 .pickerWrap, .loopWrap { flex: 0 1 auto; min-width: 0; display: flex; }
 /* never narrower than the icon-only toggle (8px padding either side of a 14px icon, plus its border), so the icon stays inside its pill */
 .loopWrap { min-width: 32px; }
@@ -75,10 +75,15 @@
 .acInput:focus-visible { outline: 2px solid var(--clay); outline-offset: -1px; }
 .acList { margin: 0; padding: 0; list-style: none; min-height: 0; max-height: min(18rem, 45dvh); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-touch-callout: none; }
 .acInline .acList { max-height: 11rem; border: 1px solid var(--line); border-radius: 8px; }
-.acRow { display: flex; flex-direction: column; gap: 1px; padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; min-width: 0; }
+.acRow { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; min-width: 0; }
 .acRow[aria-selected="true"] { background: var(--sunken); }
 .acRow[data-current="true"] .acName { color: var(--clay); font-weight: 500; }
 .acRow[data-current="true"] .acName::after { content: " (current)"; font-weight: 400; color: var(--muted); font-size: 12px; }
+.acText { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.acChevron { flex: none; color: var(--muted); font-size: 16px; line-height: 1; transition: transform 0.12s; }
+.acRow[aria-expanded="true"] .acChevron { transform: rotate(90deg); }
+.acSub { padding: 3px 10px 3px 22px; font-size: 13px; }
+.acSub .acName { text-transform: capitalize; }
 .acName, .acSpec { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acSpec { color: var(--muted); font-size: 11.5px; }
 .acEmpty { padding: 8px 10px; color: var(--muted); font-size: 13px; }

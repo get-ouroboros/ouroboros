@@ -10,7 +10,7 @@ import { dropPendingDraft } from "./newSessionDraft.ts";
 import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
-import { agyBaseOf, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
+import { agyBaseOf, buildModelRows, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
 import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
@@ -152,7 +152,7 @@ export interface Pane {
 	form: HTMLFormElement;
 	input: HTMLTextAreaElement;
 	send: HTMLButtonElement;
-	/** The model and effort control: a button summarising both that opens a two-step popover. */
+	/** The model and effort control: a button summarising both that opens a popover (models, each with its efforts). */
 	picker: HTMLButtonElement;
 	pickerPop: HTMLElement;
 	continueLoop: HTMLButtonElement;
@@ -1356,13 +1356,27 @@ function option(label: string, on: boolean, pick: () => void, cls = c.pickOption
 }
 
 let acCount = 0;
+/** A model row's name over its hint. */
+function acText(name: string, hint: string) {
+	const t = el("span", c.acText);
+	t.append(el("span", c.acName, name), el("span", `${c.acSpec} ${ui.mono}`, hint));
+	return t;
+}
 
 /** A model autocomplete: a search input over a filtered, grouped listbox (Claude / Antigravity / OpenCode). Arrow keys
  *  move the highlight, Enter (or Tab, once something is typed) picks it, a click or tap picks a row. When the typed
  *  text isn't a listed spec, a last row offers it as is ("Use spec ..."): onPick(spec, true). `inline` keeps the list
  *  in the flow of a form instead of a popover. setText shows a chosen model's name without filtering by it. */
 /** only: the models offered (the current one is always shown). */
-function modelAutocomplete(o: { label: string; inline?: boolean; current: () => string; only?: (spec: string) => boolean; onPick: (spec: string, typed: boolean) => void }) {
+function modelAutocomplete(o: {
+	label: string;
+	inline?: boolean;
+	current: () => string;
+	only?: (spec: string) => boolean;
+	/** Opt in to efforts as a sub-menu: a model for which this returns efforts expands in place, and picking one calls onPick with it. */
+	efforts?: (spec: string) => { efforts: readonly Effort[]; start: number; current: number } | undefined;
+	onPick: (spec: string, typed: boolean, effort?: Effort) => void;
+}) {
 	const id = `modelac${++acCount}`;
 	const root = el("div", `${c.acBox}${o.inline ? ` ${c.acInline}` : ""}`);
 	const input = el("input", `${c.acInput} ${ui.mono}`);
@@ -1382,7 +1396,13 @@ function modelAutocomplete(o: { label: string; inline?: boolean; current: () => 
 	list.setAttribute("role", "listbox");
 	list.setAttribute("aria-label", `${o.label}s`);
 	root.append(input, list);
-	let rows: { li: HTMLLIElement; spec: string; typed: boolean }[] = [];
+	type Row =
+		| { kind: "model"; li: HTMLLIElement; spec: string; expandable: boolean }
+		| { kind: "effort"; li: HTMLLIElement; spec: string; effort: Effort }
+		| { kind: "typed"; li: HTMLLIElement; spec: string };
+	let rows: Row[] = [];
+	// The model whose efforts show (at most one): the current model at first.
+	let expanded: string | undefined;
 	let active = 0;
 	// Filter only once the user types; a shown name (setText) or an empty box lists everything.
 	let dirty = false;
@@ -1394,7 +1414,8 @@ function modelAutocomplete(o: { label: string; inline?: boolean; current: () => 
 		else input.removeAttribute("aria-activedescendant");
 		if (scroll) li?.scrollIntoView({ block: "nearest" });
 	};
-	const render = () => {
+	/** `target` is the row to highlight afterwards: a model row, or (`start`) its start effort; by default the current one. */
+	const render = (target?: { spec: string; start?: boolean }) => {
 		const current = o.current();
 		const entries = modelEntries(store.models, current, current ? baseLabel(current) : "").filter((e) => e.spec === current || !o.only || o.only(e.spec));
 		const query = dirty ? input.value : "";
@@ -1402,36 +1423,88 @@ function modelAutocomplete(o: { label: string; inline?: boolean; current: () => 
 		list.replaceChildren();
 		rows = [];
 		let group: string | undefined;
-		const add = (spec: string, typed: boolean, name: string, hint: string, on: boolean) => {
-			const li = el("li", c.acRow);
+		// the row's li, before it is added to rows
+		const row = (sub: boolean, on: boolean) => {
+			const li = el("li", sub ? `${c.acRow} ${c.acSub}` : c.acRow);
 			li.id = `${id}-${rows.length}`;
 			li.setAttribute("role", "option");
 			li.dataset.current = String(on);
-			li.append(el("span", c.acName, name), el("span", `${c.acSpec} ${ui.mono}`, hint));
 			list.append(li);
-			rows.push({ li, spec, typed });
+			return li;
 		};
-		for (const e of filterEntries(entries, query)) {
-			if (e.group !== group) {
-				group = e.group;
-				const h = el("li", c.pickLabel, GROUP_LABEL[e.group]);
-				h.setAttribute("role", "presentation");
-				list.append(h);
+		let startAt = -1;
+		const shown = filterEntries(entries, query);
+		if (expanded !== undefined && !shown.some((e) => e.spec === expanded)) expanded = undefined;
+		for (const r of buildModelRows(shown, expanded, o.efforts)) {
+			const e = r.entry;
+			if (r.kind === "model") {
+				if (e.group !== group) {
+					group = e.group;
+					const h = el("li", c.pickLabel, GROUP_LABEL[e.group]);
+					h.setAttribute("role", "presentation");
+					list.append(h);
+				}
+				const li = row(false, e.spec === current);
+				li.append(acText(e.name, e.key));
+				if (r.efforts) {
+					const chevron = el("span", c.acChevron, "›");
+					chevron.setAttribute("aria-hidden", "true");
+					li.append(chevron);
+					li.setAttribute("aria-expanded", String(r.efforts === "expanded"));
+				}
+				rows.push({ kind: "model", li, spec: e.spec, expandable: !!r.efforts });
+			} else {
+				const li = row(true, r.current);
+				li.setAttribute("aria-level", "2");
+				li.setAttribute("aria-label", `${e.name} – ${r.effort} effort`);
+				li.append(el("span", c.acName, r.effort));
+				if (r.start && target?.start && target.spec === e.spec) startAt = rows.length;
+				rows.push({ kind: "effort", li, spec: e.spec, effort: r.effort });
 			}
-			add(e.spec, false, e.name, e.key, e.spec === current);
 		}
-		if (typedSpec) add(typedSpec, true, `Use spec \u201c${typedSpec}\u201d`, "Set this model spec as typed", false);
+		if (typedSpec) {
+			const li = row(false, false);
+			li.append(acText(`Use spec “${typedSpec}”`, "Set this model spec as typed"));
+			rows.push({ kind: "typed", li, spec: typedSpec });
+		}
 		if (!rows.length) {
 			const none = el("li", c.acEmpty, "No models");
 			none.setAttribute("role", "presentation");
 			list.append(none);
 		}
-		const cur = dirty ? -1 : rows.findIndex((r) => r.li.dataset.current === "true");
-		select(Math.max(0, cur), true);
+		let at = startAt >= 0 ? startAt : target ? rows.findIndex((r) => r.kind === "model" && r.spec === target.spec) : -1;
+		if (!target && !dirty) {
+			// the current effort row if its model is expanded, else the current model row
+			at = rows.findIndex((r) => r.kind === "effort" && r.li.dataset.current === "true");
+			if (at < 0) at = rows.findIndex((r) => r.kind === "model" && r.li.dataset.current === "true");
+		}
+		select(Math.max(0, at), true);
 	};
-	const pick = (i: number) => {
+	/** Expands (or collapses) the model at row i, keeping the highlight on it, or on its start effort when expanding by
+	 *  keyboard; an expanded sub-menu is scrolled into view as far as the highlighted row allows. */
+	const toggle = (i: number, byKey: boolean) => {
 		const r = rows[i];
-		if (r) o.onPick(r.spec, r.typed);
+		if (r?.kind !== "model" || !r.expandable) return;
+		const open = expanded !== r.spec;
+		expanded = open ? r.spec : undefined;
+		render({ spec: r.spec, start: open && byKey });
+		if (open) {
+			rows.findLast((x) => x.kind === "effort" && x.spec === r.spec)?.li.scrollIntoView({ block: "nearest" });
+			rows[active]?.li.scrollIntoView({ block: "nearest" });
+		}
+	};
+	// the current model starts expanded (and again when the shown name is set), so its current effort is in view
+	const expandCurrent = () => {
+		const cur = o.current();
+		expanded = cur && o.efforts?.(cur) ? cur : undefined;
+	};
+	expandCurrent();
+	/** Picks row i; an expandable model toggles its sub-menu instead (`byKey`: highlighting its start effort). */
+	const pick = (i: number, byKey = true) => {
+		const r = rows[i];
+		if (!r) return;
+		if (r.kind === "model" && r.expandable) toggle(i, byKey);
+		else o.onPick(r.spec, r.kind === "typed", r.kind === "effort" ? r.effort : undefined);
 	};
 	input.addEventListener("input", () => {
 		dirty = true;
@@ -1439,7 +1512,17 @@ function modelAutocomplete(o: { label: string; inline?: boolean; current: () => 
 	});
 	input.addEventListener("keydown", (ev) => {
 		if (ev.isComposing) return;
-		if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+		const atEnd = !dirty || input.selectionStart === input.value.length;
+		const atStart = !dirty || (input.selectionStart === 0 && input.selectionEnd === 0);
+		const row = rows[active];
+		if (ev.key === "ArrowRight" && row?.kind === "model" && row.expandable && expanded !== row.spec && atEnd) {
+			ev.preventDefault();
+			toggle(active, true);
+		} else if (ev.key === "ArrowLeft" && row && (row.kind === "effort" || (row.kind === "model" && expanded === row.spec && atStart))) {
+			ev.preventDefault();
+			expanded = undefined;
+			render({ spec: row.spec });
+		} else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
 			ev.preventDefault();
 			if (rows.length) select((active + (ev.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length, true);
 		} else if (ev.key === "Enter" || (ev.key === "Tab" && !ev.shiftKey && dirty && rows.length)) {
@@ -1457,7 +1540,7 @@ function modelAutocomplete(o: { label: string; inline?: boolean; current: () => 
 	// Click, and a tap (which a scroll never becomes).
 	list.addEventListener("click", (e) => {
 		const i = rowOf(e.target);
-		if (i >= 0) pick(i);
+		if (i >= 0) pick(i, false);
 	});
 	render();
 	return {
@@ -1471,6 +1554,7 @@ function modelAutocomplete(o: { label: string; inline?: boolean; current: () => 
 		setText: (text: string) => {
 			input.value = text;
 			dirty = false;
+			expandCurrent();
 			render();
 		},
 		/** Picks the highlighted row if the user typed since the last pick, so what was typed is what gets used. */
@@ -1480,35 +1564,13 @@ function modelAutocomplete(o: { label: string; inline?: boolean; current: () => 
 	};
 }
 
-/** Step 1 lists models; picking one that takes an effort moves on to step 2, a slider
- *  over the offered efforts (drag or use arrow keys; releasing or Enter commits). Returns a
- *  function that shows step 1. */
+/** The model list: a model that takes an effort expands in place to its efforts (a sub-menu; the current model starts
+ *  expanded), and picking an effort sets the model and effort together. A second step, for the primary role's
+ *  implementers, has a model list and an effort slider. Returns a function that shows the model list. */
 function initPicker(p: Pane): () => void {
 	const pop = p.pickerPop;
 	const close = () => closePicker(p);
 	const currentRole = () => store.state?.roles[p.role];
-	const showEfforts = (spec: string) => {
-		const r = currentRole();
-		const base = agyBase(spec);
-		const same = base ? agyBase(r?.spec ?? "") === base : r?.spec === spec;
-		const head = el("div", c.pickHead);
-		const back = option("\u2039 Model", false, showModels, `${ui.ghost} ${c.pickBack}`);
-		back.removeAttribute("aria-pressed");
-		head.append(back, el("span", c.pickTitle, baseLabel(spec)));
-		const efforts = effortsFor(spec);
-		const { start, current: cur } = effortSliderStops(efforts, r?.effortSupported ? r.effort : undefined, same);
-		const { label, slider, focus } = effortSlider(efforts, start, cur, (e) => {
-			// the popover may have closed mid-drag (Escape, picker disabled, a tap outside): then send nothing
-			if (pop.hidden) return;
-			close();
-			// agy: the effort picks the sibling model id; nothing was sent at step 1.
-			sendEffort(p.role, spec, e, r?.spec);
-		});
-		const step = el("div", `${c.pickStep} ${c.pickStep2}`);
-		step.append(head, label, slider);
-		pop.replaceChildren(step);
-		focus();
-	};
 	// The implementer step: its model list and effort slider (picking a model keeps it open; committing closes).
 	const showImplementers = () => {
 		const impl = store.state?.implementer;
@@ -1547,11 +1609,23 @@ function initPicker(p: Pane): () => void {
 			label: "Model",
 			current: () => currentRole()?.spec ?? "",
 			only: runnable(p.role),
-			onPick: (spec, typed) => {
-				const current = currentRole()?.spec ?? "";
-				if (spec !== current && (typed || !agyBase(spec))) send({ type: "setModel", role: p.role, spec });
-				if (!typed && hasEffort(spec)) showEfforts(spec);
-				else close();
+			efforts: (spec) => {
+				if (!hasEffort(spec)) return undefined;
+				const r = currentRole();
+				const base = agyBase(spec);
+				const same = base ? agyBase(r?.spec ?? "") === base : r?.spec === spec;
+				const efforts = effortsFor(spec);
+				return { efforts, ...effortSliderStops(efforts, r?.effortSupported ? r.effort : undefined, same) };
+			},
+			onPick: (spec, typed, effort) => {
+				const r = currentRole();
+				const current = r?.spec ?? "";
+				close();
+				if (effort) {
+					// agy: the effort picks the sibling model id; Claude: set the model first if it changed
+					if (!agyBase(spec) && spec !== current) send({ type: "setModel", role: p.role, spec });
+					if (agyBase(spec) || spec !== current || effort !== r?.effort) sendEffort(p.role, spec, effort, r?.spec);
+				} else if (spec !== current && (typed || !agyBase(spec))) send({ type: "setModel", role: p.role, spec });
 			},
 		});
 		step.append(ac.root);
