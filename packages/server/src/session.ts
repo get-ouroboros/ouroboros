@@ -155,6 +155,8 @@ export interface SessionFork {
 	implementer: ImplementerSettings;
 	/** Research mode was on in the source; the fork starts in it too. */
 	research?: boolean;
+	/** The source's Loop switch. */
+	loopEnabled: boolean;
 	/** Per role, the forked conversation (a copy made when the fork was taken) the new session resumes. */
 	resume: Partial<Record<Role, string>>;
 	restore: NonNullable<SessionOptions["restore"]>;
@@ -188,6 +190,8 @@ export interface SessionOptions {
 	/** Start with the primary agent in research mode (a restored saved session or a fork); dropped when its backend has none. */
 	research?: boolean;
 	yolo?: boolean;
+	/** The Loop switch: whether a message to the primary agent starts a loop (default true). */
+	loopEnabled?: boolean;
 	/** Called with a role's conversation (its events) just before /clear drops it, before the backend is reset, so the
 	 *  app can keep it. Not called when the role has no events. A throwing callback is ignored. */
 	onArchive?: (a: { role: Role; events: SessionEvent[] }) => void;
@@ -327,6 +331,7 @@ export class Session {
 	private research = false;
 	/** YOLO: agents run tools without asking permission (see Backend.setYolo). Backends made later get it from make(). */
 	private yolo = false;
+	private loopEnabled = true;
 	lastTask?: string;
 	lastBuilderText?: string;
 	title?: string;
@@ -356,6 +361,7 @@ export class Session {
 		this.implementer = { ...(o.implementer ?? DEFAULTS.implementer) };
 		this.research = !!o.research;
 		this.yolo = !!o.yolo;
+		this.loopEnabled = o.loopEnabled !== false;
 		this.historyLimit = o.historyLimit ?? 5000;
 		this.extraData = o.extra;
 		this.roleDefs = roleOptions(o).map((r) => ({ ...r, label: r.label ?? cap(r.id) }));
@@ -564,6 +570,7 @@ export class Session {
 			yolo: this.yolo,
 			busy: this.busy,
 			...(this.features.loop && {
+				loopEnabled: this.loopEnabled,
 				rounds: this.rounds,
 				finish: this.finish,
 				loop: !!this.loopCtl,
@@ -603,7 +610,7 @@ export class Session {
 		}
 		const one = unforked.length === 1;
 		const note = unforked.length ? `${unforked.join(" and ")} can't fork ${one ? "its" : "their"} conversation and start${one ? "s" : ""} fresh.` : undefined;
-		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, ...(this.research && { research: true }), resume, restore: this.transcript(), ...(note && { note }) };
+		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, ...(this.research && { research: true }), loopEnabled: this.loopEnabled, resume, restore: this.transcript(), ...(note && { note }) };
 	}
 
 	/** The transcript to save, or to start a fork from. */
@@ -1620,6 +1627,14 @@ export class Session {
 			text: on ? "YOLO on: agents in this chat run tools without asking for permission. Send /yolo to turn permission prompts back on." : "YOLO off: agents ask for permission again.",
 			setting: "yolo",
 		});
+		this.emitState();
+	}
+
+	/** Turns this session's Loop switch on or off. Allowed at any time; a loop already running is not affected. */
+	setLoopEnabled(on: boolean) {
+		this.assertLoop();
+		if (on === this.loopEnabled) return;
+		this.loopEnabled = on;
 		this.emitState();
 	}
 

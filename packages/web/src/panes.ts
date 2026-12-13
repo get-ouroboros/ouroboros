@@ -11,7 +11,7 @@ import { $, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import type { ToolData } from "./transcript.ts";
 import { agyBaseOf, buildModelRows, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
-import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
+import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
@@ -79,8 +79,6 @@ function yoloStatus(): string | undefined {
 	const on = store.state?.yolo;
 	return on === undefined ? undefined : `now ${on ? "on" : "off"}`;
 }
-/** Loop on/off in this browser: only the fallback for a server started without a settings store. */
-const loopPref = pref("loopMode", "on", ["on", "off"]);
 
 export interface Turn {
 	box: HTMLElement;
@@ -210,8 +208,8 @@ export function focusPrimaryPane(): boolean {
 const shownPanes = () => paneRoles().flatMap((r) => (panes[r] ? [panes[r]] : []));
 /** Loop as it applies: off when the session doesn't have the feature, whatever the preference says. */
 const loopOn = () => loopMode() && hasLoop() && !store.state?.research;
-/** Loop on/off from the launch's settings, else (a server without settings) this browser's pref. */
-const loopMode = () => store.settings?.loopEnabled ?? loopPref.get() === "on";
+/** Loop on/off of the session on show (on until its first state arrives). */
+const loopMode = () => store.state?.loopEnabled ?? true;
 
 /** State classes on a pane root that other components' styles key off. */
 
@@ -259,11 +257,9 @@ const paneHtml = () => `
 	</form>`;
 
 function setLoop(on: boolean) {
-	// With server settings the switch belongs to the launch (shared by its sessions); without them, to this browser.
-	if (store.settings) {
-		store.settings = { ...store.settings, loopEnabled: on };
-		send({ type: "setSettings", settings: { loopEnabled: on } });
-	} else loopPref.set(on ? "on" : "off");
+	// The switch belongs to the session; the server confirms with a new state, shown at once meanwhile.
+	if (store.state) store.state = { ...store.state, loopEnabled: on };
+	send({ type: "setLoop", on });
 	renderPanes();
 }
 

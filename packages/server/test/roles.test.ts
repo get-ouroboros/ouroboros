@@ -69,6 +69,8 @@ test("a session with a single custom role chats, and rejects loop operations", a
 	await expect(session.handOver()).rejects.toThrow(/loop is turned off/);
 	expect(() => session.setRounds(3)).toThrow(/loop is turned off/);
 	expect(() => session.setFinish("pr")).toThrow(/loop is turned off/);
+	expect(() => session.setLoopEnabled(false)).toThrow(/loop is turned off/);
+	expect(session.snapshot().loopEnabled).toBeUndefined();
 	await expect(session.chat("simplifier", "hi")).rejects.toThrow(/Unknown role/);
 	await expect(session.setModel("simplifier", "claude:x")).rejects.toThrow(/Unknown role/);
 	await session.reset();

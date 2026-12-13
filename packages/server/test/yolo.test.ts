@@ -95,6 +95,34 @@ test("yolo is saved with the session without counting as a workspace preference"
 	expect(prefs).toEqual([]);
 });
 
+test("setLoopEnabled flips the state, starts from the option and is a no-op when unchanged", async () => {
+	const { session, events } = setup({ loopEnabled: false });
+	expect(session.snapshot().loopEnabled).toBe(false);
+	session.setLoopEnabled(false);
+	expect(events).toHaveLength(0);
+	session.setLoopEnabled(true);
+	expect(session.snapshot().loopEnabled).toBe(true);
+	expect(events.filter((e) => e.type === "state")).toHaveLength(1);
+	expect(setup().session.snapshot().loopEnabled).toBe(true);
+	expect((await session.forkSource()).loopEnabled).toBe(true);
+});
+
+test("the Loop switch is saved with the session and reported to onChange only when it changes", () => {
+	const dir = mkdtempSync(join(tmpdir(), "loop-test-"));
+	dirs.push(dir);
+	const { session } = setup({ loopEnabled: false });
+	const store = new SessionStore({ id: "l1", cwd: "/tmp/x", rounds: 1, finish: "multi", roles: { builder: { spec: "claude:opus", sessionId: "s" }, simplifier: { spec: "agy:gemini" } } }, dir);
+	const prefs: object[] = [];
+	trackChoices(session, store, (p) => prefs.push(p));
+	expect(loadSaved("l1", dir).loopEnabled).toBe(false);
+	expect(prefs).toEqual([]);
+	session.setLoopEnabled(true);
+	expect(loadSaved("l1", dir).loopEnabled).toBe(true);
+	expect(prefs).toEqual([{ loopEnabled: true }]);
+	session.setYolo(true);
+	expect(prefs).toHaveLength(1);
+});
+
 // --- Claude backend ---
 
 class Probe extends ClaudeBackend {

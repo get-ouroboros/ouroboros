@@ -147,6 +147,8 @@ type SessionSettings = Pick<CliConfig, "builder" | "simplifier" | "rounds" | "fi
 	research?: boolean;
 	/** This session's own saved /yolo; the launch's --yolo applies on top. Never a workspace preference or a fork's. */
 	yolo?: boolean;
+	/** The Loop switch: a resumed session's or fork's own, else its directory's last one, else on. */
+	loopEnabled: boolean;
 };
 
 /** A session's starting settings from `saved` (a resumed session's own, or its directory's preferences), except
@@ -162,6 +164,7 @@ function settingsFrom(saved: WorkspacePrefs & { research?: boolean; yolo?: boole
 		rounds: !flags.rounds && saved.rounds !== undefined ? saved.rounds : cfg.rounds,
 		finish: !flags.finish && saved.finish !== undefined ? saved.finish : cfg.finish,
 		implementer: implementerFrom(saved.implementer, cfg.implementer, flags),
+		loopEnabled: saved.loopEnabled ?? true,
 		...(saved.research && { research: true }),
 		...(saved.yolo && { yolo: true }),
 	};
@@ -186,7 +189,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		implementer: opts.implementer,
 		...(opts.research && { research: true }),
 		yolo: cfg.yolo || !!opts.yolo,
-		loopEnabled: settings.get().loopEnabled,
+		loopEnabled: opts.loopEnabled,
 		roles: { builder: { ...opts.builder, ...resume.builder }, simplifier: { ...opts.simplifier, ...resume.simplifier } },
 	}, undefined, images);
 	const session = new Session({
@@ -226,6 +229,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		implementer: opts.implementer,
 		research: opts.research,
 		yolo: cfg.yolo || !!opts.yolo,
+		loopEnabled: opts.loopEnabled,
 		onArchive: ({ role, events }) => safeSave(() => store.archive(role, events)),
 		generateTitle,
 		// Taken before create() uses up resume: a role whose conversation isn't resumed can't continue a turn.
@@ -242,8 +246,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 }
 
 const resumed = ROLES.filter((r) => resumeIds[r]);
-// Loop on/off: a resumed session's saved value, else the launch directory's last one.
-const settings = new SettingsStore(undefined, { loopEnabled: cfg.resume ? cfg.loopEnabled : (workspacePrefs.get(cfg.sessionCwd).loopEnabled ?? cfg.loopEnabled) });
+const settings = new SettingsStore();
 // Saved sessions older than the "keep sessions" setting are deleted, except the ones this launch resumes.
 try {
 	const removed = pruneSessions(settings.get().cleanupPeriodDays, [cfg.resume?.id, cfg.workspace, ...cfg.resumeMore.map((r) => r.id)].filter((id): id is string => !!id));
@@ -259,11 +262,7 @@ const stores = new Map<string, SessionStore>();
 const workspaceId = cfg.workspace ?? newSessionId();
 // The page's address, saved with the workspace so --resume reopens the same URL.
 let serverAddress: ServerAddress | undefined;
-settings.subscribe((s) => {
-	wakeLock.setSettings(s);
-	// Loop on/off belongs to the launch: every session's file carries it for --resume.
-	for (const store of stores.values()) safeSave(() => store.setLoopEnabled(s.loopEnabled));
-});
+settings.subscribe((s) => wakeLock.setSettings(s));
 process.on("exit", () => wakeLock.dispose());
 const sessions = new SessionManager(
 	(id, peers, dir, fork) => {
@@ -375,7 +374,6 @@ const serve = (p: number) =>
 		wakeLock,
 		feedback,
 		webDir,
-		workspacePrefs,
 		remoteControl: remote,
 		// /restart: a source checkout rebuilds the web UI the server serves from disk; the binary only restarts into an
 		// update downloaded in the background (the page offers /restart only then).

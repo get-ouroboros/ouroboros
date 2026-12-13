@@ -151,7 +151,7 @@ test("setSettings without a keep-awake change keeps the notice, retries nothing 
 	const seen: unknown[] = [];
 	w.subscribe((s) => seen.push(s));
 	const logged = f.log.length;
-	w.setSettings({ ...DEFAULT_SETTINGS, allowClosedDisplaySleep: false, checkUpdates: false, loopEnabled: false } as GlobalSettings);
+	w.setSettings({ ...DEFAULT_SETTINGS, allowClosedDisplaySleep: false, checkUpdates: false } as GlobalSettings);
 	expect(f.log).toHaveLength(logged);
 	expect(seen).toEqual([]);
 	expect(w.status().notice).toBe(LID_NOTICE);

@@ -33,7 +33,9 @@ export interface SessionState {
 	cwd: string;
 	yolo: boolean;
 	busy: boolean;
-	/** rounds, finish, loop, canContinueLoop, canHandOver: present exactly when features.loop is on. */
+	/** The session's Loop switch: whether a message to the primary agent starts a loop. This and rounds, finish, loop,
+	 *  canContinueLoop, canHandOver: present exactly when features.loop is on. */
+	loopEnabled?: boolean;
 	rounds?: number;
 	finish?: Finish;
 	/** The primary agent's implementer subagents' model and effort; present exactly when its backend has them

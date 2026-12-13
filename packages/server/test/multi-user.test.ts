@@ -114,14 +114,28 @@ test("settingsFor isolates settings changes per user", async () => {
 	const b = await connect("bob");
 	await a.waitFor((m) => m.type === "settings");
 	await b.waitFor((m) => m.type === "settings");
-	a.sock.send(JSON.stringify({ type: "setSettings", settings: { loopEnabled: false } }));
-	expect(await a.waitFor((m) => m.type === "settings" && m.settings.loopEnabled === false)).toBeTruthy();
+	a.sock.send(JSON.stringify({ type: "setSettings", settings: { checkUpdates: false } }));
+	expect(await a.waitFor((m) => m.type === "settings" && m.settings.checkUpdates === false)).toBeTruthy();
 	await Bun.sleep(30);
-	expect(b.msgs.some((m) => m.type === "settings" && m.settings.loopEnabled === false)).toBe(false);
-	expect(stores.get("alice")!.get().loopEnabled).toBe(false);
-	expect(stores.get("bob")!.get().loopEnabled).not.toBe(false);
+	expect(b.msgs.some((m) => m.type === "settings" && m.settings.checkUpdates === false)).toBe(false);
+	expect(stores.get("alice")!.get().checkUpdates).toBe(false);
+	expect(stores.get("bob")!.get().checkUpdates).not.toBe(false);
 	a.sock.close();
 	b.sock.close();
+});
+
+test("setLoop changes only the session the socket is on", async () => {
+	const one = manager.create(undefined, "erin");
+	const two = manager.create(undefined, "erin");
+	const a = await connect("erin", one.id);
+	await a.waitFor((m) => m.type === "state");
+	a.sock.send(JSON.stringify({ type: "setLoop", on: false }));
+	await a.waitFor((m) => m.type === "state" && m.state.loopEnabled === false);
+	expect(one.session.snapshot().loopEnabled).toBe(false);
+	expect(two.session.snapshot().loopEnabled).toBe(true);
+	a.sock.send(JSON.stringify({ type: "setLoop", on: "no" }));
+	expect(await a.waitFor((m) => m.type === "rejected" && m.message.includes("setLoop"))).toBeTruthy();
+	a.sock.close();
 });
 
 test("publish(msg, principal) reaches only that user; without a principal everyone", async () => {

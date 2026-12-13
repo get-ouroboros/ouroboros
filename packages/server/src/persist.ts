@@ -414,12 +414,14 @@ export function trackChoices(session: Session, store: SessionStore, onChange: (p
 		store.update(...choices(initial));
 		store.setResearch(!!initial.research);
 		store.setYolo(initial.yolo);
+		if (initial.loopEnabled !== undefined) store.setLoopEnabled(initial.loopEnabled);
 	});
 	// A backend can change its own model (e.g. an automatic fallback). The store follows the actual specs, but the
 	// workspace preferences only take a role's spec or effort once the user has chosen it.
 	const prefRoles: Partial<Record<Role, { spec: string; effort?: Effort }>> = {};
 	for (const [role, r] of Object.entries(initial.roles)) if (r) prefRoles[role] = { spec: r.spec, effort: r.effort };
 	let lastPrefs = JSON.stringify([prefRoles, initial.rounds, initial.finish, initial.implementer]);
+	let lastLoop = initial.loopEnabled;
 	const chosen = { model: new Set<string>(), effort: new Set<string>() };
 	return session.subscribe((e) => {
 		if (e.type === "info" && e.setting) {
@@ -449,6 +451,12 @@ export function trackChoices(session: Session, store: SessionStore, onChange: (p
 			store.setResearch(!!e.state.research);
 			store.setYolo(e.state.yolo);
 			store.update(roles, rounds, finish, implementer);
+			// The Loop switch is a workspace preference too, reported on its own.
+			if (e.state.loopEnabled !== undefined && e.state.loopEnabled !== lastLoop) {
+				lastLoop = e.state.loopEnabled;
+				store.setLoopEnabled(lastLoop);
+				onChange({ loopEnabled: lastLoop });
+			}
 			// Compared on their own: a pick of the model a backend already moved to changes the prefs, not the store.
 			const prefCopy: typeof prefRoles = {};
 			for (const [k, v] of Object.entries(prefRoles)) if (v) prefCopy[k] = { ...v };

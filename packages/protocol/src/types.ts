@@ -560,12 +560,14 @@ export type ClientMessage = { id?: string } & (
 	| { type: "setResearch"; on: boolean }
 	/** Turn permission prompts off (on: true) or back on for this session only (/yolo). */
 	| { type: "setYolo"; on: boolean }
+	/** Turn this session's Loop switch on or off (whether a message to the primary agent starts a loop). */
+	| { type: "setLoop"; on: boolean }
 	/** Name this session (/rename); kept over generated titles, edits and /clear. Empty clears the name. */
 	| { type: "rename"; title: string }
 	/** Change the primary agent's implementer subagents' model and/or effort (omitted fields keep their value). */
 	| { type: "setImplementer"; model?: string; effort?: Effort }
 	| { type: "listModels" }
-	/** Change settings: global keys are saved to settings.json, launch keys kept in memory; unknown keys are ignored. */
+	/** Change global settings (saved to settings.json); unknown keys are ignored. */
 	| { type: "setSettings"; settings: Partial<Settings> }
 	| { type: "permission"; id: string; allow: boolean }
 	/** Answers to a question request, one per question; omitted to dismiss it. */
@@ -715,13 +717,8 @@ export interface GlobalSettings {
 	 *  `opencode:<provider>/<model>[-effort]`, or `opencode:<provider>` (the same model through that OpenCode provider). */
 	agyFallbacks: string[];
 }
-/** Settings of one launch (a running server): shared by its sessions, kept in memory, never written to settings.json. */
-export interface LaunchSettings {
-	/** The Loop switch: whether a message to the primary agent starts a loop. */
-	loopEnabled: boolean;
-}
 /** What the page gets in { type: "settings" } and changes with setSettings. */
-export type Settings = GlobalSettings & LaunchSettings;
+export type Settings = GlobalSettings;
 
 /** What the wake lock (wakelock.ts) is doing. */
 export interface WakeLockStatus {

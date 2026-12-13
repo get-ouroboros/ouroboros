@@ -1,9 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FeedbackStore } from "../src/feedback.ts";
-import { WorkspacePrefsStore } from "../src/persist.ts";
 import { SettingsStore } from "../src/settings.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
 import { Session } from "../src/session.ts";
@@ -698,42 +697,21 @@ test("resolveOutstanding resolves a block for every client; a malformed one is r
 	b.sock.close();
 });
 
-const loopOff = (m: any) => m.type === "settings" && m.settings.loopEnabled === false;
-
-test("Loop on/off from one client reaches every client and is not written to the settings file", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "ouro-settings-"));
-	const path = join(dir, "settings.json");
-	const settingsServer = startServer({ session, port: 0, token: "secret", settings: new SettingsStore(path) });
+test("setLoop turns the session's Loop switch on or off for every client and rejects a non-boolean", async () => {
+	const a = await connect();
+	const b = await connect();
 	try {
-		const a = await connect(settingsServer);
-		const b = await connect(settingsServer);
-		await a.waitFor((m) => m.type === "settings");
-		await b.waitFor((m) => m.type === "settings");
-		a.sock.send(JSON.stringify({ type: "setSettings", settings: { loopEnabled: false } }));
-		expect(await a.waitFor(loopOff)).toBeTruthy();
-		expect(await b.waitFor(loopOff)).toBeTruthy();
-		expect(existsSync(path)).toBe(false);
+		await a.waitFor((m) => m.type === "state");
+		a.sock.send(JSON.stringify({ type: "setLoop", on: false }));
+		expect(await b.waitFor((m) => m.type === "state" && m.state.loopEnabled === false)).toBeTruthy();
+		expect(session.snapshot().loopEnabled).toBe(false);
+		a.sock.send(JSON.stringify({ type: "setLoop", on: 1 }));
+		expect(await a.waitFor((m) => m.type === "rejected" && m.message.includes("setLoop"))).toBeTruthy();
+		expect(session.snapshot().loopEnabled).toBe(false);
+	} finally {
+		session.setLoopEnabled(true);
 		a.sock.close();
 		b.sock.close();
-	} finally {
-		settingsServer.stop();
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-test("workspace prefs: a client's Loop changes are saved for its session's directory", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "ouro-prefs-"));
-	const prefs = new WorkspacePrefsStore(join(dir, "p.json"));
-	const srv = startServer({ session, port: 0, token: "secret", settings: new SettingsStore(join(dir, "settings.json")), workspacePrefs: prefs });
-	try {
-		const a = await connect(srv);
-		a.sock.send(JSON.stringify({ type: "setSettings", settings: { loopEnabled: false } }));
-		await a.waitFor(loopOff);
-		expect(prefs.get("/tmp")).toEqual({ loopEnabled: false });
-		a.sock.close();
-	} finally {
-		srv.stop();
-		rmSync(dir, { recursive: true, force: true });
 	}
 });
 

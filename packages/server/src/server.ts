@@ -5,7 +5,6 @@ import { compiled } from "./compiled.ts";
 import type { FeedbackStore } from "./feedback.ts";
 import { publishNtfy } from "./ntfy.ts";
 import { findEventImage, replayEvent, replayEvents } from "./replay-images.ts";
-import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
 import { SessionManager, type ManagedSession, type Principal } from "./sessions.ts";
 import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
@@ -65,13 +64,11 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	feedbackFor?: (principal: Principal) => FeedbackStore;
 	/** Called once, when the first WebSocket client connects. */
 	onFirstConnect?: () => void;
-	/** Global settings and the launch's settings (Loop on/off), and the wake lock they drive; the page can view and change them. */
+	/** Global settings, and the wake lock they drive; the page can view and change them. */
 	settings?: SettingsStore;
 	wakeLock?: WakeLock;
 	/** Feedback agents filed about the harness; the page lists it. */
 	feedback?: FeedbackStore;
-	/** Per-directory preferences: the page's Loop switch changes are saved there. */
-	workspacePrefs?: WorkspacePrefsStore;
 	/** Directory of the built web UI (index.html and assets/), e.g. `webDir` from @get-ouroboros/ouroboros-web. Unused when compiled. */
 	webDir?: string;
 	/** Product name shown as the page title (default "Ouroboros"). */
@@ -215,7 +212,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, extensions = [] }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, extensions = [] }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -557,7 +554,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
 	for (const ext of extensions) exts.push(ext({ sessions, publish: (t, msg) => void server.publish(extTopic(t), JSON.stringify(msg)) }));
-	const handleCtx: HandleContext = { sessions, exts, extClient, settingsOf, clickUrl, appName: appName ?? "Ouroboros", feedbackOf, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
+	const handleCtx: HandleContext = { sessions, exts, extClient, settingsOf, clickUrl, appName: appName ?? "Ouroboros", feedbackOf, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -694,7 +691,6 @@ interface HandleContext {
 	clickUrl: () => string | undefined;
 	appName: string;
 	feedbackOf: (principal?: Principal) => FeedbackStore | undefined;
-	workspacePrefs: WorkspacePrefsStore | undefined;
 	onMessage: ServerOptions<never>["onMessage"];
 	onEnableRemote: (() => Promise<string>) | undefined;
 	onDisableRemote: (() => Promise<void>) | undefined;
@@ -705,7 +701,7 @@ interface HandleContext {
 
 /** `ws`: the client's socket. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, exts, extClient, settingsOf, clickUrl, appName, feedbackOf, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
+	const { sessions, exts, extClient, settingsOf, clickUrl, appName, feedbackOf, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	const principal = ws.data.principal;
@@ -813,6 +809,9 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		case "rename":
 			if (typeof m.title !== "string") throw new Error("rename needs a string `title`.");
 			return session.rename(m.title);
+		case "setLoop":
+			if (typeof m.on !== "boolean") throw new Error("setLoop needs a boolean `on`.");
+			return session.setLoopEnabled(m.on);
 		case "setYolo":
 			if (typeof m.on !== "boolean") throw new Error("setYolo needs a boolean `on`.");
 			return session.setYolo(m.on);
@@ -828,8 +827,6 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		case "setSettings":
 			if (!settings) throw new Error("Settings are not available.");
 			settings.update(m.settings);
-			// The Loop switch also becomes the session's directory's starting value for later launches.
-			workspacePrefs?.update(session.cwd, { loopEnabled: m.settings?.loopEnabled });
 			return;
 		case "btw":
 			return session.btw(m.role, String(m.text ?? ""));

@@ -1,17 +1,15 @@
-// Settings: global ones (the same for every launch) saved in ~/.ouroboros/settings.json, and the launch's own
-// (Loop on/off) kept in memory and shared by its sessions.
+// Global settings (the same for every launch), saved in ~/.ouroboros/settings.json.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { GlobalSettings, LaunchSettings, Settings } from "@get-ouroboros/ouroboros-protocol/types";
+import type { GlobalSettings, Settings } from "@get-ouroboros/ouroboros-protocol/types";
 import { appHome, envPrefix } from "./persist.ts";
 
-export type { GlobalSettings, LaunchSettings, Settings };
+export type { GlobalSettings, Settings };
 
-export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, loopEnabled: true, ntfyUrl: "", ntfyToken: "", cleanupPeriodDays: 30, agyFallbacks: [] };
+export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, ntfyUrl: "", ntfyToken: "", cleanupPeriodDays: 30, agyFallbacks: [] };
 
 const GLOBAL_KEYS = ["preventSleep", "allowDisplaySleep", "allowClosedDisplaySleep", "checkUpdates", "ntfyUrl", "ntfyToken", "cleanupPeriodDays", "agyFallbacks"] as const satisfies readonly (keyof GlobalSettings)[];
-const LAUNCH_KEYS = ["loopEnabled"] as const satisfies readonly (keyof LaunchSettings)[];
 
 /** Global settings file: $<APP>_SETTINGS_FILE, else <appHome>/settings.json (default app: OUROBOROS_SETTINGS_FILE,
  *  ~/.ouroboros/settings.json). */
@@ -75,13 +73,13 @@ function agyFallback(e: unknown): string | undefined {
 /** Validators for the non-boolean settings. */
 const PARSERS: Record<string, (v: unknown, strict: boolean) => string | number | string[]> = { ntfyUrl: parseNtfyUrl, ntfyToken: parseNtfyToken, cleanupPeriodDays: parseCleanupDays, agyFallbacks: parseAgyFallbacks };
 
-/** The values of `keys` in `v`: booleans as they are, the ntfy strings and the days number when valid; anything else is
+/** The settings in `v`: booleans as they are, the ntfy strings and the days number when valid; anything else is
  *  dropped. With `strict`, an invalid one throws instead (a patch from the page). */
-function pick<K extends string>(v: unknown, keys: readonly K[], strict = false): Partial<Settings> {
+function pick(v: unknown, strict = false): Partial<Settings> {
 	const out: Record<string, boolean | string | number | string[]> = {};
 	if (!v || typeof v !== "object" || Array.isArray(v)) return out;
 	const o = v as Record<string, unknown>;
-	for (const k of keys) {
+	for (const k of GLOBAL_KEYS) {
 		const parse = PARSERS[k];
 		if (parse) {
 			if (!(k in o) || (o[k] === undefined && strict)) continue;
@@ -96,16 +94,13 @@ function pick<K extends string>(v: unknown, keys: readonly K[], strict = false):
 }
 
 /** Known keys from `v` (booleans, valid ntfy strings and the days number); anything else is dropped. */
-export const parseSettings = (v: unknown): Partial<Settings> => pick(v, [...GLOBAL_KEYS, ...LAUNCH_KEYS]);
+export const parseSettings = (v: unknown): Partial<Settings> => pick(v);
 
 export class SettingsStore {
 	private value: Settings;
 	private listeners = new Set<(s: Settings) => void>();
 
-	constructor(
-		readonly path = settingsPath(),
-		launch: Partial<LaunchSettings> = {},
-	) {
+	constructor(readonly path = settingsPath()) {
 		let saved: unknown;
 		try {
 			saved = JSON.parse(readFileSync(path, "utf8"));
@@ -113,23 +108,23 @@ export class SettingsStore {
 			saved = undefined; // missing or unreadable: defaults
 		}
 		// Only global keys come from the file; older keys (models, loop, loopEnabled) are ignored.
-		this.value = { ...DEFAULT_SETTINGS, ...pick(saved, GLOBAL_KEYS), ...pick(launch, LAUNCH_KEYS) };
+		this.value = { ...DEFAULT_SETTINGS, ...pick(saved) };
 	}
 
 	get(): Settings {
 		return { ...this.value };
 	}
 
-	/** Applies the known keys of `patch`, saves the global ones if the patch had any, and notifies subscribers.
+	/** Applies the known keys of `patch`, saves them if the patch had any, and notifies subscribers.
 	 *  Throws, changing nothing, when the patch has an invalid ntfy URL, token or days value. */
 	update(patch: unknown): Settings {
-		const p = pick(patch, [...GLOBAL_KEYS, ...LAUNCH_KEYS], true);
+		const p = pick(patch, true);
 		this.value = { ...this.value, ...p };
-		if (GLOBAL_KEYS.some((k) => k in p)) {
+		if (Object.keys(p).length) {
 			mkdirSync(dirname(this.path), { recursive: true });
 			const tmp = `${this.path}.${process.pid}.tmp`;
 			// Owner-only: the ntfy topic and token are secrets.
-			writeFileSync(tmp, `${JSON.stringify(pick(this.value, GLOBAL_KEYS), null, "\t")}\n`, { mode: 0o600 });
+			writeFileSync(tmp, `${JSON.stringify(this.value, null, "\t")}\n`, { mode: 0o600 });
 			renameSync(tmp, this.path);
 		}
 		for (const l of this.listeners) l(this.get());

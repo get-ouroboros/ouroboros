@@ -133,9 +133,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderState();
 			break;
 		case "settings": {
-			store.settings = m.settings;
 			renderSettings(m);
-			renderPanes();
 			break;
 		}
 		case "ntfyTested":
