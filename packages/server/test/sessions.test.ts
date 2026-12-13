@@ -293,9 +293,9 @@ test("reorderFolders: owned folders are reordered per principal", () => {
 		wm.reorderFolders([root], "nobody");
 		expect(events).toHaveLength(1);
 		expect(wm.folders("nobody")).toEqual([]);
-		// The root has a sidebar group without a session there, so it can be placed too.
-		wm.reorderFolders([join(root, "a"), root], "bob");
-		expect(wm.folders("bob")).toEqual([join(root, "a"), root, join(root, "b")]);
+		// The root is only placed once it is one of the folders.
+		wm.reorderFolders([join(root, "b"), root], "bob");
+		expect(wm.folders("bob")).toEqual([join(root, "b"), join(root, "a")]);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -934,13 +934,115 @@ test("closeFolder: an empty folder is removed with only a reordered event", asyn
 	}
 });
 
-test("closeFolder: refuses the root and needs a root", async () => {
+test("closeFolder: the root can be closed while other folders hold sessions", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	for (const d of ["a", "b"]) mkdirSync(join(root, d));
+	try {
+		const wm = folderManager(root);
+		const r1 = wm.create();
+		const r2 = wm.create();
+		wm.create("b");
+		wm.create("a");
+		await wm.closeFolder(`${root}/`);
+		expect(wm.list().some((x) => x.id === r1.id || x.id === r2.id)).toBe(false);
+		expect(wm.folders()).toEqual([join(root, "b"), join(root, "a")]);
+		expect(wm.list().map((x) => x.cwd)).toEqual([join(root, "b"), join(root, "a")]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("closeFolder: closing the root when it holds every session opens the fresh one in the first other folder", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	mkdirSync(join(root, "a"));
+	try {
+		const wm = folderManager(root);
+		const r = wm.create();
+		const a = wm.create("a");
+		await wm.close(a.id);
+		expect(wm.folders()).toEqual([root, join(root, "a")]);
+		await wm.closeFolder(root);
+		expect(wm.list().some((x) => x.id === r.id)).toBe(false);
+		expect(wm.list().map((x) => x.cwd)).toEqual([join(root, "a")]);
+		expect(wm.folders()).toEqual([join(root, "a")]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+/** folderManager whose builder throws for the directories in `broken` once `armed()` is true; each failed directory is pushed to `failed`. */
+const brittleManager = (root: string, broken: string[], armed: () => boolean, failed: string[] = []) =>
+	new SessionManager(
+		(id, peers, cwd = root) => {
+			if (armed() && broken.includes(cwd) && failed.push(cwd)) throw new Error(`can't start in ${cwd}`);
+			return peerSession(id, peers, cwd, `f-${id}`);
+		},
+		() => `f${++seq}`,
+		root,
+	);
+
+test("closeFolder: when the first remaining folder can't host the replacement, it opens in the root", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	for (const d of ["a", "b"]) mkdirSync(join(root, d));
+	let armed = false;
+	try {
+		const wm = brittleManager(root, [join(root, "b")], () => armed);
+		const b = wm.create("b");
+		const a = wm.create("a");
+		await wm.close(b.id);
+		armed = true;
+		await wm.closeFolder(join(root, "a"));
+		expect(wm.list().some((x) => x.id === a.id)).toBe(false);
+		expect(wm.list().map((x) => x.cwd)).toEqual([root]);
+		expect(wm.folders()).toEqual([join(root, "b"), root]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("closeFolder: when no replacement can start, the folders and sessions are left as they were", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	for (const d of ["a", "b"]) mkdirSync(join(root, d));
+	let armed = false;
+	try {
+		const wm = brittleManager(root, [join(root, "b"), root], () => armed);
+		const b = wm.create("b");
+		const a = wm.create("a");
+		await wm.close(b.id);
+		armed = true;
+		await expect(wm.closeFolder(join(root, "a"))).rejects.toThrow();
+		expect(wm.list().map((x) => x.id)).toEqual([a.id]);
+		expect(wm.folders()).toEqual([join(root, "b"), join(root, "a")]);
+		// The root as the first remaining folder is tried once, not twice.
+		const failed: string[] = [];
+		const r = brittleManager(root, [root], () => armed, failed);
+		armed = false;
+		r.create();
+		const ra = r.create("a");
+		await r.close(r.list().find((x) => x.cwd === root)!.id);
+		armed = true;
+		await expect(r.closeFolder(join(root, "a"))).rejects.toThrow();
+		expect(r.list().map((x) => x.id)).toEqual([ra.id]);
+		expect(r.folders()).toEqual([root, join(root, "a")]);
+		expect(failed).toEqual([root]);
+		await wm.closeAll();
+		await r.closeAll();
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("closeFolder: closing the only folder, the root, leaves a fresh root session and the root listed", async () => {
 	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
 	try {
 		const wm = folderManager(root);
-		wm.create();
-		await expect(wm.closeFolder(`${root}/`)).rejects.toThrow();
-		expect(wm.list()).toHaveLength(1);
+		const r = wm.create();
+		await wm.closeFolder(`${root}/`);
+		const list = wm.list();
+		expect(list).toHaveLength(1);
+		expect(list[0]!.id).not.toBe(r.id);
+		expect(list[0]!.cwd).toBe(root);
+		expect(wm.folders()).toEqual([root]);
 		await expect(folderManager().closeFolder("/x")).rejects.toThrow();
 	} finally {
 		rmSync(root, { recursive: true, force: true });

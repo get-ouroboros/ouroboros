@@ -627,8 +627,8 @@ export type ClientMessage = { id?: string } & (
 	 *  the user gets the updated sessions message. */
 	| { type: "reorderFolders"; folders: string[] }
 	/** Close a folder: closes all of the user's sessions in `folder` (an absolute path, as in the sessions message's
-	 *  `folders`) and removes it from the sidebar's folders. The workspace root can't be closed; if no session would be
-	 *  left, a fresh one opens in the root. Every client of the user gets the updated sessions message. */
+	 *  `folders`) and removes it from the sidebar's folders. The root can be closed too; if no session would be left, a
+	 *  fresh one opens in the first remaining folder (the root when there is none). Every client of the user gets the updated sessions message. */
 	| { type: "closeFolder"; folder: string }
 	/** Stop a running background task (by its task event id) of the role's running turn. With message, then send it
 	 *  to the role's main agent (mid-turn, like steer) behind a note naming the stopped task (e.g. a subagent). */

@@ -99,8 +99,6 @@ export class SessionManager {
 		const set = principal === undefined ? this.seenFolders : this.ownerFolders.get(principal);
 		if (!set?.size) return;
 		const byKey = new Map([...set].map((f) => [trim(f), f]));
-		// The root always has a group in the sidebar, so it can be placed even before a session has run there.
-		if (this.root !== undefined && !byKey.has(trim(this.root)) && order.some((p) => typeof p === "string" && trim(p) === trim(this.root!))) byKey.set(trim(this.root), this.root);
 		const first = [...new Set(order.filter((p) => typeof p === "string").map(trim))].filter((k) => byKey.has(k)).map((k) => byKey.get(k)!);
 		const next = [...first, ...[...set].filter((f) => !first.includes(f))];
 		const before = [...set];
@@ -110,22 +108,33 @@ export class SessionManager {
 		this.emit({ type: "reordered", owner: principal });
 	}
 
-	/** Closes the principal's sessions in `folder` (trailing slashes ignored) and removes it from their folders. The root
-	 *  can't be closed. When that would leave them without a session, a fresh one opens in the root first. Emits
-	 *  "removed" for each session and "reordered" (the folders changed). Returns the closed sessions (none, and no
-	 *  change, for an unknown folder). */
+	/** Closes the principal's sessions in `folder` (trailing slashes ignored) and removes it from their folders; the
+	 *  root can be closed too. When that would leave them without a session, a fresh one opens first in the first
+	 *  remaining folder of theirs (or in the root when there is none, or that folder can't host a session). If that
+	 *  is the root itself, it is listed again. Emits "removed" for each session and "reordered" (the folders
+	 *  changed). Returns the closed sessions (none, and no change, for an unknown folder). */
 	async closeFolder(folder: string, principal?: Principal): Promise<ManagedSession[]> {
 		const root = this.requireRoot();
 		const key = trim(folder);
-		if (key === trim(root)) throw new Error("The workspace root can't be closed.");
 		const set = principal === undefined ? this.seenFolders : this.ownerFolders.get(principal);
 		const known = [...(set ?? [])].filter((f) => trim(f) === key);
 		const owned = [...this.entries.values()].filter((e) => e.owner === principal);
 		const mine = owned.filter((e) => trim(e.session.cwd) === key);
 		if (!known.length && !mine.length) return [];
-		if (mine.length && mine.length === owned.length) this.add(this.newId(), undefined, root, undefined, principal);
+		// The replacement opens before anything changes, so a failure leaves the folders and sessions as they were.
+		let replacement: ManagedSession | undefined;
+		if (mine.length && mine.length === owned.length) {
+			const next = [...(set ?? [])].find((f) => trim(f) !== key);
+			try {
+				replacement = this.add(this.newId(), undefined, next ?? root, undefined, principal);
+			} catch (err) {
+				if (next === undefined || trim(next) === trim(root)) throw err;
+				replacement = this.add(this.newId(), undefined, root, undefined, principal);
+			}
+		}
+		// Closing the root with nothing else left: its replacement keeps it listed.
+		for (const f of known) if (trim(f) !== trim(replacement?.session.cwd ?? "")) set!.delete(f);
 		for (const e of mine) this.detach(e);
-		for (const f of known) set!.delete(f);
 		for (const e of mine) this.emit({ type: "removed", id: e.id, cwd: e.session.cwd, owner: e.owner });
 		this.emit({ type: "reordered", owner: principal });
 		await Promise.all(mine.map((e) => e.session.close()));
