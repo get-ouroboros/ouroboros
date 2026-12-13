@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
+import { type AgentEvent, type FileRef, formatBytes, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, turnOk, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl, type Taken } from "./attachments.ts";
@@ -1563,7 +1563,7 @@ export function renderEvent(e: SessionEvent): void {
 			for (const d of panes[e.role].log.querySelectorAll<HTMLElement>("[data-live]")) delete d.dataset.live;
 			endTasks(panes[e.role], placeTask(e.role, e.turn), replaying);
 			stopRunning(e.role);
-			const ok = e.stopReason === "end_turn" || e.stopReason === "success";
+			const ok = turnOk(e.stopReason);
 			const bits: string[] = [];
 			if (e.stopReason === "cancelled") bits.push("Interrupted");
 			else if (!ok) bits.push(`Stopped: ${e.stopReason}`);

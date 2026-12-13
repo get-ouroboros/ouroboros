@@ -2,6 +2,7 @@
 // server's Web Push, so both say the same thing.
 
 import type { SessionEvent } from "./events.ts";
+import { turnOk } from "./types.ts";
 
 export interface EventNotification {
 	title: string;
@@ -17,8 +18,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function eventNotification(e: SessionEvent, inLoop: boolean): EventNotification | undefined {
 	if (e.type === "turn-end") {
 		if (inLoop) return undefined;
-		const ok = e.stopReason === "end_turn" || e.stopReason === "success";
-		const what = e.stopReason === "cancelled" ? "was interrupted" : ok ? "finished" : `stopped: ${e.stopReason}`;
+		const what = e.stopReason === "cancelled" ? "was interrupted" : turnOk(e.stopReason) ? "finished" : `stopped: ${e.stopReason}`;
 		return { title: `${cap(e.role)} ${what}`, detail: "Your task is done.", urgent: false };
 	}
 	if (e.type === "loop-end") {

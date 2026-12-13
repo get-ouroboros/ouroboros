@@ -196,6 +196,9 @@ export interface BackgroundTask {
 	detached?: boolean;
 }
 
+/** Whether a turn with this stop reason ran to its end, rather than being cancelled, failing or hitting a limit. */
+export const turnOk = (stopReason: string) => stopReason === "end_turn" || stopReason === "success";
+
 export interface TurnResult {
 	/** Full assistant text of the turn (what the other agent gets to read). */
 	text: string;

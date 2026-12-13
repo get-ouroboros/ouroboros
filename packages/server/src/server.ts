@@ -14,7 +14,7 @@ import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
-import { IMAGE_TYPES, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer } from "@get-ouroboros/ouroboros-protocol/types";
+import { IMAGE_TYPES, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, turnOk } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** The indices an edit leaves out (client input): integer lists only, anything else is ignored. */
 function editDrop(raw: unknown): { images?: number[]; files?: number[] } | undefined {
@@ -567,7 +567,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			const n = eventNotification(e, e.type === "turn-end" && !!session.snapshot().loop);
 			if (!n) return;
 			const task = notificationTask(session.title ?? session.lastTask);
-			const failed = e.type === "turn-end" ? !(e.stopReason === "end_turn" || e.stopReason === "success") : e.type === "loop-end" && e.stopped === "error";
+			const failed = e.type === "turn-end" ? !turnOk(e.stopReason) : e.type === "loop-end" && e.stopped === "error";
 			const click = clickUrl(id);
 			void publishNtfy(
 				{ url: cfg.ntfyUrl, token: cfg.ntfyToken },
