@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -25,6 +25,8 @@ export interface RoleState {
 	usage?: Usage;
 	/** The role's last chat turn was stopped or cut off by a server restart and can be picked up (continueTurn). Absent otherwise. */
 	canContinue?: boolean;
+	/** The wakeup the role's agent scheduled for itself and that has not fired yet (see BackendOptions.onWakeup). Absent otherwise. */
+	wakeup?: Wakeup;
 }
 
 export interface SessionState {
@@ -81,6 +83,9 @@ type SessionEventBody =
 	/** The user's instructions for the reviewer in a review-only loop (`/review <prompt>`), shown in the reviewer's pane.
 	 *  Not editable or resendable: an edit there would rewind the reviewer, not rerun the loop. */
 	| { type: "user"; role: Role; text: string; source: "review" }
+	/** A wakeup the role's agent scheduled for itself fired (RoleState.wakeup): text is the prompt it scheduled
+	 *  (the `<<autonomous-loop-dynamic>>` sentinel as sent), reason its reason. Not editable or resendable. */
+	| { type: "user"; role: Role; text: string; source: "wakeup"; reason?: string }
 	/** Steers the model has received: queued ones handed to the backend (turn is the turn that carries them; they
 	 *  move there in the transcript), or tracked ones it took mid-turn (they stay in place). */
 	| { type: "steer-delivered"; role: Role; ids: string[]; turn?: number }

@@ -166,11 +166,11 @@ export function scheduleSummary(input: unknown): string | undefined {
 	return s.length > 100 ? `${s.slice(0, 99)}…` : s;
 }
 
-/** "fires in 0:07", "fires in 12:05", "fires in 1:02:03". */
-export function countdownText(msLeft: number): string {
+/** "fires in 0:07", "fires in 12:05", "fires in 1:02:03" (with another prefix in place of "fires in"). */
+export function countdownText(msLeft: number, prefix = "fires in"): string {
 	const t = Math.max(0, Math.ceil(msLeft / 1000));
 	const h = Math.floor(t / 3600);
 	const m = Math.floor((t % 3600) / 60);
 	const s = t % 60;
-	return `fires in ${h > 0 ? `${h}:${pad(m)}` : String(m)}:${pad(s)}`;
+	return `${prefix} ${h > 0 ? `${h}:${pad(m)}` : String(m)}:${pad(s)}`;
 }

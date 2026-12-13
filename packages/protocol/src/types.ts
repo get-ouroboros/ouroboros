@@ -305,6 +305,20 @@ export interface QuestionAnswer {
 	other?: string;
 }
 
+/** The prompt a self-paced /loop schedules to mean "continue the autonomous loop" (Claude Code resolves it itself; the
+ *  Session and the page put it in words). */
+export const LOOP_SENTINEL = "<<autonomous-loop-dynamic>>";
+
+/** A wakeup the agent scheduled for itself (Claude's ScheduleWakeup). */
+export interface Wakeup {
+	/** When it fires (ms since epoch). */
+	at: number;
+	/** What the agent is sent when it fires, as it passed it (may be the `<<autonomous-loop-dynamic>>` sentinel). */
+	prompt: string;
+	/** The agent's one-sentence reason for the delay, shown to the user. */
+	reason?: string;
+}
+
 export interface BackendOptions {
 	role: Role;
 	cwd: string;
@@ -324,6 +338,10 @@ export interface BackendOptions {
 	yolo?: boolean;
 	/** Asked before a tool that is not auto-approved runs. Resolve true to allow. */
 	askPermission?: (req: PermissionRequest) => Promise<boolean>;
+	/** Called when the agent schedules its next wakeup (Claude's ScheduleWakeup, used by a self-paced /loop), with
+	 *  undefined when it ends the loop (`stop: true`). The backend's query ends with its turn, so the CLI's own
+	 *  timer never fires: the Session keeps the wakeup and sends its prompt as a turn when it is due. Claude only. */
+	onWakeup?: (wakeup: Wakeup | undefined) => void;
 	/** Asked when the agent poses questions; one answer per question, or undefined if the user dismissed them. */
 	askQuestion?: (questions: Question[]) => Promise<QuestionAnswer[] | undefined>;
 	/** Claude only: days Claude Code keeps its transcripts, read at each query so a changed setting applies on the next
@@ -518,6 +536,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "edit"; role: Role; mid: string; text: string; drop?: { images?: number[]; files?: number[] } }
 	/** Withdraw a queued steer (by its id) that has not been delivered yet. */
 	| { type: "cancelSteer"; role: Role; id: string }
+	/** Cancel the role's pending wakeup (RoleState.wakeup), if any. */
+	| { type: "cancelWakeup"; role: Role }
 	/** Start the loop with a task (build, then review rounds), or without one: review rounds on existing work. */
 	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[]; review?: never }
 	/** Review rounds on existing work (`/review <prompt>`) with the user's instructions for the reviewer (the

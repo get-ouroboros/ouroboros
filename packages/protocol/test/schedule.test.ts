@@ -73,4 +73,5 @@ test("countdownText", () => {
 	expect(countdownText(725000)).toBe("fires in 12:05");
 	expect(countdownText(3723000)).toBe("fires in 1:02:03");
 	expect(countdownText(-5)).toBe("fires in 0:00");
+	expect(countdownText(65000, "Wakes up in")).toBe("Wakes up in 1:05");
 });
