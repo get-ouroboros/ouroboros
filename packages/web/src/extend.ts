@@ -1,5 +1,5 @@
 // Extension points for a fork's entry file: side panels opened from a header button, header and composer buttons,
-// tool renderers, pane banners, feet and cutoffs, the sidebar's group label and grouping, the composer's text, and the
+// tool renderers, pane banners, feet and cutoffs, the sidebar's group label and its session and subagent grouping, the composer's text, and the
 // pane access an extension needs. Everything about the connection (messages, state, requests) is in
 // @get-ouroboros/ouroboros-client, and the dom kit and dialogs are in "@get-ouroboros/ouroboros-web/ui".
 // Register before (or right after) importing "@get-ouroboros/ouroboros-web/page": panels and renderers work in either
@@ -59,6 +59,28 @@ export { setAgentGrouping } from "./agentGroups.ts";
  *   setToolRenderer("ask_form", render, { removed: (call) => moveCardToPreviousCall(call.id) });
  */
 export { setToolRenderer, type ToolCallInfo, type ToolRenderer, type ToolRendererOptions } from "./toolRenderers.ts";
+
+export type { HostSessionGroup, SessionGroupAction, SessionGrouping } from "./sessionGroups.ts";
+/**
+ * Replace the sidebar's grouping of sessions (by folder) with your own: the function gets every session list the
+ * server sends (and is called again by setSessionGrouping and refreshSessionGrouping) and returns the groups, each
+ * with a key, heading, the sessions it holds, optional heading buttons (`actions`, which can be disabled with a
+ * `hint`) and `empty`, the text shown when it has none. Groups show in the returned order; session rows are the
+ * usual ones (pick, "⋯" menu with Close session, hotkeys numbered in display order). Folder reordering, the folder
+ * "⋯" menu and the heading's "+" are not shown. Sessions you place in no group go in a last group under the
+ * setSessionGroupLabel heading. Pass undefined to return to the default.
+ *
+ *   setSessionGrouping((sessions) => courses.map((c) => {
+ *     const chats = sessions.filter((x) => x.cwd === c.dir);
+ *     const full = chats.length >= 2;
+ *     return { key: c.id, label: c.title, sessions: chats, empty: "No open chats",
+ *       actions: [{ id: "new-chat", label: "New chat", disabled: full, hint: full ? "Close a chat to start another" : undefined,
+ *         onClick: () => sendCustom({ type: "learn.newChat", workspaceId: c.id }) }] };
+ *   }));
+ */
+export { setSessionGrouping } from "./sessionGroups.ts";
+/** Render the sidebar again with the last session list, after what your grouping function reads has changed (say a new course). */
+export { refreshSessionGrouping } from "./sessionGroups.ts";
 
 let sessionGroupLabel = "Current directory";
 let onSessionGroupLabel: ((label: string) => void) | undefined;

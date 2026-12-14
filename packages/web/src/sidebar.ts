@@ -11,6 +11,7 @@ import s from "./sidebar.module.css";
 import { openFolderDialog } from "./workspaces.ts";
 import { sessionKeys } from "./sessionKeys.ts";
 import { bindSessionGroupLabel } from "./extend.ts";
+import { bindSessionGrouping, hostGroups, type HostSessionGroup, type SessionGroupAction } from "./sessionGroups.ts";
 import { createHostLinks } from "./hostLinks.ts";
 
 /** The session hotkeys here: Ctrl+1..9 and Ctrl+N on the Mac, Alt+1..9 and Alt+N on Windows, Ctrl+Alt+1..9 and Ctrl+Alt+N on Linux. */
@@ -462,6 +463,10 @@ const isBlankOnly = (xs: SessionSummary[]) => xs.length === 1 && !!xs[0]!.empty 
 const FOLDER_DRAG = "application/x-ouroboros-folder";
 /** The arguments of the last render, to render again after a local reorder. */
 let last: Parameters<typeof renderSessions> | undefined;
+// A host's grouping (setSessionGrouping) changed or asks for a new render.
+bindSessionGrouping(() => {
+	if (last) renderSessions(...last);
+});
 /** The cwd of the group being dragged; renders wait until the drag ends (replacing the list would detach its source). */
 let dragging: string | undefined;
 let renderHeld = false;
@@ -565,6 +570,51 @@ function makeDraggable(li: HTMLElement, head: HTMLElement, cwd: string) {
 	});
 }
 
+/** A host group's entry: its heading with the action buttons, a line for each disabled action's hint, then its sessions
+ *  (or its `empty` text). `index` keeps the hint ids apart. */
+function hostGroupItem(g: HostSessionGroup, index: number, item: (x: SessionSummary) => HTMLLIElement): HTMLLIElement {
+	const li = el("li", s.group);
+	const head = li.appendChild(el("div", s.groupHead));
+	const label = head.appendChild(el("h3", s.groupLabel));
+	setHeading(label, g.label);
+	if (g.title) label.title = g.title;
+	const notes: HTMLElement[] = [];
+	for (const [i, a] of (g.actions ?? []).entries()) {
+		const note = a.disabled && a.hint ? el("p", s.groupNote, a.hint) : undefined;
+		if (note) {
+			note.id = `session-group-${index}-${i}-note`;
+			notes.push(note);
+		}
+		head.append(hostAction(g, a, note?.id));
+	}
+	li.append(...notes);
+	if (g.sessions.length) li.appendChild(el("ul", s.groupList)).append(...g.sessions.map(item));
+	else if (g.empty) li.appendChild(el("p", s.groupNote, g.empty));
+	return li;
+}
+
+/** One action button in a host group's heading; a disabled one stays focusable but does nothing. */
+function hostAction(g: HostSessionGroup, a: SessionGroupAction, noteId?: string): HTMLButtonElement {
+	const b = el("button", `${ui.ghost} ${s.groupAdd}`);
+	b.type = "button";
+	b.dataset.group = g.key;
+	b.dataset.action = a.id;
+	b.title = a.hint ?? a.label;
+	b.setAttribute("aria-label", a.label);
+	if (a.disabled) b.setAttribute("aria-disabled", "true");
+	if (noteId) b.setAttribute("aria-describedby", noteId);
+	b.append(a.icon instanceof SVGElement ? a.icon : icon(a.icon ?? "plus"));
+	b.addEventListener("click", () => {
+		if (a.disabled) return;
+		try {
+			a.onClick(g);
+		} catch (err) {
+			console.error(`session group action "${a.id}" failed`, err);
+		}
+	});
+	return b;
+}
+
 export function renderSessions(next: SessionSummary[], nextRoot?: string, folders?: string[]) {
 	last = [next, nextRoot, folders];
 	if (dragging !== undefined) {
@@ -582,9 +632,11 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	for (const x of next) seenFolders.add(x.cwd);
 	folderButton.hidden = root === undefined;
 	const blank = isBlankOnly(next);
-	const groups = groupSessions(blank ? [] : next, root, seenFolders);
+	// The host's own groups (setSessionGrouping), when it set any, replace the folders.
+	const host = hostGroups(next, loneLabel);
+	const groups = host ? [] : groupSessions(blank ? [] : next, root, seenFolders);
 	// Display order, for the neighbour to fall back to when the shown session is closed.
-	const ordered = groups.flatMap((g) => g.sessions);
+	const ordered = host ? (blank ? [] : host.flatMap((g) => g.sessions)) : groups.flatMap((g) => g.sessions);
 	const at = ordered.findIndex((x) => x.id === current);
 	const fallback = at < 0 ? undefined : (ordered[at + 1] ?? ordered[at - 1])?.id;
 	const shown = next.find((x) => x.id === current);
@@ -592,7 +644,7 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	displayedIds = ordered.map((x) => x.id);
 	let index = 0;
 	// Called in display order, so `index` is the session's place in `ordered`.
-	const item = (x: SessionSummary) => sessionItem(x, current, index++);
+	const item = (x: SessionSummary) => (host && blank ? blankItem(x) : sessionItem(x, current, index++));
 	closeMenu();
 	loneHeading = undefined;
 	groupCwds = groups.map((g) => g.cwd);
@@ -600,7 +652,21 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	// The folder whose "+" has focus keeps it across the re-render (after a move, or an update from the server).
 	const active = document.activeElement;
 	const focusCwd = active instanceof HTMLElement && list.contains(active) && active.classList.contains(s.groupAdd!) ? active.dataset.cwd : undefined;
+	// Likewise a host group's action button, found again by its group's key and its id.
+	const focusAction = active instanceof HTMLElement && list.contains(active) && active.dataset.action !== undefined ? { group: active.dataset.group, action: active.dataset.action } : undefined;
 	// Each folder (or, without a root, the server's one directory, under setSessionGroupLabel's heading) gets a heading with a "+" to start a session there.
+	if (host) {
+		list.replaceChildren(
+			...host.map((g, i) => {
+				const li = hostGroupItem(g, i, item);
+				if (!g.key) loneHeading = li.querySelector("h3") ?? undefined;
+				return li;
+			}),
+		);
+		syncCurrentPick();
+		if (focusAction) for (const b of list.querySelectorAll<HTMLElement>("[data-action]")) if (b.dataset.group === focusAction.group && b.dataset.action === focusAction.action) b.focus();
+		return;
+	}
 	list.replaceChildren(
 		...groups.map((g) => {
 			const li = el("li", s.group);
