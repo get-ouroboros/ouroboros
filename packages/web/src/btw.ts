@@ -1,12 +1,12 @@
 // Side chat (/btw): a floating window (draggable, resizable, minimizable) opened from a pane where the user asks side questions on a throwaway read-only backend.
 // The server keeps each chat's events and replays them on connect; nothing here touches the pane's transcript, busy state or context meter.
 
+import { send, storageKey } from "@get-ouroboros/ouroboros-client";
 import type { BtwEvent, Role } from "@get-ouroboros/ouroboros-protocol";
 import s from "./btw.module.css";
 import { GRAB, type Rect, clampPos, foldTarget, rectPx } from "./btwRect.ts";
-import { flash, send } from "./connection.ts";
+import { flash } from "./flash.ts";
 import { autoFocus, el, icon, spinner, ui } from "./dom.ts";
-import { storageKey } from "./store.ts";
 import { streamText } from "./stream.ts";
 import { suggestionCard } from "./suggestion.ts";
 import t from "./transcript.module.css";

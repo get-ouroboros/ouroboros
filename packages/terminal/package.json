@@ -29,6 +29,7 @@
     "bun": ">=1.4"
   },
   "dependencies": {
+    "@get-ouroboros/ouroboros-client": "workspace:*",
     "@get-ouroboros/ouroboros-protocol": "workspace:*",
     "@get-ouroboros/ouroboros-server": "workspace:*",
     "@get-ouroboros/ouroboros-web": "workspace:*",

@@ -1,18 +1,11 @@
 // "Updates" section of the Settings page: the version, the last check and, when a newer one exists, a button that
 // has the server download it and restart. Hidden until the server sends its first { type: "update" } message.
 
-import type { UpdateStatus } from "@get-ouroboros/ouroboros-protocol";
+import { appName, installText, send, statusText, store } from "@get-ouroboros/ouroboros-client";
+import type { UpdateMessage, UpdateStatus } from "@get-ouroboros/ouroboros-protocol";
 import { confirmDialog } from "./confirm.ts";
-import { send } from "./connection.ts";
 import { el, ui } from "./dom.ts";
-import { APP_NAME, store } from "./store.ts";
 import s from "./update.module.css";
-import { installText, statusText } from "./updateText.ts";
-
-export interface UpdateMessage {
-	type: "update";
-	status: UpdateStatus;
-}
 
 const section = el("section", s.section);
 section.hidden = true;
@@ -52,7 +45,7 @@ async function install(u: UpdateStatus) {
 	const warn = busy ? ` ${busy} session${busy === 1 ? " is" : "s are"} working; their agents will be stopped.` : "";
 	const ok = await confirmDialog({
 		title: `Update to v${a.version}?`,
-		body: `${APP_NAME} will download the update and restart. Open pages reconnect automatically.${warn}`,
+		body: `${appName()} will download the update and restart. Open pages reconnect automatically.${warn}`,
 		confirmLabel: "Update and restart",
 	});
 	if (ok) send({ type: "installUpdate" });
@@ -68,7 +61,7 @@ export function renderUpdate(m: UpdateMessage) {
 	const u = (latest = m.status);
 	section.hidden = false;
 	const busy = !!u.checking || !!u.installing;
-	name.textContent = `${APP_NAME} v${u.current}`;
+	name.textContent = `${appName()} v${u.current}`;
 	check.disabled = busy;
 	status.textContent = statusText(u);
 	status.classList.toggle(s.error!, !!u.error && !u.checking && !u.installing);

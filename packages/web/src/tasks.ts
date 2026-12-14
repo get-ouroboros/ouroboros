@@ -4,8 +4,8 @@
 // Subagents are not listed here: they are always in the sessions sidebar (see transcript.ts), and the stop controls
 // of their windows' title bars are made here.
 
+import { send } from "@get-ouroboros/ouroboros-client";
 import { type BackgroundTask, countdownText, type Role, type Wakeup } from "@get-ouroboros/ouroboros-protocol";
-import { send } from "./connection.ts";
 import { copyButton, el } from "./dom.ts";
 import css from "./tasks.module.css";
 

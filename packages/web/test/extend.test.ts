@@ -2,54 +2,9 @@ import { describe, expect, test } from "bun:test";
 
 // extend pulls in browser-only modules; give them the globals they read at load.
 const g = globalThis as Record<string, unknown>;
-g.document ??= { title: "Ouroboros" };
-g.location ??= { search: "", href: "http://localhost/" };
-const sent: { type: string; id?: string }[] = [];
-const { mock } = await import("bun:test");
-mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: (m: { type: string; id?: string }) => sent.push(m) }));
-const { addComposerButton, addHeaderButton, addPanel, bindSessionGroupLabel, setSessionGroupLabel, isPending, placeComposerButtons, setComposerText, dispatchCustom, dockFits, dockWidth, notifyConnection, observeMessage, onServerMessage, request, RequestRejected, sendCustom } =
-	await import("../src/extend.ts");
-
-describe("onServerMessage", () => {
-	test("every observer of a known type runs, none replacing another", () => {
-		const seen: string[] = [];
-		const offA = onServerMessage("rejected", () => seen.push("a"));
-		const offB = onServerMessage("rejected", () => seen.push("b"));
-		observeMessage({ type: "rejected" });
-		offA();
-		observeMessage({ type: "rejected" });
-		offB();
-		observeMessage({ type: "rejected" });
-		expect(seen).toEqual(["a", "b", "b"]);
-	});
-
-	test("one observer throwing does not stop the others", () => {
-		const seen: string[] = [];
-		const orig = console.error;
-		console.error = () => {};
-		const off1 = onServerMessage("state", () => {
-			throw new Error("boom");
-		});
-		const off2 = onServerMessage("state", () => seen.push("ok"));
-		observeMessage({ type: "state" });
-		console.error = orig;
-		off1();
-		off2();
-		expect(seen).toEqual(["ok"]);
-	});
-
-	test("a custom type has one handler: the latest registration", () => {
-		const seen: string[] = [];
-		const offA = onServerMessage("workspace", () => seen.push("a"));
-		const offB = onServerMessage("workspace", () => seen.push("b"));
-		expect(dispatchCustom({ type: "workspace" })).toBe(true);
-		offB();
-		expect(dispatchCustom({ type: "workspace" })).toBe(true);
-		offA();
-		expect(dispatchCustom({ type: "workspace" })).toBe(false);
-		expect(seen).toEqual(["b", "a"]);
-	});
-});
+g.document ??= { title: "Ouroboros", querySelector: () => null };
+g.location ??= { search: "", href: "http://localhost/", host: "localhost", protocol: "http:" };
+const { addComposerButton, addHeaderButton, addPanel, bindSessionGroupLabel, setSessionGroupLabel, placeComposerButtons, setComposerText, dockFits, dockWidth } = await import("../src/extend.ts");
 
 describe("dockFits", () => {
 	test("docks only when the panes keep at least 360px", () => {
@@ -72,62 +27,6 @@ describe("dockWidth", () => {
 	});
 });
 
-describe("request ids", () => {
-	test("sendCustom sends and returns a generated string id, keeping a given one", () => {
-		const id = sendCustom({ type: "ping" });
-		expect(typeof id).toBe("string");
-		expect(sent.at(-1)).toEqual({ type: "ping", id });
-		expect(sendCustom({ type: "ping", id: "mine" })).toBe("mine");
-		expect(sendCustom({ type: "ping" })).not.toBe(id);
-	});
-
-	test("request resolves with the reply echoing its id", async () => {
-		const p = request({ type: "listModels" });
-		const id = sent.at(-1)!.id!;
-		observeMessage({ type: "models", id: "other" } as never);
-		observeMessage({ type: "models", id } as never);
-		expect(await p).toEqual({ type: "models", id });
-	});
-
-	test("request rejects on rejected with its id, and on disconnect", async () => {
-		const p = request({ type: "setWish" });
-		const id = sent.at(-1)!.id!;
-		dispatchCustom({ type: "rejected", id, message: "no" } as never);
-		const err = await p.catch((e) => e);
-		expect(err).toBeInstanceOf(RequestRejected);
-		expect(err.message).toBe("no");
-		const q = request({ type: "setWish" });
-		notifyConnection(false);
-		await expect(q).rejects.toThrow("connection lost");
-	});
-
-	test("request rejects with the abort reason and forgets the entry, even with timeoutMs 0", async () => {
-		const ac = new AbortController();
-		const p = request({ type: "setWish" }, { timeoutMs: 0, signal: ac.signal });
-		const id = sent.at(-1)!.id!;
-		expect(isPending(id)).toBe(true);
-		ac.abort(new Error("gone"));
-		await expect(p).rejects.toThrow("gone");
-		expect(isPending(id)).toBe(false);
-		// A late reply is ignored.
-		observeMessage({ type: "ok", id } as never);
-	});
-
-	test("an already aborted signal rejects without sending", async () => {
-		const n = sent.length;
-		await expect(request({ type: "x" }, { signal: AbortSignal.abort(new Error("early")) })).rejects.toThrow("early");
-		expect(sent.length).toBe(n);
-	});
-
-	test("settling removes the abort listener", async () => {
-		const ac = new AbortController();
-		const p = request({ type: "y" }, { signal: ac.signal });
-		observeMessage({ type: "ok", id: sent.at(-1)!.id! } as never);
-		await p;
-		ac.abort();
-		expect(await p).toMatchObject({ type: "ok" });
-	});
-});
 
 /** Just enough DOM for ensureShell and the header buttons. */
 class FakeEl {

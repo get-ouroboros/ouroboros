@@ -7,8 +7,8 @@
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.341",
         "@get-ouroboros/ouroboros-acp": "workspace:*",
+        "@get-ouroboros/ouroboros-client": "workspace:*",
         "@get-ouroboros/ouroboros-server": "workspace:*",
-        "@get-ouroboros/ouroboros-terminal": "workspace:*",
         "@get-ouroboros/ouroboros-terminal": "workspace:*",
         "@get-ouroboros/ouroboros-web": "workspace:*",
       },
@@ -30,6 +30,13 @@
         "graphql": "^17.1.0",
       },
     },
+    "packages/client": {
+      "name": "@get-ouroboros/ouroboros-client",
+      "version": "0.1.1",
+      "dependencies": {
+        "@get-ouroboros/ouroboros-protocol": "workspace:*",
+      },
+    },
     "packages/protocol": {
       "name": "@get-ouroboros/ouroboros-protocol",
       "version": "0.1.1",
@@ -48,6 +55,7 @@
       "name": "@get-ouroboros/ouroboros-terminal",
       "version": "0.2.0",
       "dependencies": {
+        "@get-ouroboros/ouroboros-client": "workspace:*",
         "@get-ouroboros/ouroboros-protocol": "workspace:*",
         "@get-ouroboros/ouroboros-server": "workspace:*",
         "@get-ouroboros/ouroboros-web": "workspace:*",
@@ -63,6 +71,7 @@
       "name": "@get-ouroboros/ouroboros-web",
       "version": "0.1.1",
       "dependencies": {
+        "@get-ouroboros/ouroboros-client": "workspace:*",
         "@get-ouroboros/ouroboros-protocol": "workspace:*",
         "markdown-it": "^15.0.3",
         "uqr": "^0.1.3",
@@ -102,6 +111,8 @@
     "@babel/runtime": ["@babel/runtime@7.29.17", "", {}, "sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw=="],
 
     "@get-ouroboros/ouroboros-acp": ["@get-ouroboros/ouroboros-acp@workspace:packages/acp"],
+
+    "@get-ouroboros/ouroboros-client": ["@get-ouroboros/ouroboros-client@workspace:packages/client"],
 
     "@get-ouroboros/ouroboros-protocol": ["@get-ouroboros/ouroboros-protocol@workspace:packages/protocol"],
 

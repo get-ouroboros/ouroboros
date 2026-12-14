@@ -3,10 +3,9 @@ import type { FeedbackEntry } from "@get-ouroboros/ouroboros-protocol";
 
 // feedback pulls in browser-only modules; give them the globals they read at load.
 const g = globalThis as Record<string, unknown>;
-g.document ??= { title: "Ouroboros" };
-g.location ??= { search: "", href: "http://localhost/" };
+g.document ??= { title: "Ouroboros", querySelector: () => null };
+g.location ??= { search: "", href: "http://localhost/", host: "localhost", protocol: "http:" };
 const { mock } = await import("bun:test");
-mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: () => {} }));
 mock.module("../src/sidebar.ts", () => ({ newSession: () => {}, openFolder: () => undefined }));
 const { feedbackMarkdown, feedbackMeta, unseenCount } = await import("../src/feedback.ts");
 

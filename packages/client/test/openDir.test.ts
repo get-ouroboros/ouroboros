@@ -1,14 +1,9 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import { dirChoices, openTarget, slashCompletes } from "../src/openDir.ts";
 
-// openDir pulls in browser-only modules; give them the globals they read at load.
-const g = globalThis as Record<string, unknown>;
-g.document ??= { title: "Ouroboros" };
-g.location ??= { search: "", href: "http://localhost/" };
-mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: () => {} }));
 // Folder listings by root-relative path, for dirChoices.
 const listings: Record<string, string[]> = { "": ["src", "Scripts", "lib"], a: ["b", "c"] };
 const list = async (path: string) => ({ dirs: listings[path] ?? [] });
-const { dirChoices, openTarget, slashCompletes } = await import("../src/openDir.ts");
 
 /** dirChoices once its listing has loaded. */
 async function choices(cwd: string, raw: string) {

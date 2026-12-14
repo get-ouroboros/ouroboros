@@ -8,6 +8,7 @@
 // in the capture phase, so the element's handlers may stopPropagation. Those handlers call
 // preventDefault themselves; guardPageDrops runs later (window, bubbling) and leaves handled events alone.
 
+import { token } from "@get-ouroboros/ouroboros-client";
 import {
 	type FileAttachment,
 	formatBytes,
@@ -20,7 +21,7 @@ import {
 	MAX_IMAGES,
 } from "@get-ouroboros/ouroboros-protocol";
 import s from "./composer.module.css";
-import { flash, token } from "./connection.ts";
+import { flash } from "./flash.ts";
 import { autoFocus, el, icon, ui } from "./dom.ts";
 import { inNestedDropTarget } from "./dropTarget.ts";
 

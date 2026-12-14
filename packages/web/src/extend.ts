@@ -1,10 +1,13 @@
-// Extension points for a fork's entry file: handlers for extra (or observers of known) server messages, observers of the session state,
-// the connection, custom client messages, and side panels opened from a header button.
-// Register before (or right after) importing "./main.ts": handlers and panels work in either order, so an opt-in
-// plugin package (such as ouroboros-terminal) can be imported from the entry file before or after main.ts.
+// Extension points for a fork's entry file: side panels opened from a header button, header and composer buttons,
+// tool renderers, pane banners, feet and cutoffs, the sidebar's group label and grouping, the composer's text, and the
+// pane access an extension needs. Everything about the connection (messages, state, requests) is in
+// @get-ouroboros/ouroboros-client, and the dom kit and dialogs are in "@get-ouroboros/ouroboros-web/ui".
+// Register before (or right after) importing "@get-ouroboros/ouroboros-web/page": panels and renderers work in either
+// order, so an opt-in plugin package (such as ouroboros-terminal) can be imported from the entry file before or after the page.
 //
-//   import { addPanel, onServerMessage, onState, request, sendCustom } from "@get-ouroboros/ouroboros-web/src/extend.ts";
-//   import "@get-ouroboros/ouroboros-web/src/main.ts";
+//   import { onServerMessage, onState, request, sendCustom } from "@get-ouroboros/ouroboros-client";
+//   import { addPanel } from "@get-ouroboros/ouroboros-web/extend";
+//   import "@get-ouroboros/ouroboros-web/page";
 //   const ws = addPanel({
 //     id: "workspace", label: "Workspace", mode: "docked",
 //     onOpen: () => save(true),
@@ -19,8 +22,6 @@
 // ignores dragover and drop events inside it (no pane highlight, nothing attached) and your handlers (which call
 // preventDefault themselves, and may stopPropagation) take over. Dropping elsewhere in a pane attaches the files to its composer as usual.
 
-import type { SessionState } from "@get-ouroboros/ouroboros-protocol";
-import { send } from "./connection.ts";
 import { $, el, ensureShell, icon, type IconName, type IconPath, ui } from "./dom.ts";
 import s from "./extend.module.css";
 export type { AgentGroupInfo, AgentGrouping } from "./agentGroups.ts";
@@ -79,8 +80,6 @@ export function bindSessionGroupLabel(onChange?: (label: string) => void): strin
 	return sessionGroupLabel;
 }
 
-export { isOnline, send, sessionId, switchSession } from "./connection.ts";
-
 /**
  * Sets what a markdown code block's Run and Paste buttons do (the shell blocks of agent replies): `run(command, submit)`
  * puts the command somewhere (such as a terminal) and, when `submit`, runs it. Without a runner (the default) no buttons
@@ -102,158 +101,6 @@ export function bindLeaveSettings(leave: () => boolean) {
 export function leaveSettings(): boolean {
 	return leaveSettingsHook?.() ?? false;
 }
-
-/** Any server or client message: an object with a `type`. Interfaces need no index signature. */
-export type CustomMessage = { type: string };
-
-/**
- * Per type, the registered handlers in registration order. For a type main.ts knows they all observe it;
- * for one it does not, only the latest handles it (a later registration replaces an earlier one).
- */
-const handlers = new Map<string, ((m: CustomMessage) => void)[]>();
-const stateHandlers = new Set<(state: SessionState) => void>();
-const connectionHandlers = new Set<(online: boolean) => void>();
-
-/** Runs every handler, so one that throws does not stop the others or the page. */
-function each<T>(fns: Iterable<(v: T) => void>, v: T) {
-	for (const fn of Array.from(fns)) {
-		try {
-			fn(v);
-		} catch (e) {
-			console.error(e);
-		}
-	}
-}
-
-/**
- * Handles server messages of `type`. For a type the page does not know, the handler replaces the transcript's
- * handling (one per type; a later registration replaces an earlier one until it is unregistered). For a type the
- * page knows (such as `rejected`, `state` or `sessions`), the handler observes it: the page's own handling still
- * runs, and every handler registered for the type runs, none replacing another. Returns an unregister function.
- */
-export function onServerMessage<M extends { type: string } = CustomMessage>(type: M["type"], handler: (m: M) => void): () => void {
-	const h = handler as unknown as (m: CustomMessage) => void;
-	const list = handlers.get(type) ?? [];
-	// The same function registered twice still gets one call per message (and one unregister removes it).
-	handlers.set(type, [...list.filter((x) => x !== h), h]);
-	return () => {
-		const rest = (handlers.get(type) ?? []).filter((x) => x !== h);
-		if (rest.length) handlers.set(type, rest);
-		else handlers.delete(type);
-	};
-}
-
-/** Called with each session state the server sends, after the page has rendered it. Returns an unregister function. */
-export function onState(handler: (state: SessionState) => void): () => void {
-	stateHandlers.add(handler);
-	return () => void stateHandlers.delete(handler);
-}
-
-/** Called with true when the connection opens and false when it drops. Returns an unregister function. */
-export function onConnection(handler: (online: boolean) => void): () => void {
-	connectionHandlers.add(handler);
-	return () => void connectionHandlers.delete(handler);
-}
-
-/** For main.ts: a live server message the page handled itself; every onServerMessage handler for its type observes it. */
-export function observeMessage(m: CustomMessage) {
-	settleRequest(m);
-	const list = handlers.get(m.type);
-	if (list) each(list, m);
-}
-
-/** For main.ts: a state was rendered. */
-export const notifyState = (state: SessionState) => each(stateHandlers, state);
-/** For main.ts: the connection opened (true) or dropped (false). */
-export function notifyConnection(online: boolean) {
-	if (!online) {
-		const waiting = [...pending.values()];
-		pending.clear();
-		for (const p of waiting) p.reject(new Error("connection lost"));
-	}
-	each(connectionHandlers, online);
-}
-
-/** Runs the handler registered for an unknown message type; false when there is none. */
-export function dispatchCustom(m: CustomMessage): boolean {
-	settleRequest(m);
-	const h = handlers.get(m.type)?.at(-1);
-	if (!h) return false;
-	h(m);
-	return true;
-}
-
-let lastId = 0;
-/** A fresh request id, unique within the page. */
-const newId = () => `r${Date.now().toString(36)}-${(++lastId).toString(36)}`;
-
-/**
- * Sends a message the server's `onMessage` option (or a built-in handler) handles, with a generated string `id`
- * (unless `msg` has one) that the server echoes on its direct reply and on `rejected`. Returns that id.
- */
-export function sendCustom<M extends { type: string; id?: string }>(msg: M): string {
-	const id = msg.id ?? newId();
-	send({ ...msg, id } as never);
-	return id;
-}
-
-/** A server message answering a request: it echoes the request's id. */
-export type Reply<M extends { type: string } = CustomMessage> = M & { id: string };
-/** A request the server refused: `rejected` echoing the request's id. The rejection's `message` is the error's message. */
-export class RequestRejected extends Error {
-	constructor(readonly reply: Reply<{ type: "rejected"; message?: string }>) {
-		super(reply.message ?? "rejected");
-		this.name = "RequestRejected";
-	}
-}
-
-const pending = new Map<string, { resolve: (m: Reply) => void; reject: (e: Error) => void }>();
-
-/** Settles the request a server message answers, if any: `rejected` rejects it, any other type resolves it. */
-function settleRequest(m: CustomMessage) {
-	const id = (m as { id?: unknown }).id;
-	if (typeof id !== "string") return;
-	const p = pending.get(id);
-	if (!p) return;
-	pending.delete(id);
-	if (m.type === "rejected") p.reject(new RequestRejected(m as Reply<{ type: "rejected"; message?: string }>));
-	else p.resolve(m as Reply);
-}
-
-/**
- * Sends `msg` like sendCustom and resolves with the first server message echoing its id; rejects with
- * RequestRejected on a `rejected` echoing it, with a timeout error after `timeoutMs` (default 30s; 0 waits
- * forever), when the connection drops, and with `signal`'s reason when it aborts (which also forgets the request,
- * so a `timeoutMs: 0` request the server never answers directly can be cleaned up). Handlers registered for the
- * reply's type still run.
- */
-export function request<R extends { type: string } = CustomMessage>(
-	msg: { type: string; id?: string },
-	{ timeoutMs = 30_000, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
-): Promise<Reply<R>> {
-	const id = msg.id ?? newId();
-	return new Promise<Reply<R>>((resolve, reject) => {
-		if (signal?.aborted) return reject(signal.reason);
-		const onAbort = () => pending.get(id)?.reject(signal!.reason);
-		const timer = timeoutMs > 0 ? setTimeout(() => pending.get(id)?.reject(new Error(`request ${msg.type} timed out`)), timeoutMs) : undefined;
-		const done = <T>(fn: (v: T) => void) => (v: T) => {
-			clearTimeout(timer);
-			signal?.removeEventListener("abort", onAbort);
-			pending.delete(id);
-			fn(v);
-		};
-		pending.set(id, { resolve: done(resolve as (m: Reply) => void), reject: done(reject) });
-		signal?.addEventListener("abort", onAbort, { once: true });
-		try {
-			sendCustom({ ...msg, id });
-		} catch (e) {
-			pending.get(id)?.reject(e as Error);
-		}
-	});
-}
-
-/** Whether a request with this id is still waiting (for tests). */
-export const isPending = (id: string) => pending.has(id);
 
 export interface PanelOptions {
 	id: string;

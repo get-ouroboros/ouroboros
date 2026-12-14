@@ -1,26 +1,19 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { completeImplementer, implementerModelChoices, implementerModelName } from "./implementerModels.ts";
-import { modelEffortLabel, prettyModel } from "./modelName.ts";
-import { agentCommandRows, isAgentCommand, requestRoleCommands, roleCommands } from "./agentCommands.ts";
+import { agentCommandRows, type Reply, request, RequestRejected, agyBaseOf, completeImplementer, customSpec, dropPendingDraft, EFFORTS, effortSliderStops, filterEntries, GROUP_LABEL, hasLoop, implementerModelChoices, implementerModelName, isAgentCommand, isOnline, KIND_LABEL, lowerLabel, modelEffortLabel, modelEntries, paneRoles, prettyModel, primaryRole, readOnlyCanRun, requestRoleCommands, roleCommands, roleLabel, send, sessionId, slashCompletes, stageTab, store, stripEffort } from "@get-ouroboros/ouroboros-client";
+import type { ServerMessage } from "@get-ouroboros/ouroboros-protocol";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, normalizeSessionTitle, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
 import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
-import { flash, isOnline, send, sessionId } from "./connection.ts";
-import { dropPendingDraft } from "./newSessionDraft.ts";
+import { flash } from "./flash.ts";
 import { $, autoFocus, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import { appendToLog } from "./logFoot.ts";
-import { stageTab } from "./loopStage.ts";
 import type { ToolData } from "./transcript.ts";
-import { agyBaseOf, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
-import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
-import { slashCompletes } from "./openDir.ts";
-import { type Reply, request, RequestRejected } from "./extend.ts";
 import { confirmDialog } from "./confirm.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";

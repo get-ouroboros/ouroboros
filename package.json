@@ -32,8 +32,8 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.341",
     "@get-ouroboros/ouroboros-acp": "workspace:*",
+    "@get-ouroboros/ouroboros-client": "workspace:*",
     "@get-ouroboros/ouroboros-server": "workspace:*",
-    "@get-ouroboros/ouroboros-terminal": "workspace:*",
     "@get-ouroboros/ouroboros-terminal": "workspace:*",
     "@get-ouroboros/ouroboros-web": "workspace:*"
   },

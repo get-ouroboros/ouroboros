@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
-(globalThis as { document?: unknown }).document ??= { title: "" };
 const store = new Map<string, string>();
 globalThis.localStorage = {
 	get length() {

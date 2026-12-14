@@ -1,6 +1,5 @@
+import { isOnline, pref, send, sessionId, store, switchSession } from "@get-ouroboros/ouroboros-client";
 import { eventNotification, notificationTask, type SessionEvent, type SessionSummary, type SessionWaiting } from "@get-ouroboros/ouroboros-protocol";
-import { isOnline, send, sessionId, switchSession } from "./connection.ts";
-import { pref, store } from "./store.ts";
 
 const asked = pref("ouroboros.notifyAsked", "no", ["no", "yes"] as const);
 

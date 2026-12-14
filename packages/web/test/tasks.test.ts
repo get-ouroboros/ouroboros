@@ -87,7 +87,10 @@ beforeEach(() => {
 	g.document = { title: "Ouroboros", createElement: (tag: string) => new Elem(tag), createElementNS: (_ns: string, tag: string) => new Elem(tag) };
 });
 const sent: unknown[] = [];
-mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: (m: unknown) => sent.push(m) }));
+// An open socket that records what the page sends, so the client's `send` runs for real.
+const { configureConnection, connect } = await import("@get-ouroboros/ouroboros-client");
+configureConnection({ host: "localhost", secure: false, serverAuth: true, createSocket: () => ({ readyState: 1, send: (data: string) => sent.push(JSON.parse(data)), close: () => {} }) as unknown as WebSocket });
+connect({ message: () => {}, open: () => {}, close: () => {} });
 // CSS modules are file paths under bun test; make each class name its own key.
 mock.module("../src/tasks.module.css", () => ({ default: new Proxy({}, { get: (_t, k) => String(k) }) }));
 mock.module("../src/controls.module.css", () => ({ default: new Proxy({}, { get: (_t, k) => String(k) }) }));

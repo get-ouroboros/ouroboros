@@ -1,21 +1,14 @@
 // Feedback panel: what agents filed about the harness, newest first, with a badge on its sidebar button for entries not yet seen.
 // Created on the first `feedback` message, so a server without a feedback store shows no button.
 
-import type { FeedbackEntry } from "@get-ouroboros/ouroboros-protocol";
-import { send } from "./connection.ts";
+import { roleLabel, send, storageKey } from "@get-ouroboros/ouroboros-client";
+import type { FeedbackEntry, FeedbackMessage } from "@get-ouroboros/ouroboros-protocol";
 import { confirmDialog } from "./confirm.ts";
 import { $, el } from "./dom.ts";
 import { addPanel, type Panel } from "./extend.ts";
 import { renderRich } from "./markdown.ts";
 import { newSession, openFolder } from "./sidebar.ts";
-import { roleLabel, storageKey } from "./store.ts";
 import s from "./feedback.module.css";
-
-export interface FeedbackMessage {
-	type: "feedback";
-	entries: FeedbackEntry[];
-	path?: string;
-}
 
 /** Entries filed after `seen` (an ISO time; "" counts all), not counting dismissed ones. */
 export const unseenCount = (entries: FeedbackEntry[], seen: string) => entries.filter((e) => e.at > seen && !e.dismissed).length;

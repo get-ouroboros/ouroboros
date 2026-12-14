@@ -1,17 +1,10 @@
 // Settings page: keep-awake and update-check options that apply to every session and launch (saved in ~/.ouroboros/settings.json).
 
-import type { GlobalSettings, NtfyTestedMessage, Settings, WakeLockStatus } from "@get-ouroboros/ouroboros-protocol";
-import { send } from "./connection.ts";
+import { appName, send } from "@get-ouroboros/ouroboros-client";
+import type { GlobalSettings, NtfyTestedMessage, SettingsMessage } from "@get-ouroboros/ouroboros-protocol";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./settings.module.css";
-import { APP_NAME } from "./store.ts";
 import { refreshUpdate, updateSection } from "./update.ts";
-
-export interface SettingsMessage {
-	type: "settings";
-	settings: Settings;
-	status?: WakeLockStatus;
-}
 
 type Option = { key: keyof GlobalSettings; label: string; hint: string };
 
@@ -198,7 +191,7 @@ function sessionsSection(): HTMLElement {
 	cleanupError.setAttribute("role", "alert");
 	cleanupError.hidden = true;
 	wrap.append(lab, cleanupInput, cleanupError);
-	section.append(h, wrap, el("p", s.hint, `Saved sessions older than this are deleted when ${APP_NAME} starts, and Claude Code keeps its transcripts (needed to resume a session) at least this long.`));
+	section.append(h, wrap, el("p", s.hint, `Saved sessions older than this are deleted when ${appName()} starts, and Claude Code keeps its transcripts (needed to resume a session) at least this long.`));
 	return section;
 }
 
@@ -248,7 +241,7 @@ function phoneSection(): HTMLElement {
 		el(
 			"p",
 			s.hint,
-			`Install the ntfy app on your phone and subscribe to this topic. You're notified when a task finishes or an agent needs you, while no ${APP_NAME} page is in the foreground. On ntfy.sh anyone who knows the topic can read it: keep it random, or use your own server with a token.`,
+			`Install the ntfy app on your phone and subscribe to this topic. You're notified when a task finishes or an agent needs you, while no ${appName()} page is in the foreground. On ntfy.sh anyone who knows the topic can read it: keep it random, or use your own server with a token.`,
 		),
 	);
 	return section;

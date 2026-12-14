@@ -1,5 +1,5 @@
 // The web UI's Vite settings as a helper, so an app that builds its own page (its index.html and entry file
-// importing "@get-ouroboros/ouroboros-web/src/main.ts") gets the same CSS-module naming and build options:
+// importing "@get-ouroboros/ouroboros-web/page") gets the same CSS-module naming and build options:
 //
 //   // vite.config.ts
 //   import { defineWebConfig } from "@get-ouroboros/ouroboros-web/vite-config";

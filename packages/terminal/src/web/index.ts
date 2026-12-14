@@ -1,9 +1,10 @@
 // The web half of the terminal extension: importing this module registers it with the page (before or after
-// "@get-ouroboros/ouroboros-web/src/main.ts"; extend.ts takes handlers in either order). It stays dormant (no header button,
+// "@get-ouroboros/ouroboros-web/page"; the client and extend take handlers in either order). It stays dormant (no header button,
 // no shortcut, no Run/Paste buttons on code blocks) until the server says it has the terminal extension enabled with a
 // `termAvailable` message, which it sends on every connect.
 
-import { onConnection, onServerMessage, onState, leaveSettings, setCommandRunner } from "@get-ouroboros/ouroboros-web/src/extend.ts";
+import { onConnection, onServerMessage, onState } from "@get-ouroboros/ouroboros-client";
+import { leaveSettings, setCommandRunner } from "@get-ouroboros/ouroboros-web/extend";
 import type { TerminalAvailableMessage, TerminalMessage } from "../protocol.ts";
 import { handleTerminalMessage, initTerminal, runInTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
 

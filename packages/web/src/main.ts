@@ -1,29 +1,28 @@
 // Web UI entry: wires the connection to the store and the views.
 
 // Global tokens and reset first, so component modules (imported below) come after them in the cascade.
+import { appName, badgeLabel, canConnect, connect, createTaskTitle, type CustomMessage, dispatchCustom, dropPendingCommands, dropPendingDraft, dropRejectedDraft, isOnline, notifyState, observeMessage, onNotice, primaryRole, pruneDismissedSuggestions, resetCommands, send, setRoleCommands, store, switchSession, syncCommandKinds, takeCreatedDraft } from "@get-ouroboros/ouroboros-client";
+import type { ServerMessage } from "@get-ouroboros/ouroboros-protocol";
 import "./global.css";
+// Names the app and configures the connection before any module reads a storage key or the session.
+import "./pageContext.ts";
 import { trackKeyboard } from "./keyboard.ts";
 import { guardPageDrops } from "./attachments.ts";
-import { canConnect, connect, flash, isOnline, send, switchSession } from "./connection.ts";
+import { flash } from "./flash.ts";
 import { detachBtw, renderBtw, restoreBtw } from "./btw.ts";
 import type { BtwEvent } from "@get-ouroboros/ouroboros-protocol";
 import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
-import { dropPendingCommands, resetCommands, setRoleCommands, syncCommandKinds } from "./agentCommands.ts";
-import { pruneDismissedSuggestions } from "./dismissedSuggestions.ts";
+import { bindNavigation } from "./navigation.ts";
 import { bindDrafts, restoreDrafts, seedDraft, syncDrafts } from "./drafts.ts";
-import { bindLeaveSettings, type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
+import { bindLeaveSettings, placeComposerButtons } from "./extend.ts";
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { commandsChanged, createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setHostLinks, setUpdateBadge, setVersion } from "./sidebar.ts";
-import { dropPendingDraft, dropRejectedDraft, takeCreatedDraft } from "./newSessionDraft.ts";
-import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
-import { createTaskTitle } from "./taskTitle.ts";
 import { renderUpdate } from "./update.ts";
-import { badgeLabel } from "./updateText.ts";
 import { clearPane, renderEvent, setReplaying, setShownSession } from "./transcript.ts";
 
 /** `live` is false for the state that follows a session's history: its title appears without typing, and the tabs don't follow a loop stage. */
@@ -55,8 +54,8 @@ const taskTitle = createTaskTitle();
 function showTitle(title?: string, animate = false) {
 	if (title === currentTitle) return;
 	currentTitle = title;
-	const text = title ?? APP_NAME;
-	document.title = title ? `${title} \u00b7 ${APP_NAME}` : APP_NAME;
+	const text = title ?? appName();
+	document.title = title ? `${title} \u00b7 ${appName()}` : appName();
 	heading.title = text;
 	clearTimeout(typing);
 	if (!animate || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -76,7 +75,7 @@ function showTitle(title?: string, animate = false) {
 document.addEventListener("visibilitychange", () => {
 	if (!document.hidden) return;
 	clearTimeout(typing);
-	heading.textContent = currentTitle ?? APP_NAME;
+	heading.textContent = currentTitle ?? appName();
 });
 /** Titles the page after the task (the first message sent to the primary role) while there is no generated title. */
 function setTaskTitle(text: string, mid: string | undefined, animate: boolean) {
@@ -207,7 +206,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			syncDiscuss();
 			break;
 		case "dirs":
-			// The reply to a listDirs request; its promise (extend.ts request) consumes it.
+			// The reply to a listDirs request; its promise (the client's request) consumes it.
 			break;
 		case "remote":
 			renderRemote(m.url);
@@ -215,7 +214,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 		case "remoteEnabled":
 		case "remoteDisabled":
 		case "restarted":
-			// The reply to /rc, /rc off or /restart; its promise (extend.ts request) consumes it.
+			// The reply to /rc, /rc off or /restart; its promise (the client's request) consumes it.
 			break;
 		case "sessionCreated":
 			// The reply to this page's new session (Ctrl+N, a folder's +, /new, /fork): type into it once its state arrives.
@@ -265,6 +264,9 @@ bindLeaveSettings(leaveSettings);
 renderState();
 initNotify();
 
+bindNavigation();
+onNotice(flash);
+
 if (canConnect) {
 	connect({
 		switched: () => {
@@ -287,13 +289,13 @@ if (canConnect) {
 			send({ type: "listModels" });
 			// Asked again on the next "/": the reply to a request from before the drop is lost.
 			dropPendingCommands();
-			notifyConnection(true);
+			$("conn").textContent = "";
 			notifyActive(true);
 		},
 		close: () => {
 			dropPendingDraft();
 			renderState();
-			notifyConnection(false);
+			$("conn").textContent = "Reconnecting…";
 		},
 	});
 } else {

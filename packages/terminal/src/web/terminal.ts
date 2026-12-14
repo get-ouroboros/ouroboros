@@ -3,11 +3,9 @@
 
 import type { TerminalClientMessage, TerminalMessage } from "../protocol.ts";
 import type { TerminalView } from "./view.ts";
-import { flash } from "@get-ouroboros/ouroboros-web/src/connection.ts";
-import { $, el, ensureShell, icon, ui } from "@get-ouroboros/ouroboros-web/src/dom.ts";
-import { isOnline, send as sendMessage, sessionId } from "@get-ouroboros/ouroboros-web/src/extend.ts";
-import { primaryPane } from "@get-ouroboros/ouroboros-web/src/panes.ts";
-import { storageKey } from "@get-ouroboros/ouroboros-web/src/store.ts";
+import { isOnline, send as sendMessage, sessionId, storageKey } from "@get-ouroboros/ouroboros-client";
+import { primaryPane } from "@get-ouroboros/ouroboros-web/extend";
+import { $, el, ensureShell, flash, icon, ui } from "@get-ouroboros/ouroboros-web/ui";
 import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
 import { createDirStore } from "./dirState.ts";
 import { ReplayGate } from "./replayGate.ts";

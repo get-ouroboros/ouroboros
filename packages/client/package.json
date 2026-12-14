@@ -1,0 +1,28 @@
+{
+  "name": "@get-ouroboros/ouroboros-client",
+  "version": "0.1.1",
+  "description": "The Ouroboros browser client without a UI: connection, message bus, shared state and pure logic",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/get-ouroboros/ouroboros.git",
+    "directory": "packages/client"
+  },
+  "homepage": "https://github.com/get-ouroboros/ouroboros#readme",
+  "bugs": {
+    "url": "https://github.com/get-ouroboros/ouroboros/issues"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@get-ouroboros/ouroboros-protocol": "workspace:*"
+  }
+}

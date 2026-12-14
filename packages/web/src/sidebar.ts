@@ -2,16 +2,13 @@
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
+import { armDraft, groupSessions, relativeTo, dirChoices, dropPendingDraft, openTarget, paneRoles, pref, primaryRole, roleLabel, send, sessionId, switchSession } from "@get-ouroboros/ouroboros-client";
 import type { HostLink, Role, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
-import { send, sessionId, switchSession } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
 import { version } from "../package.json";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
-import { paneRoles, pref, primaryRole, roleLabel } from "./store.ts";
-import { groupSessions, openFolderDialog, relativeTo } from "./workspaces.ts";
-import { dirChoices, openTarget } from "./openDir.ts";
-import { armDraft, dropPendingDraft } from "./newSessionDraft.ts";
+import { openFolderDialog } from "./workspaces.ts";
 import { sessionKeys } from "./sessionKeys.ts";
 import { bindSessionGroupLabel } from "./extend.ts";
 import { createHostLinks } from "./hostLinks.ts";

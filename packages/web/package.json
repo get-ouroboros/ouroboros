@@ -18,12 +18,16 @@
   },
   "exports": {
     ".": "./index.ts",
+    "./page": "./src/main.ts",
+    "./extend": "./src/extendApi.ts",
+    "./ui": "./src/ui.ts",
     "./index.html": "./index.html",
+    "./env.d.ts": "./src/env.d.ts",
     "./vite-config": {
       "types": "./vite-config.d.ts",
       "default": "./vite-config.js"
     },
-    "./src/*": "./src/*",
+    "./tsconfig.json": "./tsconfig.json",
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },
@@ -43,6 +47,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@get-ouroboros/ouroboros-client": "workspace:*",
     "@get-ouroboros/ouroboros-protocol": "workspace:*",
     "markdown-it": "^15.0.3",
     "uqr": "^0.1.3"

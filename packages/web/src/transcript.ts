@@ -1,18 +1,16 @@
 // Renders session events into each pane's transcript.
 
+import { dismissSuggestion, eventTime, formatDuration, isSuggestionDismissed, lowerLabel, modelEffortLabel, paneRoles, primaryRole, roleLabel, send, sessionId, store, suggestionKey, token } from "@get-ouroboros/ouroboros-client";
 import { type AgentEvent, type FileRef, formatBytes, LOOP_SENTINEL, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, turnOk, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
-import { flash, send, sessionId, token } from "./connection.ts";
+import { flash } from "./flash.ts";
 import { confirmDialog } from "./confirm.ts";
 import { autoFocus, cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl } from "./attachments.ts";
 import { appendToLog, isFoot, isQueued, lastAboveQueued, setQueued } from "./logFoot.ts";
 import { type AgentCard, type Pane, panes, editSettings, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
-import { lowerLabel, paneRoles, primaryRole, roleLabel, store } from "./store.ts";
-import { modelEffortLabel } from "./modelName.ts";
 import { setRoleAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
-import { dismissSuggestion, isSuggestionDismissed, suggestionKey } from "./dismissedSuggestions.ts";
 import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
 import { ANSWERS_HEAD, outstandingQuestions, resolveOutstandingBlock, withdrawOutstandingQuestion } from "./outstanding.ts";
@@ -22,7 +20,6 @@ import { clearLog } from "./paneBanner.ts";
 import { paneCutoffChanged } from "./paneCutoff.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
-import { eventTime, formatDuration } from "./time.ts";
 import { chevron, statusDot, toolIcon } from "./toolIcons.ts";
 import { type Intercept, onStreamFrame, streamedText, streamText } from "./stream.ts";
 

@@ -5,7 +5,7 @@ The opt-in terminal for [Ouroboros](https://get-ouroboros.github.io/): a login s
 ## Exports
 
 - `./server`: `terminalExtension({ shell? })`, a `ServerExtension` for `startServer({ extensions: [...] })`. It runs one shell per working directory (and owner) in a PTY, shared by the sessions in it; `shell` is an argv that replaces the login shell (`$SHELL -l`). It sends `{ type: "termAvailable" }` on every connect. Also exports `TerminalManager` and the protocol types.
-- `./web`: importing it registers the terminal panel with the web UI (through `@get-ouroboros/ouroboros-web/src/extend.ts`), before or after `main.ts`. It stays dormant until the server sends `termAvailable`, so one page also works against a server without the extension.
+- `./web`: importing it registers the terminal panel with the web UI (through `@get-ouroboros/ouroboros-client` and `@get-ouroboros/ouroboros-web/extend`), before or after the page (`@get-ouroboros/ouroboros-web/page`). It stays dormant until the server sends `termAvailable`, so one page also works against a server without the extension.
 - `./protocol`: the messages the panel and server exchange (`termOpen`, `termDetach`, `termInput`, `termResize`, `termKill`, `termRestart`, `termData`, `termExit`, `termAvailable`).
 - `./web/view`: the xterm view the panel is built on, usable on its own (below).
 
@@ -16,12 +16,12 @@ startServer({ sessions, webDir, extensions: [terminalExtension()] });
 
 ```ts
 import "@get-ouroboros/ouroboros-terminal/web";
-import "@get-ouroboros/ouroboros-web/src/main.ts";
+import "@get-ouroboros/ouroboros-web/page";
 ```
 
 ## `./web/view`
 
-A transport-agnostic xterm view for terminals that are not the server shell, for example terminal widgets in a chat transcript attached to a PTY in a Linux VM running in a Web Worker. Importing it has no side effects: it does not register the panel, does not touch `extend.ts` and imports nothing from `@get-ouroboros/ouroboros-web`. Load it lazily to keep xterm out of the main bundle:
+A transport-agnostic xterm view for terminals that are not the server shell, for example terminal widgets in a chat transcript attached to a PTY in a Linux VM running in a Web Worker. Importing it has no side effects: it does not register the panel, does not touch the web package's `extend` and imports nothing from `@get-ouroboros/ouroboros-web`. Load it lazily to keep xterm out of the main bundle:
 
 ```ts
 const { createTerminalView } = await import("@get-ouroboros/ouroboros-terminal/web/view");

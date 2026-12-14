@@ -1,12 +1,7 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import { groupSessions, workspaceLabel } from "../src/workspaces.ts";
 import type { SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 
-// workspaces pulls in browser-only modules; give them the globals they read at load.
-const g = globalThis as Record<string, unknown>;
-g.document ??= { title: "Ouroboros" };
-g.location ??= { search: "", href: "http://localhost/" };
-mock.module("../src/connection.ts", () => ({ sessionId: undefined, switchSession: () => {}, isOnline: () => true, send: () => {} }));
-const { groupSessions, workspaceLabel } = await import("../src/workspaces.ts");
 
 const session = (id: string, cwd = "/r"): SessionSummary => ({ id, busy: false, cwd });
 const ids = (groups: { sessions: SessionSummary[] }[]) => groups.map((x) => x.sessions.map((y) => y.id));
