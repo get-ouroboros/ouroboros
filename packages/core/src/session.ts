@@ -170,6 +170,8 @@ export interface SessionFork {
 
 export interface SessionOptions {
 	create: BackendFactory;
+	/** The largest non-image file, in bytes, read on each message so a changed setting applies at once. Default MAX_FILE_BYTES. */
+	maxFileBytes?: () => number;
 	parseSpec: (spec: string) => { kind: BackendKind; model: string };
 	cwd: string;
 	/** The session's agents, in order, each with its own pane; the first is the primary one (plain chat, the loop's
@@ -962,7 +964,7 @@ export class Session {
 		// the model, save its files, show it, request a title, then run the turn. Without images, files or a switch
 		// nothing is awaited before the turn, so it starts synchronously.
 		const images = parseImages(rawImages);
-		const pending = parseFiles(rawFiles, this.o.cwd);
+		const pending = parseFiles(rawFiles, this.o.cwd, this.o.maxFileBytes?.());
 		if (!text.trim() && !images && !pending) throw new Error("Empty message.");
 		// Before anything changes: a refused /tag must not switch the model or research mode first.
 		if (with_?.research && role !== this.primary) throw new Error(`/research works in the ${this.primary}'s composer only.`);
@@ -1147,7 +1149,7 @@ export class Session {
 		const b = this.backends[role]!;
 		if (!b.rewind) throw new Error(`The ${role}'s backend cannot rewind its conversation.`);
 		// Check the attachments before rewinding, so an edit they would fail doesn't cost the conversation.
-		parseFiles(keepFiles, this.o.cwd);
+		parseFiles(keepFiles, this.o.cwd, this.o.maxFileBytes?.());
 		const images = this.inlineImages(keepImages);
 		await this.checkImages(role, images);
 		assertReady();
@@ -1269,7 +1271,7 @@ export class Session {
 		const images = parseImages(rawImages);
 		const to = parseSteerTarget(rawTo);
 		text = text.trim();
-		const pending = parseFiles(rawFiles, this.o.cwd);
+		const pending = parseFiles(rawFiles, this.o.cwd, this.o.maxFileBytes?.());
 		if (!text && !images && !pending) throw new Error("Empty message.");
 		if (this.resetting[role]) throw new Error(`The ${role} is busy.`);
 		if (this.running[role] === undefined && !this.loopCtl) throw new Error(`The ${role} is not working; send a normal message.`);
@@ -1335,7 +1337,7 @@ export class Session {
 		this.assertPane(role);
 		const images = parseImages(rawImages);
 		text = text.trim();
-		const pending = parseFiles(rawFiles, this.o.cwd);
+		const pending = parseFiles(rawFiles, this.o.cwd, this.o.maxFileBytes?.());
 		if (!text && !images && !pending) throw new Error("Empty message.");
 		if (this.resetting[role]) throw new Error(`The ${role} is busy.`);
 		// "/after /tag [push] [name]": checked now, so a refused /tag is never queued.
@@ -1456,7 +1458,7 @@ export class Session {
 		}
 		if (task && parseTagCommand(task)) return this.chat(this.primary, task, rawImages, undefined, rawFiles);
 		const images = parseImages(rawImages);
-		const pending = parseFiles(rawFiles, this.o.cwd);
+		const pending = parseFiles(rawFiles, this.o.cwd, this.o.maxFileBytes?.());
 		const reset = this.resetIfCommand(this.primary, task, !!(images || pending));
 		if (reset) return reset;
 		const typed = task?.trim() ?? "";

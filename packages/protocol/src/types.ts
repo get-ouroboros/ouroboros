@@ -60,8 +60,12 @@ export type ImageType = (typeof IMAGE_TYPES)[number];
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMAGES = 10;
 /** Non-image files attached to a message: per file (decoded) and per message. The server saves them where the
- *  agent can read them with its own tools and lists their paths in the prompt. */
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+ *  agent can read them with its own tools and lists their paths in the prompt. The per-file limit is the
+ *  `maxUploadMB` setting; these are its default and its largest allowed value. */
+export const DEFAULT_UPLOAD_MB = 10;
+export const MAX_UPLOAD_MB = 100;
+/** The default per-file limit (DEFAULT_UPLOAD_MB), in bytes. */
+export const MAX_FILE_BYTES = DEFAULT_UPLOAD_MB * 1024 * 1024;
 export const MAX_FILES = 10;
 
 /** A byte count as "512 B", "3.4 KB" or "1.2 MB". */
@@ -755,6 +759,9 @@ export interface GlobalSettings {
 	/** Days to keep saved sessions (ouroboros deletes older ones at startup) and, passed to Claude Code as its
 	 *  cleanupPeriodDays, its transcripts (never shorter than the user's own setting). A whole number, at least 1. */
 	cleanupPeriodDays: number;
+	/** The largest file that can be attached to a message, in MB, per file: a whole number from 1 to 100. Images keep
+	 *  their own 5 MB limit. */
+	maxUploadMB: number;
 	/** Models the agy backend falls back to, in order, when its model is out of quota or unavailable: agy ids,
 	 *  `opencode:<provider>/<model>[-effort]`, or `opencode:<provider>` (the same model through that OpenCode provider). */
 	agyFallbacks: string[];

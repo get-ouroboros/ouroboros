@@ -3,13 +3,14 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { GlobalSettings, Settings } from "@get-ouroboros/ouroboros-protocol/types";
+import { DEFAULT_UPLOAD_MB, MAX_UPLOAD_MB } from "@get-ouroboros/ouroboros-protocol/types";
 import { appHome, envPrefix } from "./persist.ts";
 
 export type { GlobalSettings, Settings };
 
-export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, ntfyUrl: "", ntfyToken: "", cleanupPeriodDays: 30, agyFallbacks: [] };
+export const DEFAULT_SETTINGS: Settings = { preventSleep: true, allowDisplaySleep: false, allowClosedDisplaySleep: true, checkUpdates: true, ntfyUrl: "", ntfyToken: "", cleanupPeriodDays: 30, maxUploadMB: DEFAULT_UPLOAD_MB, agyFallbacks: [] };
 
-const GLOBAL_KEYS = ["preventSleep", "allowDisplaySleep", "allowClosedDisplaySleep", "checkUpdates", "ntfyUrl", "ntfyToken", "cleanupPeriodDays", "agyFallbacks"] as const satisfies readonly (keyof GlobalSettings)[];
+const GLOBAL_KEYS = ["preventSleep", "allowDisplaySleep", "allowClosedDisplaySleep", "checkUpdates", "ntfyUrl", "ntfyToken", "cleanupPeriodDays", "maxUploadMB", "agyFallbacks"] as const satisfies readonly (keyof GlobalSettings)[];
 
 /** Global settings file: $<APP>_SETTINGS_FILE, else <appHome>/settings.json (default app: OUROBOROS_SETTINGS_FILE,
  *  ~/.ouroboros/settings.json). */
@@ -49,6 +50,12 @@ export function parseCleanupDays(v: unknown): number {
 	return v;
 }
 
+/** The largest attachment, in MB: a whole number from 1 to MAX_UPLOAD_MB. Throws a readable Error otherwise. */
+export function parseUploadMB(v: unknown): number {
+	if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_UPLOAD_MB) throw new Error(`The max upload size must be a whole number of MB, from 1 to ${MAX_UPLOAD_MB}.`);
+	return v;
+}
+
 const AGY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const OPENCODE_ID = /^opencode:[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._:/@-]*)?$/;
 
@@ -71,7 +78,7 @@ function agyFallback(e: unknown): string | undefined {
 }
 
 /** Validators for the non-boolean settings. */
-const PARSERS: Record<string, (v: unknown, strict: boolean) => string | number | string[]> = { ntfyUrl: parseNtfyUrl, ntfyToken: parseNtfyToken, cleanupPeriodDays: parseCleanupDays, agyFallbacks: parseAgyFallbacks };
+const PARSERS: Record<string, (v: unknown, strict: boolean) => string | number | string[]> = { ntfyUrl: parseNtfyUrl, ntfyToken: parseNtfyToken, cleanupPeriodDays: parseCleanupDays, maxUploadMB: parseUploadMB, agyFallbacks: parseAgyFallbacks };
 
 /** The settings in `v`: booleans as they are, the ntfy strings and the days number when valid; anything else is
  *  dropped. With `strict`, an invalid one throws instead (a patch from the page). */

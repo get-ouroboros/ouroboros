@@ -8,7 +8,7 @@ import { compiled, type FeedbackStore, type Principal, type SessionManager, type
 import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
-import { type HostLink, IMAGE_TYPES, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES } from "@get-ouroboros/ouroboros-protocol/types";
+import { type HostLink, IMAGE_TYPES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_UPLOAD_MB } from "@get-ouroboros/ouroboros-protocol/types";
 import { createApp, type App } from "./app.ts";
 import type { AppClient, MessageContext } from "./client.ts";
 import type { AppExtensionHandlers, ExtensionClient, ExtensionHost } from "./extensions.ts";
@@ -17,8 +17,9 @@ export type { ExtensionClient, ExtensionHost, MessageContext };
 
 
 
-/** Largest WebSocket message: a full set of base64 images and files plus text. */
-export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_FILE_BYTES) * 4) / 3) + 1024 * 1024;
+/** Largest WebSocket message: a full set of base64 images and files plus text. Fixed at startup, so files are counted at
+ *  the largest allowed `maxUploadMB`; the actual (smaller) limit is enforced per message in core. */
+export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_UPLOAD_MB * 1024 * 1024) * 4) / 3) + 1024 * 1024;
 
 /** "/" or a hashed Vite asset; anything else (including path traversal) is not served. */
 const ROOT_FILES = new Set(["/sw.js", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"]);

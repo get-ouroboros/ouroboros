@@ -194,6 +194,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 		roles: { builder: { ...opts.builder, ...resume.builder }, simplifier: { ...opts.simplifier, ...resume.simplifier } },
 	}, undefined, images);
 	const session = new Session({
+		maxFileBytes: () => settings.get().maxUploadMB * 1024 * 1024,
 		create: (kind, { side, ...o }) => {
 			if (side) return createBackend(kind, { ...o, cwd: dir, readOnly: true, side, onNotice, cleanupPeriodDays: () => settings.get().cleanupPeriodDays }, ACP_BACKENDS);
 			// Only the first backend made for a role continues the saved session.

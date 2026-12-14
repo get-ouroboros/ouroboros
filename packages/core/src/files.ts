@@ -9,8 +9,6 @@ import { basename, join, resolve, sep } from "node:path";
 import { MAX_FILE_BYTES, MAX_FILES, formatBytes, type FileRef } from "@get-ouroboros/ouroboros-protocol/types";
 import { base64Bytes, isBase64 } from "./images.ts";
 
-const MB = MAX_FILE_BYTES / 1024 / 1024;
-
 /** Where a workspace's attachments go. */
 export const attachmentsRoot = (cwd: string) => join(resolve(cwd), ".ouroboros", "attachments");
 
@@ -31,7 +29,7 @@ export function sanitizeFileName(name: string): string {
 export type Parsed = { name: string; mimeType?: string; data: string } | { ref: FileRef };
 
 /** Checks names, encoding, count and size (or that a referenced earlier attachment still exists); throws a readable error. */
-export function parseFiles(raw: unknown, cwd: string): Parsed[] | undefined {
+export function parseFiles(raw: unknown, cwd: string, maxBytes = MAX_FILE_BYTES): Parsed[] | undefined {
 	if (raw === undefined || raw === null) return undefined;
 	if (!Array.isArray(raw)) throw new Error("Files must be a list.");
 	if (!raw.length) return undefined;
@@ -49,7 +47,7 @@ export function parseFiles(raw: unknown, cwd: string): Parsed[] | undefined {
 		}
 		if (!isBase64(o.data)) throw new Error(`${label}: the data is not valid base64.`);
 		const bytes = base64Bytes(o.data);
-		if (bytes > MAX_FILE_BYTES) throw new Error(`${label} is ${(bytes / 1024 / 1024).toFixed(1)} MB; the limit is ${MB} MB.`);
+		if (bytes > maxBytes) throw new Error(`${label} is ${(bytes / 1024 / 1024).toFixed(1)} MB; the limit is ${maxBytes / 1024 / 1024} MB.`);
 		return { name: sanitizeFileName(typeof o.name === "string" ? o.name : ""), data: o.data, ...(mimeType && { mimeType }) };
 	});
 }
