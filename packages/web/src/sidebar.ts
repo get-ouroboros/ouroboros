@@ -2,10 +2,11 @@
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
-import { armDraft, closeChoices, closeTarget, groupSessions, relativeTo, dirChoices, dropPendingDraft, openTarget, paneRoles, pref, primaryRole, roleLabel, send, sessionId, switchSession } from "@get-ouroboros/ouroboros-client";
+import { appName, armDraft, closeChoices, closeTarget, groupSessions, relativeTo, dirChoices, dropPendingDraft, openTarget, paneRoles, pref, primaryRole, roleLabel, send, sessionId, switchSession } from "@get-ouroboros/ouroboros-client";
 import type { HostLink, Role, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { confirmDialog } from "./confirm.ts";
 import { version } from "../package.json";
+import { versionText } from "./versionLabel.ts";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./sidebar.module.css";
 import { openFolderDialog } from "./workspaces.ts";
@@ -267,7 +268,7 @@ export function initSidebar(opts: { onOpenUpdate: () => void; onPickSession: () 
 	});
 	list = el("ul", s.list);
 	initFolderDrops();
-	nav.append(folderButton, list, hostLinks.el, (versionLabel = el("p", s.version, `Ouroboros v${version}`)), updatePill);
+	nav.append(folderButton, list, hostLinks.el, (versionLabel = el("p", s.version, versionText(appName(), version))), updatePill);
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
@@ -730,9 +731,9 @@ export function setHostLinks(links: HostLink[]) {
 	hostLinks.set(links);
 }
 
-/** Shows the launcher's full version (with commit and "(dev)" marker) in place of the package version. */
+/** Shows the app's full version (the launcher's with commit and "(dev)" marker, or a host's), after the app's name. */
 export function setVersion(full: string) {
-	versionLabel.textContent = `Ouroboros v${full}`;
+	versionLabel.textContent = versionText(appName(), version, full);
 }
 
 /** Shows the update pill with this label, or hides it when there is none. */
