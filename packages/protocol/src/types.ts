@@ -773,3 +773,24 @@ export interface WakeLockStatus {
 	/** Why a requested behavior isn't in effect, if it isn't. */
 	notice?: string;
 }
+
+/** A link to one of the embedding host's own pages, shown in the page's sidebar (ServerOptions.links). `href` is a
+ *  same-origin path (`/admin`); the server drops any other. A link opens in the same tab; with `method: "post"` it is
+ *  a form that POSTs to `href` (e.g. sign out). */
+export interface HostLink {
+	label: string;
+	href: string;
+	method?: "get" | "post";
+}
+
+/** Whether `href` is a path on the page's own origin: one leading `/` (not `//` or `/\`, which browsers read as
+ *  another host) and no whitespace or control character anywhere (browsers strip tabs and newlines before parsing, so
+ *  `/\n/evil` would become `//evil`). */
+export function isLocalPath(href: unknown): href is string {
+	if (typeof href !== "string" || !href.startsWith("/") || href.startsWith("//") || href.startsWith("/\\")) return false;
+	for (const ch of href) {
+		const c = ch.codePointAt(0)!;
+		if (c <= 0x20 || c === 0x7f || /\s/.test(ch)) return false;
+	}
+	return true;
+}

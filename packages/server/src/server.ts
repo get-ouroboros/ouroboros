@@ -13,7 +13,7 @@ import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
-import { IMAGE_TYPES, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, turnOk } from "@get-ouroboros/ouroboros-protocol/types";
+import { type HostLink, IMAGE_TYPES, isLocalPath, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, turnOk } from "@get-ouroboros/ouroboros-protocol/types";
 
 /** The indices an edit leaves out (client input): integer lists only, anything else is ignored. */
 function editDrop(raw: unknown): { images?: number[]; files?: number[] } | undefined {
@@ -124,6 +124,14 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  with the error's message. May be async: a socket's messages are authorized one after another and reach the handling
 	 *  in arrival order, but a slow handler never delays later messages. Without it, messages are handled as they come. */
 	authorizeMessage?: (msg: { type: string; [key: string]: unknown }, ctx: { principal?: Principal; sessionId: string }) => unknown | Promise<unknown>;
+	/** Links to the embedding gateway's own pages (e.g. "Admin", "Sign out"), shown in the page's sidebar. Called once for
+	 *  every connecting client with what `authenticate` returned (undefined without it); the result goes to that client
+	 *  only, as a `links` message, so each user can get their own. May be async (sent once it resolves, if the socket is
+	 *  still open). Always sent when the option is set, even as `[]`, so a client drops stale links after a reconnect; not
+	 *  sent at all without it. An entry needs a non-empty `label` and a same-origin path `href` (starts with `/`, not `//`
+	 *  or `/\\`, no whitespace or control characters); `method: "post"` makes it a form POST, anything else is a plain
+	 *  link. Invalid entries are dropped. A throw or rejection is logged and nothing is sent. */
+	links?: (principal: Principal | undefined) => HostLink[] | Promise<HostLink[]>;
 	/** Extensions to add to the server (e.g. the terminal): each is called once, now, and handles the client messages the
 	 *  server doesn't know. */
 	extensions?: ServerExtension[];
@@ -292,7 +300,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, settings: givenSettings, wakeLock: givenWakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater: givenUpdater, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, settings: givenSettings, wakeLock: givenWakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater: givenUpdater, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
 	// A hosted server has no host-wide controls: whatever the embedder passed for them is ignored (see HOST_WIDE_TYPES).
 	const settingsFor = hosted ? undefined : givenSettingsFor;
 	const settings = hosted ? undefined : givenSettings;
@@ -583,6 +591,18 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
 				ws.send(sessionsMsg(principal));
 				if (version) ws.send(JSON.stringify({ type: "version", version, boot }));
+				if (links) {
+					const send = (list: unknown) => {
+						if (ws.readyState === 1) ws.send(JSON.stringify({ type: "links", links: sanitizeLinks(list) }));
+					};
+					try {
+						const r = links(principal);
+						if (r instanceof Promise) r.then(send, (e) => console.error("links failed:", e));
+						else send(r);
+					} catch (e) {
+						console.error("links failed:", e);
+					}
+				}
 				if (onRestart) ws.send(restartableMsg());
 				const sm = settingsMsg(settingsOf(principal));
 				if (sm) ws.send(sm);
@@ -916,6 +936,24 @@ interface HandleContext {
 	requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined;
 	installUpdate: (() => Promise<void>) | undefined;
 	checkUpdate: (() => Promise<void>) | undefined;
+}
+
+/** The links of the `links` option that are safe to show: a non-empty `label` and a same-origin path `href`. */
+function sanitizeLinks(list: unknown): HostLink[] {
+	if (!Array.isArray(list)) {
+		console.warn("links: expected an array");
+		return [];
+	}
+	const out: HostLink[] = [];
+	for (const l of list) {
+		const { label, href, method } = (l ?? {}) as Record<string, unknown>;
+		if (typeof label !== "string" || !label.trim() || !isLocalPath(href)) {
+			console.warn("links: dropped an invalid entry");
+			continue;
+		}
+		out.push({ label, href, ...(method === "post" && { method: "post" as const }) });
+	}
+	return out;
 }
 
 /** The client message types that act on the host itself rather than on the user's own sessions. A `hosted` server
