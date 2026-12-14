@@ -1,22 +1,21 @@
 // HTTP + WebSocket server for the web UI, bound to 127.0.0.1; optionally also reached through a local HTTPS reverse proxy.
+// This is the transport: it checks every request (Host, Origin, token or `authenticate`), serves the page, the image
+// and extension routes and upgrades /ws, and adapts each socket to the application layer (app.ts), which does
+// everything a connected client does.
 
 import { readFileSync } from "node:fs";
-import { compiled, findEventImage, parseNtfyToken, parseNtfyUrl, replayEvent, replayEvents, SessionManager, type FeedbackStore, type ManagedSession, type Principal, type Session, type SettingsStore } from "@get-ouroboros/ouroboros-core";
-import { publishNtfy } from "./ntfy.ts";
+import { compiled, type FeedbackStore, type Principal, type SessionManager, type Session, type SettingsStore } from "@get-ouroboros/ouroboros-core";
 import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
-import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
-import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
-import { type HostLink, IMAGE_TYPES, isLocalPath, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, type ClientMessage, type QuestionAnswer, turnOk } from "@get-ouroboros/ouroboros-protocol/types";
+import { type HostLink, IMAGE_TYPES, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES } from "@get-ouroboros/ouroboros-protocol/types";
+import { createApp, type App } from "./app.ts";
+import type { AppClient, MessageContext } from "./client.ts";
+import type { AppExtensionHandlers, ExtensionClient, ExtensionHost } from "./extensions.ts";
 
-/** The indices an edit leaves out (client input): integer lists only, anything else is ignored. */
-function editDrop(raw: unknown): { images?: number[]; files?: number[] } | undefined {
-	if (!raw || typeof raw !== "object") return undefined;
-	const o = raw as Record<string, unknown>;
-	return { images: integers(o.images), files: integers(o.files) };
-}
-const integers = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n)) : undefined);
+export type { ExtensionClient, ExtensionHost, MessageContext };
+
+
 
 /** Largest WebSocket message: a full set of base64 images and files plus text. */
 export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_FILE_BYTES) * 4) / 3) + 1024 * 1024;
@@ -176,16 +175,9 @@ export function formatCsp(directives: CspDirectives): string {
 /** An extension of the server: called once by startServer with the host, returns its handlers. */
 export type ServerExtension = (host: ExtensionHost) => ExtensionHandlers;
 
-/** What the server gives an extension. */
-export interface ExtensionHost {
-	sessions: SessionManager;
-	/** Sends a message to the clients subscribed to the extension topic (see ExtensionClient.subscribe). Topics are
-	 *  the extension's own: they cannot collide with the server's session, user or global topics. */
-	publish(topic: string, msg: unknown): void;
-}
-
-/** What an extension reacts to; all optional. */
-export interface ExtensionHandlers {
+/** What an extension reacts to; all optional. The message, connection and lifecycle hooks are those of the
+ *  application layer (see AppExtensionHandlers); `name` and `onRequest` add the extension's HTTP route. */
+export interface ExtensionHandlers extends AppExtensionHandlers {
 	/** The extension's URL namespace: a single path segment (letters, digits and `-`, starting with a letter or digit).
 	 *  Required when `onRequest` is set; `startServer` throws when it is invalid, missing, or used by another extension
 	 *  that has `onRequest`. */
@@ -202,72 +194,16 @@ export interface ExtensionHandlers {
 	 *  The response is yours as is: the page's Content-Security-Policy is not added, so set your own headers (for example
 	 *  `X-Content-Type-Options: nosniff` and a Content-Type). */
 	onRequest?(req: Request, url: URL, client: { principal?: Principal }): Response | undefined | Promise<Response | undefined>;
-	/** A client message the server doesn't know, before the app's `onMessage`; return true when handled. Called synchronously
-	 *  (messages of one client reach it in order); a throw is the client's `rejected` reply. */
-	onMessage?(m: { type: string; [key: string]: unknown }, client: ExtensionClient): boolean;
-	/** A client connected (its socket opened). */
-	onConnect?(client: ExtensionClient): void;
-	/** A client's socket closed. `client.session` may throw here: when the owner's sessions were all closed
-	 *  (SessionManager.closeOwner) their sockets are closed with none left. */
-	onDisconnect?(client: ExtensionClient): void;
-	/** A session was removed. */
-	onSessionRemoved?(e: { id: string; owner?: Principal; cwd: string }): void;
-	/** The server stopped. */
-	stop?(): void;
-	/** The extension acts on the host itself (e.g. a shell). A `hosted` server doesn't add it: right after the factory
-	 *  returns it, `stop` is called and the handlers are dropped. */
-	hostWide?: boolean;
 }
 
-/** One client socket, the same object for the socket's whole life. */
-export interface ExtensionClient {
-	/** The session the client shows now (it changes when the client switches session). */
-	readonly sessionId: string;
-	readonly session: Session;
-	/** The session's owner (undefined without users). */
-	readonly owner: Principal | undefined;
-	/** The authenticated user of this client. */
-	readonly principal: Principal | undefined;
-	send(msg: unknown): void;
-	/** Replies to the message being handled: an object reply without its own `id` gets the request's `id` added. */
-	reply(msg: unknown): void;
-	subscribe(topic: string): void;
-	unsubscribe(topic: string): void;
-	isSubscribed(topic: string): boolean;
-	/** Sends to the topic's subscribers other than this client. */
-	publish(topic: string, msg: unknown): void;
-}
-
-/** What an `onMessage` handler gets besides the message. */
-export interface MessageContext {
-	/** The session the client shows. */
-	sessionId: string;
-	session: Session;
-	/** The authenticated user of this client (see `authenticate`). */
-	principal?: Principal;
-	/** The client-supplied request `id` of the message, if it carried a string one. */
-	id?: string;
-	/** Replies to this client only. An object reply without its own `id` gets the request's `id` added. */
-	reply: (msg: unknown) => void;
-}
-
-/** Per-socket data: the session shown, and whether the page is in the foreground (no phone notification then). */
+/** Per-socket data: the session asked for, the user, and the client object handed to the application layer. */
 interface WsData {
 	id: string;
-	active: boolean;
 	principal?: Principal;
-	/** The last pending `authorizeMessage` of this socket: the next message is authorized after it. */
-	authTail?: Promise<void>;
+	client?: AppClient;
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-const topic = (id: string) => `session:${id}`;
-const GLOBAL_TOPIC = "global";
-/** What only one user's clients get: their sessions list, settings and feedback. */
-const userTopic = (p: Principal) => `user:${p}`;
-/** An extension's topic, namespaced away from the server's own. */
-const extTopic = (t: string) => `ext:${t}`;
 
 /** Marks the page as served by a server that authenticates: a meta tag in <head>, else after the doctype (so the page stays out of quirks mode). */
 export function injectAuthMarker(html: string): string {
@@ -275,15 +211,6 @@ export function injectAuthMarker(html: string): string {
 	const m = /<head(?:\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
 	const at = m ? m.index + m[0].length : 0;
 	return html.slice(0, at) + meta + html.slice(at);
-}
-
-/** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
-function checkRemoteHost(hostname: string) {
-	const h = hostname.toLowerCase();
-	if (!/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(h)) {
-		throw new Error(`Invalid remote hostname "${hostname}": expected a DNS name.`);
-	}
-	return h;
 }
 
 /** The text of the built index.html, or undefined when it is missing or unreadable. */
@@ -295,16 +222,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, settings: givenSettings, wakeLock: givenWakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater: givenUpdater, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
-	// A hosted server has no host-wide controls: whatever the embedder passed for them is ignored (see HOST_WIDE_TYPES).
-	const settingsFor = hosted ? undefined : givenSettingsFor;
-	const settings = hosted ? undefined : givenSettings;
-	const wakeLock = hosted ? undefined : givenWakeLock;
-	const updater = hosted ? undefined : givenUpdater;
-	const remote = hosted ? undefined : givenRemote;
-	const remoteControl = hosted ? undefined : givenRemoteControl;
-	const onRestart = hosted ? undefined : givenOnRestart;
-	const canRestart = hosted ? undefined : givenCanRestart;
+export function startServer<M extends { type: string } = CustomMessage>({ sessions, session, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -314,60 +232,6 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	// Unset when the UI was not built yet at startup: the first build a page then sees is the one this process serves.
 	let startupIndex = indexPath ? readIndex(indexPath) : undefined;
 	if (!isLocalHost(host)) throw new Error(`Invalid host "${host}": expected <label>.localhost.`);
-	// This process's id, sent with the version so a page can tell a restart that kept the version.
-	const boot = crypto.randomUUID();
-	// Set at startup or later by enableRemote.
-	let remoteHost = remote && checkRemoteHost(remote.hostname);
-	// Whether the proxy is serving remoteHost: pages then get { type: "remote", url } (on connect and on change).
-	let remoteLive = remoteHost !== undefined;
-	const remoteUrl = () => (remoteHost !== undefined ? `https://${remoteAuthority(server.port!)}/?token=${token}` : undefined);
-	const remoteMsg = () => JSON.stringify({ type: "remote", ...(remoteLive && { url: remoteUrl() }) });
-	const onEnableRemote = remoteControl
-		? async () => {
-				await remoteControl.enable(server.port!);
-				return remoteUrl()!;
-			}
-		: hosted ? undefined : givenEnableRemote;
-	const onDisableRemote = remoteControl
-		? async () => {
-				await remoteControl.disable();
-			}
-		: hosted ? undefined : givenDisableRemote;
-	const remoteAuthority = (p: number) => (p === 443 ? remoteHost : `${remoteHost}:${p}`);
-	const sessions = given ?? new SessionManager();
-	if (!given) {
-		if (!single) throw new Error("startServer needs sessions or a session.");
-		sessions.add("main", () => single);
-	}
-	let connected = false;
-	const sessionsMsg = (principal?: Principal) =>
-		JSON.stringify({ type: "sessions", sessions: sessions.list(principal), ...(sessions.root && { root: sessions.root, folders: sessions.folders(principal) }) });
-	const settingsMsg = (store: SettingsStore | undefined = settings) => store && JSON.stringify({ type: "settings", settings: store.get(), ...(wakeLock && { status: wakeLock.status() }) });
-	const feedbackMsg = (store: FeedbackStore | undefined = feedback) => store && JSON.stringify({ type: "feedback", entries: store.list(), path: store.path });
-	/** The per-user stores resolved so far, each followed once (its changes go to the user's topic); unfollowed on stop(). */
-	const userSettings = new Map<Principal, SettingsStore>();
-	const userFeedback = new Map<Principal, FeedbackStore>();
-	const userOffs: (() => void)[] = [];
-	/** The store a connection of `principal` uses: their own from `forUser` (resolved and followed once, cached in
-	 *  `cache`), else the shared one. */
-	const perUser = <S extends { subscribe(fn: () => void): () => void }>(shared: S | undefined, forUser: ((p: Principal) => S) | undefined, cache: Map<Principal, S>, format: (s: S) => string | undefined) =>
-		(principal?: Principal): S | undefined => {
-			if (principal === undefined || !forUser) return shared;
-			let store = cache.get(principal);
-			if (!store) {
-				const s = (store = forUser(principal));
-				cache.set(principal, s);
-				userOffs.push(s.subscribe(() => {
-					const m = format(s);
-					if (m) server.publish(userTopic(principal), m);
-				}));
-			}
-			return store;
-		};
-	const settingsOf = perUser(settings, settingsFor, userSettings, settingsMsg);
-	const feedbackOf = perUser(feedback, feedbackFor, userFeedback, feedbackMsg);
-	/** Whether the shared settings/feedback reach every client: not when each user has their own. */
-	const sharedBroadcast = (own: unknown) => !(authenticate && own);
 	/** Who a request is from: the principal (undefined without `authenticate`), or "denied" for a 401. */
 	const identify = async (req: Request, url: URL, pathToken?: string): Promise<{ principal?: Principal } | "denied"> => {
 		if (!authenticate) return url.searchParams.get("token") === token || pathToken === token ? {} : "denied";
@@ -379,496 +243,193 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		}
 		return principal === undefined ? "denied" : { principal };
 	};
-	/** Users whose first session is being opened (onFirstSession, else a default one), so concurrent connects share it. */
-	const starting = new Map<Principal, Promise<void>>();
-	const ensureSession = (principal: Principal): Promise<void> | undefined => {
-		// A pending start first: onFirstSession may have added the session and still be setting it up (or about to fail).
-		const pending = starting.get(principal);
-		if (pending) return pending;
-		if (sessions.all(principal).length) return undefined;
-		const p = (async () => {
-			await onFirstSession?.(principal);
-			if (!sessions.all(principal).length) sessions.create(undefined, principal);
-		})().finally(() => starting.delete(principal));
-		starting.set(principal, p);
-		return p;
-	};
-
-	/** The extensions' handlers (filled once the server exists) and the per-socket client objects they get. */
-	const exts: ExtensionHandlers[] = [];
-	/** The extensions with an `onRequest`, by name (validated once the extensions exist). */
+	/** The extensions with an `onRequest`, by name (validated as the app accepts each extension). */
 	const extRoutes = new Map<string, NonNullable<ExtensionHandlers["onRequest"]>>();
-	const extClients = new WeakMap<Bun.ServerWebSocket<WsData>, ExtensionClient & { reqId?: string }>();
-	const extClient = (ws: Bun.ServerWebSocket<WsData>) => {
-		let c = extClients.get(ws);
-		if (!c) {
-			const send = (msg: unknown) => ws.send(JSON.stringify(msg));
-			c = {
-				get sessionId() { return ws.data.id; },
-				get session() { return sessions.get(ws.data.id, ws.data.principal).session; },
-				get owner() { return sessions.ownerOf(ws.data.id); },
-				get principal() { return ws.data.principal; },
-				send,
-				reply: (msg) => send(withId(msg, c?.reqId)),
-				subscribe: (t) => void ws.subscribe(extTopic(t)),
-				unsubscribe: (t) => void ws.unsubscribe(extTopic(t)),
-				isSubscribed: (t) => ws.isSubscribed(extTopic(t)),
-				publish: (t, msg) => void ws.publish(extTopic(t), JSON.stringify(msg)),
-			};
-			extClients.set(ws, c);
-		}
-		return c;
-	};
 	const pagePolicy = (wsOrigins: string[]) => {
 		const d = defaultPageCsp(wsOrigins);
 		return formatCsp(contentSecurityPolicy ? contentSecurityPolicy(d) : d);
 	};
-	/** Open sockets; ntfy notifications are only sent while none of them is active (a page in the foreground notifies itself). */
-	const sockets = new Set<Bun.ServerWebSocket<WsData>>();
-	/** Whether a page is active: one of `owner`'s, or any when the session has no owner. */
-	const anyActive = (owner?: Principal) => [...sockets].some((w) => w.data.active && (owner === undefined || w.data.principal === owner));
-
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port,
-		async fetch(req, srv) {
-			// DNS-rebinding guard: only loopback names reach the page. The random .localhost name is the one
-			// printed; 127.0.0.1 and localhost stay accepted so persisted UI state (drafts, preferences in
-			// localStorage) can still be reached on a stable origin.
-			// With `remote`, the proxy's HTTPS name is accepted too (the proxy only listens on the tailnet/loopback side).
-			const reqHost = req.headers.get("host") ?? "";
-			const proxied = remoteHost !== undefined && reqHost === remoteAuthority(srv.port!);
-			if (!proxied && reqHost !== `${host}:${srv.port}` && reqHost !== `127.0.0.1:${srv.port}` && reqHost !== `localhost:${srv.port}`) {
-				return new Response("Forbidden: unexpected Host header\n", { status: 403 });
-			}
-			const url = new URL(req.url);
-			if (url.pathname === "/ws") {
-				if (req.headers.get("origin") !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
-				const who = await identify(req, url);
-				if (who === "denied") return new Response("Unauthorized: bad token\n", { status: 401 });
-				const { principal } = who;
-				if (principal !== undefined) {
-					try {
-						await ensureSession(principal);
-					} catch {
-						return new Response("Forbidden: No session for this user\n", { status: 403 });
-					}
-				}
-				const id = sessions.get(url.searchParams.get("session"), principal).id;
-				return srv.upgrade(req, { data: { id, active: false, ...(principal !== undefined && { principal }) } satisfies WsData }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
-			}
-			if (url.pathname === "/read-image") {
-				// Preview of an image file an agent read; only paths recorded from read tool calls are served.
-				const who = await identify(req, url);
-				if (who === "denied" || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
-				let found: Session;
-				try {
-					found = sessions.get(url.searchParams.get("session"), who.principal).session;
-				} catch {
-					return new Response("Not found\n", { status: 404 });
-				}
-				const img = found.readImage(url.searchParams.get("path") ?? "");
-				const f = img && Bun.file(img.path);
-				if (!img || !f || !(await f.exists())) return new Response("Not found\n", { status: 404 });
-				return new Response(f, { headers: { "Content-Type": img.mimeType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
-			}
-			if (url.pathname === "/event-image") {
-				// An image of the replayed history, by the content key the replay gave; immutable, so cacheable for good.
-				const who = await identify(req, url);
-				if (who === "denied" || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
-				// A ref is a content key behind the token, so it names no session: whichever has it serves it (from memory,
-				// else from a saved-image store, which sessions usually share), and the browser caches it once for all.
-				const img = findEventImage(sessions.all(who.principal).map((s) => s.session), url.searchParams.get("ref") ?? "", { owned: who.principal !== undefined });
-				if (!img || !(IMAGE_TYPES as readonly string[]).includes(img.mimeType)) return new Response("Not found\n", { status: 404 });
-				return new Response(img.bytes, { headers: { "Content-Type": img.mimeType, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
-			}
-			// `/t/<token>/ext/<name>...`: an extension route whose token is in the path, for clients that can only append a
-			// path to a fixed base URL. Nothing else is served under `/t/`.
-			let pathToken: string | undefined;
-			let extUrl = url;
-			if (url.pathname.startsWith("/t/")) {
-				const m = /^\/t\/([^/]+)(\/ext\/.*)$/.exec(url.pathname);
-				if (!m) return new Response("Not found\n", { status: 404 });
-				try {
-					pathToken = decodeURIComponent(m[1]!);
-				} catch {
-					// Malformed: no path token, so the usual checks decide (404, 403, `authenticate`, else 401).
-				}
-				extUrl = new URL(url);
-				extUrl.pathname = m[2]!;
-			}
-			if (extUrl.pathname.startsWith("/ext/")) {
-				const name = extUrl.pathname.split("/")[2]!;
-				const ext = extRoutes.get(name);
-				if (!ext) return new Response("Not found\n", { status: 404 });
-				// A cross-origin browser request (e.g. a form POST carrying an auth cookie) is refused; one without Origin passes.
-				const origin = req.headers.get("origin");
-				if (origin !== null && origin !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
-				const who = await identify(req, extUrl, pathToken);
-				if (who === "denied") return new Response("Unauthorized\n", { status: 401 });
-				try {
-					return (await ext(req, extUrl, who)) ?? new Response("Not found\n", { status: 404 });
-				} catch {
-					return new Response("Internal error\n", { status: 500 });
-				}
-			}
-			const file = webFile(url.pathname);
-			if (!file || req.method !== "GET") return new Response("Not found\n", { status: 404 });
-			// The compiled executable serves its embedded copy; nothing else in it is reachable by name.
-			const path = compiled ? compiled.web[file] : webDir && `${webDir}/${file}`;
-			const body = path ? Bun.file(path) : undefined;
-			const found = !!body && (await body.exists());
-			if (!found && file !== "index.html") return new Response("Not found\n", { status: 404 });
-			let policy: string;
-			try {
-				policy = pagePolicy([`ws://${host}`, ...(remoteHost !== undefined ? [`wss://${remoteAuthority(srv.port!)}`] : [])]);
-			} catch {
-				// A bad `contentSecurityPolicy`: a generic error, not Bun's error page.
-				return new Response("Internal error\n", { status: 500 });
-			}
-			const defaults = {
-				"Content-Security-Policy": policy,
-				"Cache-Control": "no-store",
-				"X-Content-Type-Options": "nosniff",
-			};
-			// Every response of the web UI goes through `pageHeaders`; a bad result (`Headers` throws) is a generic error.
-			const respond = (content: BodyInit, contentType?: string, status?: number) => {
-				try {
-					const base = { ...defaults, ...(contentType ? { "Content-Type": contentType } : {}) };
-					return new Response(content, { status, headers: new Headers(pageHeaders ? pageHeaders(base, file) : base) });
-				} catch {
-					return new Response("Internal error\n", { status: 500 });
-				}
-			};
-			if (!body || !found) return respond("The web UI is not built (or no webDir was given). Build it, then reload.\n", "text/plain; charset=utf-8", 500);
-			if (file === "index.html" && (appName || authenticate)) {
-				// The page reads its base title from <title> and the heading; the name is injected once, here. With
-				// `authenticate` the page is marked (a meta tag, so no inline script) and needs no token.
-				let html = await body.text();
-				if (appName) html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(appName)}</title>`).replace(/<h1>[^<]*<\/h1>/, `<h1>${escapeHtml(appName)}</h1>`);
-				if (authenticate) html = injectAuthMarker(html);
-				return respond(html, "text/html; charset=utf-8");
-			}
-			if (file === "manifest.webmanifest") {
-				let text = await body.text();
-				if (appName) {
-					try {
-						text = JSON.stringify({ ...JSON.parse(text), name: appName, short_name: appName });
-					} catch {
-						// served as is
-					}
-				}
-				return respond(text, "application/manifest+json");
-			}
-			if (file === "sw.js") return respond(body, "text/javascript; charset=utf-8");
-			return respond(body, file === "index.html" ? "text/html; charset=utf-8" : undefined);
-		},
-		websocket: {
-			data: {} as WsData,
-			maxPayloadLength: MAX_MESSAGE_BYTES,
-			open(ws) {
-				// The session may have closed between upgrade and open: fall back to the first one.
-				const principal = ws.data.principal;
-				let found: ManagedSession;
-				try {
-					found = sessions.get(ws.data.id, principal);
-				} catch {
-					// The user's sessions were all closed (closeOwner) between upgrade and open.
-					ws.close();
-					return;
-				}
-				const { id, session } = found;
-				ws.data.id = id;
-				sockets.add(ws);
-				// The open side chats' events ride along (sent synchronously before subscribing, so no live event can duplicate or fall between).
-				const btw = session.btwHistory();
-				ws.send(JSON.stringify({ type: "replay", events: replayEvents(session, session.history()), sessionId: id, ...(btw.length && { btw }) }));
-				ws.send(JSON.stringify({ type: "state", state: session.snapshot() }));
-				ws.send(sessionsMsg(principal));
-				if (version) ws.send(JSON.stringify({ type: "version", version, boot }));
-				if (links) {
-					const send = (list: unknown) => {
-						if (ws.readyState === 1) ws.send(JSON.stringify({ type: "links", links: sanitizeLinks(list) }));
-					};
-					try {
-						const r = links(principal);
-						if (r instanceof Promise) r.then(send, (e) => console.error("links failed:", e));
-						else send(r);
-					} catch (e) {
-						console.error("links failed:", e);
-					}
-				}
-				if (onRestart) ws.send(restartableMsg());
-				const sm = settingsMsg(settingsOf(principal));
-				if (sm) ws.send(sm);
-				const fm = feedbackMsg(feedbackOf(principal));
-				if (fm) ws.send(fm);
-				if (remoteLive) ws.send(remoteMsg());
-				if (updater) ws.send(JSON.stringify({ type: "update", status: updater.get() }));
-				for (const x of exts) x.onConnect?.(extClient(ws));
-				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session, ...(principal !== undefined && { principal }) });
-				ws.subscribe(topic(id));
-				ws.subscribe(GLOBAL_TOPIC);
-				if (principal !== undefined) ws.subscribe(userTopic(principal));
-				if (!connected) {
-					connected = true;
-					onFirstConnect?.();
-				}
-				// Async so it never delays the sends above; a read failure just means no notice.
-				if (indexPath) {
-					void Bun.file(indexPath).text().then((now) => {
-						if (startupIndex === undefined) startupIndex = now;
-						else if (now !== startupIndex && ws.readyState === 1) ws.send(JSON.stringify({ type: "outdated" }));
-					}, () => {});
-				}
-			},
-			close(ws) {
-				// A socket refused in open() was never added: it has no onConnect to pair with.
-				if (!sockets.delete(ws)) return;
-				for (const x of exts) x.onDisconnect?.(extClient(ws));
-			},
-			message(ws, raw) {
-				const send = (msg: unknown) => ws.send(JSON.stringify(msg));
-				let m: ClientMessage | undefined;
-				try {
-					m = JSON.parse(String(raw)) as ClientMessage;
-				} catch (e) {
-					send(rejected(e));
-					return;
-				}
-				const reqId = m && typeof m === "object" ? (m as { id?: unknown }).id : undefined;
-				if (reqId !== undefined && typeof reqId !== "string") {
-					send(rejected(new Error("A message's `id` must be a string.")));
-					return;
-				}
-				// Every direct reply echoes the request id, unless it carries an `id` of its own.
-				const reply = (msg: unknown) => send(withId(msg, reqId));
-				const dispatch = (msg: ClientMessage) => {
-					const refusal = hosted ? hostedRefusal(msg) : undefined;
-					if (refusal) {
-						send(rejected(new Error(refusal), reqId));
-						return;
-					}
-					handle(handleCtx, ws, msg, reply, reqId).catch((e) => send(rejected(e, reqId)));
-				};
-				if (!authorizeMessage) {
-					dispatch(m);
-					return;
-				}
-				// The hook is typed to get an object with a string `type`: anything else is refused before it runs.
-				if (!m || typeof m !== "object" || Array.isArray(m)) {
-					send(rejected(new Error("Expected a JSON object message."), reqId));
-					return;
-				}
-				if (typeof (m as { type?: unknown }).type !== "string") {
-					send(rejected(new Error("A message needs a string `type`."), reqId));
-					return;
-				}
-				const msg = m;
-				// A verdict that settles after the socket closed is dropped: nothing may act for a client that is gone
-				// (an extension would see a message after its onDisconnect).
-				const open = () => sockets.has(ws);
-				// The verdict: proceed unchanged, proceed with a rewrite, or refuse. Never throws.
-				const proceed = (res: unknown) => {
-					if (!open()) return;
-					if (res === undefined || res === true) dispatch(msg);
-					else if (res && typeof res === "object" && typeof (res as { type?: unknown }).type === "string") dispatch(res as ClientMessage);
-					else send(rejected(new Error("Not allowed."), reqId));
-				};
-				const refuse = (e: unknown) => void (open() && send(rejected(e, reqId)));
-				// Skipped once the socket closed (its queued messages are dropped; proceed ignores the false).
-				const authorize = () => (open() ? authorizeMessage(msg as never, { ...(ws.data.principal !== undefined && { principal: ws.data.principal }), sessionId: ws.data.id }) : false);
-				// Authorization is chained per socket so messages reach `handle` in arrival order even with an async hook;
-				// `handle` itself is not awaited, so a slow handler never delays later messages.
-				const chain = (p: Promise<unknown>) => {
-					const tail: Promise<void> = p.then(proceed, refuse).then(() => {
-						if (ws.data.authTail === tail) ws.data.authTail = undefined;
-					});
-					ws.data.authTail = tail;
-				};
-				if (ws.data.authTail) {
-					chain(ws.data.authTail.then(authorize));
-					return;
-				}
-				let res: unknown;
-				try {
-					res = authorize();
-				} catch (e) {
-					refuse(e);
-					return;
-				}
-				if (res && typeof (res as { then?: unknown }).then === "function") chain(Promise.resolve(res));
-				else proceed(res);
-			},
-		},
-	});
-
-	const publishSettings = () => {
-		if (!sharedBroadcast(settingsFor)) return;
-		const sm = settingsMsg();
-		if (sm) server.publish(GLOBAL_TOPIC, sm);
-	};
-	// One restart at a time: set from the request until onRestart rejects (so a failed build can be retried); a
-	// successful one keeps it set, since the process is about to go. `stopped`: stop() cancels a pending restart.
-	let restarting = false;
-	let stopped = false;
-	let restartTimer: ReturnType<typeof setTimeout> | undefined;
-	/** Handles { type: "restart" } with onRestart: replies { type: "restarted" }, then restarts ~100 ms later. Refused
-	 *  while the updater is installing an update. */
-	const requestRestart = onRestart && (async (reply: (msg: unknown) => void) => {
-		if (updater?.installing) return reply({ type: "restarted", error: "An update is being installed." });
-		if (restarting) return reply({ type: "restarted", error: "Already restarting." });
-		restarting = true;
-		let restart: () => unknown;
-		try {
-			restart = await onRestart();
-		} catch (e) {
-			restarting = false;
-			return reply({ type: "restarted", error: (e instanceof Error ? e.message || e.name : String(e)) || "Restart failed." });
-		}
-		if (stopped) return;
-		// An install that began while onRestart ran would be cut short by relaunching the old executable.
-		if (updater?.installing) {
-			restarting = false;
-			return reply({ type: "restarted", error: "An update is being installed." });
-		}
-		reply({ type: "restarted" });
-		restartTimer = setTimeout(async () => {
-			try {
-				await restart();
-			} catch (e) {
-				console.error(e);
-			}
-		}, 100);
-	});
-	/** { type: "restartable" }: whether the page offers /restart (not while an update installs) and the downloaded version
-	 *  a restart switches to. */
-	const restartableState = () => ({ available: (canRestart?.() ?? true) && !updater?.installing, version: updater?.get().downloaded });
-	const restartableMsg = () => JSON.stringify({ type: "restartable", boot, ...restartableState() });
-	let lastRestartable = restartableMsg();
-	/** Handles { type: "checkUpdate" }: refused once a restart is under way, like installUpdate. */
-	const checkUpdate = updater && (() => {
-		if (restarting) throw new Error("Already restarting.");
-		return updater.check();
-	});
-	/** Handles { type: "installUpdate" }: refused once a restart is under way, which would relaunch mid-install. */
-	const installUpdate = updater && (() => {
-		if (restarting) throw new Error("Already restarting.");
-		return updater.install();
-	});
-	/** The page's address for a session in a notification: only while `tailscale serve` serves it (a dead link would
-	 *  only leak the token). */
-	const clickUrl = (id?: string) => {
-		const u = remoteLive ? remoteUrl() : undefined;
-		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
-	};
-	try {
-		for (const ext of extensions) {
-			const h = ext({ sessions, publish: (t, msg) => void server.publish(extTopic(t), JSON.stringify(msg)) });
-			if (hosted && h.hostWide) {
-				// It acts on the host itself: a hosted server doesn't add it.
-				h.stop?.();
-				continue;
-			}
-			exts.push(h);
+	// The app first: options and extensions are checked before the port is bound, so a refusal leaves nothing listening.
+	// It reads the port only once a client or the remote control needs it.
+	const app: App = createApp<ExtensionHandlers>({
+		sessions, session, version, authenticated: authenticate !== undefined, onFirstSession, settingsFor, feedbackFor, onFirstConnect, settings, wakeLock, feedback, appName, onMessage, updater, onConnect, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, hosted, authorizeMessage, links, extensions, token,
+		port: () => server.port!,
+		registerExtension(h) {
 			if (h.name !== undefined && !/^[a-z0-9][a-z0-9-]*$/i.test(h.name)) throw new Error(`Invalid extension name "${h.name}": expected one path segment (letters, digits, "-").`);
-			if (!h.onRequest) continue;
+			if (!h.onRequest) return;
 			if (h.name === undefined) throw new Error("An extension with onRequest needs a name.");
 			if (extRoutes.has(h.name)) throw new Error(`Duplicate extension name "${h.name}".`);
 			extRoutes.set(h.name, h.onRequest.bind(h));
-		}
+		},
+	});
+	/** The app's view of one open socket. */
+	const clientOf = (ws: Bun.ServerWebSocket<WsData>): AppClient => ({
+		...(ws.data.principal !== undefined && { principal: ws.data.principal }),
+		sessionId: ws.data.id,
+		send: (text) => void ws.send(text),
+		isOpen: () => ws.readyState === 1,
+		close: (code, reason) => void ws.close(code, reason),
+	});
+
+	let server: ReturnType<typeof Bun.serve<WsData>>;
+	try {
+		server = Bun.serve({
+			hostname: "127.0.0.1",
+			port,
+			async fetch(req, srv) {
+				// DNS-rebinding guard: only loopback names reach the page. The random .localhost name is the one
+				// printed; 127.0.0.1 and localhost stay accepted so persisted UI state (drafts, preferences in
+				// localStorage) can still be reached on a stable origin.
+				// With `remote`, the proxy's HTTPS name is accepted too (the proxy only listens on the tailnet/loopback side).
+				const reqHost = req.headers.get("host") ?? "";
+				const remoteHost = app.remoteHost;
+				const proxied = remoteHost !== undefined && reqHost === app.remoteAuthority(srv.port!);
+				if (!proxied && reqHost !== `${host}:${srv.port}` && reqHost !== `127.0.0.1:${srv.port}` && reqHost !== `localhost:${srv.port}`) {
+					return new Response("Forbidden: unexpected Host header\n", { status: 403 });
+				}
+				const url = new URL(req.url);
+				if (url.pathname === "/ws") {
+					if (req.headers.get("origin") !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
+					const who = await identify(req, url);
+					if (who === "denied") return new Response("Unauthorized: bad token\n", { status: 401 });
+					const { principal } = who;
+					if (principal !== undefined) {
+						try {
+							await app.ensureSession(principal);
+						} catch {
+							return new Response("Forbidden: No session for this user\n", { status: 403 });
+						}
+					}
+					const id = app.resolveSession(url.searchParams.get("session"), principal);
+					return srv.upgrade(req, { data: { id, ...(principal !== undefined && { principal }) } satisfies WsData }) ? undefined : new Response("Expected a WebSocket upgrade\n", { status: 400 });
+				}
+				if (url.pathname === "/read-image") {
+					// Preview of an image file an agent read; only paths recorded from read tool calls are served.
+					const who = await identify(req, url);
+					if (who === "denied" || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
+					const img = app.readImage(url.searchParams.get("session"), who.principal, url.searchParams.get("path") ?? "");
+					const f = img && Bun.file(img.path);
+					if (!img || !f || !(await f.exists())) return new Response("Not found\n", { status: 404 });
+					return new Response(f, { headers: { "Content-Type": img.mimeType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
+				}
+				if (url.pathname === "/event-image") {
+					// An image of the replayed history, by the content key the replay gave; immutable, so cacheable for good.
+					const who = await identify(req, url);
+					if (who === "denied" || req.method !== "GET") return new Response("Unauthorized\n", { status: 401 });
+					const img = app.eventImage(who.principal, url.searchParams.get("ref") ?? "");
+					if (!img || !(IMAGE_TYPES as readonly string[]).includes(img.mimeType)) return new Response("Not found\n", { status: 404 });
+					return new Response(img.bytes, { headers: { "Content-Type": img.mimeType, "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" } });
+				}
+				// `/t/<token>/ext/<name>...`: an extension route whose token is in the path, for clients that can only append a
+				// path to a fixed base URL. Nothing else is served under `/t/`.
+				let pathToken: string | undefined;
+				let extUrl = url;
+				if (url.pathname.startsWith("/t/")) {
+					const m = /^\/t\/([^/]+)(\/ext\/.*)$/.exec(url.pathname);
+					if (!m) return new Response("Not found\n", { status: 404 });
+					try {
+						pathToken = decodeURIComponent(m[1]!);
+					} catch {
+						// Malformed: no path token, so the usual checks decide (404, 403, `authenticate`, else 401).
+					}
+					extUrl = new URL(url);
+					extUrl.pathname = m[2]!;
+				}
+				if (extUrl.pathname.startsWith("/ext/")) {
+					const name = extUrl.pathname.split("/")[2]!;
+					const ext = extRoutes.get(name);
+					if (!ext) return new Response("Not found\n", { status: 404 });
+					// A cross-origin browser request (e.g. a form POST carrying an auth cookie) is refused; one without Origin passes.
+					const origin = req.headers.get("origin");
+					if (origin !== null && origin !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
+					const who = await identify(req, extUrl, pathToken);
+					if (who === "denied") return new Response("Unauthorized\n", { status: 401 });
+					try {
+						return (await ext(req, extUrl, who)) ?? new Response("Not found\n", { status: 404 });
+					} catch {
+						return new Response("Internal error\n", { status: 500 });
+					}
+				}
+				const file = webFile(url.pathname);
+				if (!file || req.method !== "GET") return new Response("Not found\n", { status: 404 });
+				// The compiled executable serves its embedded copy; nothing else in it is reachable by name.
+				const path = compiled ? compiled.web[file] : webDir && `${webDir}/${file}`;
+				const body = path ? Bun.file(path) : undefined;
+				const found = !!body && (await body.exists());
+				if (!found && file !== "index.html") return new Response("Not found\n", { status: 404 });
+				let policy: string;
+				try {
+					policy = pagePolicy([`ws://${host}`, ...(app.remoteHost !== undefined ? [`wss://${app.remoteAuthority(srv.port!)}`] : [])]);
+				} catch {
+					// A bad `contentSecurityPolicy`: a generic error, not Bun's error page.
+					return new Response("Internal error\n", { status: 500 });
+				}
+				const defaults = {
+					"Content-Security-Policy": policy,
+					"Cache-Control": "no-store",
+					"X-Content-Type-Options": "nosniff",
+				};
+				// Every response of the web UI goes through `pageHeaders`; a bad result (`Headers` throws) is a generic error.
+				const respond = (content: BodyInit, contentType?: string, status?: number) => {
+					try {
+						const base = { ...defaults, ...(contentType ? { "Content-Type": contentType } : {}) };
+						return new Response(content, { status, headers: new Headers(pageHeaders ? pageHeaders(base, file) : base) });
+					} catch {
+						return new Response("Internal error\n", { status: 500 });
+					}
+				};
+				if (!body || !found) return respond("The web UI is not built (or no webDir was given). Build it, then reload.\n", "text/plain; charset=utf-8", 500);
+				if (file === "index.html" && (appName || authenticate)) {
+					// The page reads its base title from <title> and the heading; the name is injected once, here. With
+					// `authenticate` the page is marked (a meta tag, so no inline script) and needs no token.
+					let html = await body.text();
+					if (appName) html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(appName)}</title>`).replace(/<h1>[^<]*<\/h1>/, `<h1>${escapeHtml(appName)}</h1>`);
+					if (authenticate) html = injectAuthMarker(html);
+					return respond(html, "text/html; charset=utf-8");
+				}
+				if (file === "manifest.webmanifest") {
+					let text = await body.text();
+					if (appName) {
+						try {
+							text = JSON.stringify({ ...JSON.parse(text), name: appName, short_name: appName });
+						} catch {
+							// served as is
+						}
+					}
+					return respond(text, "application/manifest+json");
+				}
+				if (file === "sw.js") return respond(body, "text/javascript; charset=utf-8");
+				return respond(body, file === "index.html" ? "text/html; charset=utf-8" : undefined);
+			},
+			websocket: {
+				data: {} as WsData,
+				maxPayloadLength: MAX_MESSAGE_BYTES,
+				open(ws) {
+					const client = clientOf(ws);
+					ws.data.client = client;
+					if (!app.connect(client)) return;
+					// Async so it never delays the sends of `connect`; a read failure just means no notice.
+					if (indexPath) {
+						void Bun.file(indexPath).text().then((now) => {
+							if (startupIndex === undefined) startupIndex = now;
+							else if (now !== startupIndex && ws.readyState === 1) ws.send(JSON.stringify({ type: "outdated" }));
+						}, () => {});
+					}
+				},
+				close(ws) {
+					if (ws.data.client) app.disconnect(ws.data.client);
+				},
+				message(ws, raw) {
+					if (ws.data.client) app.message(ws.data.client, raw);
+				},
+			},
+		});
 	} catch (e) {
-		void server.stop(true);
-		for (const x of exts) {
-			try {
-				x.stop?.();
-			} catch {
-				// the startup error is the one to report
-			}
-		}
+		// The port could not be bound: stop what the app started (its extensions and followers).
+		app.stop();
 		throw e;
 	}
-	const handleCtx: HandleContext = { sessions, exts, extClient, settingsOf, clickUrl, appName: appName ?? "Ouroboros", feedbackOf, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
-	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
-	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
-		try {
-			const owner = sessions.ownerOf(id);
-			const cfg = settingsOf(owner)?.get();
-			if (!cfg?.ntfyUrl || anyActive(owner)) return;
-			const n = eventNotification(e, e.type === "turn-end" && !!session.snapshot().loop);
-			if (!n) return;
-			const task = notificationTask(session.title ?? session.lastTask);
-			const failed = e.type === "turn-end" ? !turnOk(e.stopReason) : e.type === "loop-end" && e.stopped === "error";
-			const click = clickUrl(id);
-			void publishNtfy(
-				{ url: cfg.ntfyUrl, token: cfg.ntfyToken },
-				{ title: n.title, message: task ? `${task}\n${n.detail}` : n.detail, priority: n.urgent ? 4 : 3, ...(click && { click }), tags: [n.urgent ? "warning" : failed ? "x" : "white_check_mark"] },
-			).catch(() => {});
-		} catch {
-			// a notification must never break the session
-		}
-	};
-	/** Per-session event forwarding, set up for every session as it is added. */
-	const attached = new Map<string, () => void>();
-	const attach = (id: string) => {
-		const { session } = sessions.get(id);
-		const offs = [session.subscribe((e) => server.publish(topic(id), JSON.stringify(replayEvent(session, e)))), session.subscribeBtw((e) => server.publish(topic(id), JSON.stringify(e)))];
-		if (settings || settingsFor) offs.push(session.subscribe((e) => notifyPhone(id, session, e)));
-		session.startUsagePolling();
-		attached.set(id, () => {
-			for (const off of offs) off();
-			session.stopUsagePolling();
-		});
-	};
-	for (const { id } of sessions.all()) attach(id);
-	const unsubs = [
-		sessions.subscribe((e) => {
-			if (e.type === "added") attach(e.id);
-			// The id-less "reordered" only republishes the folder order below.
-			if (e.type === "removed") {
-				attached.get(e.id)?.();
-				attached.delete(e.id);
-				for (const x of exts) x.onSessionRemoved?.({ id: e.id, owner: e.owner, cwd: e.cwd });
-			}
-			// Owned sessions' changes go to their owner; unowned ones to everyone, unless every client is a user.
-			if (e.owner !== undefined) server.publish(userTopic(e.owner), sessionsMsg(e.owner));
-			if (!authenticate) server.publish(GLOBAL_TOPIC, sessionsMsg());
-			// An owner left with no session was dropped by closeOwner (close() always leaves a replacement): their
-			// pages must not keep a live socket. ws.close() on a closing socket is a no-op, so the repeated events
-			// of one closeOwner close each socket once.
-			if (e.type === "removed" && authenticate && e.owner !== undefined && sessions.all(e.owner).length === 0) {
-				for (const w of sockets) if (w.data.principal === e.owner && w.readyState === 1) w.close(1008, "Session closed");
-			}
-		}),
-		settings?.subscribe(publishSettings),
-		wakeLock?.subscribe(() => {
-			publishSettings();
-			for (const [p, store] of userSettings) {
-				const m = settingsMsg(store);
-				if (m) server.publish(userTopic(p), m);
-			}
-		}),
-		updater?.subscribe((status) => {
-			server.publish(GLOBAL_TOPIC, JSON.stringify({ type: "update", status }));
-			if (!onRestart) return;
-			const msg = restartableMsg();
-			if (msg === lastRestartable) return;
-			lastRestartable = msg;
-			server.publish(GLOBAL_TOPIC, msg);
-		}),
-		remoteControl?.subscribe((e) => {
-			if (e.type === "starting") remoteHost = checkRemoteHost(e.hostname);
-			else {
-				remoteLive = e.live && remoteHost !== undefined;
-				server.publish(GLOBAL_TOPIC, remoteMsg());
-			}
-		}),
-		feedback?.subscribe(() => {
-			if (!sharedBroadcast(feedbackFor)) return;
-			const fm = feedbackMsg();
-			if (fm) server.publish(GLOBAL_TOPIC, fm);
-		}),
-	];
+
 	return {
 		port: server.port!,
 		host,
@@ -876,306 +437,25 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		url: `http://${host}:${server.port}/?token=${token}`,
 		/** The page through the HTTPS reverse proxy, when `remote` is set. */
 		get remoteUrl() {
-			return remoteUrl();
+			return app.remoteUrl;
 		},
 		/** Accepts the proxy's HTTPS name from now on (Host check, CSP, remoteUrl), as the `remote` option does. */
 		enableRemote(hostname: string) {
-			remoteHost = checkRemoteHost(hostname);
+			app.enableRemote(hostname);
 		},
 		/** Tells every page whether the proxy serves remoteUrl now ({ type: "remote", url } or without url). */
 		setRemoteLive(live: boolean) {
-			remoteLive = live && remoteHost !== undefined;
-			server.publish(GLOBAL_TOPIC, remoteMsg());
+			app.setRemoteLive(live);
 		},
 		/** Sends a message to every connected client, whatever session it shows; with `principal`, only to that user's clients. */
 		publish<Message extends { type: string }>(msg: Message, principal?: Principal) {
-			server.publish(principal === undefined ? GLOBAL_TOPIC : userTopic(principal), JSON.stringify(msg));
+			app.publish(msg, principal);
 		},
 		stop() {
-			stopped = true;
-			clearTimeout(restartTimer);
-			for (const u of unsubs) u?.();
-			for (const off of userOffs) off();
-			userOffs.length = 0;
-			for (const off of attached.values()) off();
-			attached.clear();
-			for (const x of exts) x.stop?.();
+			app.stop();
 			server.stop(true);
 		},
 	};
-}
-
-/** msg with the request id added, when there is one and msg is an object without its own `id`. */
-const withId = (msg: unknown, id: string | undefined) =>
-	id !== undefined && msg && typeof msg === "object" && !Array.isArray(msg) && !("id" in msg) ? { ...msg, id } : msg;
-
-/** A `rejected` message for an error, echoing the request id when there is one. */
-const rejected = (e: unknown, id?: string) => ({ type: "rejected", message: e instanceof Error ? e.message : String(e), ...(id !== undefined && { id }) });
-
-/** "/new <prompt>" and "/fork <prompt>": the new session's first message, a loop task when the client's Loop switch is on. */
-const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
-	m.prompt ? (m.loop ? s.startLoop(m.prompt) : s.chat(s.primary, m.prompt)) : undefined;
-
-/** What the message handler needs from the server: set up once per server. `appName` is the name to show, never blank. */
-interface HandleContext {
-	sessions: SessionManager;
-	exts: ExtensionHandlers[];
-	extClient: (ws: Bun.ServerWebSocket<WsData>) => ExtensionClient & { reqId?: string };
-	settingsOf: (principal?: Principal) => SettingsStore | undefined;
-	clickUrl: () => string | undefined;
-	appName: string;
-	feedbackOf: (principal?: Principal) => FeedbackStore | undefined;
-	onMessage: ServerOptions<never>["onMessage"];
-	onEnableRemote: (() => Promise<string>) | undefined;
-	onDisableRemote: (() => Promise<void>) | undefined;
-	requestRestart: ((reply: (msg: unknown) => void) => Promise<void>) | undefined;
-	installUpdate: (() => Promise<void>) | undefined;
-	checkUpdate: (() => Promise<void>) | undefined;
-}
-
-/** The links of the `links` option that are safe to show: a non-empty `label` and a same-origin path `href`. */
-function sanitizeLinks(list: unknown): HostLink[] {
-	if (!Array.isArray(list)) {
-		console.warn("links: expected an array");
-		return [];
-	}
-	const out: HostLink[] = [];
-	for (const l of list) {
-		const { label, href, method } = (l ?? {}) as Record<string, unknown>;
-		if (typeof label !== "string" || !label.trim() || !isLocalPath(href)) {
-			console.warn("links: dropped an invalid entry");
-			continue;
-		}
-		out.push({ label, href, ...(method === "post" && { method: "post" as const }) });
-	}
-	return out;
-}
-
-/** The client message types that act on the host itself rather than on the user's own sessions. A `hosted` server
- *  refuses them before `onMessage` or an extension sees them. NEW HOST-WIDE CONTROLS MUST BE ADDED HERE, so they are off
- *  on a hosted server by default. (`newSession` with a `cwd` is the one conditional case, see `hostedRefusal`.) */
-const HOST_WIDE_TYPES: ReadonlySet<string> = new Set([
-	"restart",
-	"checkUpdate",
-	"installUpdate",
-	"enableRemote",
-	"disableRemote",
-	"ntfyTest",
-	"setSettings",
-	"listDirs",
-	"setYolo",
-]);
-
-/** Why a hosted server refuses this message, or undefined to let it through. */
-function hostedRefusal(m: unknown): string | undefined {
-	if (!m || typeof m !== "object") return undefined;
-	const { type, cwd } = m as { type?: unknown; cwd?: unknown };
-	if (typeof type === "string" && HOST_WIDE_TYPES.has(type)) return `"${type}" is not available on this server.`;
-	if (type === "newSession" && cwd !== undefined) return `"newSession" with a cwd is not available on this server.`;
-	return undefined;
-}
-
-/** `ws`: the client's socket. */
-async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, exts, extClient, settingsOf, clickUrl, appName, feedbackOf, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
-	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
-	const id = ws.data.id;
-	const principal = ws.data.principal;
-	const settings = settingsOf(principal);
-	const feedback = feedbackOf(principal);
-	if (m.type === "active") {
-		ws.data.active = m.active === true;
-		return;
-	}
-	if (m.type === "ntfyTest") {
-		if (!settings) throw new Error("Settings are not available.");
-		const saved = settings.get();
-		try {
-			// The fields as typed, when given: the test must not depend on whether saving them has gone through yet.
-			const ntfyUrl = m.url === undefined ? saved.ntfyUrl : parseNtfyUrl(m.url);
-			const ntfyToken = m.token === undefined ? saved.ntfyToken : parseNtfyToken(m.token);
-			if (!ntfyUrl) return reply({ type: "ntfyTested", error: "Set an ntfy topic URL first." });
-			const click = clickUrl();
-			await publishNtfy({ url: ntfyUrl, token: ntfyToken }, { title: `${appName} test`, message: `Notifications from ${appName} will arrive here.`, ...(click && { click }) });
-			return reply({ type: "ntfyTested" });
-		} catch (e) {
-			return reply({ type: "ntfyTested", error: (e as Error).message });
-		}
-	}
-	if (m.type === "newSession") {
-		if (m.cwd !== undefined && typeof m.cwd !== "string") throw new Error("cwd must be a string.");
-		if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
-		const { id: newId, session: s } = sessions.create(m.cwd, principal);
-		reply({ type: "sessionCreated", id: newId });
-		return firstMessage(s, m);
-	}
-	if (m.type === "reorderFolders") {
-		if (!Array.isArray(m.folders) || m.folders.some((f) => typeof f !== "string")) throw new Error("folders must be an array of strings.");
-		return sessions.reorderFolders(m.folders, principal);
-	}
-	if (m.type === "closeFolder") {
-		if (typeof m.folder !== "string") throw new Error("folder must be a string.");
-		await sessions.closeFolder(m.folder, principal);
-		return;
-	}
-	if (m.type === "listDirs") {
-		if (m.path !== undefined && typeof m.path !== "string") throw new Error("path must be a string.");
-		return reply({ type: "dirs", ...sessions.dirs(m.path) });
-	}
-	if (m.type === "deleteFeedback") {
-		if (!feedback) throw new Error("This server keeps no feedback.");
-		if (typeof m.feedbackId !== "string" || !feedback.remove(m.feedbackId)) throw new Error("No such feedback entry.");
-		return;
-	}
-	if (m.type === "dismissFeedback") {
-		if (!feedback) throw new Error("This server keeps no feedback.");
-		if (typeof m.feedbackId !== "string" || typeof m.dismissed !== "boolean" || !feedback.setDismissed(m.feedbackId, m.dismissed)) throw new Error("No such feedback entry.");
-		return;
-	}
-	if (m.type === "closeSession") {
-		await sessions.close(String(m.id), principal);
-		return;
-	}
-	const entry = sessions.get(id, principal);
-	if (entry.id !== id) throw new Error("This session was closed; reload the page.");
-	const session = entry.session;
-	switch (m.type) {
-		case "forkSession": {
-			if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
-			const { id: newId, session: s, note } = await sessions.fork(id);
-			reply({ type: "sessionCreated", id: newId, ...(note && { note }) });
-			return firstMessage(s, m);
-		}
-		case "chat":
-			return session.chat(m.role, String(m.text ?? ""), m.images, {
-				...(typeof m.spec === "string" && m.spec.trim() && { spec: m.spec }),
-				...(m.effort !== undefined && { effort: m.effort }),
-				...(m.research === true && { research: true }),
-				...(m.hidden === true && { hidden: true }),
-			}, m.files);
-		case "steer":
-			return session.steer(m.role, String(m.text ?? ""), m.images, m.to, undefined, m.files);
-		case "after":
-			return session.after(m.role, String(m.text ?? ""), m.images, m.files, { hidden: m.hidden === true });
-		case "sendNow":
-			return session.sendNow(m.role);
-		case "edit":
-			return session.edit(m.role, String(m.mid ?? ""), String(m.text ?? ""), editDrop(m.drop), {
-				...(typeof m.spec === "string" && m.spec.trim() && { spec: m.spec }),
-				...(m.effort !== undefined && { effort: m.effort }),
-			});
-		case "cancelSteer":
-			return session.cancelSteer(m.role, String(m.id ?? ""));
-		case "cancelWakeup":
-			return session.cancelWakeup(m.role);
-		case "loop":
-			return typeof m.review === "string" ? session.startReview(m.review) : session.startLoop(m.task, m.images, m.files);
-		case "stop":
-			return session.stop();
-		case "handOver":
-			return session.handOver();
-		case "stopTask":
-			return session.stopTask(m.role, String(m.taskId ?? ""), typeof m.message === "string" ? m.message : undefined);
-		case "continueLoop":
-			return session.continueLoop();
-		case "ship":
-			return session.ship();
-		case "continueTurn":
-			return session.continueTurn(m.role);
-		case "setModel":
-			return session.setModel(m.role, String(m.spec ?? ""));
-		case "setEffort":
-			return session.setEffort(m.role, m.effort);
-		case "setRounds":
-			return session.setRounds(Number(m.rounds));
-		case "setFinish":
-			return session.setFinish(m.finish);
-		case "rename":
-			if (typeof m.title !== "string") throw new Error("rename needs a string `title`.");
-			return session.rename(m.title);
-		case "setLoop":
-			if (typeof m.on !== "boolean") throw new Error("setLoop needs a boolean `on`.");
-			return session.setLoopEnabled(m.on);
-		case "setYolo":
-			if (typeof m.on !== "boolean") throw new Error("setYolo needs a boolean `on`.");
-			return session.setYolo(m.on);
-		case "setResearch":
-			if (typeof m.on !== "boolean") throw new Error("setResearch needs a boolean `on`.");
-			return session.setResearch(m.on);
-		case "setImplementer":
-			return session.setImplementer({ model: m.model, effort: m.effort });
-		case "listModels":
-			return reply({ type: "models", models: await session.listModels() });
-		case "listCommands":
-			return reply({ type: "commands", role: m.role, commands: await session.listCommands(m.role) });
-		case "permission":
-			return session.answerPermission(String(m.id), m.allow === true);
-		case "setSettings":
-			if (!settings) throw new Error("Settings are not available.");
-			settings.update(m.settings);
-			return;
-		case "btw":
-			return session.btw(m.role, String(m.text ?? ""));
-		case "btwStop":
-			return session.btwStop(m.role);
-		case "btwClose":
-			return session.btwClose(m.role);
-		case "enableRemote":
-			if (!onEnableRemote) throw new Error("Remote control is not available.");
-			try {
-				return reply({ type: "remoteEnabled", url: await onEnableRemote() });
-			} catch (e) {
-				return reply({ type: "remoteEnabled", error: (e as Error).message });
-			}
-		case "disableRemote":
-			if (!onDisableRemote) throw new Error("Remote control is not available.");
-			try {
-				await onDisableRemote();
-				return reply({ type: "remoteDisabled" });
-			} catch (e) {
-				return reply({ type: "remoteDisabled", error: (e as Error).message });
-			}
-		case "resolveOutstanding":
-			if (typeof m.id !== "string" || typeof m.answered !== "boolean") throw new Error("Bad request.");
-			return session.resolveOutstanding(m.role, m.id, m.answered);
-		case "question":
-			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
-		case "restart":
-			if (requestRestart) return requestRestart(reply);
-		// Without onRestart, onMessage may still handle it.
-		// falls through
-		default: {
-			const type = (m as { type?: unknown }).type;
-			if (checkUpdate && type === "checkUpdate") return checkUpdate();
-			if (installUpdate && type === "installUpdate") return installUpdate();
-			// Synchronous up to here, so an extension sees one client's messages in order.
-			if (typeof type === "string" && exts.length) {
-				const client = extClient(ws);
-				client.reqId = reqId;
-				for (const x of exts) if (x.onMessage?.(m as never, client)) return;
-			}
-			if (typeof type === "string" && onMessage && (await onMessage(m as never, {
-						sessionId: id,
-						session,
-						...(principal !== undefined && { principal }),
-						id: reqId,
-						reply,
-					}))) return;
-			throw new Error(`Unknown message type "${String(type)}".`);
-		}
-	}
-}
-
-/** Client-sent question answers, checked for shape; undefined (dismiss) when absent. */
-function parseAnswers(v: unknown): QuestionAnswer[] | undefined {
-	if (v === undefined || v === null) return undefined;
-	if (!Array.isArray(v)) throw new Error("Answers must be a list.");
-	return v.map((a) => {
-		const o = (a ?? {}) as Record<string, unknown>;
-		if (!Array.isArray(o.selected) || !o.selected.every((x) => typeof x === "string")) throw new Error("Each answer needs a list of selected options.");
-		if (o.other !== undefined && typeof o.other !== "string") throw new Error("An answer's description must be text.");
-		return { selected: o.selected as string[], ...(typeof o.other === "string" && { other: o.other }) };
-	});
 }
 
 const ADJECTIVES = ["brave", "calm", "clever", "eager", "fancy", "gentle", "happy", "jolly", "kind", "lively", "lucky", "merry", "nimble", "proud", "quiet", "rapid", "shiny", "silly", "swift", "witty"];

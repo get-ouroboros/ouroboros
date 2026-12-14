@@ -1055,3 +1055,15 @@ test("setYolo from a client toggles YOLO for the session; a non-boolean `on` is 
 	expect(await waitFor((m) => m.type === "state" && m.state.yolo === false)).toBeTruthy();
 	sock.close();
 });
+
+test("a refused extension fails startServer before the port is bound", async () => {
+	// A free port, found by binding and releasing it.
+	const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+	const port = probe.port!;
+	await probe.stop(true);
+	expect(() => startServer({ session, port, extensions: [() => ({ name: "not/one/segment" })] })).toThrow('Invalid extension name "not/one/segment"');
+	// Nothing is left listening: the same port binds again at once.
+	const again = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("") });
+	expect(again.port).toBe(port);
+	await again.stop(true);
+});
