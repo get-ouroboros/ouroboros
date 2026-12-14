@@ -1,6 +1,6 @@
 // Shared client state: what the server last told us, plus persisted UI preferences.
 
-import { type AgentCommand, type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type NtfyTestedMessage, type Role, ROLES, type SessionEvent, type SessionState, type SessionSummary } from "@get-ouroboros/ouroboros-protocol";
+import { type AgentCommand, type BackendKind, type BtwEvent, type DirListing, type HostLink, type ModelInfo, type NtfyTestedMessage, type Role, ROLES, type SessionEvent, type SessionState, type SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import type { FeedbackMessage } from "./feedback.ts";
 import type { SettingsMessage } from "./settings.ts";
 import type { UpdateMessage } from "./update.ts";
@@ -14,6 +14,7 @@ export type ServerMessage =
 	| BtwEvent
 	| { type: "replay"; events: SessionEvent[]; sessionId: string; btw?: BtwEvent[] }
 	| { type: "version"; version: string; boot?: string }
+	| { type: "links"; links: HostLink[] }
 	| { type: "models"; models: Partial<Record<BackendKind, ModelInfo[]>> }
 	| { type: "commands"; role: Role; commands: AgentCommand[] }
 	| { type: "rejected"; message: string; id?: string }

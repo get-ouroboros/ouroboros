@@ -9,6 +9,14 @@
 .sidebar.ready { transition: width 0.24s var(--ease), padding 0.24s var(--ease), border-color 0.24s, visibility 0s; }
 .sidebar.collapsed { width: 0; padding-inline: 0; border-right-color: transparent; visibility: hidden; }
 .sidebar.ready.collapsed { transition: width 0.24s var(--ease), padding 0.24s var(--ease), border-color 0.24s, visibility 0s 0.24s; }
+.hostLinks { order: 1; padding: 0 6px; }
+.hostLinks[hidden] { display: none; }
+.hostLinkList { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.hostLink { margin: 0; }
+.hostLink form { margin: 0; }
+.hostLinkAnchor, .hostLinkButton { margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--muted); text-decoration: none; cursor: pointer; }
+.hostLinkAnchor:hover, .hostLinkButton:hover { color: var(--text); text-decoration: underline; }
+.hostLinkAnchor:focus-visible, .hostLinkButton:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; border-radius: 2px; }
 .version { order: 1; margin: 0; padding: 0 6px; font-size: 11px; color: var(--muted); }
 .sidebar > .updatePill { min-width: 0; white-space: nowrap; order: 1; align-self: flex-start; margin: 0 0 0 6px; padding: 1px 8px; font-size: 11px; font-weight: 500; border-radius: 999px; border: 1px solid var(--clay); color: var(--clay); background: transparent; cursor: pointer; }
 .sidebar > .updatePill:hover:not(:disabled) { background: var(--clay); color: var(--on-clay); }

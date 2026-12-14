@@ -18,7 +18,7 @@ import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { commandsChanged, createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
-import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
+import { closeDrawer, initSidebar, renderSessions, setHostLinks, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { dropPendingDraft, dropRejectedDraft, takeCreatedDraft } from "./newSessionDraft.ts";
 import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
 import { createTaskTitle } from "./taskTitle.ts";
@@ -167,6 +167,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			seenVersion ??= m.version;
 			checkBoot(m.boot);
 			setVersion(m.version);
+			break;
+		case "links":
+			setHostLinks(m.links);
 			break;
 		case "restartable":
 			store.restartable = m.available !== false;

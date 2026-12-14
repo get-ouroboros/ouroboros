@@ -2,7 +2,7 @@
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
-import type { Role, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
+import type { HostLink, Role, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { send, sessionId, switchSession } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
 import { version } from "../package.json";
@@ -14,6 +14,7 @@ import { dirChoices, openTarget } from "./openDir.ts";
 import { armDraft, dropPendingDraft } from "./newSessionDraft.ts";
 import { sessionKeys } from "./sessionKeys.ts";
 import { bindSessionGroupLabel } from "./extend.ts";
+import { createHostLinks } from "./hostLinks.ts";
 
 /** The session hotkeys here: Ctrl+1..9 and Ctrl+N on the Mac, Alt+1..9 and Alt+N on Windows, Ctrl+Alt+1..9 and Ctrl+Alt+N on Linux. */
 const KEYS = sessionKeys(navigator.platform);
@@ -23,6 +24,8 @@ let nav: HTMLElement;
 /** The ids of the sessions in display order (across groups), as last rendered: the hotkeys pick from it. */
 let displayedIds: string[] = [];
 let versionLabel: HTMLElement;
+/** The host's own links, above the version; hidden while there are none. */
+const hostLinks = createHostLinks();
 /** "Update available" button under the version; opens Settings, where the update can be installed. */
 const updatePill = el("button", s.updatePill, "Update available");
 updatePill.type = "button";
@@ -266,7 +269,7 @@ export function initSidebar(opts: { onOpenUpdate: () => void; onPickSession: () 
 	});
 	list = el("ul", s.list);
 	initFolderDrops();
-	nav.append(folderButton, list, (versionLabel = el("p", s.version, `Ouroboros v${version}`)), updatePill);
+	nav.append(folderButton, list, hostLinks.el, (versionLabel = el("p", s.version, `Ouroboros v${version}`)), updatePill);
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
@@ -642,6 +645,11 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	);
 	syncCurrentPick();
 	if (focusCwd !== undefined) for (const b of list.querySelectorAll<HTMLElement>(`.${s.groupAdd}`)) if (b.dataset.cwd === focusCwd) b.focus();
+}
+
+/** Shows the host's links at the sidebar's foot, replacing any shown before; none hides the row. */
+export function setHostLinks(links: HostLink[]) {
+	hostLinks.set(links);
 }
 
 /** Shows the launcher's full version (with commit and "(dev)" marker) in place of the package version. */
