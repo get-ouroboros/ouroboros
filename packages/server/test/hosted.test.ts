@@ -75,6 +75,25 @@ test("a hosted server refuses host-wide messages before onMessage and replies wi
 	}
 });
 
+test("a hosted server lets closeSession through, and it closes the session", async () => {
+	const t = launch({ hosted: true });
+	try {
+		const c = await t.open();
+		c.send({ type: "newSession", id: "ns" });
+		const created = await c.waitFor((m) => m.type === "sessionCreated");
+		expect(await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: any) => x.id === created.id))).toBeDefined();
+		// Only what arrives after the close counts (the lists sent before it lack the new session too).
+		c.msgs.length = 0;
+		c.send({ type: "closeSession", id: created.id });
+		const after = await c.waitFor((m) => m.type === "sessions" && !m.sessions.some((x: any) => x.id === created.id));
+		expect(after).toBeDefined();
+		expect(t.sessions.list().some((x) => x.id === created.id)).toBe(false);
+		expect(c.msgs.some((m) => m.type === "rejected")).toBe(false);
+	} finally {
+		t.srv.stop();
+	}
+});
+
 test("a hosted server sends no restartable, update, remote or settings messages", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "ouro-hosted-"));
 	const t = launch({
