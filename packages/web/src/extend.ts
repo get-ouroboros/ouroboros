@@ -1,5 +1,5 @@
 // Extension points for a fork's entry file: side panels opened from a header button, header and composer buttons,
-// tool renderers, pane banners, feet and cutoffs, the sidebar's group label and its session and subagent grouping, the composer's text, and the
+// tool renderers, composer slash commands, pane banners, feet and cutoffs, the sidebar's group label and its session and subagent grouping, the composer's text, and the
 // pane access an extension needs. Everything about the connection (messages, state, requests) is in
 // @get-ouroboros/ouroboros-client, and the dom kit and dialogs are in "@get-ouroboros/ouroboros-web/ui".
 // Register before (or right after) importing "@get-ouroboros/ouroboros-web/page": panels and renderers work in either
@@ -59,6 +59,27 @@ export { setAgentGrouping } from "./agentGroups.ts";
  *   setToolRenderer("ask_form", render, { removed: (call) => moveCardToPreviousCall(call.id) });
  */
 export { setToolRenderer, type ToolCallInfo, type ToolRenderer, type ToolRendererOptions } from "./toolRenderers.ts";
+
+/**
+ * Define a composer slash command. When the text starts with the command's name (or an alias) `run` gets the text, the
+ * words after it, the attachment count and helpers to send, take the attachments or restore the text; the composer is
+ * cleared first. `send(text)` sends an ordinary message through the usual routing; `sendCustom` from the client sends a
+ * message of your own, which a server extension's `onMessage` (packages/server/src/extensions.ts) receives. Return false
+ * to send the typed text as an ordinary message after all. A throw or rejection restores the text and flashes the error.
+ * `run` is called online or not: it decides what that needs.
+ *
+ * A command whose name or alias is a built-in's replaces it (menu, highlight, completion and dispatch); the others are
+ * listed after the built-ins and before the agent's own commands, which a command of the same name hides. When
+ * `available(role)` returns false the command is not offered or highlighted for that role and the text goes as an ordinary
+ * message, even if it shadows a built-in: that is how to hide a built-in. Names start with "/" and have no whitespace
+ * (anything else throws); adding a name again replaces the earlier command. Returns a function that removes it.
+ *
+ *   addCommand({ name: "/deploy", hint: "Deploy this branch; /deploy <env>", arg: true,
+ *     complete: (_r, typed) => ["staging", "prod"].filter((e) => e.startsWith(typed)).map((e) => ({ name: e, hint: `Deploy to ${e}` })),
+ *     run: ({ args }) => { sendCustom({ type: "fork.deploy", env: args || "staging" }); } });
+ *   addCommand({ name: "/review", hint: "Ask for a security review", run: ({ args, send }) => { send(`Review the diff for security issues. ${args}`); } });
+ */
+export { addCommand, type CommandContext, type ComposerCommand } from "./commands.ts";
 
 export type { HostSessionGroup, SessionGroupAction, SessionGrouping } from "./sessionGroups.ts";
 /**

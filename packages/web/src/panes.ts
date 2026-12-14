@@ -5,6 +5,7 @@ import type { ServerMessage } from "@get-ouroboros/ouroboros-protocol";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, normalizeSessionTitle, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
 import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
+import { type CommandContext, commandWords, listCommands, onCommandsChange, ownCommandNames as ownNames, resolveCommand } from "./commands.ts";
 import { flash } from "./flash.ts";
 import { $, autoFocus, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
@@ -60,14 +61,16 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 function findCommand(word: string) {
 	return COMMANDS.find((cmd) => cmd.name === word || cmd.aliases?.includes(word));
 }
-/** The app's own command names and aliases: an agent command of the same name is not offered. */
-const OWN_COMMAND_NAMES: ReadonlySet<string> = new Set(COMMANDS.flatMap((cmd) => [cmd.name, ...(cmd.aliases ?? [])]));
+/** The app's own command names and aliases, and those of a fork's addCommand commands: an agent command of the same name is not offered. */
+const ownCommandNames = () => ownNames(COMMANDS);
 /** Repaints a role's composer (command menu, highlight) after its agent commands changed (set by createPanes). */
 const commandRefresh: Partial<Record<Role, () => void>> = {};
 /** The role's agent commands arrived or were dropped: update its menu and highlight. */
 export function commandsChanged(role: Role) {
 	commandRefresh[role]?.();
 }
+// A fork added, replaced or removed a command: every open composer repaints.
+onCommandsChange(() => Object.values(commandRefresh).forEach((refresh) => refresh?.()));
 /** How each finish mode a command can set is named in its confirmation. */
 const FINISH_LABELS: Record<CommandFinish, string> = { multi: "a series of atomic commits", pr: "a pull request" };
 /** "/loop"'s current setting, e.g. "now on, 3 rounds"; none when the session has no loop. */
@@ -460,12 +463,73 @@ function createPane(role: Role) {
 		registerCutoffPane(role, { log: p.log, anchor: (id) => p.custom.get(id)?.node ?? p.tools.get(id)?.row });
 		initSubagentReturn(p);
 
+		/** Sends text as an ordinary message, unparsed: with the attachments already taken, else taking them now. */
+		const sendOrdinary = async (text: string, att?: Taken) => {
+			if (!text && !p.attachments.count() && !att) return;
+			if (p.send.disabled) {
+				p.input.value ||= text;
+				return void flash("Can't send right now.");
+			}
+			p.input.value = "";
+			try {
+				att ??= await p.attachments.take();
+			} catch (e) {
+				p.input.value ||= text;
+				return flash(e instanceof Error ? e.message : String(e));
+			}
+			routeMessage(p, text, att);
+		};
 		p.form.addEventListener("submit", async (ev) => {
 			ev.preventDefault();
 			// Ask once, in the main agent's pane only, not in every pane at the same time.
 			const ask = shouldOfferNotify() && primaryPane()?.root.querySelector<HTMLElement>('[data-q="notifyAsk"]');
 			if (ask) ask.hidden = false;
 			const text = p.input.value.trim();
+			// A command a fork defined (addCommand) comes first: it replaces a built-in of the same name, and one that is
+			// unavailable here sends the text as an ordinary message, built-in or not.
+			const word = text.split(/\s/, 1)[0]!;
+			const resolved = resolveCommand(COMMANDS, word, role);
+			if (resolved?.kind === "custom") {
+				if (!resolved.available) return sendOrdinary(text);
+				const custom = resolved.command;
+				p.input.value = "";
+				// A failed take is forgotten, so a later send (say without the attachments) doesn't fail with it.
+				let taken: Promise<Taken> | undefined;
+				const takeAttachments = () =>
+					(taken ??= p.attachments.take().catch((e: unknown) => {
+						taken = undefined;
+						throw e;
+					}));
+				const failed = (e: unknown) => {
+					console.error(`Command ${word} failed`, e);
+					p.input.value ||= text;
+					flash(e instanceof Error ? e.message : String(e));
+				};
+				const ctx: CommandContext = {
+					role,
+					text,
+					command: word,
+					args: text.slice(word.length).trim(),
+					attachmentCount: p.attachments.count(),
+					takeAttachments,
+					send: (msg) => {
+						if (p.send.disabled) {
+							p.input.value ||= text;
+							flash("Can't send right now.");
+							return false;
+						}
+						(taken ?? Promise.resolve({} as Taken)).then((att) => routeMessage(p, msg, att)).catch(failed);
+						return true;
+					},
+					restore: (t = text) => void (p.input.value ||= t),
+				};
+				try {
+					if ((await custom.run(ctx)) === false) await sendOrdinary(text, await taken);
+				} catch (e) {
+					failed(e);
+				}
+				return;
+			}
 			// "/exit": close this session, as the sidebar's "Close session" does.
 			if (text === "/exit") {
 				p.input.value = "";
@@ -938,9 +1002,9 @@ function initCtrlCStop() {
 /** A leading known command, e.g. "/btw" in "/btw why?": the part the composer highlights. */
 function commandPrefix(role: Role, text: string): string {
 	const word = text.split(/\s/, 1)[0]!;
-	const cmd = findCommand(word);
-	if (cmd) return !cmd.available || cmd.available(role) ? word : "";
-	return isAgentCommand(roleCommands(role), word, OWN_COMMAND_NAMES) ? word : "";
+	const resolved = resolveCommand(COMMANDS, word, role);
+	if (resolved) return resolved.available ? word : "";
+	return isAgentCommand(roleCommands(role), word, ownCommandNames()) ? word : "";
 }
 
 /** Paints the textarea's text in a mirror behind it, with a leading command highlighted. Catches every
@@ -1119,7 +1183,8 @@ function initCommandMenu(p: Pane, list: HTMLUListElement, syncHighlight: () => v
 		const v = p.input.value;
 		const arg = /^(\/\S+)\s+(\S*(?:\s+\S*)?)$/.exec(v);
 		const argCmd = arg?.[1];
-		const cmd = argCmd ? findCommand(argCmd) : undefined;
+		const resolvedArg = argCmd ? resolveCommand(COMMANDS, argCmd, p.role) : undefined;
+		const cmd = resolvedArg?.available ? resolvedArg.command : undefined;
 		pathMenu = false;
 		if (arg && cmd?.complete && (cmd.twoWords || !/\s/.test(arg[2]!))) {
 			// One space between words, so an exact match is recognised however many were typed.
@@ -1127,25 +1192,26 @@ function initCommandMenu(p: Pane, list: HTMLUListElement, syncHighlight: () => v
 			const choices = cmd.complete(p.role, typed, arg[2]!, () => document.activeElement === p.input && update());
 			// An exact match is complete: don't offer the longer specs that contain it.
 			matches = choices.some((m) => m.name.toLowerCase() === typed) ? [] : choices.map((m) => ({ ...m, value: `${cmd.name} ${m.name}` }));
-			pathMenu = cmd.path === true;
+			pathMenu = "path" in cmd && cmd.path === true;
 		} else {
 			// Commands that take an argument leave a space after the name, ready for it. An exact match is complete
 			// (Enter sends it): don't offer the longer names that start with it, e.g. /clear-all for /clear.
 			// A row shows the full name with its aliases in brackets, matches on either, and picks the full name.
-			const available = COMMANDS.filter((entry) => !entry.available || entry.available(p.role));
-			const names = (entry: (typeof COMMANDS)[number]) => [entry.name, ...(entry.aliases ?? [])];
+			const available = listCommands(COMMANDS, p.role);
+			const own = ownCommandNames();
+			const names = commandWords;
 			const typing = /^\/\S*$/.test(v);
 			// The agent's own commands (skills), fetched once per session; they follow the app's.
 			if (typing && isOnline() && requestRoleCommands(p.role, store.state?.roles[p.role]?.kind)) send({ type: "listCommands", role: p.role });
 			const agent = typing ? roleCommands(p.role) : [];
-			matches = typing && !available.some((entry) => names(entry).includes(v)) && !isAgentCommand(agent, v, OWN_COMMAND_NAMES)
+			matches = typing && !available.some((entry) => names(entry).includes(v)) && !isAgentCommand(agent, v, own)
 				? [
 						...available.filter((entry) => names(entry).some((n) => n.startsWith(v))).map((entry) => {
 							const status = entry.status?.();
 							const name = entry.aliases?.length ? `${entry.name} (${entry.aliases.join(", ")})` : entry.name;
 							return { name, hint: status ? `${entry.hint} (${status})` : entry.hint, value: entry.arg ? `${entry.name} ` : entry.name };
 						}),
-						...agentCommandRows(agent, v, OWN_COMMAND_NAMES),
+						...agentCommandRows(agent, v, own),
 					]
 				: [];
 		}
