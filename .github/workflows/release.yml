@@ -81,6 +81,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ouroboros-${{ matrix.target }}
+          retention-days: 1
           path: |
             ${{ steps.pkg.outputs.name }}
             ${{ steps.pkg.outputs.name }}.sha256
