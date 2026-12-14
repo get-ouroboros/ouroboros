@@ -468,10 +468,9 @@ test("editing the first message into /tag clears the title; the next message tit
 	expect(session.summary().title).toBe("T next");
 });
 
-test("the message that titled the session is the first with text that is not a /tag", async () => {
+test("the message that titled the session is the first that is not a /tag", async () => {
 	const asked: string[] = [];
 	const { session } = setup(false, titler(asked));
-	await session.chat("builder", "", undefined, undefined, [TXT]);
 	await session.chat("builder", "/tag v1");
 	await session.chat("builder", "one");
 	await settle();
@@ -480,6 +479,47 @@ test("the message that titled the session is the first with text that is not a /
 	await settle();
 	expect(asked).toEqual(["one", "ONE"]);
 	expect(session.summary().title).toBe("T ONE");
+});
+
+const fileTitler = (asked: [string, readonly string[] | undefined][]) => ({
+	generateTitle: async (text: string, _cwd: string, _images?: unknown, files?: readonly string[]) => (asked.push([text, files]), `T ${text}`),
+});
+
+test("the title generator is given the names of the attached files, and a files-only message is titled", async () => {
+	const asked: [string, readonly string[] | undefined][] = [];
+	const { session } = setup(false, fileTitler(asked));
+	await session.chat("builder", "", undefined, undefined, [TXT]);
+	await settle();
+	expect(asked).toEqual([["", [TXT.name]]]);
+	expect(session.summary().title).toBe("T ");
+	await session.edit("builder", mid(session, ""), "what is the failure here?");
+	await settle();
+	expect(asked.at(-1)).toEqual(["what is the failure here?", [TXT.name]]);
+});
+
+test("a loop task's attached files are named to the title generator", async () => {
+	const asked: [string, readonly string[] | undefined][] = [];
+	const { session } = setup(false, fileTitler(asked));
+	await session.startLoop("what is the failure here?", undefined, [TXT, { ...TXT, name: "b.log" }]);
+	await settle();
+	expect(asked).toEqual([["what is the failure here?", [TXT.name, "b.log"]]]);
+});
+
+test("a restored session titled by a files-only message titles it again when that message is edited", async () => {
+	const { session: old } = setup(false, titler());
+	await old.chat("builder", "", undefined, undefined, [TXT]);
+	await old.chat("builder", "later");
+	await settle();
+	const asked: string[] = [];
+	const { session } = setup(false, { ...titler(asked), restore: { events: old.history(), title: old.summary().title } });
+	// A later message is not the one that titled the session.
+	await session.edit("builder", mid(session, "later"), "LATER");
+	await settle();
+	expect(asked).toEqual([]);
+	await session.edit("builder", mid(session, ""), "what is the failure here?");
+	await settle();
+	expect(asked).toEqual(["what is the failure here?"]);
+	expect(session.summary().title).toBe("T what is the failure here?");
 });
 
 test("editing the loop task that titled the session titles it again", async () => {
@@ -727,17 +767,14 @@ test("an edit may have empty text while an attachment remains, but not when none
 	expect(builder.sentImages.at(-1)).toEqual([IMG]);
 });
 
-test("editing the first message down to its files clears the title; the next message titles the session", async () => {
-	const asked: string[] = [];
-	const { session } = setup(false, titler(asked));
+test("editing the first message down to its files titles the session again", async () => {
+	const asked: [string, readonly string[] | undefined][] = [];
+	const { session } = setup(false, fileTitler(asked));
 	await session.chat("builder", "one", undefined, undefined, [TXT]);
 	await settle();
 	expect(session.summary().title).toBe("T one");
 	await session.edit("builder", loopMsg(session.history(), "one").mid!, "");
 	await settle();
-	expect(session.summary().title).toBeUndefined();
-	await session.chat("builder", "next");
-	await settle();
-	expect(session.summary().title).toBe("T next");
-	expect(asked).toEqual(["one", "next"]);
+	expect(asked).toEqual([["one", [TXT.name]], ["", [TXT.name]]]);
+	expect(session.summary().title).toBe("T ");
 });

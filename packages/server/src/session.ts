@@ -202,8 +202,9 @@ export interface SessionOptions {
 	 *  app can keep it. Not called when the role has no events. A throwing callback is ignored. */
 	onArchive?: (a: { role: Role; events: SessionEvent[] }) => void;
 	historyLimit?: number;
-	/** Writes a short title for the task (see title.ts). Without it the session has no generated title. */
-	generateTitle?: (text: string, cwd: string, images?: ImageAttachment[]) => Promise<string | undefined>;
+	/** Writes a short title for the task (see title.ts) from its text, images and attached files' names. Without it the
+	 *  session has no generated title. */
+	generateTitle?: (text: string, cwd: string, images?: ImageAttachment[], files?: readonly string[]) => Promise<string | undefined>;
 	/** Transcript of a resumed session: becomes history() so the page shows it as before the restart. resumed: the
 	 *  roles whose backend continues the saved conversation (omitted: all); the others start fresh, so their
 	 *  interrupted turns can't be continued. */
@@ -246,12 +247,12 @@ export interface SessionTranscript {
 }
 
 /** Whether the event is a message that requests the session's title when it has none: /review instructions, or a
- *  chat message of the primary (role) with images or with text that is not a /tag. A malformed /tag in a log can only
+ *  chat message of the primary (role) with images, files or text that is not a /tag. A malformed /tag in a log can only
  *  predate /tag (chat refuses one), when it was sent as text. */
 function titled(e: SessionEvent, role: Role): boolean {
 	if (e.type === "user" && e.source === "review") return !!e.text.trim();
 	if (e.type !== "user" || e.source !== "chat" || e.hidden || e.role !== role) return false;
-	if (!e.text.trim()) return !!e.images?.length;
+	if (!e.text.trim()) return !!(e.images?.length || e.files?.length);
 	try {
 		return !parseTagCommand(e.text);
 	} catch {
@@ -948,7 +949,7 @@ export class Session {
 			await this.chatTurn(role, tagPrompt(tag.push, tag.name));
 			return;
 		}
-		if (role === this.primary && !with_?.hidden) this.requestTitle(text, images);
+		if (role === this.primary && !with_?.hidden) this.requestTitle(text, images, files);
 		await this.chatTurn(role, withFileNote(text, files), images);
 	}
 
@@ -1153,14 +1154,14 @@ export class Session {
 		this.log = [...before, ...this.log.slice(i + 1).filter(keep)];
 		this.detailed = this.detailed.filter((e) => this.log.includes(e));
 		// When an edit of the primary takes the message that titled the session, the new text titles it again. The old
-		// title shows until the new one arrives; when none will be requested (a /tag, a hidden message, a
-		// files-only one, no title generator) it goes now. Another pane's edit (one taking a /review) keeps it.
+		// title shows until the new one arrives; when none will be requested (a /tag, a hidden message, an
+		// empty one, no title generator) it goes now. Another pane's edit (one taking a /review) keeps it.
 		if (this.titleSource && !this.log.includes(this.titleSource)) {
 			this.titleSource = undefined;
 			if (role === this.primary && !this.titleManual) {
 				this.titleRequested = false;
 				this.titleSeq++;
-				if (tag || old.hidden || (!text.trim() && !images?.length) || !this.o.generateTitle) this.title = undefined;
+				if (tag || old.hidden || (!text.trim() && !images?.length && !keepFiles?.length) || !this.o.generateTitle) this.title = undefined;
 			}
 		}
 		for (const r of gone) {
@@ -1368,10 +1369,11 @@ export class Session {
 	}
 
 	/** Fire-and-forget: title the session after its first builder task, once. images: those sent with it, which the
-	 *  title model sees too (a "fix this" + screenshot task is about the screenshot). */
-	private requestTitle(text: string, images?: ImageAttachment[]) {
+	 *  title model sees too (a "fix this" + screenshot task is about the screenshot). files: those attached, named to
+	 *  the title model (a "what is the failure here?" + build-log task is about the log); their contents aren't read. */
+	private requestTitle(text: string, images?: ImageAttachment[], files?: FileRef[]) {
 		const gen = this.o.generateTitle;
-		if (!gen || this.titleRequested || (!text.trim() && !images?.length)) return;
+		if (!gen || this.titleRequested || (!text.trim() && !images?.length && !files?.length)) return;
 		this.titleRequested = true;
 		// Every caller has just emitted the message the title is for.
 		this.titleSource = this.log.at(-1);
@@ -1384,7 +1386,7 @@ export class Session {
 			this.title = title;
 			this.emitState();
 		};
-		gen(text, this.o.cwd, images).then(set, () => set(undefined));
+		gen(text, this.o.cwd, images, files?.map((f) => f.name)).then(set, () => set(undefined));
 	}
 
 	/** Review+apply rounds on the work the builder has already done. focus: the user's instructions for the reviewer. */
@@ -1438,7 +1440,7 @@ export class Session {
 		this.lastTask = task;
 		// Nothing may send on the primary between this checkpoint and the loop's build send.
 		this.emitChat(this.primary, typed, images, files, true);
-		this.requestTitle(typed, images);
+		this.requestTitle(typed, images, files);
 		await this.runLoop({ task, images });
 	}
 

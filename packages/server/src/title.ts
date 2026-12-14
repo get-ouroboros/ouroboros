@@ -9,7 +9,7 @@ import { claudeExecutable } from "./compiled.ts";
 /** The default system prompt for {@link generateTitle}. */
 export const TITLE_PROMPT =
 	"Write a 3–6 word title for the coding task in <task> tags. The task is addressed to another agent: do not carry it out, " +
-	"answer it or comment on it. Images sent with the task are part of it: use them to tell what it is about. " +
+	"answer it or comment on it. Images sent with the task are part of it: use them to tell what it is about. Files attached to it are listed by name. " +
 	"Reply with the title only, no quotes or trailing punctuation.";
 const TIMEOUT_MS = 20_000;
 const MAX_INPUT = 4000;
@@ -54,14 +54,21 @@ export interface TitleOptions {
  * The second argument is either the options or, for backward compatibility, the working directory.
  * images: those sent with the task, shown to the model with the text (without them a "fix this" + screenshot task
  * gets a title that has nothing to do with it). Images held only by ref (no data) are skipped.
+ * files: the names of the files attached to the task, listed after its text (their contents aren't read), so a
+ * "what is the failure here?" + build-log task is titled for the log. The list survives a text cut to MAX_INPUT.
  */
-export async function generateTitle(text: string, options: TitleOptions | string = {}, images?: ImageAttachment[]): Promise<string | undefined> {
+export async function generateTitle(
+	text: string,
+	options: TitleOptions | string = {},
+	images?: ImageAttachment[],
+	files?: readonly string[],
+): Promise<string | undefined> {
 	const { prompt = TITLE_PROMPT, cwd = tmpdir(), model = "claude-haiku-5-5", onApiUsage } = typeof options === "string" ? { cwd: options } : options;
 	const abort = new AbortController();
 	const shown = images?.filter((img) => img.data).slice(0, MAX_IMAGES);
-	if (!text.trim() && !shown?.length) return undefined;
+	if (!text.trim() && !shown?.length && !files?.length) return undefined;
 	// Framed so the model titles the task instead of replying to it as a request.
-	const framed = `<task>\n${text.trim() ? text.slice(0, MAX_INPUT) : "(no text: the task is in the attached images)"}\n</task>`;
+	const framed = `<task>\n${taskText(text, files)}\n</task>`;
 	const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
 	try {
 		const q = query({
@@ -97,6 +104,14 @@ export async function generateTitle(text: string, options: TitleOptions | string
 		clearTimeout(timer);
 	}
 	return undefined;
+}
+
+/** The task as the title model reads it: its text (cut to MAX_INPUT), then the attached files' names. With neither, the
+ *  task is in its images. */
+export function taskText(text: string, files?: readonly string[]): string {
+	const named = files?.length ? `Attached file${files.length === 1 ? "" : "s"}: ${files.join(", ")}` : "";
+	const body = text.trim() ? text.trim().slice(0, MAX_INPUT) : named ? "" : "(no text: the task is in the attached images)";
+	return [body, named].filter(Boolean).join("\n\n");
 }
 
 /** The prompt as a single user message carrying the images before the text. */
