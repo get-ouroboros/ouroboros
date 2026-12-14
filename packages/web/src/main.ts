@@ -14,6 +14,7 @@ import type { BtwEvent } from "@get-ouroboros/ouroboros-protocol";
 import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
+import { renderCwd } from "./cwd.ts";
 import { bindNavigation } from "./navigation.ts";
 import { bindDrafts, restoreDrafts, seedDraft, syncDrafts } from "./drafts.ts";
 import { bindLeaveSettings, placeComposerButtons } from "./extend.ts";
@@ -25,6 +26,9 @@ import { closeDrawer, initSidebar, renderSessions, setHostLinks, setUpdateBadge,
 import { renderUpdate } from "./update.ts";
 import { clearPane, renderEvent, setReplaying, setShownSession } from "./transcript.ts";
 
+/** Whether the server is hosted, from the last sessions message; undefined until one arrives (treated as hosted, so no path flashes up). */
+let hosted: boolean | undefined;
+
 /** `live` is false for the state that follows a session's history: its title appears without typing, and the tabs don't follow a loop stage. */
 function renderState(live = true) {
 	const state = store.state;
@@ -33,8 +37,7 @@ function renderState(live = true) {
 	renderPanes(live);
 	if (!state) return;
 	showTitle(state.title ?? taskTitle.current, live);
-	$("cwd").textContent = state.cwd;
-	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
+	renderCwd(state.cwd, state.yolo, hosted);
 }
 
 ensureShell();
@@ -198,6 +201,8 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			if (panes[m.role]) renderBtw(m, panes[m.role]);
 			break;
 		case "sessions":
+			hosted = m.hosted === true;
+			if (store.state) renderCwd(store.state.cwd, store.state.yolo, hosted);
 			syncDrafts(m.sessions.map((x) => x.id));
 			pruneDismissedSuggestions(m.sessions.map((x) => x.id));
 			notifySessions(m.sessions);
