@@ -8,13 +8,14 @@ import { autoFocus, cap, copyButton, el, icon, money, spinner, ui } from "./dom.
 import { eventImageUrl } from "./attachments.ts";
 import { appendToLog, isFoot, isQueued, lastAboveQueued, setQueued } from "./logFoot.ts";
 import { type AgentCard, type Pane, panes, editSettings, resendLocked, sendMessage, setBusyLabel, setContext, type Subagent, viewSubagent, type Turn } from "./panes.ts";
-import { setRoleAgents } from "./sidebar.ts";
+import { setRoleAgents, unfoldAgents } from "./sidebar.ts";
 import { renderDetails } from "./toolDetails.ts";
 import css from "./transcript.module.css";
 import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
 import { ANSWERS_HEAD, outstandingQuestions, resolveOutstandingBlock, withdrawOutstandingQuestion } from "./outstanding.ts";
 import { agentGroup } from "./agentGroups.ts";
+import { SUBAGENT_SHORTCUT } from "./subagentKeys.ts";
 import { clearCustomCalls, pruneCustomCalls, renderCustomCall, stopCustomCalls } from "./toolRenderers.ts";
 import { clearLog } from "./paneBanner.ts";
 import { clearPending, dropPending } from "./pendingUpload.ts";
@@ -501,6 +502,8 @@ function agentCard(role: Role, turn: number): AgentCard {
 	main.type = "button";
 	main.setAttribute("aria-pressed", "true");
 	main.append(el("span", css.name, "Main agent"));
+	main.setAttribute("aria-keyshortcuts", SUBAGENT_SHORTCUT);
+	main.title = "Ctrl+/ opens the next subagent, Ctrl+Shift+/ the previous one";
 	const view = el("div", css.agentView);
 	const bar = view.appendChild(el("div", css.agentsDetailBar));
 	const back = bar.appendChild(el("button", `${ui.ghost} ${css.agentsBack}`, "\u2190 Main agent"));
@@ -550,6 +553,44 @@ function agentRowList(card: AgentCard, group: string | undefined, row: HTMLEleme
 		card.groups.set(group, list);
 	}
 	list.append(row);
+}
+
+/** The card a role's sidebar slot holds (the latest turn's; a replaced one is no longer in a slot), if any. */
+function sidebarCard(role: Role): AgentCard | undefined {
+	const p = panes[role];
+	if (!p) return undefined;
+	for (const t of p.turns.values()) if (t.agents?.list.parentElement?.parentElement) return t.agents;
+	return undefined;
+}
+
+/**
+ * Open the next (1) or previous (-1) entry in a sidebar subagent list, "Main agent" included, wrapping around; the
+ * subagent hotkey (subagentKeys.ts). The list is the one of the agent holding the focus (in its pane or its list), else
+ * of a pane showing a subagent, else the primary agent's, else any. `before` runs once there is one. Returns whether
+ * there was.
+ */
+export function stepSubagent(dir: 1 | -1, before?: () => void): boolean {
+	const entries = paneRoles().flatMap((role) => {
+		const card = sidebarCard(role);
+		return card ? [{ role, card }] : [];
+	});
+	const focus = document.activeElement;
+	const picked =
+		entries.find(({ role, card }) => panes[role]!.root.contains(focus) || card.list.contains(focus)) ??
+		entries.find(({ role }) => panes[role]!.viewing) ??
+		entries.find(({ role }) => role === primaryRole()) ??
+		entries[0];
+	if (!picked) return false;
+	const { role, card } = picked;
+	before?.();
+	unfoldAgents();
+	const items = [...card.list.querySelectorAll<HTMLButtonElement>(`.${css.agentItem}`)];
+	const at = items.indexOf(card.selected?.item ?? card.main);
+	const next = items[(at + dir + items.length) % items.length]!;
+	const sub = next === card.main ? undefined : [...panes[role]!.subagents.values()].find((x) => x.item === next);
+	selectSubagent(role, card, sub);
+	next.scrollIntoView({ block: "nearest" });
+	return true;
 }
 
 /** Show one subagent's window in the pane log in place of the main transcript, or (undefined) go back to it. */

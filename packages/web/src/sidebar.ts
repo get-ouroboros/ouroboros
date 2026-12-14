@@ -167,6 +167,12 @@ function slotFor(role: Role): HTMLElement {
 	return slot;
 }
 
+/** Unfold the current session's subagent list (re-clicking the session folds it), as the subagent hotkey picks from it. */
+export function unfoldAgents() {
+	agents.hidden = false;
+	syncCurrentPick();
+}
+
 /** Whether the sidebar is showing: on narrow screens the drawer is open, otherwise it is not collapsed. */
 const isShown = () => (narrow.matches ? nav.classList.contains(s.open!) : !nav.classList.contains(s.collapsed!));
 

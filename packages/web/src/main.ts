@@ -25,7 +25,8 @@ import { commandsChanged, createPanes, focusPrimaryPane, panes, primaryPane, ren
 import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setHostLinks, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { refreshUpdate, renderUpdate } from "./update.ts";
-import { clearPane, renderEvent, setReplaying, setShownSession } from "./transcript.ts";
+import { clearPane, renderEvent, setReplaying, setShownSession, stepSubagent } from "./transcript.ts";
+import { subagentStep } from "./subagentKeys.ts";
 
 /** Whether the server is hosted, from the last sessions message; undefined until one arrives (treated as hosted, so no path flashes up). */
 let hosted: boolean | undefined;
@@ -270,6 +271,14 @@ if (navigator.maxTouchPoints > 0) {
 initSidebar({ onOpenUpdate: openSettings, onPickSession: leaveSettings });
 initSettings({ onOpen: closeDrawer, onReturn: focusPrimaryPane });
 bindLeaveSettings(leaveSettings);
+// Ctrl+/ (Ctrl+Shift+/ back) steps through the sidebar's subagents. Not in the terminal, whose shell has its own Ctrl+/.
+document.addEventListener("keydown", (ev) => {
+	const dir = subagentStep(ev);
+	if (!dir || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]") || document.activeElement?.closest(".xterm")) return;
+	// A page covering the panes closes first, so they are laid out when the subagent's scroll position is restored.
+	const stepped = stepSubagent(dir, leaveSettings);
+	if (stepped) ev.preventDefault();
+});
 renderState();
 initNotify();
 
