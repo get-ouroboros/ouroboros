@@ -48,7 +48,6 @@ export async function handle(ctx: HandleContext, client: AppClient, state: Clien
 	const id = state.id;
 	const principal = client.principal;
 	const settings = settingsOf(principal);
-	const feedback = feedbackOf(principal);
 	if (m.type === "active") {
 		state.active = m.active === true;
 		return;
@@ -89,11 +88,16 @@ export async function handle(ctx: HandleContext, client: AppClient, state: Clien
 		return reply({ type: "dirs", ...sessions.dirs(m.path) });
 	}
 	if (m.type === "deleteFeedback") {
+		if (!state.feedback) throw new Error("Feedback is not available to you.");
+		// Resolved only here (not for every message): a user the feedback is hidden from never gets their store followed.
+		const feedback = feedbackOf(principal);
 		if (!feedback) throw new Error("This server keeps no feedback.");
 		if (typeof m.feedbackId !== "string" || !feedback.remove(m.feedbackId)) throw new Error("No such feedback entry.");
 		return;
 	}
 	if (m.type === "dismissFeedback") {
+		if (!state.feedback) throw new Error("Feedback is not available to you.");
+		const feedback = feedbackOf(principal);
 		if (!feedback) throw new Error("This server keeps no feedback.");
 		if (typeof m.feedbackId !== "string" || typeof m.dismissed !== "boolean" || !feedback.setDismissed(m.feedbackId, m.dismissed)) throw new Error("No such feedback entry.");
 		return;

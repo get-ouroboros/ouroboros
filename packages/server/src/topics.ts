@@ -8,8 +8,10 @@ import type { AppClient } from "./client.ts";
 export const sessionTopic = (id: string) => `session:${id}`;
 /** What every client gets. */
 export const GLOBAL_TOPIC = "global";
-/** What only one user's clients get: their sessions list, settings and feedback. */
+/** What only one user's clients get: their sessions list and settings (their feedback has its own topic). */
 export const userTopic = (p: Principal) => `user:${p}`;
+/** Who gets feedback changes: `feedback` for the shared store, else the topic of one user's own store. */
+export const feedbackTopic = (p?: Principal) => (p === undefined ? "feedback" : `feedback:user:${p}`);
 /** An extension's topic, namespaced away from the server's own. */
 export const extTopic = (t: string) => `ext:${t}`;
 

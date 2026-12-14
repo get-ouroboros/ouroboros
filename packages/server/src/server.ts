@@ -56,6 +56,12 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** With `authenticate`: the feedback store of a user, used instead of `feedback` for their connections. Like
 	 *  `settingsFor`. */
 	feedbackFor?: (principal: Principal) => FeedbackStore;
+	/** With `authenticate`: whether a user's connections get the feedback list (and so the page's Feedback panel).
+	 *  Evaluated once per connection (a role change applies from the next connect). False: no `{type:"feedback"}`
+	 *  message on connect nor on later changes, and their `deleteFeedback`/`dismissFeedback` are refused; storage is
+	 *  unaffected (`feedbackFor` / the backend's `onFeedback` still store their reports). Default: everyone sees it.
+	 *  A throw counts as hidden (logged). Clients with no principal (no `authenticate`) always see it. */
+	feedbackVisible?: (principal: Principal) => boolean;
 	/** Called once, when the first WebSocket client connects. */
 	onFirstConnect?: () => void;
 	/** Global settings, and the wake lock they drive; the page can view and change them. */
@@ -222,7 +228,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions, session, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions, session, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, feedbackVisible, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -252,7 +258,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	// The app first: options and extensions are checked before the port is bound, so a refusal leaves nothing listening.
 	// It reads the port only once a client or the remote control needs it.
 	const app: App = createApp<ExtensionHandlers>({
-		sessions, session, version, authenticated: authenticate !== undefined, onFirstSession, settingsFor, feedbackFor, onFirstConnect, settings, wakeLock, feedback, appName, onMessage, updater, onConnect, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, hosted, authorizeMessage, links, extensions, token,
+		sessions, session, version, authenticated: authenticate !== undefined, onFirstSession, settingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings, wakeLock, feedback, appName, onMessage, updater, onConnect, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, hosted, authorizeMessage, links, extensions, token,
 		port: () => server.port!,
 		registerExtension(h) {
 			if (h.name !== undefined && !/^[a-z0-9][a-z0-9-]*$/i.test(h.name)) throw new Error(`Invalid extension name "${h.name}": expected one path segment (letters, digits, "-").`);

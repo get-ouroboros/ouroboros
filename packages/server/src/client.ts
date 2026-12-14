@@ -30,6 +30,8 @@ export interface ClientState {
 	id: string;
 	/** Whether the page is in the foreground: no phone notification is sent while one is. */
 	active: boolean;
+	/** Whether the client gets the feedback list (`feedbackVisible`, evaluated once on connect). */
+	feedback: boolean;
 	/** The last pending `authorizeMessage` of this client: the next message is authorized after it. */
 	authTail?: Promise<void>;
 }

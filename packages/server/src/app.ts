@@ -29,7 +29,7 @@ import { hostedRefusal, rejected, sanitizeLinks, withId } from "./messages.ts";
 import { publishNtfy } from "./ntfy.ts";
 import { createRestarter } from "./restart.ts";
 import type { RemoteControl } from "./tailscale.ts";
-import { extTopic, GLOBAL_TOPIC, sessionTopic, Topics, userTopic } from "./topics.ts";
+import { extTopic, feedbackTopic, GLOBAL_TOPIC, sessionTopic, Topics, userTopic } from "./topics.ts";
 import type { Updater } from "./update.ts";
 import type { WakeLock } from "./wakelock.ts";
 
@@ -56,6 +56,7 @@ export interface AppOptions<H extends AppExtensionHandlers = AppExtensionHandler
 	onFirstSession?: (principal: Principal) => void | Promise<void>;
 	settingsFor?: (principal: Principal) => SettingsStore;
 	feedbackFor?: (principal: Principal) => FeedbackStore;
+	feedbackVisible?: (principal: Principal) => boolean;
 	onFirstConnect?: () => void;
 	settings?: SettingsStore;
 	wakeLock?: WakeLock;
@@ -124,7 +125,7 @@ export interface App {
 /** Builds the application layer; see the module comment. Throws on an invalid `remote` hostname, without `sessions` or
  *  `session`, or when `registerExtension` throws. */
 export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>(options: AppOptions<H>): App {
-	const { sessions: given, session: single, version, authenticated = false, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, onFirstConnect, settings: givenSettings, wakeLock: givenWakeLock, feedback, appName: givenAppName, onMessage, updater: givenUpdater, onConnect, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, hosted = false, authorizeMessage, links, extensions = [], registerExtension, token, port } = options;
+	const { sessions: given, session: single, version, authenticated = false, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings: givenSettings, wakeLock: givenWakeLock, feedback, appName: givenAppName, onMessage, updater: givenUpdater, onConnect, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, hosted = false, authorizeMessage, links, extensions = [], registerExtension, token, port } = options;
 	// A hosted server has no host-wide controls: whatever the embedder passed for them is ignored (see HOST_WIDE_TYPES).
 	const settingsFor = hosted ? undefined : givenSettingsFor;
 	const settings = hosted ? undefined : givenSettings;
@@ -174,7 +175,7 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 	const userOffs: (() => void)[] = [];
 	/** The store a connection of `principal` uses: their own from `forUser` (resolved and followed once, cached in
 	 *  `cache`), else the shared one. */
-	const perUser = <S extends { subscribe(fn: () => void): () => void }>(shared: S | undefined, forUser: ((p: Principal) => S) | undefined, cache: Map<Principal, S>, format: (s: S) => string | undefined) =>
+	const perUser = <S extends { subscribe(fn: () => void): () => void }>(shared: S | undefined, forUser: ((p: Principal) => S) | undefined, cache: Map<Principal, S>, format: (s: S) => string | undefined, topicOf: (p: Principal) => string = userTopic) =>
 		(principal?: Principal): S | undefined => {
 			if (principal === undefined || !forUser) return shared;
 			let store = cache.get(principal);
@@ -183,13 +184,13 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 				cache.set(principal, s);
 				userOffs.push(s.subscribe(() => {
 					const m = format(s);
-					if (m) publish(userTopic(principal), m);
+					if (m) publish(topicOf(principal), m);
 				}));
 			}
 			return store;
 		};
 	const settingsOf = perUser(settings, settingsFor, userSettings, settingsMsg);
-	const feedbackOf = perUser(feedback, feedbackFor, userFeedback, feedbackMsg);
+	const feedbackOf = perUser(feedback, feedbackFor, userFeedback, feedbackMsg, feedbackTopic);
 	/** Whether the shared settings/feedback reach every client: not when each user has their own. */
 	const sharedBroadcast = (own: unknown) => !(authenticated && own);
 	/** Users whose first session is being opened (onFirstSession, else a default one), so concurrent connects share it. */
@@ -325,7 +326,7 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 		feedback?.subscribe(() => {
 			if (!sharedBroadcast(feedbackFor)) return;
 			const fm = feedbackMsg();
-			if (fm) publish(GLOBAL_TOPIC, fm);
+			if (fm) publish(feedbackTopic(), fm);
 		}),
 	];
 
@@ -341,7 +342,16 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 			return false;
 		}
 		const { id, session } = found;
-		const state: ClientState = { id, active: false };
+		let feedbackShown = true;
+		if (principal !== undefined && feedbackVisible) {
+			try {
+				feedbackShown = feedbackVisible(principal);
+			} catch (e) {
+				console.error("feedbackVisible failed:", e);
+				feedbackShown = false;
+			}
+		}
+		const state: ClientState = { id, active: false, feedback: feedbackShown };
 		clients.set(client, state);
 		const send = (msg: unknown) => client.send(JSON.stringify(msg));
 		// The open side chats' events ride along (sent synchronously before subscribing, so no live event can duplicate or fall between).
@@ -365,8 +375,11 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 		if (onRestart) client.send(restarter.restartableMsg());
 		const sm = settingsMsg(settingsOf(principal));
 		if (sm) client.send(sm);
-		const fm = feedbackMsg(feedbackOf(principal));
-		if (fm) client.send(fm);
+		if (feedbackShown) {
+			const fm = feedbackMsg(feedbackOf(principal));
+			if (fm) client.send(fm);
+			topics.subscribe(client, feedbackTopic(feedbackFor && principal !== undefined ? principal : undefined));
+		}
 		if (remoteLive) client.send(remoteMsg());
 		if (updater) send({ type: "update", status: updater.get() });
 		for (const x of exts) x.onConnect?.(extClientOf(client, state, sessions, topics));

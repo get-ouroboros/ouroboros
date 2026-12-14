@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -404,6 +404,123 @@ test("feedbackFor keeps feedback per user: initial message, delete, dismiss and 
 		a.sock.close();
 		b.sock.close();
 	} finally {
+		t.srv.stop();
+		rmSync(fdir, { recursive: true, force: true });
+	}
+});
+
+test("feedbackVisible hides the feedback list from a user but their reports are still stored", async () => {
+	const { manager: m } = managerWith();
+	const fdir = mkdtempSync(join(tmpdir(), "ouro-multi-fbv-"));
+	const fb = new Map<string, FeedbackStore>();
+	const store = (p: string) => fb.get(p) ?? (fb.set(p, new FeedbackStore(join(fdir, `${p}.jsonl`))), fb.get(p)!);
+	const ae = store("alice").add(report("alice's"));
+	const be = store("bob").add(report("bob's"));
+	const t = launch({ sessions: m, feedbackFor: store, feedbackVisible: (p) => p === "alice" });
+	try {
+		const a = await t.open("alice");
+		const b = await t.open("bob");
+		expect((await a.waitFor((x) => x.type === "feedback")).entries.map((e: any) => e.title)).toEqual(["alice's"]);
+		store("bob").add(report("bob's 2"));
+		store("alice").add(report("alice's 2"));
+		expect(await a.waitFor((x) => x.type === "feedback" && x.entries.length === 2)).toBeTruthy();
+		await Bun.sleep(40);
+		expect(b.msgs.some((x) => x.type === "feedback")).toBe(false);
+		expect(store("bob").list()).toHaveLength(2);
+		b.send({ type: "deleteFeedback", feedbackId: be.id });
+		expect(await b.waitFor((x) => x.type === "rejected")).toBeTruthy();
+		b.send({ type: "dismissFeedback", feedbackId: be.id, dismissed: true });
+		await Bun.sleep(40);
+		expect(b.msgs.filter((x) => x.type === "rejected")).toHaveLength(2);
+		expect(store("bob").list()).toHaveLength(2);
+		expect(store("bob").list().some((e) => e.dismissed)).toBe(false);
+		a.send({ type: "deleteFeedback", feedbackId: ae.id });
+		expect(await a.waitFor((x) => x.type === "feedback" && x.entries.length === 1)).toBeTruthy();
+		a.sock.close();
+		b.sock.close();
+	} finally {
+		t.srv.stop();
+		rmSync(fdir, { recursive: true, force: true });
+	}
+});
+
+test("feedbackVisible is evaluated once per connection", async () => {
+	const { manager: m } = managerWith();
+	const fdir = mkdtempSync(join(tmpdir(), "ouro-multi-fbc-"));
+	const fb = new Map<string, FeedbackStore>();
+	const store = (p: string) => fb.get(p) ?? (fb.set(p, new FeedbackStore(join(fdir, `${p}.jsonl`))), fb.get(p)!);
+	const visible = new Set<string>();
+	const t = launch({ sessions: m, feedbackFor: store, feedbackVisible: (p) => visible.has(p) });
+	try {
+		const old = await t.open("bob");
+		visible.add("bob");
+		const fresh = await t.open("bob");
+		expect((await fresh.waitFor((x) => x.type === "feedback")).entries).toEqual([]);
+		store("bob").add(report("later"));
+		expect(await fresh.waitFor((x) => x.type === "feedback" && x.entries.length === 1)).toBeTruthy();
+		await Bun.sleep(40);
+		expect(old.msgs.some((x) => x.type === "feedback")).toBe(false);
+		old.sock.close();
+		fresh.sock.close();
+	} finally {
+		t.srv.stop();
+		rmSync(fdir, { recursive: true, force: true });
+	}
+});
+
+test("feedbackVisible also gates the shared feedback store", async () => {
+	const { manager: m } = managerWith();
+	const fdir = mkdtempSync(join(tmpdir(), "ouro-multi-fbs-"));
+	const shared = new FeedbackStore(join(fdir, "shared.jsonl"));
+	shared.add(report("one"));
+	const t = launch({ sessions: m, feedback: shared, feedbackVisible: (p) => p === "alice" });
+	try {
+		const a = await t.open("alice");
+		const b = await t.open("bob");
+		expect((await a.waitFor((x) => x.type === "feedback")).entries).toHaveLength(1);
+		shared.add(report("two"));
+		expect(await a.waitFor((x) => x.type === "feedback" && x.entries.length === 2)).toBeTruthy();
+		await Bun.sleep(40);
+		expect(b.msgs.some((x) => x.type === "feedback")).toBe(false);
+		a.sock.close();
+		b.sock.close();
+	} finally {
+		t.srv.stop();
+		rmSync(fdir, { recursive: true, force: true });
+	}
+});
+
+test("a throwing feedbackVisible hides the feedback, and the store is not resolved for unrelated messages", async () => {
+	const { manager: m } = managerWith();
+	const fdir = mkdtempSync(join(tmpdir(), "ouro-multi-fbt-"));
+	const fb = new Map<string, FeedbackStore>();
+	const resolved: string[] = [];
+	const store = (p: string) => {
+		resolved.push(p);
+		return fb.get(p) ?? (fb.set(p, new FeedbackStore(join(fdir, `${p}.jsonl`))), fb.get(p)!);
+	};
+	const logged = spyOn(console, "error").mockImplementation(() => {});
+	const t = launch({
+		sessions: m,
+		feedbackFor: store,
+		feedbackVisible: () => {
+			throw new Error("role lookup failed");
+		},
+	});
+	try {
+		const b = await t.open("bob");
+		b.send({ type: "active", active: true });
+		b.send({ type: "deleteFeedback", feedbackId: "x" });
+		expect((await b.waitFor((x) => x.type === "rejected")).message).toBe("Feedback is not available to you.");
+		b.send({ type: "dismissFeedback", feedbackId: "x", dismissed: true });
+		await Bun.sleep(40);
+		expect(b.msgs.filter((x) => x.type === "rejected").map((x) => x.message)).toEqual(["Feedback is not available to you.", "Feedback is not available to you."]);
+		expect(b.msgs.some((x) => x.type === "feedback")).toBe(false);
+		expect(resolved).toEqual([]);
+		expect(logged).toHaveBeenCalled();
+		b.sock.close();
+	} finally {
+		logged.mockRestore();
 		t.srv.stop();
 		rmSync(fdir, { recursive: true, force: true });
 	}
