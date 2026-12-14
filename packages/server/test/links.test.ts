@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { randomLocalhost, startServer } from "../src/server.ts";
-import { Session } from "../src/session.ts";
-import { SessionManager } from "../src/sessions.ts";
+import { Session } from "@get-ouroboros/ouroboros-core";
+import { SessionManager } from "@get-ouroboros/ouroboros-core";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend } from "../../core/test/fake-backend.ts";
 
 const newSession = (cwd = "/tmp") =>
 	new Session({

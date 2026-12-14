@@ -17,6 +17,8 @@
     "packages/protocol/src",
     "packages/client/src",
     "packages/client/test",
+    "packages/core/src",
+    "packages/core/test",
     "packages/server/src",
     "packages/acp/src",
     "packages/acp/test",

@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
-import { Session } from "../src/session.ts";
-import { SessionManager, type ManagedSession } from "../src/sessions.ts";
+import { Session } from "@get-ouroboros/ouroboros-core";
+import { SessionManager, type ManagedSession } from "@get-ouroboros/ouroboros-core";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend } from "../../core/test/fake-backend.ts";
 
 /** Builders by session id, to check where prompts went. */
 const builders = new Map<string, FakeBackend>();

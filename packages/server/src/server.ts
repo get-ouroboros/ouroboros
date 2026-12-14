@@ -1,13 +1,8 @@
 // HTTP + WebSocket server for the web UI, bound to 127.0.0.1; optionally also reached through a local HTTPS reverse proxy.
 
 import { readFileSync } from "node:fs";
-import { compiled } from "./compiled.ts";
-import type { FeedbackStore } from "./feedback.ts";
+import { compiled, findEventImage, parseNtfyToken, parseNtfyUrl, replayEvent, replayEvents, SessionManager, type FeedbackStore, type ManagedSession, type Principal, type Session, type SettingsStore } from "@get-ouroboros/ouroboros-core";
 import { publishNtfy } from "./ntfy.ts";
-import { findEventImage, replayEvent, replayEvents } from "./replay-images.ts";
-import type { Session } from "./session.ts";
-import { SessionManager, type ManagedSession, type Principal } from "./sessions.ts";
-import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
 import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";

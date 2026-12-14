@@ -8,7 +8,7 @@ import { dlopen, FFIType } from "bun:ffi";
 import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { GlobalSettings, WakeLockStatus } from "@get-ouroboros/ouroboros-protocol/types";
-import { appHome } from "./persist.ts";
+import { appHome } from "@get-ouroboros/ouroboros-core";
 
 /** The settings the wake lock follows (GlobalSettings and Settings both satisfy it). */
 export type WakeLockSettings = Pick<GlobalSettings, "preventSleep" | "allowDisplaySleep" | "allowClosedDisplaySleep">;

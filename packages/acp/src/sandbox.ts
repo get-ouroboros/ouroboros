@@ -8,9 +8,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
-import { sandboxAvailable } from "@get-ouroboros/ouroboros-server/backends/sandbox";
-import { appHome, sessionsDir } from "@get-ouroboros/ouroboros-server/persist";
-import { settingsPath } from "@get-ouroboros/ouroboros-server/settings";
+import { appHome, sandboxAvailable, sessionsDir, settingsPath } from "@get-ouroboros/ouroboros-core";
 import { filterGithubRequest, GITHUB_HOSTS, GITHUB_TOKEN_HOSTS } from "./github.ts";
 
 /** The hosts agy needs: its model API and Google sign-in. OpenCode's google-ai-plan provider needs the same (checked

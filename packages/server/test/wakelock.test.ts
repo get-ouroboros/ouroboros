@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, type GlobalSettings } from "../src/settings.ts";
+import { DEFAULT_SETTINGS } from "@get-ouroboros/ouroboros-core";
+import type { GlobalSettings } from "@get-ouroboros/ouroboros-protocol/types";
 import { FileLidHolders, LID_NOTICE, WakeLock, type WakeLockDeps } from "../src/wakelock.ts";
 
 function fake(lidResult: number | Error = 0) {

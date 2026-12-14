@@ -5,7 +5,7 @@
 import { accessSync, chmodSync, constants, lstatSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { UpdateStatus } from "@get-ouroboros/ouroboros-protocol/types";
-import { envPrefix } from "./persist.ts";
+import { envPrefix } from "@get-ouroboros/ouroboros-core";
 
 const STALL_TIMEOUT_MS = 60_000;
 const CHECK_DELAY_MS = 10_000;

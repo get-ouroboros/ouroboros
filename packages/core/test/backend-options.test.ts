@@ -12,7 +12,6 @@ import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER } from "../src/bac
 import { WAIT_NOTE } from "../src/backends/wait-tool.ts";
 import { DESIGN_CHECK } from "../src/review-criteria.ts";
 import { createBackend } from "../src/backends/index.ts";
-import { compileEntrySource } from "../src/compile-entry.ts";
 
 class Probe extends ClaudeBackend {
 	options(): Options {
@@ -208,27 +207,6 @@ test("createBackend uses a registered backend for its kind and rejects unregiste
 	expect(createBackend("agy", base, { agy: () => fake })).toBe(fake);
 	expect(createBackend("claude", base)).toBeInstanceOf(ClaudeBackend);
 	expect(() => createBackend("agy", base)).toThrow(/no backend registered/);
-});
-
-test("compileEntrySource embeds web files with paths relative to the out file", () => {
-	const dir = mkdtempSync(`${tmpdir()}/entry-`);
-	try {
-		mkdirSync(`${dir}/web/assets`, { recursive: true });
-		writeFileSync(`${dir}/web/index.html`, "");
-		writeFileSync(`${dir}/web/assets/a.js`, "");
-		const { source, files } = compileEntrySource({ entry: `${dir}/src/main.ts`, webDir: `${dir}/web`, outFile: `${dir}/build/entry.ts` });
-		expect(files).toEqual(["assets/a.js", "index.html"]);
-		expect(source).toContain('import web0 from "../web/assets/a.js" with { type: "file" };');
-		expect(source).toContain('await import("../src/main.ts");');
-		expect(source).not.toContain("process.env");
-		const withServer = compileEntrySource({ entry: `${dir}/src/main.ts`, webDir: `${dir}/web`, outFile: `${dir}/build/entry.ts`, servers: { MY_SERVER: "my-server" } }).source;
-		expect(withServer).toContain('if (process.env["MY_SERVER"] === "1") {');
-		expect(withServer).toContain('await import("my-server");');
-		expect(withServer).toContain('} else {\n\tawait import("../src/main.ts");\n}');
-		expect(() => compileEntrySource({ entry: "x", webDir: `${dir}/src`, outFile: "y" })).toThrow();
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
 });
 
 test("read-only agents may run only read-only git, gh, ls, find or rg commands, alone or chained", () => {

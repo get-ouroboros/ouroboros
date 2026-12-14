@@ -1,12 +1,12 @@
 // Agent Client Protocol client driving Google Antigravity through agy's built-in ACP server (`agy acp`, agy 1.5.5+),
 // or any ACP agent given by $OUROBOROS_ACP_CMD.
 
-import { isReadOnlyCommand, readOnlyCommandPolicy } from "@get-ouroboros/ouroboros-server/backends/read-only";
+import { isReadOnlyCommand, readOnlyCommandPolicy } from "@get-ouroboros/ouroboros-core";
 import { AgyTaskTracker } from "./agyTasks.ts";
 import { scheduleSummary } from "@get-ouroboros/ouroboros-protocol/schedule";
-import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-server/backends/tool-detail";
+import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-core";
 import { homedir } from "node:os";
-import { isModelUnavailable } from "@get-ouroboros/ouroboros-server/backends/fallback";
+import { isModelUnavailable } from "@get-ouroboros/ouroboros-core";
 import { type AcpAgent, agySandboxAvailable, wrapAgy } from "./sandbox.ts";
 import {
 	client,

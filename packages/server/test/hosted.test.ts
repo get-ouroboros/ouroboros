@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomLocalhost, startServer, type ExtensionHandlers } from "../src/server.ts";
-import { Session } from "../src/session.ts";
-import { SessionManager } from "../src/sessions.ts";
-import { SettingsStore } from "../src/settings.ts";
+import { Session } from "@get-ouroboros/ouroboros-core";
+import { SessionManager } from "@get-ouroboros/ouroboros-core";
+import { SettingsStore } from "@get-ouroboros/ouroboros-core";
 import type { Updater } from "../src/update.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend } from "../../core/test/fake-backend.ts";
 
 const newSession = (cwd = "/tmp") =>
 	new Session({

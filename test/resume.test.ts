@@ -2,8 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BackendOptions, DEFAULTS, loadHistory, loadSaved, loadWorkspace, saveWorkspace, parseModelSpec, Session, type SessionEvent, SessionStore, type SavedSession } from "@get-ouroboros/ouroboros-server";
-import { FakeBackend } from "../packages/server/test/fake-backend.ts";
+import { loadHistory, loadSaved, loadWorkspace, saveWorkspace, parseModelSpec, Session, SessionStore, type SavedSession } from "@get-ouroboros/ouroboros-core";
+import { type BackendOptions, DEFAULTS, type SessionEvent } from "@get-ouroboros/ouroboros-protocol";
+import { FakeBackend } from "../packages/core/test/fake-backend.ts";
 import { CliError, implementerFrom, parseCli } from "../src/cli.ts";
 
 const dirs: string[] = [];

@@ -2,14 +2,14 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FeedbackStore } from "../src/feedback.ts";
-import { SettingsStore } from "../src/settings.ts";
+import { FeedbackStore } from "@get-ouroboros/ouroboros-core";
+import { SettingsStore } from "@get-ouroboros/ouroboros-core";
 import { randomLocalhost, startServer } from "../src/server.ts";
-import { Session } from "../src/session.ts";
+import { Session } from "@get-ouroboros/ouroboros-core";
 import { RemoteControl, type Tailnet } from "../src/tailscale.ts";
 import { Updater } from "../src/update.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend } from "../../core/test/fake-backend.ts";
 
 let builder: FakeBackend | undefined;
 let simplifier: FakeBackend | undefined;

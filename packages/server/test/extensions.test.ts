@@ -3,10 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
-import { Session } from "../src/session.ts";
-import { resumeHint } from "../src/persist.ts";
+import { Session } from "@get-ouroboros/ouroboros-core";
+import { resumeHint } from "@get-ouroboros/ouroboros-core";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend } from "../../core/test/fake-backend.ts";
 
 const session = new Session({
 	create: (kind, o) => new FakeBackend(kind, o.role, o.model, o.effort, [], o),

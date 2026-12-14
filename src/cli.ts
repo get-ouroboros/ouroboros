@@ -3,7 +3,9 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULTS, resolveWorkspace, type Effort, EFFORTS, FINISHES, type Finish, isValidId, isValidImplementerModel, type ImplementerSettings, isValidRounds, parseAgyEffort, parseModelSpec, isServerAddress, isValidPort, type ServerAddress, type SavedSession, type SavedWorkspace } from "@get-ouroboros/ouroboros-server";
+import { resolveWorkspace, isValidId, parseModelSpec, type SavedSession, type SavedWorkspace } from "@get-ouroboros/ouroboros-core";
+import { DEFAULTS, type Effort, EFFORTS, FINISHES, type Finish, isValidImplementerModel, type ImplementerSettings, isValidRounds, parseAgyEffort } from "@get-ouroboros/ouroboros-protocol";
+import { isServerAddress, isValidPort, type ServerAddress } from "@get-ouroboros/ouroboros-server";
 
 export const DEFAULT_PORT = 4317;
 

@@ -1,6 +1,6 @@
 // The terminal as a server extension: a login shell in a PTY per working directory (and user), shared by the sessions in it.
 
-import type { ExtensionClient, ServerExtension } from "@get-ouroboros/ouroboros-server/server";
+import type { ExtensionClient, ServerExtension } from "@get-ouroboros/ouroboros-server";
 import { TerminalManager, isTerminalReply } from "./manager.ts";
 import type { TerminalAvailableMessage, TerminalClientMessage } from "./protocol.ts";
 

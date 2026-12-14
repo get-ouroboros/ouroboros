@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AcpBackend, acpSandbox, acpTimings, agentOf, batchSummary, isFallbackWorthy, isQuotaExhausted, resolveFallback, toolSummary } from "../src/backend.ts";
-import { createBackend } from "@get-ouroboros/ouroboros-server";
+import { createBackend } from "@get-ouroboros/ouroboros-core";
 import { ACP_BACKENDS } from "../src/index.ts";
 import { type AgentEvent, type BackendOptions, type Question, type QuestionAnswer, parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
 
@@ -347,7 +347,7 @@ test("batchSummary skips lone calls and counts unknown kinds as other", () => {
 });
 
 test("agy tool JSON: toolSummary is extracted and the rest rendered readably", async () => {
-	const { agyToolJson, agyToolOutput } = await import("@get-ouroboros/ouroboros-server/backends/tool-detail");
+	const { agyToolJson, agyToolOutput } = await import("@get-ouroboros/ouroboros-core");
 	const json = JSON.stringify({ toolSummary: "List src files", output: "a.ts\nb.ts", exitCode: 0 });
 	const o = agyToolJson([{ type: "content", content: { type: "text", text: json } }]);
 	expect(o?.toolSummary).toBe("List src files");

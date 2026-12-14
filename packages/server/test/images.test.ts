@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { base64Bytes, parseImages } from "../src/images.ts";
+import { base64Bytes, parseImages } from "../../core/src/images.ts";
 import { startServer } from "../src/server.ts";
-import { Session, type SessionEvent } from "../src/session.ts";
+import { Session } from "@get-ouroboros/ouroboros-core";
+import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
 import { MAX_IMAGE_BYTES, MAX_IMAGES, type BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend, noTs } from "./fake-backend.ts";
+import { FakeBackend, noTs } from "../../core/test/fake-backend.ts";
 
 const PNG = { mimeType: "image/png" as const, data: "iVBORw0KGgo=" };
 const JPG = { mimeType: "image/jpeg" as const, data: "/9j/4AAQ" };

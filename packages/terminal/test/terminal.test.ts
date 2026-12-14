@@ -2,9 +2,10 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Session, SessionManager, startServer, type BackendKind } from "@get-ouroboros/ouroboros-server";
-import { randomLocalhost } from "@get-ouroboros/ouroboros-server/server";
-import { FakeBackend } from "../../server/test/fake-backend.ts";
+import { Session, SessionManager } from "@get-ouroboros/ouroboros-core";
+import type { BackendKind } from "@get-ouroboros/ouroboros-protocol";
+import { randomLocalhost, startServer } from "@get-ouroboros/ouroboros-server";
+import { FakeBackend } from "../../core/test/fake-backend.ts";
 import { TerminalManager, isTerminalReply, terminalExtension } from "../src/server.ts";
 
 const newSession = (cwd = "/tmp") =>

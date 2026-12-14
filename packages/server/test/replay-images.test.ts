@@ -3,11 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
-import { base64ImageSize, ImageStore, imageSize } from "../src/image-store.ts";
+import { ImageStore } from "@get-ouroboros/ouroboros-core";
+import { base64ImageSize, imageSize } from "../../core/src/image-store.ts";
 import { randomLocalhost, startServer } from "../src/server.ts";
-import { Session } from "../src/session.ts";
+import { Session } from "@get-ouroboros/ouroboros-core";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
-import { FakeBackend } from "./fake-backend.ts";
+import { FakeBackend } from "../../core/test/fake-backend.ts";
 
 const bytes = (...n: number[]) => Uint8Array.from(n);
 const zeros = (n: number) => Array.from({ length: n }, () => 0);
