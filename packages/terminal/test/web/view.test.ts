@@ -106,6 +106,21 @@ describe("createTerminalView", () => {
 		v.dispose();
 	});
 
+	test("reset shows a cursor a program hid; output after it can hide it again", async () => {
+		const v = createTerminalView(mount());
+		const core = (v.terminal as any)["_core"]["coreService"];
+		await written(v, "\x1b[?25l");
+		expect(core.isCursorHidden).toBe(true);
+		v.reset();
+		await written(v, "$ ");
+		expect(core.isCursorHidden).toBe(false);
+		v.reset();
+		await written(v, "replayed\x1b[?25l");
+		expect(core.isCursorHidden).toBe(true);
+		v.dispose();
+		v.reset();
+	});
+
 	test("write reaches the buffer, with a callback once parsed; Uint8Array works", async () => {
 		const v = createTerminalView(mount());
 		await written(v, "hi");

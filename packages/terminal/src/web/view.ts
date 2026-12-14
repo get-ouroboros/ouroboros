@@ -48,6 +48,9 @@ export interface TerminalView {
 	focus(): void;
 	/** Clears the screen and scrollback, keeping the prompt line (what Cmd+K does); a no-op after dispose. */
 	clear(): void;
+	/** xterm's reset (a blank terminal for another program's output), with the cursor shown again: xterm's own keeps a
+	 *  program's CSI ?25l, so a shell after one that hid it would have none. A no-op after dispose. */
+	reset(): void;
 	/** Disposes xterm, stops watching the container and the colour scheme. Idempotent; leaves the container free of xterm's DOM. */
 	dispose(): void;
 }
@@ -177,6 +180,12 @@ export function createTerminalView(container: HTMLElement, options: TerminalView
 		resize: fit,
 		focus: () => x.focus(),
 		clear,
+		reset: () => {
+			if (disposed) return;
+			x.reset();
+			// Queued like any write, so output written after the reset may still hide it.
+			x.write("\x1b[?25h");
+		},
 		dispose: () => {
 			if (disposed) return;
 			disposed = true;

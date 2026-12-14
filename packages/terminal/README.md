@@ -63,6 +63,7 @@ terminalTheme(): { fontFamily: string; theme: ITheme } // the panel's theme from
 - `resize()`: fit to the container now.
 - `focus()`.
 - `clear()`: clears the screen and scrollback and keeps the prompt line (what `Cmd+K` does).
+- `reset()`: xterm's `reset()`, with the cursor shown again (xterm's own keeps a program's hidden cursor).
 - `dispose()`: idempotent.
 
 It follows the page's light and dark theme live, takes its font from `--mono`, refits when the container resizes (`ResizeObserver`), clears locally on `Cmd+K`, and sends `ESC b` / `ESC f` for `Option+Left` / `Option+Right` in the normal buffer. xterm puts a `.xterm` element in the container; the web UI's sidebar leaves its shortcuts (such as `Ctrl+N`) to a focused element inside `.xterm`.

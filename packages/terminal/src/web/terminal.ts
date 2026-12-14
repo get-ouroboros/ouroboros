@@ -405,7 +405,7 @@ export function handleTerminalMessage(m: TerminalMessage) {
 	if (!view) return;
 	const term = view.terminal;
 	if (m.reset) {
-		term.reset();
+		view.reset();
 		replay.reset();
 		echo.reset();
 		renderOverlay();
