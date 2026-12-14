@@ -381,6 +381,12 @@ details:is(.toolGroup, .toolSummary) > summary:focus-visible { outline: 2px soli
 /* new transcript items ease in */
 .enter { animation: enter 0.56s var(--ease) both; }
 @keyframes enter { from { opacity: 0; transform: translateY(4px); } }
+/* a new tool call rises in and settles; its icon pops in just after */
+.toolEnter { animation: toolEnter 340ms var(--ease) both; transform-origin: 0 50%; }
+/* ends with the row's animation (90 + 250 = 340ms): the row's class goes then, and the icon's animation with it */
+.toolEnter > summary .toolIcon { animation: toolIconIn 250ms var(--ease) 90ms both; }
+@keyframes toolEnter { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
+@keyframes toolIconIn { from { opacity: 0; transform: scale(0.5) rotate(-12deg); } }
 
 /* a lone call under a summary: its details show directly, without its own row */
 .single > .toolGroupList > .tool > summary { display: none; }

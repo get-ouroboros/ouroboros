@@ -374,6 +374,9 @@ function toolRow(role: Role, turn: number, e: ToolEvent, ts?: number) {
 			}
 			pd.children.append(row);
 		} else addTopLevel(turnBox(role, turn), e.name, row);
+		// Wherever it lands (alone, in a group, under its parent call or in a subagent's log), a new call rises in;
+		// not inside a closed block (a collapsed group or subagent), where it would wait and play on opening.
+		if (!row.parentElement?.closest("details:not([open])")) enter(row, css.toolEnter);
 		// It may be the call a pane cutoff waits for (nested in a turn box, so the log's observer did not see it).
 		paneCutoffChanged(role);
 		touched();
@@ -941,13 +944,13 @@ function trailing(row: Element): Element[] {
 function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 	const g = t.kind === "tool" ? t.group : undefined;
 	if (!g || g.name !== name) {
-		t.box.append(enter(row));
+		t.box.append(row);
 		t.group = { name, first: row };
 	} else {
 		if (!g.list) {
 			const box = el("details", css.toolGroup);
 			box.open = true;
-			const summary = box.appendChild(el("summary"));
+			const summary = box.appendChild(enter(el("summary")));
 			groupHead(summary, el("span", css.name, isReadTool(name) ? "Read" : name));
 			if (isReadTool(name)) box.dataset.read = "";
 			g.list = box.appendChild(el("div", css.toolGroupList));
