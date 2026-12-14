@@ -240,6 +240,18 @@ details:is(.toolGroup, .toolSummary) > summary:focus-visible { outline: 2px soli
 	background: transparent; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer;
 }
 .cancelSteer:hover:not(:disabled) { background: var(--sunken); color: var(--text); }
+/* a message still leaving the page (files being read, the frame draining): dimmed, with a thin progress bar */
+.pending { opacity: 0.6; }
+.pending[hidden] { display: none; }
+.pendingBar { position: relative; width: min(220px, 60%); height: 3px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.pendingFill { height: 100%; width: 0; background: var(--accent); border-radius: inherit; transition: width 0.1s linear; }
+.pendingBar[data-indeterminate] .pendingFill { width: 40%; animation: pendingSlide 1.2s ease-in-out infinite; }
+.pendingLabel { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@keyframes pendingSlide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) {
+	.pendingFill { transition: none; }
+	.pendingBar[data-indeterminate] .pendingFill { width: 100%; animation: none; opacity: 0.5; }
+}
 /* consecutive user messages: a tight stack with chat-app corners */
 .userWrap + .userWrap { margin-top: 3px; }
 .userWrap:has(+ .userWrap) .user { border-bottom-right-radius: 5px; }

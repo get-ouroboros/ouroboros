@@ -31,13 +31,32 @@ export interface Taken {
 	files?: FileAttachment[];
 }
 
+/** Bytes of the attached files read so far, of all of them. */
+export interface ReadProgress {
+	loaded: number;
+	total: number;
+}
+
+/** What an attachment looks like in the pending bubble. */
+export interface Chip {
+	name: string;
+	size: number;
+}
+
 export interface Attachments {
 	count(): number;
-	/** The attached images and files, read as base64; clears the composer's attachments. */
-	take(): Promise<Taken>;
+	/** The attached files' names and sizes, as `take` would take them. */
+	list(): Chip[];
+	/** The attached images and files, read as base64 (reporting progress as they are read); clears the composer's attachments. */
+	take(onProgress?: (p: ReadProgress) => void): Promise<Taken>;
 }
 
 interface Item {
+	name: string;
+	size: number;
+	/** Bytes read so far; reading starts when the file is attached. */
+	loaded: number;
+	onRead?: () => void;
 	url?: string;
 	node: HTMLElement;
 	image: boolean;
@@ -61,9 +80,10 @@ export function setMaxUploadMB(megabytes: number) {
  *  URL names no session: one cached copy serves every session (and fork) showing the image. */
 export const eventImageUrl = (ref: string) => `/event-image?token=${encodeURIComponent(token ?? "")}&ref=${encodeURIComponent(ref)}`;
 
-function readBase64(file: Blob): Promise<string> {
+function readBase64(file: Blob, onProgress: (loaded: number) => void): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const r = new FileReader();
+		r.onprogress = (ev) => onProgress(ev.loaded);
 		r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
 		r.onerror = () => reject(new Error(`Could not read ${(file as File).name || "the file"}${file.type ? "" : " (folders can't be attached)"}.`));
 		r.readAsDataURL(file);
@@ -122,6 +142,15 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 			else if (items.filter((i) => i.image === image).length >= max) errors.push(`At most ${max} ${kind} per message.`);
 			else {
 				let node: HTMLElement, url: string | undefined, data: Item["data"];
+				const read = () =>
+					readBase64(file, (loaded) => {
+						item.loaded = loaded;
+						item.onRead?.();
+					}).then((d) => {
+						item.loaded = file.size;
+						item.onRead?.();
+						return d;
+					});
 				if (image) {
 					url = URL.createObjectURL(file);
 					node = el("div", s.thumb);
@@ -129,14 +158,14 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 					img.src = url;
 					img.alt = name;
 					node.title = name;
-					data = readBase64(file).then((d) => ({ mimeType: file.type as ImageType, data: d }));
+					data = read().then((d) => ({ mimeType: file.type as ImageType, data: d }));
 				} else {
 					node = el("div", s.fileChip);
 					node.title = `${name} (${formatBytes(file.size)})`;
 					node.append(icon("file"), el("span", s.fileName, name), el("span", s.fileSize, formatBytes(file.size)));
-					data = readBase64(file).then((d) => ({ name, ...(file.type && { mimeType: file.type }), data: d }));
+					data = read().then((d) => ({ name, ...(file.type && { mimeType: file.type }), data: d }));
 				}
-				const item: Item = { url, node, image, data };
+				const item: Item = { name, size: file.size, loaded: 0, url, node, image, data };
 				const x = node.appendChild(el("button", s.thumbRemove));
 				x.type = "button";
 				x.setAttribute("aria-label", `Remove ${name}`);
@@ -192,8 +221,15 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 
 	return {
 		count: () => items.length,
-		async take() {
+		list: () => items.map(({ name, size }) => ({ name, size })),
+		async take(onProgress) {
 			const taken = items;
+			if (onProgress) {
+				const total = taken.reduce((n, i) => n + i.size, 0);
+				const report = () => onProgress({ loaded: taken.reduce((n, i) => n + i.loaded, 0), total });
+				for (const i of taken) i.onRead = report;
+				report();
+			}
 			const data = Promise.all(taken.map((i) => i.data));
 			taken.forEach(remove);
 			const all = await data;

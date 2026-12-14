@@ -8,6 +8,7 @@ import "./global.css";
 import "./pageContext.ts";
 import { trackKeyboard } from "./keyboard.ts";
 import { guardPageDrops, setMaxUploadMB } from "./attachments.ts";
+import { connectionLost, rejectPending } from "./pendingUpload.ts";
 import { flash } from "./flash.ts";
 import { detachBtw, renderBtw, restoreBtw } from "./btw.ts";
 import type { BtwEvent } from "@get-ouroboros/ouroboros-protocol";
@@ -190,6 +191,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "rejected":
 			dropRejectedDraft(m.id);
+			rejectPending(m.id);
 			if (handleSettingsRejected(m.id, m.message)) {
 				// Shown on the settings page.
 			} else if (isUnknownTypeRejection(m.message)) showOutdated(store.restartable);
@@ -301,6 +303,7 @@ if (canConnect) {
 		},
 		close: () => {
 			dropPendingDraft();
+			connectionLost();
 			renderState();
 			$("conn").textContent = "Reconnecting…";
 		},

@@ -12,6 +12,7 @@ import s from "./panes.module.css";
 import { appendToLog } from "./logFoot.ts";
 import type { ToolData } from "./transcript.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
+import { beginPending, type PendingHandle } from "./pendingUpload.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession, closeFolderChoices, closeTyped, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
@@ -462,20 +463,21 @@ function createPane(role: Role) {
 		initSubagentReturn(p);
 
 		/** Sends text as an ordinary message, unparsed: with the attachments already taken, else taking them now. */
-		const sendOrdinary = async (text: string, att?: Taken) => {
-			if (!text && !p.attachments.count() && !att) return;
+		const sendOrdinary = async (text: string, shown?: Shown) => {
+			if (!text && !p.attachments.count() && !shown) return;
 			if (p.send.disabled) {
+				shown?.upload?.cancel();
 				p.input.value ||= text;
 				return void flash("Can't send right now.");
 			}
 			p.input.value = "";
 			try {
-				att ??= await p.attachments.take();
+				shown ??= await takeShown(p, text);
 			} catch (e) {
 				p.input.value ||= text;
 				return flash(e instanceof Error ? e.message : String(e));
 			}
-			routeMessage(p, text, att);
+			routeMessage(p, text, shown);
 		};
 		p.form.addEventListener("submit", async (ev) => {
 			ev.preventDefault();
@@ -492,12 +494,14 @@ function createPane(role: Role) {
 				const custom = resolved.command;
 				p.input.value = "";
 				// A failed take is forgotten, so a later send (say without the attachments) doesn't fail with it.
-				let taken: Promise<Taken> | undefined;
+				let taken: Promise<Shown> | undefined;
+				// Set once the command sends: a bubble for attachments it took but never sent is dropped when it returns.
+				let sentTaken = false;
 				const takeAttachments = () =>
-					(taken ??= p.attachments.take().catch((e: unknown) => {
+					(taken ??= takeShown(p, text).catch((e: unknown) => {
 						taken = undefined;
 						throw e;
-					}));
+					})).then((t) => t.att);
 				const failed = (e: unknown) => {
 					console.error(`Command ${word} failed`, e);
 					p.input.value ||= text;
@@ -516,15 +520,21 @@ function createPane(role: Role) {
 							flash("Can't send right now.");
 							return false;
 						}
-						(taken ?? Promise.resolve({} as Taken)).then((att) => routeMessage(p, msg, att)).catch(failed);
+						sentTaken ||= !!taken;
+						(taken ?? Promise.resolve({ att: {} })).then((t) => routeMessage(p, msg, t)).catch(failed);
 						return true;
 					},
 					restore: (t = text) => void (p.input.value ||= t),
 				};
 				try {
-					if ((await custom.run(ctx)) === false) await sendOrdinary(text, await taken);
+					if ((await custom.run(ctx)) === false) {
+						sentTaken ||= !!taken;
+						await sendOrdinary(text, await taken);
+					}
 				} catch (e) {
 					failed(e);
+				} finally {
+					if (!sentTaken) taken?.then((t) => t.upload?.cancel(), () => {});
 				}
 				return;
 			}
@@ -647,9 +657,9 @@ function createPane(role: Role) {
 				}
 				if (p.send.disabled) return;
 				p.input.value = "";
-				let att: Taken;
+				let shown: Shown;
 				try {
-					att = await p.attachments.take();
+					shown = await takeShown(p, text);
 				} catch (e) {
 					p.input.value ||= text;
 					return flash(e instanceof Error ? e.message : String(e));
@@ -657,7 +667,7 @@ function createPane(role: Role) {
 				// One message, so the server turns research on before the question runs, or refuses both: never a
 				// question on a builder that can change files. Always flagged, in case another tab turned research off.
 				pinLog(p);
-				return send({ type: "chat", role, text: question, ...att, research: true });
+				return sendShown(shown, { type: "chat", role, text: question, ...shown.att, research: true });
 			}
 			// "/rename <name>": set this chat's name (its sidebar title); "/rename": show it.
 			const renameCmd = /^\/rename(?:\s+([\s\S]*))?$/.exec(text);
@@ -831,13 +841,14 @@ function createPane(role: Role) {
 			}
 			if ((!text && !p.attachments.count()) || p.send.disabled) return;
 			p.input.value = "";
-			let att: Taken;
+			let shown: Shown;
 			try {
-				att = await p.attachments.take();
+				shown = await takeShown(p, text);
 			} catch (e) {
 				p.input.value ||= text;
 				return flash(e instanceof Error ? e.message : String(e));
 			}
+			const att = shown.att;
 			// "/after message": waits for the loop (or the running turn) to end, then goes as a turn of its own.
 			// "/q message" (or "/question"): a plain chat turn even when Loop is on; a steer while the role is working.
 			const cmd = /^\/(after|q|question)(?:\s+([\s\S]*))?$/.exec(text);
@@ -847,12 +858,12 @@ function createPane(role: Role) {
 					p.input.value = text;
 					return flash(`Type a message after /${cmd[1]}.`);
 				}
-				if (cmd[1] !== "after") return routeMessage(p, body, att, true);
+				if (cmd[1] !== "after") return routeMessage(p, body, shown, true);
 				pinLog(p);
-				return send({ type: "after", role, text: body, ...att });
+				return sendShown(shown, { type: "after", role, text: body, ...att });
 			}
 			// Already checked before taking the attachments, so they're never lost to a late refusal.
-			routeMessage(p, text, att);
+			routeMessage(p, text, shown);
 		});
 		const syncHighlight = initCommandHighlight(role, input, q("mirror"));
 		const menuList = q<HTMLUListElement>("menu");
@@ -2127,7 +2138,8 @@ function pinLog(p: Pane) {
 }
 
 /** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else loop or chat. plain: a chat even when Loop would take it (/q). */
-function routeMessage(p: Pane, text: string, extra: Taken = {}, plain = false) {
+function routeMessage(p: Pane, text: string, shown: Shown = { att: {} }, plain = false) {
+	const extra = shown.att;
 	const role = p.role;
 	const auto = !plain && role === primaryRole(); // Loop only takes the primary role's messages
 	pinLog(p);
@@ -2140,8 +2152,33 @@ function routeMessage(p: Pane, text: string, extra: Taken = {}, plain = false) {
 	if (store.state?.roles[role]?.turn != null || store.state?.loop) {
 		const v = p.viewing;
 		const to = v && { to: { id: v.id, name: v.name, ...(v.agentId && { agentId: v.agentId }) } };
-		send({ type: "steer", role, text, ...extra, ...to });
-	} else send(auto && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+		sendShown(shown, { type: "steer", role, text, ...extra, ...to });
+	} else sendShown(shown, auto && loopOn() ? { type: "loop", task: text, ...extra } : { type: "chat", role, text, ...extra });
+}
+
+/** Taken attachments, with the pending bubble shown while they are read and sent (none when there were none). */
+interface Shown {
+	att: Taken;
+	upload?: PendingHandle;
+}
+
+/** Takes the composer's attachments; a message that carries some gets a pending bubble while they are read and sent. */
+async function takeShown(p: Pane, text: string): Promise<Shown> {
+	if (!p.attachments.count()) return { att: await p.attachments.take() };
+	const upload = beginPending(p.role, p.log, text, p.attachments.list(), () => void (p.input.value ||= text), () => pinLog(p));
+	try {
+		return { att: await p.attachments.take(upload.read), upload };
+	} catch (e) {
+		upload.cancel();
+		throw e;
+	}
+}
+
+/** Sends a message; one with a pending bubble carries its request id (so a rejection finds it) and moves it on. */
+function sendShown({ upload }: Shown, msg: ClientMessage) {
+	// Sent first: `upload?.sent(send(...))` would skip the send itself for a message without attachments.
+	const ok = send(upload ? { ...msg, id: upload.id } : msg);
+	upload?.sent(ok);
 }
 
 /** Send a message from outside the composer (its draft and attachments untouched); false when its Send is disabled. */

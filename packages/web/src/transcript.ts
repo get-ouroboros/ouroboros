@@ -17,6 +17,7 @@ import { ANSWERS_HEAD, outstandingQuestions, resolveOutstandingBlock, withdrawOu
 import { agentGroup } from "./agentGroups.ts";
 import { clearCustomCalls, pruneCustomCalls, renderCustomCall, stopCustomCalls } from "./toolRenderers.ts";
 import { clearLog } from "./paneBanner.ts";
+import { clearPending, dropPending } from "./pendingUpload.ts";
 import { paneCutoffChanged } from "./paneCutoff.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
@@ -1554,6 +1555,7 @@ const placeTask = (role: Role, turn: number) => (card: HTMLElement) => {
 export function clearPane(p: Pane) {
 	// Keeps a pane banner attached (setPaneBanner), so an input focused in it is not blurred by a replay.
 	clearLog(p.role, p.log);
+	clearPending(p.role);
 	answered.delete(p.role);
 	p.turns.clear();
 	p.tools.clear();
@@ -1595,6 +1597,8 @@ export function renderEvent(e: SessionEvent): void {
 		case "user":
 			// Sent for the agent only: no bubble (and no answers to note).
 			if ((e.source === "chat" || e.source === "steer") && e.hidden) break;
+			// The echo of a message sent with attachments replaces its pending bubble.
+			if ((e.source === "chat" || e.source === "steer") && !replaying) dropPending(e.role);
 			if (e.source === "steer") {
 				const node = enter(userMessage(e));
 				const sub = e.to && panes[e.role].subagents.get(e.to.id);
