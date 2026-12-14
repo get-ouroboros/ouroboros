@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dirChoices, openTarget, slashCompletes } from "../src/openDir.ts";
+import { closeChoices, closeTarget, dirChoices, openTarget, slashCompletes } from "../src/openDir.ts";
 
 // Folder listings by root-relative path, for dirChoices.
 const listings: Record<string, string[]> = { "": ["src", "Scripts", "lib"], a: ["b", "c"] };
@@ -56,5 +56,43 @@ describe("slashCompletes", () => {
 		expect(slashCompletes("/open .")).toBe(false);
 		expect(slashCompletes("/open ..")).toBe(false);
 		expect(slashCompletes("/open a/..")).toBe(false);
+	});
+});
+
+describe("closeTarget", () => {
+	const open = ["/r", "/r/a", "/r/a/b/", "/r/c"];
+	test("defaults to this chat's folder", () => {
+		expect(closeTarget("/r", "/r/a", undefined, open)).toEqual({ folder: "/r/a" });
+		expect(closeTarget("/r", "/r/a/b", undefined, open)).toEqual({ folder: "/r/a/b/" });
+	});
+	test("resolves relative, root-prefixed and parent paths", () => {
+		expect(closeTarget("/r", "/r/a", "b", open)).toEqual({ folder: "/r/a/b/" });
+		expect(closeTarget("/r", "/r/a", "b/", open)).toEqual({ folder: "/r/a/b/" });
+		expect(closeTarget("/r", "/r/a", "/c", open)).toEqual({ folder: "/r/c" });
+		expect(closeTarget("/r", "/r/a", "..", open)).toEqual({ folder: "/r" });
+		expect(closeTarget("/r", "/r/a", "/", open)).toEqual({ folder: "/r" });
+	});
+	test("errors", () => {
+		expect(closeTarget("/r", "/r/a", "../..", open)).toEqual({ error: "That folder is outside the workspace." });
+		expect(closeTarget("/r", "/r/a", "x", open)).toEqual({ error: "That folder isn't open." });
+		expect(closeTarget("/r", undefined, undefined, open)).toEqual({ error: "No chat is open." });
+	});
+});
+
+describe("closeChoices", () => {
+	const open = ["/r", "/r/a", "/r/a/b", "/r/c", "/elsewhere"];
+	test("lists the other open folders inside the root", () => {
+		expect(closeChoices("/r", "/r/a", open, "")).toEqual([
+			{ name: "/", hint: "/r" },
+			{ name: "b", hint: "/r/a/b" },
+			{ name: "/c", hint: "/r/c" },
+		]);
+	});
+	test("filters by what is typed, in any case", () => {
+		expect(closeChoices("/r", "/r/a", open, "B")).toEqual([{ name: "b", hint: "/r/a/b" }]);
+		expect(closeChoices("/r", "/r/a", open, "/c")).toEqual([{ name: "/c", hint: "/r/c" }]);
+	});
+	test("relative to this chat's folder when it is the root", () => {
+		expect(closeChoices("/r", "/r", open, "").map((c) => c.name)).toEqual(["a", "a/b", "c"]);
 	});
 });

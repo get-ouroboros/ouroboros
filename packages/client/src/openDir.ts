@@ -47,3 +47,24 @@ export function dirChoices(root: string, cwd: string | undefined, raw: string, r
 /** Whether typing "/" after `typed` (the composer's text, caret at its end) picks the selected folder: not right
  *  after a space (a bare "/" starts from the root) or after a "." or ".." segment. */
 export const slashCompletes = (typed: string) => !/(?:\s|(?:^|[\s/])\.{1,2})$/.test(typed);
+
+/** The open folder (one of `folders`, as listed) that "/close [typed]" names: `cwd`'s own without `typed`, else the one
+ *  `typed` names as "/open" takes it. An error to show instead when it names none. */
+export function closeTarget(root: string, cwd: string | undefined, typed: string | undefined, folders: Iterable<string>): { folder: string } | { error: string } {
+	const dir = typed ? openTarget(root, cwd, typed) : cwd;
+	if (dir === undefined) return { error: typed ? "That folder is outside the workspace." : "No chat is open." };
+	const folder = [...folders].find((f) => relativeTo(f, dir) === "");
+	return folder === undefined ? { error: "That folder isn't open." } : { folder };
+}
+
+/** "/close" completions: the open `folders` inside the root other than `cwd`'s whose names start with `raw` (any case),
+ *  relative to `cwd` when inside it and to the root ("/…") otherwise. */
+export function closeChoices(root: string, cwd: string | undefined, folders: Iterable<string>, raw: string): { name: string; hint: string }[] {
+	const want = raw.toLowerCase();
+	return [...folders].flatMap((f) => {
+		const rel = relativeTo(root, f);
+		if (rel === undefined || (cwd !== undefined && relativeTo(f, cwd) === "")) return [];
+		const name = (cwd !== undefined && relativeTo(cwd, f)) || `/${rel}`;
+		return name.toLowerCase().startsWith(want) ? [{ name, hint: f }] : [];
+	});
+}

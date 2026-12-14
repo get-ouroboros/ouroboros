@@ -27,7 +27,7 @@ export { agyBaseOf, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, g
 
 // Sessions, workspaces and folders
 export { armDraft, dropPendingDraft, dropRejectedDraft, takeCreatedDraft } from "./newSessionDraft.ts";
-export { dirChoices, openTarget, slashCompletes } from "./openDir.ts";
+export { closeChoices, closeTarget, dirChoices, openTarget, slashCompletes } from "./openDir.ts";
 export { groupSessions, listDirs, relativeTo, type SessionGroup, workspaceLabel } from "./workspaces.ts";
 export { dismissSuggestion, isSuggestionDismissed, pruneDismissedSuggestions, suggestionKey } from "./dismissedSuggestions.ts";
 export { stageTab } from "./loopStage.ts";
