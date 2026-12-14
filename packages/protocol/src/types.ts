@@ -705,7 +705,7 @@ export interface UpdateStatus {
 /** What a session's agents wait on the user for (SessionSummary.waiting). */
 export type SessionWaiting = { kind: "question" } | { kind: "permission"; detail: string };
 
-/** One session in the sidebar list: { type: "sessions", sessions, root?, folders? } is broadcast to every client on connect and
+/** One session in the sidebar list: { type: "sessions", sessions, root?, folders?, hosted? } is broadcast to every client on connect and
  *  whenever a session is added, removed, retitled or starts or stops working. root is present when the server has a
  *  workspace root (sessions can then run in directories inside it). folders, present with root, lists the folders that
  *  have had a session in this workspace (absolute paths, in the user's order: oldest first by default), including ones from a resumed workspace, so the

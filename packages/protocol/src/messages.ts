@@ -36,7 +36,8 @@ export type ServerMessage =
 	| { type: "rejected"; message: string; id?: string }
 	/** The page on disk was rebuilt after this server started: the server may not know what the page sends. */
 	| { type: "outdated" }
-	| { type: "sessions"; sessions: SessionSummary[]; root?: string; folders?: string[] }
+	/** hosted: set when the server runs with `hosted: true`, so the page hides host details such as the working directory. */
+	| { type: "sessions"; sessions: SessionSummary[]; root?: string; folders?: string[]; hosted?: true }
 	| ({ type: "dirs"; id?: string } & DirListing)
 	| { type: "sessionCreated"; id: string; note?: string }
 	| { type: "remoteEnabled"; url?: string; error?: string; id?: string }

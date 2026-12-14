@@ -165,7 +165,7 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 	const publish = (topic: string, text: string) => topics.publish(topic, text);
 	let connected = false;
 	const sessionsMsg = (principal?: Principal) =>
-		JSON.stringify({ type: "sessions", sessions: sessions.list(principal), ...(sessions.root && { root: sessions.root, folders: sessions.folders(principal) }) });
+		JSON.stringify({ type: "sessions", sessions: sessions.list(principal), ...(sessions.root && { root: sessions.root, folders: sessions.folders(principal) }), ...(hosted && { hosted: true }) });
 	const settingsMsg = (store: SettingsStore | undefined = settings) => store && JSON.stringify({ type: "settings", settings: store.get(), ...(wakeLock && { status: wakeLock.status() }) });
 	const feedbackMsg = (store: FeedbackStore | undefined = feedback) => store && JSON.stringify({ type: "feedback", entries: store.list(), path: store.path });
 	/** The per-user stores resolved so far, each followed once (its changes go to the user's topic); unfollowed on stop(). */

@@ -316,3 +316,18 @@ test("a verdict that settles after the socket closed is dropped, and queued mess
 		t.srv.stop();
 	}
 });
+
+test("the sessions message carries hosted: true only on a hosted server", async () => {
+	for (const hosted of [true, false]) {
+		const t = launch({ hosted });
+		try {
+			const c = await t.open();
+			const m = await c.waitFor((x) => x.type === "sessions");
+			expect(m).toBeDefined();
+			expect("hosted" in m).toBe(hosted);
+			if (hosted) expect(m.hosted).toBe(true);
+		} finally {
+			t.srv.stop();
+		}
+	}
+});
