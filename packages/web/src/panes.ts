@@ -14,7 +14,7 @@ import type { ToolData } from "./transcript.ts";
 import { answerNotify, shouldOfferNotify } from "./notify.ts";
 import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
-import { closeCurrentSession, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
+import { closeCurrentSession, closeFolderChoices, closeTyped, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { confirmDialog } from "./confirm.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
@@ -37,6 +37,8 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/clear", hint: "Reset this agent" },
 	{ name: "/clear-all", aliases: ["/ca"], hint: "Reset every agent" },
 	{ name: "/exit", hint: "Close this chat" },
+	// No arg flag: picking /close leaves no space, so Enter closes this chat's folder; a typed space offers the others.
+	{ name: "/close", hint: "Close this chat's folder and its chats; /close <folder> closes another open folder", complete: (_r, _t, raw) => closeFolderChoices(raw), available: hasWorkspace },
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh), path: true, available: hasWorkspace },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true, available: (role) => !store.state?.roles[role]?.sideChatOff },
@@ -555,6 +557,16 @@ function createPane(role: Role) {
 			if (openCmd) {
 				if (!isOnline()) return;
 				const err = openTyped(openCmd[1]);
+				if (err) return flash(err);
+				p.input.value = "";
+				return;
+			}
+			// "/close [folder]": close this chat's folder (or the open folder named), as the folder heading's "Close
+			// folder" does. Without a root the command is not offered, and the text goes as a message like any other.
+			const closeCmd = hasWorkspace() && /^\/close(?:\s+(\S+))?$/.exec(text);
+			if (closeCmd) {
+				if (!isOnline()) return;
+				const err = closeTyped(closeCmd[1]);
 				if (err) return flash(err);
 				p.input.value = "";
 				return;

@@ -2,7 +2,7 @@
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
-import { armDraft, groupSessions, relativeTo, dirChoices, dropPendingDraft, openTarget, paneRoles, pref, primaryRole, roleLabel, send, sessionId, switchSession } from "@get-ouroboros/ouroboros-client";
+import { armDraft, closeChoices, closeTarget, groupSessions, relativeTo, dirChoices, dropPendingDraft, openTarget, paneRoles, pref, primaryRole, roleLabel, send, sessionId, switchSession } from "@get-ouroboros/ouroboros-client";
 import type { HostLink, Role, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { confirmDialog } from "./confirm.ts";
 import { version } from "../package.json";
@@ -421,6 +421,20 @@ export function closeDrawer() {
 export async function closeCurrentSession(): Promise<void> {
 	if (onShow) await closeSession(onShow.session);
 }
+
+/** The composer's "/close [folder]": closes the folder of the session on show, or the open folder `typed` names (see
+ *  closeTarget), as the folder heading's "Close folder" does. Returns an error to flash. */
+export function closeTyped(typed?: string): string | undefined {
+	if (root === undefined) return "The server has no workspace folder.";
+	const target = closeTarget(root, onShow?.session.cwd, typed, seenFolders);
+	if ("error" in target) return target.error;
+	// The sessions its heading lists: none for a lone blank placeholder (see renderSessions).
+	const listed = last && !isBlankOnly(last[0]) ? last[0] : [];
+	void closeFolder(target.folder, listed.filter((x) => relativeTo(x.cwd, target.folder) === ""));
+}
+
+/** The composer's "/close" completions (see closeChoices); none when the server has no workspace. */
+export const closeFolderChoices = (raw: string) => (root === undefined ? [] : closeChoices(root, onShow?.session.cwd, seenFolders, raw));
 
 /** Start a session in the folder of the one on show (the composer's /new), with an optional first message. */
 export function newSessionHere(prompt?: string, loop?: boolean): boolean;
