@@ -66,9 +66,15 @@ export function setReplaying(on: boolean) {
 /** Fade/slide a new transcript item in (once; moving it later must not replay the animation). Not in a hidden
  * tab, where the animation would wait and play on return for an item that is no longer new. */
 function enter<T extends Element>(node: T, cls = css.enter): T {
-	if (replaying || document.hidden) return node;
+	if (replaying || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return node;
 	node.classList.add(cls);
-	node.addEventListener("animationend", () => node.classList.remove(cls), { once: true });
+	// Its own animation's end, not one bubbling up from inside it (a tool's icon or status mark).
+	const done = (ev: Event) => {
+		if (ev.target !== node) return;
+		node.classList.remove(cls);
+		node.removeEventListener("animationend", done);
+	};
+	node.addEventListener("animationend", done);
 	return node;
 }
 
