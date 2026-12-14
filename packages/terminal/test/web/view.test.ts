@@ -90,6 +90,22 @@ describe("createTerminalView", () => {
 		v.dispose();
 	});
 
+	test("shows the cursor without focus, also after reset; a program can still hide it", async () => {
+		const v = createTerminalView(mount());
+		const core = (v.terminal as any)["_core"]["coreService"];
+		await written(v, "");
+		expect(document.activeElement).not.toBe(v.terminal.textarea);
+		expect(core.isCursorInitialized).toBe(true);
+		expect(v.terminal.buffer.active.type).toBe("normal");
+		v.terminal.reset();
+		await written(v, "$ ");
+		expect(core.isCursorInitialized).toBe(true);
+		expect(core.isCursorHidden).toBe(false);
+		await written(v, "\x1b[?25l");
+		expect(core.isCursorHidden).toBe(true);
+		v.dispose();
+	});
+
 	test("write reaches the buffer, with a callback once parsed; Uint8Array works", async () => {
 		const v = createTerminalView(mount());
 		await written(v, "hi");

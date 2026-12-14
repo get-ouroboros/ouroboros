@@ -107,6 +107,10 @@ export function createTerminalView(container: HTMLElement, options: TerminalView
 	const f = new FitAddon();
 	x.loadAddon(f);
 	x.open(container);
+	// xterm draws no cursor until the terminal is first focused or typed into, so a view shown without focus (the panel
+	// restored open after a reload, attached to a running shell) had none. Switching to the normal screen, already active,
+	// changes nothing else but marks the cursor shown; reset() keeps that, and a program can still hide it (CSI ?25l).
+	x.write("\x1b[?47l");
 	x.attachCustomKeyEventHandler((ev) => {
 		// Keys the page wants for itself (e.g. a shortcut that toggles the panel) never reach the program.
 		if (passKey?.(ev)) return false;
