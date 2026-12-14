@@ -12,4 +12,5 @@
 .bar::-webkit-progress-value { background: var(--clay); transition: width 0.2s var(--ease); }
 .bar::-moz-progress-bar { background: var(--clay); }
 @media (prefers-reduced-motion: reduce) { .bar::-webkit-progress-value { transition: none; } }
-.ready { margin: 8px 0 0; font-size: 12.5px; color: var(--ok); }
+.ready { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ok); }
+.ready.error { color: var(--danger); }

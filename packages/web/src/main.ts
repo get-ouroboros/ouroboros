@@ -23,7 +23,7 @@ import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { commandsChanged, createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setHostLinks, setUpdateBadge, setVersion } from "./sidebar.ts";
-import { renderUpdate } from "./update.ts";
+import { refreshUpdate, renderUpdate } from "./update.ts";
 import { clearPane, renderEvent, setReplaying, setShownSession } from "./transcript.ts";
 
 /** Whether the server is hosted, from the last sessions message; undefined until one arrives (treated as hosted, so no path flashes up). */
@@ -178,6 +178,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			store.restartable = m.available !== false;
 			store.restartVersion = m.version;
 			checkBoot(m.boot);
+			refreshUpdate();
 			break;
 		case "update":
 			renderUpdate(m);
