@@ -1,5 +1,6 @@
 // ScheduleWakeup: ClaudeBackend reports the agent's wakeups; the Session keeps them and fires them as turns.
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import { NO_SUGGESTIONS } from "../src/loop.ts";
 import { Session, type SessionEvent } from "../src/session.ts";
 import { wakeupDelay, wakeupFromInput, wakeupPrompt } from "../src/wakeup.ts";
 import { type BackendKind, LOOP_SENTINEL, type Wakeup } from "@get-ouroboros/ouroboros-protocol/types";
@@ -160,4 +161,90 @@ test("cancelWakeup, stop, reset and a backend switch clear the pending wakeup", 
 	expect(pending(session)).toBeDefined();
 	await session.close();
 	expect(pending(session)).toBeUndefined();
+});
+
+const loopSetup = () => {
+	const r = setup();
+	return { ...r, simplifier: r.created[1]! };
+};
+
+describe("a wakeup the builder scheduled during a loop", () => {
+	test("holds the review until it fires; its prompt runs as a builder turn first", async () => {
+		const { session, builder, simplifier, events } = loopSetup();
+		builder.replies = [
+			() => {
+				builder.opts!.onWakeup!(wakeIn(40, { prompt: "check CI" }));
+				return Promise.resolve({ text: "waiting on CI", stopReason: "end_turn" });
+			},
+			"CI green",
+		];
+		simplifier.replies = [NO_SUGGESTIONS];
+		const running = session.startLoop("do it");
+		await tick(20);
+		expect(simplifier.prompts).toHaveLength(0);
+		expect(events.some((e) => e.type === "phase" && e.text.includes("scheduled wakeup"))).toBe(true);
+		await running;
+		await tick(80);
+		// (a last builder turn follows the review: the loop's finish)
+		expect(builder.prompts[1]!.endsWith("check CI")).toBe(true);
+		expect(events.filter((e) => e.type === "user" && e.source === "wakeup")).toHaveLength(1);
+		expect(simplifier.prompts).toHaveLength(1);
+		expect(simplifier.prompts[0]).toContain("CI green");
+		expect(pending(session)).toBeUndefined();
+	});
+
+	test("cancelWakeup while waiting lets the review start", async () => {
+		const { session, builder, simplifier } = loopSetup();
+		builder.replies = [
+			() => {
+				builder.opts!.onWakeup!(wakeIn(30_000));
+				return Promise.resolve({ text: "waiting", stopReason: "end_turn" });
+			},
+		];
+		simplifier.replies = [NO_SUGGESTIONS];
+		const running = session.startLoop("do it");
+		await tick(30);
+		expect(simplifier.prompts).toHaveLength(0);
+		session.cancelWakeup("builder");
+		await running;
+		await tick(20);
+		expect(simplifier.prompts).toHaveLength(1);
+		expect(builder.prompts.some((p) => p.includes("scheduled"))).toBe(false);
+	});
+
+	test("stop while waiting ends the loop without a review", async () => {
+		const { session, builder, simplifier, events } = loopSetup();
+		builder.replies = [
+			() => {
+				builder.opts!.onWakeup!(wakeIn(30_000));
+				return Promise.resolve({ text: "waiting", stopReason: "end_turn" });
+			},
+		];
+		const running = session.startLoop("do it");
+		await tick(30);
+		await session.stop();
+		await running;
+		expect(simplifier.prompts).toHaveLength(0);
+		expect(events.find((e) => e.type === "loop-end")).toMatchObject({ stopped: "cancelled", rounds: 0 });
+		expect(events.some((e) => e.type === "phase" && e.text.startsWith("review"))).toBe(false);
+	});
+
+	test("stop while waiting with no review rounds left still ends the loop cancelled", async () => {
+		const { session, builder, simplifier, events } = loopSetup();
+		session.setRounds(0);
+		builder.replies = [
+			() => {
+				builder.opts!.onWakeup!(wakeIn(30_000));
+				return Promise.resolve({ text: "waiting", stopReason: "end_turn" });
+			},
+		];
+		const running = session.startLoop("do it");
+		await tick(30);
+		await session.stop();
+		await running;
+		expect(simplifier.prompts).toHaveLength(0);
+		expect(events.find((e) => e.type === "loop-end")).toMatchObject({ stopped: "cancelled", rounds: 0 });
+		// Cancelled, so the loop's finishing builder turn doesn't run.
+		expect(builder.prompts).toHaveLength(1);
+	});
 });

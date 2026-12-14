@@ -731,6 +731,7 @@ export class Session {
 				if (this.wakeups[role]?.wakeup !== w) return;
 				const due: PendingWakeup = { wakeup: w, due: true };
 				this.wakeups[role] = due;
+				this.notifyWakeup();
 				this.fireWakeup(role, due);
 			}, Math.max(0, w.at - Date.now()));
 			(timer as { unref?: () => void }).unref?.();
@@ -745,8 +746,44 @@ export class Session {
 		if (!entry) return false;
 		if ("timer" in entry) clearTimeout(entry.timer);
 		delete this.wakeups[role];
+		this.notifyWakeup();
 		if (emit) this.emitState();
 		return true;
+	}
+
+	/** Wakes a loop waiting in builderWakeup: a wakeup came due, was replaced or was withdrawn. */
+	private wakeupChanged?: () => void;
+	private notifyWakeup() {
+		const f = this.wakeupChanged;
+		this.wakeupChanged = undefined;
+		f?.();
+	}
+
+	/** The loop's question after a builder turn: the prompt of the builder's scheduled wakeup once it is due (waiting
+	 *  for it), or undefined when the builder has none (left, or withdrawn) so the review can start. */
+	private async builderWakeup(signal?: AbortSignal): Promise<string | undefined> {
+		const role = this.primary;
+		let announced = false;
+		for (;;) {
+			const entry = this.wakeups[role];
+			if (!entry || signal?.aborted) return undefined;
+			if ("due" in entry) {
+				return this.consumeWakeup(role, entry.wakeup);
+			}
+			if (!announced) {
+				announced = true;
+				this.emit({ type: "phase", text: "waiting for the builder's scheduled wakeup", role });
+			}
+			await new Promise<void>((resolve) => {
+				const done = () => {
+					signal?.removeEventListener("abort", done);
+					if (this.wakeupChanged === done) this.wakeupChanged = undefined;
+					resolve();
+				};
+				this.wakeupChanged = done;
+				signal?.addEventListener("abort", done, { once: true });
+			});
+		}
 	}
 
 	/** Withdraw the role's pending wakeup (its agent's scheduled next iteration). */
@@ -760,10 +797,14 @@ export class Session {
 	private fireWakeup(role: Role, entry: Extract<PendingWakeup, { due: true }>) {
 		if (this.wakeups[role] !== entry) return;
 		if (this.loopCtl || this.running[role] !== undefined || this.resetting[role]) return;
-		const { wakeup } = entry;
+		void this.chatTurn(role, this.consumeWakeup(role, entry.wakeup)).catch(() => {});
+	}
+
+	/** Takes the role's due wakeup off the schedule, shows its prompt in the pane and returns the turn's prompt. */
+	private consumeWakeup(role: Role, wakeup: Wakeup): string {
 		this.clearWakeup(role);
 		this.emit({ type: "user", role, text: wakeup.prompt, source: "wakeup", ...(wakeup.reason && { reason: wakeup.reason }) });
-		void this.chatTurn(role, wakeupPrompt(wakeup)).catch(() => {});
+		return wakeupPrompt(wakeup);
 	}
 
 	/** After a turn or loop ended: lets its own follow-ups (queued steers, /after messages) run first, then fires
@@ -1496,6 +1537,7 @@ export class Session {
 				builder: this.withSteers(this.primary, o.images),
 				simplifier: this.withSteers(SIMPLIFIER),
 				signal: ctl.signal,
+				nextBuilderTurn: (signal) => this.builderWakeup(signal),
 				handedOver: () => this.handingOver,
 				onEvent: (role, e) => this.onAgentEvent(pane(role), e),
 				onPhase: (text, role) => this.emit({ type: "phase", text, ...(role && { role: pane(role) }) }),
