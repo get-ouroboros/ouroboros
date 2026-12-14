@@ -519,7 +519,8 @@ function endDrag() {
 /** Whether `e` carries a folder group being dragged here. */
 const isFolderDrag = (e: DragEvent) => dragging !== undefined && !!e.dataTransfer?.types.includes(FOLDER_DRAG);
 
-/** Drag-and-drop of folder groups over the whole list, so drops in the gaps between groups land too. */
+/** Drag-and-drop of folder groups over the whole list, so drops in the gaps between groups and in the empty space
+ *  below them (the list grows down to the footer) land too. */
 function initFolderDrops() {
 	list.addEventListener("dragover", (e) => {
 		if (!isFolderDrag(e)) return;
