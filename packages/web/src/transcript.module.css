@@ -254,6 +254,15 @@ details:is(.toolGroup, .toolSummary) > summary:focus-visible { outline: 2px soli
 .sendNow:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .sendNow:disabled { opacity: 0.5; }
 :global(.in-loop) .sendNow { display: none; }
+/* /after messages: the label says what they wait for (a loop, or else the running turn) */
+.afterLoop { display: none; }
+:global(.in-loop) .afterLoop { display: inline; }
+:global(.in-loop) .afterTurn { display: none; }
+/* their × sits just left of the bubble (or of the attachments, for a message without text) */
+.afterRow { display: flex; align-items: center; justify-content: flex-end; gap: 6px; align-self: stretch; min-width: 0; }
+.afterRow > .cancelSteer { flex: none; }
+/* queued /after messages in a row: one tight stack, with the status line, actions and time under the last one only */
+.userWrap[data-queued][data-after]:has(+ .userWrap[data-queued][data-after]) > :is([data-steer-status], .msgActions, .time) { display: none; }
 
 /* Claude's summary of a run of tool calls, with the calls collapsed under it */
 .turn > * + .toolSummary, .turn > .toolSummary + * { margin-top: 6px; }

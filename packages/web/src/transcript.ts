@@ -1327,8 +1327,22 @@ function steerStatus(wrap: HTMLElement, e: Extract<UserEvent, { source: "steer" 
 	if (e.queued) {
 		const meta = wrap.appendChild(statusLine());
 		setQueued(wrap, true);
-		meta.append(el("span", null, e.after ? "Queued for after the loop or turn finishes" : "Queued for when this turn ends"));
-		if (!e.after) {
+		let host = meta;
+		if (e.after) {
+			// Which one shows follows the pane's in-loop class, so the label changes when a loop starts or ends.
+			wrap.dataset.after = "";
+			meta.append(el("span", css.afterLoop, "Queued for after the loop finishes"), el("span", css.afterTurn, "Queued for after this turn finishes"));
+			// The × goes in a row beside the message's last content (its bubble, or its attachments when it has no
+			// text), so a stack of them can share one status line (see the CSS). It sits outside the bubble, which
+			// an inline edit swaps out, so steerDelivered and steerCancelled always find it.
+			const content = [css.user, css.userFiles, css.userImages].map((c) => wrap.querySelector<HTMLElement>(`:scope > .${c}`)).find(Boolean);
+			if (content) {
+				host = el("div", css.afterRow);
+				content.replaceWith(host);
+				host.append(content);
+			}
+		} else {
+			meta.append(el("span", null, "Queued for when this turn ends"));
 			const now = meta.appendChild(el("button", css.sendNow, "Send now"));
 			now.type = "button";
 			now.title = "Stop the current turn and send this right away";
@@ -1337,7 +1351,7 @@ function steerStatus(wrap: HTMLElement, e: Extract<UserEvent, { source: "steer" 
 				send({ type: "sendNow", role: e.role });
 			};
 		}
-		const cancel = meta.appendChild(el("button", css.cancelSteer, "\u00d7"));
+		const cancel = host.insertBefore(el("button", css.cancelSteer, "\u00d7"), host === meta ? null : host.firstChild);
 		cancel.type = "button";
 		cancel.title = "Cancel this message";
 		cancel.setAttribute("aria-label", "Cancel this message");
@@ -1395,6 +1409,7 @@ function steerDelivered(role: Role, ids: string[], turn: number | undefined) {
 				glide(wrap, from);
 			}
 		}
+		wrap.querySelector(`:scope > .${css.afterRow} > .${css.cancelSteer}`)?.remove();
 		wrap.querySelector(":scope > [data-steer-status]")?.replaceChildren(el("span", null, "Delivered"));
 	}
 }
@@ -1414,6 +1429,7 @@ function steerCancelled(role: Role, id: string, label = "Cancelled") {
 			glide(wrap, from);
 		}
 	}
+	wrap.querySelector(`:scope > .${css.afterRow} > .${css.cancelSteer}`)?.remove();
 	wrap.querySelector(":scope > [data-steer-status]")?.replaceChildren(el("span", null, label));
 }
 
