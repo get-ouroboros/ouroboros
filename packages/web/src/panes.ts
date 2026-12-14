@@ -11,6 +11,7 @@ import { dropPendingDraft } from "./newSessionDraft.ts";
 import { $, autoFocus, cap, el, icon, type IconName, ui } from "./dom.ts";
 import s from "./panes.module.css";
 import { appendToLog } from "./logFoot.ts";
+import { stageTab } from "./loopStage.ts";
 import type { ToolData } from "./transcript.ts";
 import { agyBaseOf, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, modelEntries, readOnlyCanRun, stripEffort } from "./modelSearch.ts";
 import { EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, primaryRole, roleLabel, type ServerMessage, store } from "./store.ts";
@@ -341,6 +342,24 @@ function selectTab(role: Role) {
 	// No slide without a tab bar on show (wide: every pane visible) or in a background tab (it would play on return).
 	if (from < 0 || to < 0 || from === to || document.hidden || !tabBar.offsetWidth) return;
 	panes[role]!.root.dataset.enter = to > from ? "next" : "prev";
+}
+
+/** The roles whose turn was running at the last render (followLoopStage). */
+let lastWorking = new Set<Role>();
+
+/**
+ * Narrow screens show one pane: when a loop moves to its next stage (the builder hands over to the simplifier, or
+ * back), the tab follows the agent whose turn just started. Not while the pane on show holds an unsent draft, nor
+ * for the state that follows a session's history (`live` false: a page load, reconnect or session switch), which
+ * only notes who is working.
+ */
+function followLoopStage(working: Role[], live: boolean) {
+	const next = live ? stageTab(lastWorking, working, !!store.state?.loop, activeTab) : undefined;
+	lastWorking = new Set(working);
+	if (!next || !panes[next]) return;
+	const shown = activeTab && panes[activeTab];
+	if (shown && (shown.input.value.trim() || shown.attachments.count())) return;
+	selectTab(next);
 }
 
 const EMPTY_TEXT: Record<string, string> = {
@@ -1176,12 +1195,14 @@ function placeholder(role: Role, steering: boolean, inLoop: boolean): string {
 }
 
 /** Sync controls with the session state. */
-export function renderPanes() {
+/** `live` is false for the state that follows a session's history (see followLoopStage). */
+export function renderPanes(live = true) {
 	const state = store.state;
 	// A working primary agent alone gets the larger share of the split.
 	const roles = paneRoles();
 	const working = roles.filter((r) => state?.roles[r]?.turn != null);
 	$("panes").dataset.focus = working.length === 1 && working[0] === roles[0] ? "primary" : "";
+	followLoopStage(working, live);
 	const b = primaryPane();
 	// No state means no primary pane (paneRoles() is empty).
 	if (!b || b !== controlsPane || !state) return;

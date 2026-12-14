@@ -26,14 +26,14 @@ import { renderUpdate } from "./update.ts";
 import { badgeLabel } from "./updateText.ts";
 import { clearPane, renderEvent, setReplaying, setShownSession } from "./transcript.ts";
 
-/** `animateTitle` is false for the state that follows a session's history, so its title appears without typing. */
-function renderState(animateTitle = true) {
+/** `live` is false for the state that follows a session's history: its title appears without typing, and the tabs don't follow a loop stage. */
+function renderState(live = true) {
 	const state = store.state;
 	const online = isOnline() && !!state;
 	document.body.classList.toggle("offline", !online);
-	renderPanes();
+	renderPanes(live);
 	if (!state) return;
-	showTitle(state.title ?? taskTitle.current, animateTitle);
+	showTitle(state.title ?? taskTitle.current, live);
 	$("cwd").textContent = state.cwd;
 	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
 }
