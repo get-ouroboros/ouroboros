@@ -30,6 +30,8 @@ export interface LoopOptions {
 	handedOver?: () => boolean;
 	/** Asked before each review: true when the simplifier's conversation was cleared since its last loop review, so it gets the first round's full prompt with the task. */
 	reviewerCleared?: () => boolean;
+	/** Asked after each builder turn (build or apply): the prompt of a further builder turn the builder still needs before its step is done (a wakeup it scheduled, once due), or undefined when it is done. May wait. */
+	nextBuilderTurn?: (signal?: AbortSignal) => Promise<string | undefined>;
 	/** Continue an interrupted loop from this step (task and rounds as before). */
 	resume?: LoopResume;
 }
@@ -152,6 +154,18 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 		if (result.costUsd !== undefined) costUsd = (costUsd ?? 0) + result.costUsd;
 		return result;
 	};
+	/** Runs the builder's follow-up turns (see nextBuilderTurn) until it is done; the failed turn's stop reason, if any. */
+	const followUps = async (): Promise<StopReason | undefined> => {
+		for (let p; (p = await o.nextBuilderTurn?.(o.signal)) !== undefined; ) {
+			const r = await turn("builder", p);
+			const h = halt(r);
+			if (h) return h;
+			// A follow-up that only ran tools keeps the builder's earlier summary for the reviewer.
+			if (r.text.trim()) builderMessage = r.text;
+		}
+		// Stopped while waiting for the next one: the step is unfinished.
+		if (o.signal?.aborted) return "cancelled";
+	};
 	const finish = (rounds: number, stopped: StopReason, phase: string, step?: LoopStep): LoopSummary => {
 		o.onPhase(phase);
 		const resume = stopped === "cancelled" && step ? { resume: { step, builderMessage } } : {};
@@ -167,6 +181,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 			const h = halt(r);
 			if (h) return finish(0, h, failed(h, "builder"), start);
 			builderMessage = r.text;
+			const hf = await followUps();
+			if (hf) return finish(0, hf, failed(hf, "builder"), start);
 		}
 		const maxRounds = () => (typeof o.rounds === "function" ? o.rounds() : o.rounds);
 		const first = start.phase === "build" ? 1 : start.round;
@@ -192,6 +208,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 			const ha = halt(apply);
 			if (ha) return finish(round, ha, failed(ha, "builder"), { phase: "apply", round, suggestions });
 			builderMessage = apply.text;
+			const hf = await followUps();
+			if (hf) return finish(round, hf, failed(hf, "builder"), { phase: "apply", round, suggestions });
 			ran = round;
 		}
 		return finish(ran, "max-rounds", `done: ran ${ran} round${ran === 1 ? "" : "s"}`);

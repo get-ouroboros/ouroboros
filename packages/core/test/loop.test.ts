@@ -139,6 +139,77 @@ describe("runLoop", () => {
 	});
 });
 
+const queue = (...prompts: string[]) => {
+	const q = [...prompts];
+	return async () => q.shift();
+};
+
+describe("runLoop with builder follow-up turns", () => {
+	test("a follow-up turn after the build runs before the review, which sees its text", async () => {
+		const { log, builder, simplifier, base } = setup();
+		builder.replies = ["Started.", "CI is green."];
+		simplifier.replies = [NO_SUGGESTIONS];
+		const summary = await runLoop({ ...base, task: "t", rounds: 1, nextBuilderTurn: queue("check CI") });
+		expect(log).toEqual(["builder", "builder", "simplifier"]);
+		expect(builder.prompts[1]).toBe("check CI");
+		expect(simplifier.prompts[0]).toContain("CI is green.");
+		expect(simplifier.prompts[0]).not.toContain("Started.");
+		expect(summary.stopped).toBe("no-suggestions");
+	});
+
+	test("a follow-up turn after an apply turn runs before the next round", async () => {
+		const { log, builder, simplifier, base } = setup();
+		builder.replies = ["Built.", "Applied.", "Applied and CI green."];
+		simplifier.replies = ["1. fix a", NO_SUGGESTIONS];
+		let asked = 0;
+		const next = async () => (++asked === 2 ? "check CI" : undefined);
+		await runLoop({ ...base, task: "t", rounds: 2, nextBuilderTurn: next });
+		expect(log).toEqual(["builder", "simplifier", "builder", "builder", "simplifier"]);
+		expect(simplifier.prompts[1]).toContain("Applied and CI green.");
+	});
+
+	test("a follow-up turn without text keeps the builder's earlier message for the review", async () => {
+		const { builder, simplifier, base } = setup();
+		builder.replies = ["Started, waiting on CI.", "  "];
+		simplifier.replies = [NO_SUGGESTIONS];
+		await runLoop({ ...base, task: "t", rounds: 1, nextBuilderTurn: queue("check CI") });
+		expect(simplifier.prompts[0]).toContain("Started, waiting on CI.");
+	});
+
+	test("stopped while waiting for a follow-up: cancelled at the builder's step, no review", async () => {
+		const { builder, simplifier, base } = setup();
+		builder.replies = ["Started."];
+		const ctl = new AbortController();
+		const next = async () => {
+			ctl.abort();
+			return undefined;
+		};
+		const phases: string[] = [];
+		const summary = await runLoop({ ...base, task: "t", rounds: 0, signal: ctl.signal, nextBuilderTurn: next, onPhase: (p) => phases.push(p) });
+		expect(summary).toMatchObject({ stopped: "cancelled", rounds: 0, resume: { step: { phase: "build" } } });
+		expect(simplifier.prompts).toHaveLength(0);
+		expect(phases.some((p) => p.startsWith("review"))).toBe(false);
+	});
+
+	test("a cancelled follow-up turn stops the loop at its step", async () => {
+		const { builder, simplifier, base } = setup();
+		builder.replies = ["Started.", { text: "half", stopReason: "cancelled" }];
+		const summary = await runLoop({ ...base, task: "t", rounds: 1, nextBuilderTurn: queue("check CI") });
+		expect(summary).toMatchObject({ stopped: "cancelled", rounds: 0, resume: { step: { phase: "build" } } });
+		expect(simplifier.prompts).toHaveLength(0);
+	});
+
+	test("a failed follow-up turn after an apply resumes at the apply step", async () => {
+		const { builder, base } = setup();
+		builder.replies = ["Built.", "Applied.", { text: "", stopReason: "cancelled" }];
+		const s = base.simplifier as FakeBackend;
+		s.replies = ["1. fix a"];
+		let asked = 0;
+		const summary = await runLoop({ ...base, task: "t", rounds: 2, nextBuilderTurn: async () => (++asked === 2 ? "check CI" : undefined) });
+		expect(summary).toMatchObject({ stopped: "cancelled", rounds: 1, resume: { step: { phase: "apply", round: 1, suggestions: "1. fix a" } } });
+	});
+});
+
 test("isNoSuggestions is tolerant but not fooled by long replies", () => {
 	expect(isNoSuggestions("NO_SUGGESTIONS")).toBe(true);
 	expect(isNoSuggestions("  `NO_SUGGESTIONS`\n")).toBe(true);
