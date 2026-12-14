@@ -9,7 +9,7 @@
 //   connect({ message: (m) => dispatch(m), open: () => {}, close: () => {} });
 
 // Connection
-export { canConnect, type ConnectionHandlers, type ConnectionOptions, configureConnection, connect, isOnline, onNotice, onSessionSwitch, send, sessionId, switchSession, token, wsUrl } from "./connection.ts";
+export { bufferedAmount, canConnect, type ConnectionHandlers, type ConnectionOptions, configureConnection, connect, isOnline, onNotice, onSessionSwitch, send, sessionId, switchSession, token, wsUrl } from "./connection.ts";
 
 // Message bus
 export { type CustomMessage, dispatchCustom, isPending, notifyState, observeMessage, onConnection, onServerMessage, onState, type Reply, request, RequestRejected, sendCustom } from "./bus.ts";

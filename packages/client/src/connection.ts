@@ -98,6 +98,9 @@ const OPEN = 1;
 
 export const isOnline = () => ws?.readyState === OPEN;
 
+/** Bytes queued on the socket and not yet sent (0 without a socket): a big message drains from here after `send`. */
+export const bufferedAmount = () => ws?.bufferedAmount ?? 0;
+
 /** Send a message to the server; false (after emitting the notice "Not connected.") when not connected. */
 export function send(msg: ClientMessage): boolean {
 	if (!isOnline()) {
