@@ -422,28 +422,6 @@ details:is(.toolGroup, .toolSummary) > summary:focus-visible { outline: 2px soli
 /* a tool call started with run_in_background */
 .bgBadge { flex: none; font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 
-.outstanding { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; background: var(--raised); }
-.outstandingTitle { font-weight: 600; margin-bottom: 6px; }
-.outstandingList { margin: 0; padding-left: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.outstandingQ { overflow-wrap: anywhere; }
-.outstandingWho { color: var(--muted); font-size: 12px; }
-.outstandingContext { color: var(--text-soft); overflow-wrap: anywhere; margin-top: 2px; }
-.outstandingOptions { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; color: var(--text-soft); }
-.outstandingOptions > li { min-width: 0; max-width: 100%; }
-/* Long options wrap inside the chip instead of overflowing the card (buttons are nowrap globally). */
-.outstandingPick { font-size: 13px; padding: 3px 10px; border-radius: 14px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-.outstandingPick:hover:not(:disabled) { border-color: var(--clay); }
-/* pressed stays readable once the block is resolved and the chip disabled */
-.outstandingKeep[aria-pressed="true"], .outstandingKeep[aria-pressed="true"]:hover:not(:disabled) { border-color: var(--clay); background: color-mix(in srgb, var(--clay) 14%, transparent); }
-.outstandingKeep[aria-pressed="true"]:disabled { opacity: 0.8; }
-.outstandingAnswer { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; resize: vertical; field-sizing: content; }
-/* an empty disabled answer (kept, or skipped once resolved) reads as inactive; global CSS doesn't dim textareas */
-.outstandingAnswer:disabled:placeholder-shown { opacity: 0.45; cursor: default; }
-/* a question the agent withdrew: muted and struck through, with a small label */
-.withdrawn > .outstandingQ { color: var(--muted); text-decoration: line-through; }
-.withdrawn .outstandingContext, .withdrawn .outstandingOptions { display: none; }
-.outstandingWithdrawn { color: var(--muted); font-size: 12px; font-style: italic; }
-.outstanding .permActions { margin-top: 12px; }
 /* the time of a message or turn end: quiet, with the actions row or the turn-end line */
 .time { padding: 0 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .msgActions .time { align-self: center; }

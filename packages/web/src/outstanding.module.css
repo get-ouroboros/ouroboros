@@ -1,0 +1,51 @@
+/* Outstanding questions ("decision inbox"): one card, hairline-separated rows that fold away once settled */
+.outstanding { container-type: inline-size; max-width: 480px; overflow: hidden; border-radius: 10px; background: var(--raised); color: var(--text); font-size: 13px; line-height: 20px; box-shadow: 0 0 0 0.5px var(--line), 0 1px 2px rgba(0, 0, 0, 0.05); }
+.outHead { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-bottom: 0.5px solid var(--line); font-weight: 500; }
+.outGlyph { flex: none; width: 16px; height: 16px; animation: outPop 360ms var(--ease) backwards; }
+.outAlert { color: var(--plan); }
+.outOk { color: var(--ok); }
+.outMuted { color: var(--muted); }
+.outCut { stroke: var(--raised); }
+.outHeadText { min-width: 0; animation: outRise 360ms var(--ease) backwards; }
+.outDismiss { margin-left: auto; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--muted); font-size: 12px; font-weight: 400; }
+.outDismiss:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
+.outRow { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 460ms var(--ease), opacity 460ms var(--ease); }
+.outRow.outGone { grid-template-rows: 0fr; opacity: 0; }
+.outRowInner { min-height: 0; overflow: hidden; }
+.outRow + .outRow .outItem { border-top: 0.5px solid var(--line); transition: border-color 460ms var(--ease); }
+.outRow.outGone + .outRow .outItem { border-top-color: transparent; }
+.outToggle { display: block; width: 100%; padding: 14px 16px; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted); font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.outToggle:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 3%, transparent); color: var(--text); }
+.outToggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.outOpen > .outToggle { display: none; }
+.outBody { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 420ms var(--ease); }
+.outOpen > .outBody { grid-template-rows: 1fr; }
+.outBodyInner { margin: 0 -4px -4px; padding: 0 4px 4px; overflow: hidden; min-height: 0; }
+.outContent { padding: 14px 16px 16px; }
+.outTitle { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
+.outDetail { margin-top: 2px; color: var(--text-soft); overflow-wrap: anywhere; }
+.outWho { color: var(--muted); font-size: 12px; }
+.outWithdrawnRow .outTitle { color: var(--muted); text-decoration: line-through; }
+.outWithdrawnRow .outDetail { display: none; }
+.outActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; min-height: 28px; }
+.outBtn { min-height: 28px; padding: 4px 10px; border: 0; border-radius: 6px; font: inherit; font-weight: 500; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; transition: transform 0.15s var(--ease), box-shadow 0.15s, background-color 0.15s; }
+.outBtn:active:not(:disabled) { transform: scale(0.97); }
+.outBtn:disabled { opacity: 0.5; cursor: default; }
+.outPrimary { background: var(--text); color: var(--bg); box-shadow: none; }
+.outPrimary:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 85%, var(--bg)); }
+.outLight { background: var(--raised); color: var(--text); box-shadow: 0 0 0 0.5px var(--line-strong); }
+.outLight:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--line-strong); }
+.outBtn:focus-visible, .outDismiss:focus-visible, .outAnswer:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.outAnswer { flex: 1 1 100%; min-width: 0; padding: 6px 8px; border: 0; border-radius: 6px; background: var(--raised); color: var(--text); font: inherit; box-shadow: 0 0 0 0.5px var(--line-strong); resize: none; field-sizing: content; min-height: 28px; max-height: 40vh; }
+.outPill { display: inline-flex; align-items: flex-start; gap: 6px; max-width: 100%; padding: 4px 10px; border-radius: 6px; background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); font-weight: 500; animation: outFade 240ms var(--ease) backwards; }
+.outPillIcon { flex: none; width: 14px; height: 20px; }
+.outPillText { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; white-space: pre-wrap; }
+.outWithdrawn { color: var(--muted); font-size: 12px; font-style: italic; }
+.outEmpty { display: none; padding: 14px 16px; color: var(--muted); }
+.outDone .outEmpty { display: block; animation: outFade 300ms 300ms var(--ease) backwards; }
+@keyframes outPop { from { transform: scale(0.6); opacity: 0; } }
+@keyframes outRise { from { transform: translateY(3px); opacity: 0; } }
+@keyframes outFade { from { opacity: 0; } }
+@media (pointer: coarse) { .outBtn, .outPill { min-height: 36px; padding: 8px 14px; } }
+@container (max-width: 340px) { .outHead, .outContent, .outToggle, .outEmpty { padding-left: 14px; padding-right: 14px; } }
+@media (prefers-reduced-motion: reduce) { .outstanding, .outstanding * { transition: none !important; animation: none !important; } }

@@ -3,7 +3,6 @@
 import { type AgentEvent, type FileRef, formatBytes, LOOP_SENTINEL, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, turnOk, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash, send, sessionId, token } from "./connection.ts";
 import { confirmDialog } from "./confirm.ts";
-import { confirmKeys } from "./confirmKeys.ts";
 import { autoFocus, cap, copyButton, el, icon, money, spinner, ui } from "./dom.ts";
 import { eventImageUrl } from "./attachments.ts";
 import { appendToLog, isFoot, isQueued, lastAboveQueued, setQueued } from "./logFoot.ts";
@@ -16,6 +15,7 @@ import css from "./transcript.module.css";
 import { dismissSuggestion, isSuggestionDismissed, suggestionKey } from "./dismissedSuggestions.ts";
 import { suggestionCard } from "./suggestion.ts";
 import { renderRich } from "./markdown.ts";
+import { ANSWERS_HEAD, outstandingQuestions, resolveOutstandingBlock, withdrawOutstandingQuestion } from "./outstanding.ts";
 import { agentGroup } from "./agentGroups.ts";
 import { clearCustomCalls, pruneCustomCalls, renderCustomCall, stopCustomCalls } from "./toolRenderers.ts";
 import { clearLog } from "./paneBanner.ts";
@@ -1193,9 +1193,6 @@ async function retryMessage(role: Role, mid: string, text: string, loop: boolean
 	if (!send({ type: "edit", role, mid, text })) btn.disabled = resendLocked(role);
 }
 
-const ANSWERS_HEAD = "Answers to your outstanding question";
-/** Cmd+Enter (Ctrl+Enter off the Mac) in an answer sends the outstanding-question answers. */
-const SEND_KEYS = confirmKeys(navigator.platform);
 /** Non-primary roles (the reviewer) the user just answered: their reply to the answers gets a "Send to builder" button. */
 const answered = new Set<Role>();
 /** Each pending permission card's turn, if that turn was open when it asked; a turn leaves `openTurns` at its
@@ -1228,113 +1225,13 @@ function forwardButton(role: Role, reply: string): HTMLElement {
 	return bar;
 }
 
-/** The "Outstanding questions" block: each question agents queued with submit_question, with who asked. Each can be answered, left empty or marked "<assumption> (keep assumption)" (the agent's assumption stands; it is told nothing). */
-function outstandingQuestions(role: Role, qs: OutstandingQuestion[], id?: string): HTMLElement {
-	const box = el("form", css.outstanding);
-	if (id) box.id = `outstanding-${id}`;
-	box.append(el("div", css.outstandingTitle, `Outstanding question${qs.length === 1 ? "" : "s"} (${qs.length})`));
-	const list = box.appendChild(el("ol", css.outstandingList));
-	const answers = qs.map((q) => {
-		const li = list.appendChild(el("li"));
-		if (q.id) li.dataset.qid = q.id;
-		renderRich(li.appendChild(el("div", css.outstandingQ)), q.question);
-		li.append(el("div", css.outstandingWho, `Asked by ${q.subagent ? `${q.subagent} (subagent of the ${q.role})` : `the ${q.role}`}`));
-		if (q.context) renderRich(li.appendChild(el("div", css.outstandingContext)), q.context);
-		const answer = el("textarea", css.outstandingAnswer);
-		answer.rows = 1;
-		answer.setAttribute("aria-label", `Answer to: ${q.question}`);
-		const ul = el("ul", css.outstandingOptions);
-		const keep = el("button", `${css.outstandingPick} ${css.outstandingKeep}`, q.assumption ? `${q.assumption} (keep assumption)` : "Keep assumption");
-		keep.type = "button";
-		keep.title = "The agent's assumption is fine: tell it nothing";
-		const setKept = (on: boolean) => {
-			keep.setAttribute("aria-pressed", String(on));
-			answer.disabled = on;
-			answer.placeholder = on ? "Keeping the agent's assumption" : "Your answer (leave empty to skip)";
-			if (on) answer.value = "";
-		};
-		setKept(false);
-		keep.onclick = () => setKept(keep.getAttribute("aria-pressed") !== "true");
-		for (const o of q.options ?? []) {
-			const pick = ul.appendChild(el("li")).appendChild(el("button", css.outstandingPick, o));
-			pick.type = "button";
-			pick.title = "Use this answer";
-			pick.onclick = () => {
-				setKept(false);
-				answer.value = o;
-				autoFocus(answer);
-			};
-		}
-		ul.appendChild(el("li")).append(keep);
-		li.append(ul, answer);
-		return { li, answer, keep };
+/** The "Outstanding questions" block: see outstanding.ts. */
+function outstandingBlock(role: Role, qs: OutstandingQuestion[], id?: string): HTMLElement {
+	return outstandingQuestions(role, qs, id, {
+		sendAnswers: sendMessage,
+		resolve: (ok) => !!id && send({ type: "resolveOutstanding", role, id, answered: ok }),
+		flash,
 	});
-	const actions = box.appendChild(el("div", css.permActions));
-	const submit = actions.appendChild(el("button", ui.primary, "Send answers"));
-	submit.type = "submit";
-	submit.title = `Send answers (${SEND_KEYS.okHint})`;
-	submit.setAttribute("aria-keyshortcuts", SEND_KEYS.okKeys);
-	// Plain Enter adds a line to the answer; the shortcut sends the form (its auto-repeat is swallowed, not sent twice).
-	box.onkeydown = (ev) => {
-		if (!(ev.target instanceof HTMLTextAreaElement)) return;
-		const k = SEND_KEYS.keyDown(ev);
-		if (k !== "ok" && k !== "ignore") return;
-		ev.preventDefault();
-		if (k === "ok" && !submit.disabled) box.requestSubmit(submit);
-	};
-	const dismiss = actions.appendChild(el("button", ui.ghost, "Dismiss"));
-	dismiss.type = "button";
-	dismiss.title = "Close these questions without answering";
-	dismiss.onclick = () => {
-		// An older block has no id to resolve on the server: collapse it here only.
-		if (!id) return resolveOutstandingBlock(box, false);
-		if (send({ type: "resolveOutstanding", role, id, answered: false })) for (const b of box.querySelectorAll("button")) b.disabled = true;
-	};
-	box.onsubmit = (ev) => {
-		ev.preventDefault();
-		// A withdrawn question is neither sent nor counted.
-		const live = (i: number) => !answers[i]!.li.classList.contains(css.withdrawn);
-		const parts = qs.flatMap((q, i) => {
-			const a = live(i) ? answers[i]!.answer.value.trim() : "";
-			return a ? [`> ${q.question.replace(/\n/g, "\n> ")}\n\n${a}`] : [];
-		});
-		const kept = answers.some((a, i) => live(i) && a.keep.getAttribute("aria-pressed") === "true");
-		if (!parts.length && !kept) return flash("Type an answer or keep the assumption for at least one question.");
-		// Only kept questions: nothing to tell the agent, so just resolve the block.
-		if (parts.length) {
-			const text = `${ANSWERS_HEAD}${parts.length === 1 ? "" : "s"}:\n\n${parts.join("\n\n")}`;
-			if (!sendMessage(role, text)) return flash("Can't send right now.");
-		}
-		// An older block has no id to resolve on the server: collapse it here only.
-		if (!id) return resolveOutstandingBlock(box, true);
-		if (!send({ type: "resolveOutstanding", role, id, answered: true })) return;
-		for (const { answer } of answers) answer.disabled = true;
-		for (const b of box.querySelectorAll("button")) b.disabled = true;
-	};
-	return box;
-}
-
-/** Show an "Outstanding questions" block as answered or dismissed; a dismissed one drops its question list. */
-function resolveOutstandingBlock(box: HTMLElement, ok: boolean) {
-	box.classList.add(css.resolved);
-	for (const f of box.querySelectorAll<HTMLTextAreaElement | HTMLButtonElement>("textarea, button")) f.disabled = true;
-	if (!ok) box.querySelector(`.${css.outstandingList}`)?.remove();
-	box.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", ok ? css.allowed : css.denied, ok ? "Answered" : "Dismissed"));
-}
-
-/** The agent withdrew a question of the block: mute it and disable its controls; when none is left the block closes. */
-function withdrawOutstandingQuestion(box: HTMLElement, qid: string) {
-	const items = [...box.querySelectorAll<HTMLElement>(`.${css.outstandingList} > li`)];
-	const li = items.find((i) => i.dataset.qid === qid);
-	if (!li || li.classList.contains(css.withdrawn)) return;
-	li.classList.add(css.withdrawn);
-	for (const f of li.querySelectorAll<HTMLTextAreaElement | HTMLButtonElement>("textarea, button")) f.disabled = true;
-	li.querySelector<HTMLTextAreaElement>("textarea")!.placeholder = "";
-	li.querySelector(`.${css.outstandingWho}`)?.after(el("div", css.outstandingWithdrawn, "Withdrawn by the agent"));
-	if (!items.every((i) => i.classList.contains(css.withdrawn))) return;
-	box.classList.add(css.resolved);
-	for (const b of box.querySelectorAll<HTMLButtonElement>("button")) b.disabled = true;
-	box.querySelector(`.${css.permActions}`)?.replaceChildren(el("span", css.denied, "Withdrawn"));
 }
 
 /** Chips naming the files attached to a user message (the full path in the tooltip). */
@@ -1813,7 +1710,7 @@ export function renderEvent(e: SessionEvent): void {
 			break;
 		}
 		case "outstanding-questions":
-			append(e.role, outstandingQuestions(e.role, e.questions, e.id));
+			append(e.role, outstandingBlock(e.role, e.questions, e.id));
 			break;
 		case "outstanding-resolved": {
 			const box = document.getElementById(`outstanding-${e.id}`);
@@ -1822,7 +1719,7 @@ export function renderEvent(e: SessionEvent): void {
 		}
 		case "outstanding-withdrawn": {
 			const box = document.getElementById(`outstanding-${e.id}`);
-			if (box) withdrawOutstandingQuestion(box, e.question);
+			if (box) withdrawOutstandingQuestion(box, e.question, { replaying });
 			break;
 		}
 		case "permission": {
