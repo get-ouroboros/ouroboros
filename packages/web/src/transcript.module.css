@@ -84,30 +84,102 @@
 	.thinking[data-live] > .body { animation: none; border-left-color: var(--accent); }
 }
 
-details:is(.tool, .toolGroup) > summary { color: var(--muted); font-size: 13px; align-items: flex-start; }
-details:is(.tool, .toolGroup, .toolSummary) > summary > * { line-height: 20px; }
-details:is(.tool, .toolGroup, .toolSummary) > summary .mark { height: 20px; }
-details:is(.tool, .toolGroup, .toolSummary) > summary::before { order: 99; margin-left: 2px; margin-top: 6px; opacity: 0.6; }
-/* single-line tool rows: share a baseline so the sans name and the mono command sit on one line */
-details.tool > summary { align-items: baseline; }
-details.tool > summary .mark, details.tool > summary::before { align-self: center; }
-details.tool > summary::before { margin-top: 0; }
-.turn > :is(.tool, .toolGroup, .subtools) + :is(.tool, .toolGroup, .subtools), .subtools > .tool + .tool { margin-top: 3px; }
-:is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark, .agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
-:is(.tool, .toolGroup, .toolSummary, .handback, .subagent) > summary .mark svg, .agentItem .mark svg { width: 14px; height: 14px; }
-:is(.tool, .toolGroup) > summary .name { flex: none; color: var(--text-soft); font-weight: 500; }
-:is(.tool, .toolGroup, .toolSummary, .subagent)[data-status="completed"] > summary .mark, .agentItem[data-status="completed"] .mark { color: var(--ok); }
-:is(.tool, .toolGroup)[data-status="failed"] > summary, :is(.tool, .toolGroup)[data-status="failed"] > summary .name { color: var(--danger); }
+/* handback / subagent header marks */
+:is(.handback, .subagent) > summary .mark, .agentItem .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+:is(.handback, .subagent) > summary .mark svg, .agentItem .mark svg { width: 14px; height: 14px; }
+.subagent[data-status="completed"] > summary .mark, .agentItem[data-status="completed"] .mark { color: var(--ok); }
+
+/* tool call: a clean card */
+details.tool {
+	border-radius: 10px;
+	background: var(--raised);
+	box-shadow: 0 0 0 0.5px var(--line), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.05);
+	min-width: 0;
+}
+.turn > :is(.tool, .toolGroup, .subtools) + :is(.tool, .toolGroup, .subtools), .subtools > .tool + .tool { margin-top: 6px; }
+details.tool > summary {
+	min-height: 44px;
+	padding: 0 14px;
+	gap: 10px;
+	border-radius: 10px;
+	color: var(--muted);
+	font-size: 13px;
+	outline-offset: 2px;
+}
+details.tool[open] > summary { border-radius: 10px 10px 0 0; }
+details.tool > summary::before { display: none; }
+details.tool > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) { details.tool > summary { min-height: 52px; } }
+@media (hover: hover) { details.tool > summary:hover { background: color-mix(in srgb, var(--text) 2%, transparent); } }
+.toolIcon { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--muted); }
+.toolIcon svg { width: 16px; height: 16px; }
 /* name, description and command share one line; the description and command truncate */
-.tool > summary .desc { flex: 0 1 auto; min-width: 0; max-width: 60%; color: var(--text-soft); }
+.main { flex: 1 1 0; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.tool > summary .name { flex: 0 1 auto; max-width: 55%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px var(--mono); color: var(--text); }
+.tool > summary .desc { flex: 0 1 auto; min-width: 0; max-width: 60%; color: var(--text-soft); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool > summary .desc:empty { display: none; }
-.tool > summary .summary { flex: 1 1 0; min-width: 0; font-family: var(--mono); font-size: 12px; }
-.tool > summary .countdown { flex: none; margin-left: 8px; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.toolSummary > summary .name, .toolGroup > summary .name { white-space: normal; overflow-wrap: anywhere; }
-.toolGroup .count, .toolSummary > summary .count { font-size: 11.5px; padding: 0 7px; border-radius: 999px; background: var(--sunken); font-variant-numeric: tabular-nums; }
-.toolBody { margin: 6px 0 8px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
-.toolGroupList, .subtools { margin-left: 7px; padding-left: 14px; border-left: 1px solid var(--line); }
-.toolGroupList { margin-block: 4px 2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.tool > summary .summary { flex: 1 1 0; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool > summary .bgBadge { align-self: center; }
+.status { flex: none; display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.status .mark { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+.status .mark > svg { width: 14px; height: 14px; }
+.status .mark > svg:not([data-dot]) { color: var(--accent); }
+.status .time { padding: 0; }
+.status .stateText:empty, .status .time:empty { display: none; }
+.tool[data-status="failed"] .stateText { color: var(--danger); font-weight: 500; }
+.tool > summary .countdown { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chev { flex: none; display: grid; place-items: center; width: 12px; height: 12px; color: var(--muted); }
+.chev svg { width: 12px; height: 12px; transition: transform 360ms var(--ease); }
+details[open] > summary > .chev svg { transform: rotate(180deg); }
+/* status dots: a solid disc whose glyph draws itself */
+svg[data-dot] circle { fill: var(--accent); }
+svg[data-dot="fail"] circle { fill: var(--danger); }
+svg[data-dot] path { fill: none; stroke: var(--on-clay); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 0; animation: draw 360ms var(--ease) 60ms backwards; }
+svg[data-dot][data-still] path { animation: none; }
+@keyframes draw { from { stroke-dashoffset: 1; } }
+@media (prefers-reduced-motion: reduce) { svg[data-dot] path { animation: none; } .chev svg { transition: none; } }
+
+.toolBody { padding: 12px 14px 14px; border-top: 0.5px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.toolBody:empty { display: none; }
+@supports (selector(::details-content)) {
+	@media (prefers-reduced-motion: no-preference) {
+		details.tool { interpolate-size: allow-keywords; }
+		details.tool::details-content { block-size: 0; overflow: clip; transition: block-size 260ms var(--ease), content-visibility 260ms allow-discrete; }
+		details.tool[open]::details-content { block-size: auto; }
+	}
+}
+.subtools { margin: 6px 0 0 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+
+/* a run of calls, or Claude's summary of some: one quiet line over the calls */
+details:is(.toolGroup, .toolSummary) > summary {
+	min-height: 32px; padding: 4px 10px 4px 6px; margin-left: -6px; gap: 8px; border-radius: 8px; width: fit-content; max-width: calc(100% + 6px);
+	color: var(--text-soft); font-size: 13px; font-weight: 500;
+}
+details:is(.toolGroup, .toolSummary) > summary::before { order: 99; margin-left: 2px; opacity: 0.6; }
+@media (hover: hover) { details:is(.toolGroup, .toolSummary) > summary:hover { background: color-mix(in srgb, var(--text) 3%, transparent); } }
+details:is(.toolGroup, .toolSummary) > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stack { display: flex; flex: none; }
+.stack:empty { display: none; }
+.tile { width: 22px; height: 22px; border-radius: 6px; background: var(--raised); color: var(--muted); display: grid; place-items: center; box-shadow: 0 0 0 0.5px var(--line), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.05); }
+.tile + .tile { margin-left: -4px; }
+.tile svg { width: 12px; height: 12px; }
+:is(.toolGroup, .toolSummary) > summary .name { min-width: 0; white-space: normal; overflow-wrap: anywhere; font-weight: 500; color: var(--text-soft); }
+:is(.toolGroup, .toolSummary) > summary .count { flex: none; color: var(--text-soft); font-weight: 500; font-variant-numeric: tabular-nums; margin-left: -4px; }
+:is(.toolGroup, .toolSummary)[data-read] > summary .count { margin-left: -2px; }
+:is(.toolGroup, .toolSummary) > summary :is(.failN, .gdur) { flex: none; font-weight: 400; font-size: 12.5px; font-variant-numeric: tabular-nums; margin-left: -4px; white-space: nowrap; }
+:is(.toolGroup, .toolSummary) > summary .failN { color: var(--danger); font-weight: 500; }
+:is(.toolGroup, .toolSummary) > summary .gdur { color: var(--muted); opacity: 0.8; }
+:is(.toolGroup, .toolSummary) > summary :is(.failN, .gdur):empty { display: none; }
+:is(.toolGroup, .toolSummary)[data-running] > summary :is(.name, .count) {
+	color: transparent;
+	background: linear-gradient(100deg, var(--muted) 35%, color-mix(in srgb, var(--raised) 70%, var(--text)) 50%, var(--muted) 65%) 100% 0 / 250% 100% no-repeat;
+	-webkit-background-clip: text;
+	background-clip: text;
+	animation: shimmer 1.8s linear infinite;
+}
+@keyframes shimmer { to { background-position: 0% 0; } }
+@media (prefers-reduced-motion: reduce) { :is(.toolGroup, .toolSummary)[data-running] > summary :is(.name, .count) { animation: none; background: none; color: var(--muted); } }
+.toolGroupList { margin: 0; padding: 6px 0 2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 
 .notice, .info, .turnEnd { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .info { text-align: center; }
@@ -184,10 +256,6 @@ details.tool > summary::before { margin-top: 0; }
 :global(.in-loop) .sendNow { display: none; }
 
 /* Claude's summary of a run of tool calls, with the calls collapsed under it */
-details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
-.toolSummary[data-status="failed"] > summary .mark { color: var(--danger); }
-.toolSummary > summary .name { min-width: 0; }
-.toolSummary > summary .count { flex: none; color: var(--muted); }
 .turn > * + .toolSummary, .turn > .toolSummary + * { margin-top: 6px; }
 
 /* a subagent: an inline block, collapsed to its header, that opens onto a scrolling window of its own transcript */
@@ -260,7 +328,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 @keyframes spawnIn { from { grid-template-rows: 0fr; opacity: 0; transform: translateX(-8px); } to { grid-template-rows: 1fr; opacity: 1; transform: none; } }
 @keyframes spawnFlash { 0% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
 
-.agentLog > .tool + .tool, .agentLog > .tool + .subtools, .agentLog > .subtools + .tool { margin-top: 3px; }
+.agentLog > .tool + .tool, .agentLog > .tool + .subtools, .agentLog > .subtools + .tool { margin-top: 6px; }
 .agentLog:empty::before { content: attr(data-empty); color: var(--muted); font-size: 12.5px; }
 
 /* images: attached to a user message (right-aligned, above the bubble) or returned by an agent or tool */
@@ -271,7 +339,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 .image img { display: block; max-width: min(var(--w), 100%); max-height: var(--h); object-fit: contain; }
 /* once loaded, an explicit width from the aspect ratio keeps the button exactly the image's size */
 .sized img { width: min(var(--w), var(--h) * var(--ar)); max-width: 100%; max-height: none; height: auto; aspect-ratio: var(--ar); }
-.toolPreview { margin: 4px 0 6px 24px; }
+.toolPreview { margin: 6px 0 0 14px; }
 .userImages .image { --w: 160px; --h: 120px; }
 .userFiles { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 85%; min-width: 0; }
 .userFile {
@@ -295,7 +363,7 @@ details.toolSummary > summary { color: var(--text-soft); font-size: 13.5px; }
 
 /* a lone call under a summary: its details show directly, without its own row */
 .single > .toolGroupList > .tool > summary { display: none; }
-.single > .toolGroupList > .tool > .toolBody { margin-left: 0; }
+.single > .toolGroupList > .tool > .toolBody { border-top: 0; }
 
 /* a subagent's final report (SubagentHandback) */
 .handback { border: 1px solid var(--line); border-radius: 10px; min-width: 0; background: var(--raised); padding: 8px 12px; }

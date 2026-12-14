@@ -11,3 +11,15 @@ export function eventTime(ts: number | undefined, now = new Date(), locale?: str
 	const text = d.toDateString() === now.toDateString() ? clock(d, locale) : `${d.toLocaleDateString(locale, { month: "short", day: "numeric" })}, ${clock(d, locale)}`;
 	return { text, full: d.toLocaleString(locale, { dateStyle: "medium", timeStyle: "medium" }) };
 }
+
+/** A tool call's duration: "340ms" (finished calls only), "4.2s", "1m 05s", "2h 03m", "1d 4h". */
+export function formatDuration(ms: number, live: boolean): string {
+	ms = Math.max(0, ms);
+	if (!live && ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
+	if (ms < 60_000) return `${(Math.floor(ms / 100) / 10).toFixed(1)}s`;
+	const s = Math.floor(ms / 1000);
+	if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+	const m = Math.floor(s / 60);
+	if (m < 1440) return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+	return `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
+}

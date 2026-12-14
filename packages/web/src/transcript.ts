@@ -22,7 +22,8 @@ import { clearLog } from "./paneBanner.ts";
 import { paneCutoffChanged } from "./paneCutoff.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
-import { eventTime } from "./time.ts";
+import { eventTime, formatDuration } from "./time.ts";
+import { chevron, statusDot, toolIcon } from "./toolIcons.ts";
 import { type Intercept, onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
@@ -60,6 +61,8 @@ export function setShownSession(id: string | undefined) {
 let replaying = false;
 export function setReplaying(on: boolean) {
 	replaying = on;
+	// Calls still running once history is in (a reconnect mid-turn) resume their live timers.
+	if (!on) for (const p of Object.values(panes)) for (const d of p.tools.values()) if (d.row.dataset.status === "started") syncTime(d);
 }
 
 /** Fade/slide a new transcript item in (once; moving it later must not replay the animation). Not in a hidden
@@ -180,6 +183,51 @@ export interface ToolData {
 	preview?: HTMLElement;
 	/** When the call started (event time), for the live countdown and fire time of a schedule. */
 	startedAt?: number;
+	/** When the call ended (event time), for its duration. */
+	endedAt?: number;
+}
+
+const rowData = new WeakMap<HTMLElement, ToolData>();
+/** Running calls whose live timer ticks, driven by one shared interval. */
+const timed = new Set<ToolData>();
+let clockTimer: ReturnType<typeof setInterval> | undefined;
+
+function timeText(d: ToolData): string {
+	if (d.startedAt === undefined) return "";
+	if (d.row.dataset.status === "started") return replaying ? "" : formatDuration(Date.now() - d.startedAt, true);
+	// "Failed" / "Stopped" stand alone; the end time still counts toward a group's total.
+	if (d.row.dataset.status !== "completed" || d.endedAt === undefined) return "";
+	return formatDuration(d.endedAt - d.startedAt, false);
+}
+
+function groupsOf(row: HTMLElement): HTMLElement[] {
+	return [row.closest<HTMLElement>(`.${css.toolGroup}`), row.closest<HTMLElement>(`.${css.toolSummary}`)].filter((g): g is HTMLElement => !!g);
+}
+
+function tickClock() {
+	const groups = new Set<HTMLElement>();
+	for (const d of timed) {
+		if (!d.row.isConnected || d.row.dataset.status !== "started" || replaying) {
+			timed.delete(d);
+			continue;
+		}
+		d.row.querySelector(`:scope > summary .${css.time}`)!.textContent = timeText(d);
+		for (const g of groupsOf(d.row)) groups.add(g);
+	}
+	for (const g of groups) syncGroup(g);
+	if (!timed.size && clockTimer !== undefined) {
+		clearInterval(clockTimer);
+		clockTimer = undefined;
+	}
+}
+
+/** Show the call's duration in its header and start or stop its live timer per its status. */
+function syncTime(d: ToolData) {
+	d.row.querySelector(`:scope > summary .${css.time}`)!.textContent = timeText(d);
+	if (d.row.dataset.status === "started" && d.startedAt !== undefined && !replaying) {
+		timed.add(d);
+		clockTimer ??= setInterval(tickClock, 100);
+	} else timed.delete(d);
 }
 
 function renderToolBody(d: ToolData) {
@@ -224,7 +272,7 @@ function syncCountdown(d: ToolData) {
 	}
 	existing?.span.remove();
 	const span = el("span", css.countdown, text);
-	d.row.querySelector(":scope > summary")!.append(span);
+	d.row.querySelector(`:scope > summary .${css.status}`)!.prepend(span);
 	countdowns.set(d, { span, end });
 	countdownTimer ??= setInterval(tickCountdowns, 1000);
 }
@@ -297,9 +345,19 @@ function toolRow(role: Role, turn: number, e: ToolEvent, ts?: number) {
 	if (!d) {
 		const row = el("details", css.tool);
 		const summary = row.appendChild(el("summary"));
-		summary.append(el("span", css.mark), el("span", css.name, e.name), el("span", css.desc), el("span", css.summary, e.summary));
+		const main = el("span", css.main);
+		main.append(el("span", css.name, e.name), el("span", css.desc), el("span", css.summary, e.summary));
+		const status = el("span", css.status);
+		status.append(el("span", css.mark), el("span", css.stateText), el("span", css.time));
+		const lead = el("span", css.toolIcon);
+		lead.append(toolIcon(e.name));
+		const chev = el("span", css.chev);
+		chev.append(chevron());
+		summary.append(lead, main, status, chev);
+		row.dataset.tool = e.name;
 		const body = row.appendChild(el("div", css.toolBody));
-		const nd: ToolData = (d = { row, failed: false, body, name: e.name, startedAt: e.status === "started" ? ts : undefined });
+		const nd: ToolData = (d = { row, failed: false, body, name: e.name, startedAt: e.status === "started" ? (ts ?? (replaying ? undefined : Date.now())) : undefined });
+		rowData.set(row, nd);
 		row.addEventListener("toggle", () => renderToolBody(nd));
 		p.tools.set(e.id, d);
 		const pd = e.parentId ? p.tools.get(e.parentId) : undefined;
@@ -333,10 +391,15 @@ function toolRow(role: Role, turn: number, e: ToolEvent, ts?: number) {
 	if (e.description && desc.textContent !== e.description) desc.textContent = e.description;
 	if (text && sum.textContent !== text) sum.textContent = text;
 	const label = desc.textContent ? `${desc.textContent}\n${e.name} ${sum.textContent ?? ""}` : `${e.name} ${sum.textContent ?? ""}`;
-	if (sum.parentElement!.title !== label) sum.parentElement!.title = label;
+	const head = row.querySelector<HTMLElement>(":scope > summary")!;
+	if (head.title !== label) head.title = label;
 	if (e.output !== undefined) d.output = e.output;
 	d.failed = e.status === "failed";
+	// A call that just failed opens to show its error.
+	if (e.status === "failed" && row.dataset.status !== "failed" && !replaying) row.open = true;
 	setStatus(row, e.status);
+	if (e.status === "completed" || e.status === "failed") d.endedAt = ts ?? (replaying ? undefined : Date.now());
+	syncTime(d);
 	if (e.status === "completed" && !d.preview && isReadTool(e.name)) {
 		const path = inputPath(d.input);
 		if (path && imageMimeType(path)) toolPreview(d, `/read-image?token=${encodeURIComponent(token ?? "")}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ""}&path=${encodeURIComponent(path)}`, path);
@@ -668,8 +731,10 @@ function stopRunning(role: Role) {
 	for (const d of p.tools.values()) {
 		if (d.row.dataset.status !== "started") continue;
 		setStatus(d.row, "stopped");
+		d.endedAt = replaying ? undefined : Date.now();
+		syncTime(d);
 		syncCountdown(d);
-		for (const g of [d.row.closest<HTMLElement>(`.${css.toolGroup}`), d.row.closest<HTMLElement>(`.${css.toolSummary}`)]) if (g) groups.add(g);
+		for (const g of groupsOf(d.row)) groups.add(g);
 	}
 	for (const g of groups) syncGroup(g);
 	stopCustomCalls(p.custom, replaying);
@@ -798,7 +863,7 @@ function toolSummary(role: Role, turn: number, summary: string, ids: string[]) {
 	const ordered = [...t.box.children].filter((c) => items.has(c));
 	const box = el("details", css.toolSummary);
 	const head = box.appendChild(el("summary"));
-	head.append(el("span", css.mark), el("span", css.name, summary), el("span", css.count));
+	groupHead(head, el("span", css.name, summary));
 	head.title = summary;
 	const list = box.appendChild(el("div", css.toolGroupList));
 	ordered[0]!.before(enter(box));
@@ -810,7 +875,12 @@ function toolSummary(role: Role, turn: number, summary: string, ids: string[]) {
 	touched();
 }
 
-/** A group's or summary's call count and combined status (subagent calls not counted). */
+/** A group's or summary's header line: icon stack, label, call count, failed count, total duration. */
+function groupHead(head: HTMLElement, label: HTMLElement) {
+	head.append(el("span", css.stack), label, el("span", css.count), el("span", css.failN), el("span", css.gdur));
+}
+
+/** A group's or summary's call count, combined status, icons and duration (subagent calls not counted). */
 function syncGroup(box: HTMLElement) {
 	const rows = [...box.querySelectorAll<HTMLElement>(`.${css.tool}`)].filter((r) => !r.parentElement?.classList.contains(css.subtools));
 	const has = (s: string) => rows.some((r) => r.dataset.status === s);
@@ -820,7 +890,35 @@ function syncGroup(box: HTMLElement) {
 	if (box.dataset.read !== undefined) {
 		count.textContent = `${rows.length} file${rows.length === 1 ? "" : "s"}`;
 		count.parentElement!.title = rows.map((r) => r.querySelector(`:scope > summary .${css.summary}`)?.textContent ?? "").filter(Boolean).join("\n");
-	} else count.textContent = `${rows.length} call${rows.length === 1 ? "" : "s"}`;
+	} else count.textContent = `· ${rows.length} call${rows.length === 1 ? "" : "s"}`;
+	const data = rows.map((r) => rowData.get(r)).filter((x): x is ToolData => !!x);
+	const isRunning = has("started");
+	if (isRunning) box.dataset.running = "";
+	else delete box.dataset.running;
+	const failed = rows.filter((r) => r.dataset.status === "failed").length;
+	box.querySelector(`:scope > summary .${css.failN}`)!.textContent = failed && !isRunning ? `· ${failed} failed` : "";
+	let total: string | undefined;
+	if (isRunning) {
+		const starts = data.filter((d) => d.row.dataset.status === "started" && d.startedAt !== undefined).map((d) => d.startedAt!);
+		if (starts.length && !replaying) total = formatDuration(Date.now() - Math.min(...starts), true);
+	} else if (data.length && data.every((d) => d.startedAt !== undefined && d.endedAt !== undefined)) total = formatDuration(data.reduce((n, d) => n + (d.endedAt! - d.startedAt!), 0), false);
+	box.querySelector(`:scope > summary .${css.gdur}`)!.textContent = total ? `· ${total}` : "";
+	// The last few distinct tools, oldest first.
+	const names: string[] = [];
+	for (let i = rows.length - 1; i >= 0 && names.length < 3; i--) {
+		const n = rows[i]!.dataset.tool;
+		if (n && !names.includes(n)) names.push(n);
+	}
+	names.reverse();
+	const stack = box.querySelector<HTMLElement>(`:scope > summary .${css.stack}`)!;
+	if (stack.dataset.key !== names.join("\n")) {
+		stack.dataset.key = names.join("\n");
+		stack.replaceChildren(...names.map((n) => {
+			const tile = el("span", css.tile);
+			tile.append(toolIcon(n));
+			return tile;
+		}));
+	}
 	// A lone call under a summary shows its details directly, without repeating its own row.
 	const single = rows.length === 1;
 	box.classList.toggle(css.single, single);
@@ -846,7 +944,7 @@ function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 			const box = el("details", css.toolGroup);
 			box.open = true;
 			const summary = box.appendChild(el("summary"));
-			summary.append(el("span", css.mark), el("span", css.name, isReadTool(name) ? "Read" : name), el("span", css.count));
+			groupHead(summary, el("span", css.name, isReadTool(name) ? "Read" : name));
 			if (isReadTool(name)) box.dataset.read = "";
 			g.list = box.appendChild(el("div", css.toolGroupList));
 			g.first.before(box);
@@ -864,7 +962,15 @@ const STOPPED_MARK = { d: "M5.5 5.5h5v5h-5z", solid: true };
 
 /** Set a tool row's or group's status and its check, cross, stopped or spinner mark. */
 function setStatus(row: HTMLElement, status: string) {
+	// Same status again (a progress update): keep the mark, so its spinner or draw-in doesn't restart.
+	if (row.dataset.status === status) return;
 	row.dataset.status = status;
+	if (row.classList.contains(css.toolGroup) || row.classList.contains(css.toolSummary)) return;
+	if (row.classList.contains(css.tool)) {
+		row.querySelector(`:scope > summary .${css.mark}`)!.replaceChildren(status === "failed" ? statusDot("fail", replaying) : status === "completed" ? statusDot("check", replaying) : status === "stopped" ? icon(STOPPED_MARK) : spinner());
+		row.querySelector(`:scope > summary .${css.stateText}`)!.textContent = status === "failed" ? "Failed" : status === "stopped" ? "Stopped" : "";
+		return;
+	}
 	row.querySelector(`:scope > summary .${css.mark}, :scope > .${css.mark}`)!.replaceChildren(status === "failed" ? icon("cross") : status === "completed" ? icon("check") : status === "stopped" ? icon(STOPPED_MARK) : spinner());
 }
 
