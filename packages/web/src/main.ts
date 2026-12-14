@@ -7,7 +7,7 @@ import "./global.css";
 // Names the app and configures the connection before any module reads a storage key or the session.
 import "./pageContext.ts";
 import { trackKeyboard } from "./keyboard.ts";
-import { guardPageDrops } from "./attachments.ts";
+import { guardPageDrops, setMaxUploadMB } from "./attachments.ts";
 import { flash } from "./flash.ts";
 import { detachBtw, renderBtw, restoreBtw } from "./btw.ts";
 import type { BtwEvent } from "@get-ouroboros/ouroboros-protocol";
@@ -156,6 +156,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			break;
 		case "settings": {
 			renderSettings(m);
+			if (m.settings.maxUploadMB !== undefined) setMaxUploadMB(m.settings.maxUploadMB);
 			break;
 		}
 		case "ntfyTested":

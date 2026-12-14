@@ -45,7 +45,17 @@ interface Item {
 }
 
 const IMAGE_MB = MAX_IMAGE_BYTES / 1024 / 1024;
-const FILE_MB = MAX_FILE_BYTES / 1024 / 1024;
+const mb = (bytes: number) => bytes / 1024 / 1024;
+
+/** The largest non-image file, from the "Max upload size" setting (until the server sends it, the default). */
+let maxFileBytes = MAX_FILE_BYTES;
+const limitListeners = new Set<() => void>();
+
+/** Applies the server's current limit to the picker hint and to later size checks. */
+export function setMaxUploadMB(megabytes: number) {
+	maxFileBytes = megabytes * 1024 * 1024;
+	for (const fn of limitListeners) fn();
+}
 
 /** Where the server serves a replayed image it sent by reference instead of inline. The ref is a content hash, so the
  *  URL names no session: one cached copy serves every session (and fork) showing the image. */
@@ -80,7 +90,11 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 	picker.hidden = true;
 	const attach = el("button", `${ui.ghost} ${ui.round} ${s.attach}`);
 	attach.type = "button";
-	attach.title = `Attach files: images up to ${IMAGE_MB} MB, other files up to ${FILE_MB} MB each. You can also paste them or drop them anywhere on the chat.`;
+	const setTitle = () => {
+		attach.title = `Attach files: images up to ${IMAGE_MB} MB, other files up to ${mb(maxFileBytes)} MB each. You can also paste them or drop them anywhere on the chat.`;
+	};
+	setTitle();
+	limitListeners.add(setTitle);
 	attach.setAttribute("aria-label", "Attach files");
 	attach.append(icon("clip"));
 	bar.insertBefore(attach, before);
@@ -103,8 +117,8 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 		for (const file of files) {
 			const image = isImage(file);
 			const name = file.name || (image ? "Pasted image" : "Pasted file");
-			const [maxBytes, max, kind] = image ? [MAX_IMAGE_BYTES, MAX_IMAGES, "images"] : [MAX_FILE_BYTES, MAX_FILES, "files"];
-			if (file.size > maxBytes) errors.push(`${name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; ${kind} can be up to ${maxBytes / 1024 / 1024} MB.`);
+			const [maxBytes, max, kind] = image ? [MAX_IMAGE_BYTES, MAX_IMAGES, "images"] : [maxFileBytes, MAX_FILES, "files"];
+			if (file.size > maxBytes) errors.push(`${name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; ${kind} can be up to ${mb(maxBytes)} MB.`);
 			else if (items.filter((i) => i.image === image).length >= max) errors.push(`At most ${max} ${kind} per message.`);
 			else {
 				let node: HTMLElement, url: string | undefined, data: Item["data"];

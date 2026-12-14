@@ -1,6 +1,7 @@
 // Settings page: keep-awake and update-check options that apply to every session and launch (saved in ~/.ouroboros/settings.json).
 
 import { appName, send } from "@get-ouroboros/ouroboros-client";
+import { MAX_UPLOAD_MB } from "@get-ouroboros/ouroboros-protocol";
 import type { GlobalSettings, NtfyTestedMessage, SettingsMessage } from "@get-ouroboros/ouroboros-protocol";
 import { $, el, icon, ui } from "./dom.ts";
 import s from "./settings.module.css";
@@ -75,7 +76,7 @@ export function initSettings(opts: SettingsHooks) {
 	const updates = updateSection();
 	settingsOnly.push(updates.appendChild(checkboxRow(CHECK_UPDATES)));
 	inner.append(updates);
-	settingsOnly.push(inner.appendChild(sessionsSection()), inner.appendChild(phoneSection()), statusLine, noticeLine);
+	settingsOnly.push(inner.appendChild(sessionsSection()), inner.appendChild(attachmentsSection()), inner.appendChild(phoneSection()), statusLine, noticeLine);
 	for (const node of settingsOnly) node.hidden = true;
 	// On the document, not the page: a click on text (or, in Safari, on a button) leaves focus on the body.
 	document.addEventListener("keydown", (e) => {
@@ -149,51 +150,87 @@ function textField(key: NtfyKey, label: string, type: "url" | "secret", placehol
 	return { wrap, input };
 }
 
-let cleanupInput: HTMLInputElement;
-let cleanupError: HTMLParagraphElement;
-let savedCleanup = "";
-
-/** Saves the days field if it changed; the server's rejection (an invalid number) comes back with the "cleanup-days" id. */
-function saveCleanup() {
-	const text = cleanupInput.value.trim();
-	cleanupError.hidden = true;
-	if (text === savedCleanup) return;
-	send({ type: "setSettings", settings: { cleanupPeriodDays: text === "" ? NaN : Number(text) }, id: "cleanup-days" });
+type NumberKey = "cleanupPeriodDays" | "maxUploadMB";
+interface NumberHandle {
+	key: NumberKey;
+	/** The id the server's rejection comes back with. */
+	requestId: string;
+	input: HTMLInputElement;
+	error: HTMLParagraphElement;
+	/** The value the server last sent, to tell whether the field has unsaved changes. */
+	saved: string;
+	save: () => void;
 }
+const numberHandles: NumberHandle[] = [];
 
-/** A rejected "keep sessions" value: shown under the field, since the header's flash line is easy to miss from here. */
-function showCleanupRejected(message: string) {
-	if (!cleanupError) return;
-	cleanupError.textContent = message;
-	cleanupError.hidden = false;
+/** A titled section with one number field that saves `key` with setSettings when committed (change or Enter). The
+ *  server's rejection (an invalid number) comes back with `requestId` and is shown under the field, since the header's
+ *  flash line is easy to miss from here. */
+function numberSection(o: { key: NumberKey; requestId: string; sectionId: string; heading: string; label: string; min: number; max: number; hint: string }): HTMLElement {
+	const section = el("section", s.section);
+	section.setAttribute("aria-labelledby", o.sectionId);
+	const h = el("h3", s.sectionTitle, o.heading);
+	h.id = o.sectionId;
+	const wrap = el("div", s.field);
+	const input = el("input", s.input);
+	input.type = "number";
+	input.min = String(o.min);
+	input.max = String(o.max);
+	input.step = "1";
+	input.id = `settings-${o.key}`;
+	const lab = el("label", s.fieldLabel, o.label);
+	lab.htmlFor = input.id;
+	const error = el("p", `${s.testResult} ${s.bad}`);
+	error.setAttribute("role", "alert");
+	error.hidden = true;
+	const handle: NumberHandle = {
+		key: o.key,
+		requestId: o.requestId,
+		input,
+		error,
+		saved: "",
+		save() {
+			const text = input.value.trim();
+			error.hidden = true;
+			if (text === handle.saved) return;
+			send({ type: "setSettings", settings: { [o.key]: text === "" ? NaN : Number(text) }, id: o.requestId });
+		},
+	};
+	input.addEventListener("change", handle.save);
+	input.addEventListener("keydown", (e) => {
+		if (e.key === "Enter") handle.save();
+	});
+	numberHandles.push(handle);
+	wrap.append(lab, input, error);
+	section.append(h, wrap, el("p", s.hint, o.hint));
+	return section;
 }
 
 /** "Saved sessions": how long ouroboros (and Claude Code's transcripts) keep old sessions. */
-function sessionsSection(): HTMLElement {
-	const section = el("section", s.section);
-	section.setAttribute("aria-labelledby", "settings-sessions");
-	const h = el("h3", s.sectionTitle, "Saved sessions");
-	h.id = "settings-sessions";
-	const wrap = el("div", s.field);
-	cleanupInput = el("input", s.input);
-	cleanupInput.type = "number";
-	cleanupInput.min = "1";
-	cleanupInput.max = "36500";
-	cleanupInput.step = "1";
-	cleanupInput.id = "settings-cleanupPeriodDays";
-	const lab = el("label", s.fieldLabel, "Keep sessions for (days)");
-	lab.htmlFor = cleanupInput.id;
-	cleanupInput.addEventListener("change", saveCleanup);
-	cleanupInput.addEventListener("keydown", (e) => {
-		if (e.key === "Enter") saveCleanup();
+const sessionsSection = () =>
+	numberSection({
+		key: "cleanupPeriodDays",
+		requestId: "cleanup-days",
+		sectionId: "settings-sessions",
+		heading: "Saved sessions",
+		label: "Keep sessions for (days)",
+		min: 1,
+		max: 36500,
+		hint: `Saved sessions older than this are deleted when ${appName()} starts, and Claude Code keeps its transcripts (needed to resume a session) at least this long.`,
 	});
-	cleanupError = el("p", `${s.testResult} ${s.bad}`);
-	cleanupError.setAttribute("role", "alert");
-	cleanupError.hidden = true;
-	wrap.append(lab, cleanupInput, cleanupError);
-	section.append(h, wrap, el("p", s.hint, `Saved sessions older than this are deleted when ${appName()} starts, and Claude Code keeps its transcripts (needed to resume a session) at least this long.`));
-	return section;
-}
+
+/** "Attachments": the largest file that can be attached to a message. */
+const attachmentsSection = () =>
+	numberSection({
+		key: "maxUploadMB",
+		requestId: "max-upload",
+		sectionId: "settings-attachments",
+		heading: "Attachments",
+		label: "Max upload size (MB)",
+		min: 1,
+		max: MAX_UPLOAD_MB,
+		hint: "Largest file you can attach to a message. Images are limited to 5 MB by the models.",
+	});
 
 /** "Phone notifications": publish finished-work and needs-you events to an ntfy topic. */
 function phoneSection(): HTMLElement {
@@ -254,12 +291,16 @@ export function showNtfyTested(m: NtfyTestedMessage) {
 	testResult.classList.toggle(s.bad!, !!m.error);
 }
 
-/** Shows a rejected setting (by its request id: "ntfy-*" or "cleanup-days") next to its field on the settings page.
+/** Shows a rejected setting (by its request id: "ntfy-*" or a number field's) next to its field on the settings page.
  *  Returns whether the id was one of this page's. */
 export function handleSettingsRejected(id: string | undefined, message: string): boolean {
 	if (id?.startsWith("ntfy-")) showNtfyTested({ type: "ntfyTested", error: message });
-	else if (id === "cleanup-days") showCleanupRejected(message);
-	else return false;
+	else {
+		const handle = numberHandles.find((n) => n.requestId === id);
+		if (!handle) return false;
+		handle.error.textContent = message;
+		handle.error.hidden = false;
+	}
 	return true;
 }
 
@@ -297,7 +338,7 @@ function show() {
 function hide(reason: "close" | "popstate" | "navigate") {
 	if (!page || page.hidden) return;
 	saveNtfy();
-	saveCleanup();
+	for (const n of numberHandles) n.save();
 	const hadFocus = page.contains(document.activeElement) || document.activeElement === document.body;
 	page.hidden = true;
 	delete document.body.dataset.view;
@@ -333,9 +374,11 @@ export function renderSettings(m: SettingsMessage) {
 		savedNtfy[key] = settings[key] ?? "";
 		if (document.activeElement !== input) input.value = savedNtfy[key];
 	}
-	savedCleanup = settings.cleanupPeriodDays === undefined ? "" : String(settings.cleanupPeriodDays);
-	if (document.activeElement !== cleanupInput) cleanupInput.value = savedCleanup;
-	cleanupError.hidden = true;
+	for (const n of numberHandles) {
+		n.saved = settings[n.key] === undefined ? "" : String(settings[n.key]);
+		if (document.activeElement !== n.input) n.input.value = n.saved;
+		n.error.hidden = true;
+	}
 	boxes.allowDisplaySleep.disabled = !settings.preventSleep;
 	boxes.allowClosedDisplaySleep.disabled = !settings.preventSleep;
 	statusLine.textContent = !status
