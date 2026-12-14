@@ -39,6 +39,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/exit", hint: "Close this chat" },
 	// No arg flag: picking /close leaves no space, so Enter closes this chat's folder; a typed space offers the others.
 	{ name: "/close", hint: "Close this chat's folder and its chats; /close <folder> closes another open folder", complete: (_r, _t, raw) => closeFolderChoices(raw), available: hasWorkspace },
+	{ name: "/continue", hint: "Pick up this agent's stopped or cut-off turn where it left off" },
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh), path: true, available: hasWorkspace },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true, available: (role) => !store.state?.roles[role]?.sideChatOff },
@@ -166,8 +167,6 @@ export interface Pane {
 	picker: HTMLButtonElement;
 	pickerPop: HTMLElement;
 	continueLoop: HTMLButtonElement;
-	/** Picks up this agent's interrupted chat turn (RoleState.canContinue). */
-	continueTurn: HTMLButtonElement;
 	/** Simplifier only: stop the review now and pass what it wrote so far to the builder. */
 	handOver: HTMLButtonElement;
 	/** Plan usage and its trajectory, in the pane header. */
@@ -235,7 +234,6 @@ const paneHtml = () => `
 		<span data-q="usage" hidden></span>
 		<span class="${ui.spacer}"></span>
 		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
-		<button class="${ui.ghost}" data-q="continueTurn" hidden title="Pick up the interrupted turn where it left off">Continue</button>
 		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
 	</div>
 	<div class="${s.logWrap}">
@@ -389,7 +387,6 @@ function createPane(role: Role) {
 			picker: q("picker"),
 			pickerPop: q("pickerPop"),
 			continueLoop: q("continueLoop"),
-			continueTurn: q("continueTurn"),
 			handOver: q("handOver"),
 			usage: q("usage"),
 			research: q("research"),
@@ -431,7 +428,6 @@ function createPane(role: Role) {
 		stopTurn.append(icon("stop"));
 		stopTurn.addEventListener("click", () => send({ type: "stop" }));
 		p.handOver.addEventListener("click", () => send({ type: "handOver" }));
-		p.continueTurn.addEventListener("click", () => send({ type: "continueTurn", role: p.role }));
 		// A floating button back to the bottom, shown once the user is more than a screenful above it.
 		const toBottom = q<HTMLButtonElement>("toBottom");
 		toBottom.append(icon({ d: "M8 3v9.5M3.5 8.5L8 13l4.5-4.5" }));
@@ -550,6 +546,18 @@ function createPane(role: Role) {
 				if (newCmd[1] === "new") return newSessionHere(prompt, loop);
 				dropPendingDraft();
 				return send({ type: "forkSession", ...(prompt && { prompt, loop }) });
+			}
+			// "/continue": pick up this agent's chat turn that was stopped or cut off (RoleState.canContinue). In the
+			// primary, a stopped loop is picked up with Continue loop instead.
+			if (/^\/continue(\s|$)/.test(text)) {
+				if (text !== "/continue") return flash("Usage: /continue");
+				const r = store.state?.roles[role];
+				if (role === primaryRole() && hasLoop() && store.state?.canContinueLoop) return flash("Press Continue loop to pick up the stopped loop.");
+				if (!r?.canContinue) return flash("There is no stopped turn to continue.");
+				if (!isOnline()) return;
+				if (r.turn != null || store.state?.loop) return flash("Wait for the current turn to finish.");
+				p.input.value = "";
+				return send({ type: "continueTurn", role });
 			}
 			// "/open <folder>": a new session in a folder relative to this one's, inside the workspace root. Without a
 			// root the command is not offered, and the text goes as a message like any other.
@@ -1306,12 +1314,6 @@ export function renderPanes(live = true) {
 	for (const p of shownPanes()) {
 		p.handOver.hidden = p === b || noLoop || !state.canHandOver;
 		p.handOver.disabled = !online;
-	}
-	// Continue: the agent's chat turn was stopped or cut off. The primary shows just Continue loop when both apply.
-	for (const p of shownPanes()) {
-		const r = state.roles[p.role];
-		p.continueTurn.hidden = !r?.canContinue || (p === b && !b.continueLoop.hidden);
-		p.continueTurn.disabled = !online || r?.turn != null || inLoop;
 	}
 	// Note where a finishing agent's snake was, so the next agent's can slither over from it.
 	for (const p of shownPanes()) if (!p.busy.hidden && state.roles[p.role]?.turn == null) noteSnake(p.role);
