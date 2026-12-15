@@ -15,9 +15,28 @@ class Elem {
 	type = "";
 	attached = false;
 	own = "";
+	/** Parsing markup is faked: any assigned HTML becomes one svg child. */
+	set innerHTML(_v: string) {
+		this.children = [];
+		this.append(new Elem("svg"));
+	}
+	get firstElementChild(): Elem | null {
+		return this.children[0] ?? null;
+	}
+	get firstChild(): Elem | null {
+		return this.children[0] ?? null;
+	}
+	cloneNode(): Elem {
+		const c = new Elem(this.tag);
+		c.attrs = { ...this.attrs };
+		c.dataset = { ...this.dataset };
+		c.className = this.className;
+		for (const k of this.children) c.append(k.cloneNode());
+		return c;
+	}
 	constructor(public tag: string) {}
 	get classList() {
-		return { add: (c: string) => (this.className = `${this.className} ${c}`.trim()) };
+		return { add: (c: string) => (this.className = `${this.className} ${c}`.trim()), contains: (c: string) => this.className.split(" ").includes(c) };
 	}
 	get isConnected(): boolean {
 		return this.attached || (this.parent?.isConnected ?? false);
@@ -155,8 +174,51 @@ describe("background task strip and chat cards", () => {
 		expect(stopBtn(card)).toBeNull();
 		expect(card.dataset.status).toBe("completed");
 		expect((card as unknown as { open?: boolean }).open).toBeUndefined();
-		expect(card.querySelector(".time")!.textContent).toBe("Completed · 5s");
+		expect(card.querySelector(".time")!.textContent).toBe("5s");
+		expect(card.querySelector(".stateText")!.textContent).toBe("");
+		expect((card.querySelector(".mark")!.children[0] as Elem).dataset.dot).toBe("check");
+		expect(card.querySelector(".chev")!.children).toHaveLength(1);
+		expect(card.querySelector(".name")!.textContent).toBe("Shell");
 		expect(card.textContent).toContain("done");
+	});
+
+	test("a running row shows a spinner mark, its command's first line and a chevron", () => {
+		const p = mk();
+		const { place } = placer(p);
+		taskEvent(p, task({ command: "echo one\necho two" }), place);
+		const row = stripOf(p).querySelector(".task")!;
+		expect(row.querySelector(".cmd")!.textContent).toBe("echo one");
+		expect(row.querySelector(".mark")!.children).toHaveLength(1);
+		expect((row.querySelector(".mark")!.children[0] as Elem).dataset.dot).toBeUndefined();
+		expect(row.querySelector(".chev")!.children).toHaveLength(1);
+	});
+
+	test("a description that is the command is not repeated as the command line, nor in the header's tooltip", () => {
+		const p = mk();
+		const { place } = placer(p);
+		taskEvent(p, task({ description: "sleep 5", command: "sleep 5\n" }), place);
+		const row = stripOf(p).querySelector(".task")!;
+		expect(row.querySelector(".cmd")!.textContent).toBe("");
+		expect(row.children[0]!.title).toBe("sleep 5");
+		expect(row.title).toBe("");
+	});
+
+	test("a failed task shows the fail dot and Failed", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task({ status: "failed", endedAt: 3000 }), place);
+		const card = placed[0]!;
+		expect((card.querySelector(".mark")!.children[0] as Elem).dataset.dot).toBe("fail");
+		expect(card.querySelector(".stateText")!.textContent).toBe("Failed");
+		expect(card.querySelector(".time")!.textContent).toBe("2s");
+	});
+
+	test("a completed task with no known duration says Completed", () => {
+		const p = mk();
+		const { placed, place } = placer(p);
+		taskEvent(p, task({ status: "completed", startedAt: undefined }), place);
+		expect(placed[0]!.querySelector(".stateText")!.textContent).toBe("Completed");
+		expect(placed[0]!.querySelector(".time")!.textContent).toBe("");
 	});
 
 	test("command and output blocks have Copy buttons that copy the raw text", async () => {
@@ -228,7 +290,8 @@ describe("background task strip and chat cards", () => {
 		endTasks(p, place, false);
 		expect(placed).toHaveLength(1);
 		expect(placed[0]!.dataset.status).toBe("stopped");
-		expect(placed[0]!.querySelector(".time")!.textContent).toMatch(/^Stopped · /);
+		expect(placed[0]!.querySelector(".stateText")!.textContent).toBe("Stopped");
+		expect(placed[0]!.querySelector(".time")!.textContent).toMatch(/^\d/);
 		expect(stripOf(p).hidden).toBe(true);
 		expect(stripOf(p).querySelector(".task")).toBeNull();
 	});
@@ -239,7 +302,8 @@ describe("background task strip and chat cards", () => {
 		taskEvent(p, task(), place);
 		endTasks(p, place, true);
 		expect(placed).toHaveLength(1);
-		expect(placed[0]!.querySelector(".time")!.textContent).toBe("Stopped");
+		expect(placed[0]!.querySelector(".stateText")!.textContent).toBe("Stopped");
+		expect(placed[0]!.querySelector(".time")!.textContent).toBe("");
 	});
 
 	test("removeTask removes the strip row and the chat card", () => {

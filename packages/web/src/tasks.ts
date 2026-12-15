@@ -1,6 +1,7 @@
 // Background tasks (backgrounded shell commands, Monitors, workflows, ...): a strip above each pane's composer lists
-// the running ones with their description and elapsed time and a stop button. A task that ends leaves the strip and
-// goes into the chat as a collapsed card with its status and output (see finishTask).
+// the running ones, each as a collapsed card made like a tool call's (kind icon, name, description, command, status
+// mark and elapsed time, a quiet Stop button, chevron). A task that ends leaves the strip and goes into the chat as
+// the same kind of card with its status and output (see finishTask).
 // Subagents are not listed here: they are always in the sessions sidebar (see transcript.ts), and the stop controls
 // of their windows' title bars are made here.
 
@@ -8,6 +9,7 @@ import { send } from "@get-ouroboros/ouroboros-client";
 import { type BackgroundTask, countdownText, type Role, type Wakeup } from "@get-ouroboros/ouroboros-protocol";
 import { copyButton, el } from "./dom.ts";
 import css from "./tasks.module.css";
+import { chevron, statusMark, toolIcon } from "./toolIcons.ts";
 
 /** What tasks.ts needs of a pane (the real Pane has these). */
 type TaskPane = { role: Role; busy: HTMLElement; log: HTMLElement };
@@ -28,6 +30,9 @@ let ticker: ReturnType<typeof setInterval> | undefined;
 const KIND: Record<string, string> = { local_bash: "Shell", local_agent: "Agent", monitor: "Monitor", local_workflow: "Workflow", mcp_task: "MCP" };
 const kindLabel = (k?: string) => (k ? (KIND[k] ?? k.replace(/^local_/, "").replace(/_/g, " ")) : "Task");
 
+/** The tool name whose glyph stands for each task kind. */
+const KIND_ICON: Record<string, string> = { local_bash: "Bash", local_agent: "Agent", monitor: "Monitor", local_workflow: "Workflow", mcp_task: "mcp__" };
+
 function strip(p: TaskPane): Strip {
 	let s = strips.get(p.role);
 	if (s && s.root.isConnected) return s;
@@ -37,7 +42,7 @@ function strip(p: TaskPane): Strip {
 	root.hidden = true;
 	const head = root.appendChild(el("div", css.head));
 	const count = head.appendChild(el("span"));
-	const list = root.appendChild(el("div"));
+	const list = root.appendChild(el("div", css.list));
 	p.busy.before(root);
 	s = { root, list, count, tasks: new Map(), rows: new Map() };
 	strips.set(p.role, s);
@@ -223,7 +228,11 @@ function render(s: Strip) {
 function buildRow(onStop?: () => void): HTMLDetailsElement {
 	const row = el("details", css.task);
 	const sum = row.appendChild(el("summary"));
-	sum.append(el("span", css.dot), el("span", css.kind), el("span", css.desc), el("span", css.time));
+	const main = el("span", css.main);
+	main.append(el("span", css.name), el("span", css.desc), el("span", css.cmd));
+	const status = el("span", css.status);
+	status.append(el("span", css.mark), el("span", css.stateText), el("span", css.time));
+	sum.append(el("span", css.toolIcon), main, status);
 	if (onStop) {
 		const stop = sum.appendChild(el("button", css.stop, "Stop"));
 		stop.type = "button";
@@ -233,6 +242,8 @@ function buildRow(onStop?: () => void): HTMLDetailsElement {
 			onStop();
 		});
 	}
+	const chev = sum.appendChild(el("span", css.chev));
+	chev.append(chevron());
 	row.append(el("div", css.body));
 	return row;
 }
@@ -246,15 +257,25 @@ function copyable(cls: string, text: string, label: string): HTMLElement {
 
 /** Shows the task's state in a row made by buildRow. */
 function fillRow(row: HTMLDetailsElement, t: BackgroundTask) {
+	const changed = row.dataset.status !== t.status;
 	row.dataset.status = t.status;
 	const q = (c: string) => row.querySelector<HTMLElement>(`.${c}`)!;
-	q(css.dot).title = t.status;
 	const ref = t.ref ? t.ref.slice(t.ref.lastIndexOf("/") + 1) : undefined;
-	q(css.kind).textContent = [kindLabel(t.kind), t.subagentType, ref].filter(Boolean).join(" · ");
-	q(css.kind).title = t.ref ?? "";
+	// The command's first line, unless the description already is the command (some backends describe a shell task by it).
+	const first = t.command && t.description?.trim() !== t.command.trim() ? t.command.trim().split("\n", 1)[0]! : "";
+	// The header (not the whole card, whose body has its own text) names the task; the command only when it adds to the description.
+	(row.firstElementChild as HTMLElement).title = [t.description, first && t.command].filter(Boolean).join("\n");
+	if (!q(css.toolIcon).firstChild) q(css.toolIcon).replaceChildren(toolIcon(KIND_ICON[t.kind ?? ""] ?? ""));
+	q(css.name).textContent = [kindLabel(t.kind), t.subagentType, ref].filter(Boolean).join(" · ");
+	q(css.name).title = t.ref ?? "";
 	q(css.desc).textContent = t.description || t.id;
 	q(css.desc).title = t.description;
-	q(css.time).textContent = elapsed(t);
+	q(css.cmd).textContent = first;
+	// Same status again (a progress update): keep the mark, so its spinner doesn't restart.
+	if (changed) q(css.mark).replaceChildren(statusMark(t.status, true));
+	const time = duration(t);
+	q(css.stateText).textContent = t.status === "failed" ? "Failed" : t.status === "stopped" ? "Stopped" : t.status === "completed" && !time ? "Completed" : "";
+	q(css.time).textContent = time;
 	const stop = row.querySelector<HTMLButtonElement>(`.${css.stop}`);
 	stop?.setAttribute("aria-label", `Stop ${t.description || "task"}`);
 	const body = q(css.body);
@@ -290,13 +311,13 @@ function renderRow(role: Role, s: Strip, id: string) {
 
 const statusText = (t: BackgroundTask) => (t.status === "completed" ? "Completed" : t.status === "failed" ? "Failed" : "Stopped");
 
-function elapsed(t: BackgroundTask): string {
-	if (!t.startedAt) return t.status === "running" ? "" : statusText(t);
-	if (t.status !== "running" && !t.endedAt) return statusText(t);
+/** The task's running or total time ("2s", "10m 12s"), or "" while it is not known (a replayed end). */
+function duration(t: BackgroundTask): string {
+	if (!t.startedAt) return "";
+	if (t.status !== "running" && !t.endedAt) return "";
 	const ms = (t.endedAt ?? Date.now()) - t.startedAt;
 	const sec = Math.max(0, Math.round(ms / 1000));
-	const text = sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
-	return t.status === "running" ? text : `${statusText(t)} · ${text}`;
+	return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
 }
 
 /** A role's pending-wakeup row (a ScheduleWakeup of the agent): a countdown, the reason and a cancel button. */
@@ -361,7 +382,7 @@ function syncTicker() {
 				for (const [id, t] of s.tasks)
 					if (t.status === "running") {
 						const time = s.rows.get(id)?.querySelector<HTMLElement>(`.${css.time}`);
-						if (time) time.textContent = elapsed(t);
+						if (time) time.textContent = duration(t);
 					}
 		}, 1000);
 	else if (!live && ticker) {
