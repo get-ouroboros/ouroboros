@@ -12,6 +12,8 @@
 .open { flex: none; text-align: left; }
 .sub { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; }
 .row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); cursor: pointer; }
+/* A row after button rows (the Updates section's Restart), whose border-top separator would otherwise touch them. */
+.spaced { margin-top: 10px; }
 .row input { margin-top: 3px; flex: none; accent-color: var(--clay); }
 .row input:disabled + span { opacity: 0.55; }
 .label { font-weight: 500; }

@@ -74,7 +74,9 @@ export function initSettings(opts: SettingsHooks) {
 	noticeLine = inner.appendChild(el("p", s.notice));
 	noticeLine.setAttribute("role", "status");
 	const updates = updateSection();
-	settingsOnly.push(updates.appendChild(checkboxRow(CHECK_UPDATES)));
+	const checkUpdates = checkboxRow(CHECK_UPDATES);
+	checkUpdates.classList.add(s.spaced!);
+	settingsOnly.push(updates.appendChild(checkUpdates));
 	inner.append(updates);
 	settingsOnly.push(inner.appendChild(sessionsSection()), inner.appendChild(attachmentsSection()), inner.appendChild(phoneSection()), statusLine, noticeLine);
 	for (const node of settingsOnly) node.hidden = true;
