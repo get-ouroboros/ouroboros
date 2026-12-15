@@ -141,11 +141,16 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 	const boot = crypto.randomUUID();
 	// Set at startup or later by enableRemote.
 	let remoteHost = remote && checkRemoteHost(remote.hostname);
-	// Whether the proxy is serving remoteHost: pages then get { type: "remote", url } (on connect and on change).
-	let remoteLive = remoteHost !== undefined;
+	// "live" while the proxy serves remoteHost (pages get { type: "remote", url }), "stopped" once it exited on its own
+	// rather than through disable (pages get { type: "remote", stopped: true }); both are sent on connect and on change.
+	let remoteState: "off" | "live" | "stopped" = remoteHost !== undefined ? "live" : "off";
 	const remoteAuthority = (p: number) => (remoteHost === undefined ? undefined : p === 443 ? remoteHost : `${remoteHost}:${p}`);
 	const remoteUrl = () => (remoteHost !== undefined ? `https://${remoteAuthority(port())}/?token=${token}` : undefined);
-	const remoteMsg = () => JSON.stringify({ type: "remote", ...(remoteLive && { url: remoteUrl() }) });
+	const remoteMsg = () => JSON.stringify({ type: "remote", ...(remoteState === "live" ? { url: remoteUrl() } : remoteState === "stopped" && { stopped: true }) });
+	const setRemoteState = (next: typeof remoteState) => {
+		remoteState = next;
+		publish(GLOBAL_TOPIC, remoteMsg());
+	};
 	const onEnableRemote = remoteControl
 		? async () => {
 				await remoteControl.enable(port());
@@ -155,6 +160,8 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 	const onDisableRemote = remoteControl
 		? async () => {
 				await remoteControl.disable();
+				// After an unexpected exit there was no proxy left to stop, so disable() emitted nothing: clear the stopped state here.
+				if (remoteState === "stopped") setRemoteState("off");
 			}
 		: hosted ? undefined : givenDisableRemote;
 	const sessions = given ?? new SessionManager();
@@ -242,7 +249,7 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 	/** The page's address for a session in a notification: only while `tailscale serve` serves it (a dead link would
 	 *  only leak the token). */
 	const clickUrl = (id?: string) => {
-		const u = remoteLive ? remoteUrl() : undefined;
+		const u = remoteState === "live" ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
 	const handleCtx: HandleContext = { sessions, topics, exts, settingsOf, clickUrl, appName: appName ?? "Ouroboros", feedbackOf, onMessage, onEnableRemote, onDisableRemote, requestRestart: restarter.requestRestart, installUpdate: restarter.installUpdate, checkUpdate: restarter.checkUpdate };
@@ -319,8 +326,7 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 		remoteControl?.subscribe((e) => {
 			if (e.type === "starting") remoteHost = checkRemoteHost(e.hostname);
 			else {
-				remoteLive = e.live && remoteHost !== undefined;
-				publish(GLOBAL_TOPIC, remoteMsg());
+				setRemoteState(e.live ? (remoteHost !== undefined ? "live" : "off") : e.unexpected ? "stopped" : "off");
 			}
 		}),
 		feedback?.subscribe(() => {
@@ -380,7 +386,7 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 			if (fm) client.send(fm);
 			topics.subscribe(client, feedbackTopic(feedbackFor && principal !== undefined ? principal : undefined));
 		}
-		if (remoteLive) client.send(remoteMsg());
+		if (remoteState !== "off") client.send(remoteMsg());
 		if (updater) send({ type: "update", status: updater.get() });
 		for (const x of exts) x.onConnect?.(extClientOf(client, state, sessions, topics));
 		onConnect?.(send, { sessionId: id, session, ...(principal !== undefined && { principal }) });
@@ -534,8 +540,7 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 			remoteHost = checkRemoteHost(hostname);
 		},
 		setRemoteLive(live) {
-			remoteLive = live && remoteHost !== undefined;
-			publish(GLOBAL_TOPIC, remoteMsg());
+			setRemoteState(live && remoteHost !== undefined ? "live" : "off");
 		},
 	};
 }

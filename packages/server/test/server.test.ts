@@ -789,6 +789,47 @@ test("remoteControl: enableRemote/disableRemote drive it, pages follow its event
 	}
 });
 
+test("remoteControl: an unexpected exit shows pages a stopped state until it is enabled again", async () => {
+	let exit!: () => void;
+	const tailnet: Tailnet = {
+		hostname: "mac.example.ts.net",
+		serve: async () => ({ stop: () => exit(), exited: new Promise<number>((r) => (exit = () => r(1))) }),
+	};
+	const rc = new RemoteControl({ find: async () => tailnet });
+	const srv = startServer({ session, port: 0, token: "secret", remoteControl: rc });
+	try {
+		const { sock, msgs, waitFor } = await connect(srv);
+		sock.send(JSON.stringify({ type: "enableRemote", id: "e1" }));
+		await waitFor((m) => m.type === "remoteEnabled" && m.id === "e1");
+		await waitFor((m) => m.type === "remote" && m.url !== undefined);
+		exit();
+		expect(await waitFor((m) => m.type === "remote" && m.stopped === true)).toEqual({ type: "remote", stopped: true });
+		const late = await connect(srv);
+		expect(await late.waitFor((m) => m.type === "remote")).toEqual({ type: "remote", stopped: true });
+		late.sock.close();
+		const since = (n: number) => (m: any) => msgs.indexOf(m) >= n;
+		let n = msgs.length;
+		sock.send(JSON.stringify({ type: "enableRemote", id: "e2" }));
+		expect(await waitFor((m) => since(n)(m) && m.type === "remote")).toEqual({ type: "remote", url: srv.remoteUrl });
+		// /rc off after another unexpected exit clears the stopped state, though there was no proxy left to stop.
+		n = msgs.length;
+		exit();
+		await waitFor((m) => since(n)(m) && m.type === "remote" && m.stopped === true);
+		n = msgs.length;
+		sock.send(JSON.stringify({ type: "disableRemote", id: "d1" }));
+		expect((await waitFor((m) => m.type === "remoteDisabled" && m.id === "d1")).error).toBeUndefined();
+		expect(await waitFor((m) => since(n)(m) && m.type === "remote")).toEqual({ type: "remote" });
+		const after = await connect(srv);
+		await Bun.sleep(50);
+		expect(after.msgs.some((m) => m.type === "remote")).toBe(false);
+		after.sock.close();
+		sock.close();
+	} finally {
+		srv.stop();
+		await rc.stop();
+	}
+});
+
 test("setRemoteLive: pages get the remote URL on connect and when it changes", async () => {
 	const later = startServer({ session, port: 0, token: "secret", webDir });
 	const sock = new WebSocket(`ws://${later.host}:${later.port}/ws?token=secret`, { headers: { Origin: `http://${later.host}:${later.port}` } } as unknown as string[]);

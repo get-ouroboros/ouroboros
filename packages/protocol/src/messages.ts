@@ -47,8 +47,10 @@ export type ServerMessage =
 	 *  `version` changes; boot is the process's id. `available`: whether to offer /restart now (an older server omits it:
 	 *  treat as true). `version`: the downloaded update a restart switches to. */
 	| { type: "restartable"; boot: string; available?: boolean; version?: string }
-	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. */
-	| { type: "remote"; url?: string }
+	/** Remote control state: url while `tailscale serve` serves the page, absent once it stops. `stopped` is set (url
+	 *  absent) when the proxy exited without being asked to, so the page can offer a restart. */
+	| { type: "remote"; url: string; stopped?: never }
+	| { type: "remote"; url?: never; stopped?: true }
 	| SettingsMessage
 	| UpdateMessage
 	| FeedbackMessage
