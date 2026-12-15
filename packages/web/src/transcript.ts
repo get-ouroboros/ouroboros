@@ -1481,7 +1481,42 @@ function steerCancelled(role: Role, id: string, label = "Cancelled") {
 	wrap.querySelector(":scope > [data-steer-status]")?.replaceChildren(el("span", null, label));
 }
 
+type SessionMessage = { to: string; text: string };
+type MessageCard = HTMLElement & { message?: SessionMessage };
+
+/** The header chip, title and quoted body of a message to another session (shared by the pending and resolved cards). */
+function messageParts(m: SessionMessage, resolved = false) {
+	const header = el("div", css.qHeader, `Message to ${m.to}`);
+	// Resolved, the title is the message's first line: the chip already names the recipient.
+	const firstLine = m.text.split("\n").find((l) => l.trim())?.trim() ?? "";
+	const title = el("div", css.permTitle, resolved && firstLine ? firstLine : `Send this message to ${m.to}?`);
+	const body = el("div", css.msgQuote);
+	renderRich(body, m.text, { runnable: false });
+	return { header, title, body };
+}
+
+/** A pending request to send a message to another session, styled like a question card. */
+function messagePermissionCard(e: Extract<SessionEvent, { type: "permission" }> & { message: SessionMessage }) {
+	const card = el("div", `${css.perm} ${css.question}`) as MessageCard;
+	card.id = `perm-${e.id}`;
+	card.message = e.message;
+	const group = card.appendChild(el("div", css.qGroup));
+	const { header, title, body } = messageParts(e.message);
+	group.append(header, title, body);
+	const actions = card.appendChild(el("div", css.permActions));
+	const sendBtn = actions.appendChild(el("button", ui.primary, "Send"));
+	const skip = actions.appendChild(el("button", null, "Don't send"));
+	// Once a reply has gone out the buttons stay off until permission-resolved replaces the actions; offline they stay on.
+	const reply = (allow: boolean) => {
+		if (send({ type: "permission", id: e.id, allow })) sendBtn.disabled = skip.disabled = true;
+	};
+	sendBtn.onclick = () => reply(true);
+	skip.onclick = () => reply(false);
+	return card;
+}
+
 function permissionCard(e: Extract<SessionEvent, { type: "permission" }>) {
+	if (e.message) return messagePermissionCard({ ...e, message: e.message });
 	const card = el("div", css.perm);
 	card.id = `perm-${e.id}`;
 	const who = e.agent ? ` (${e.agent.type ?? "subagent"} ${e.agent.id})` : "";
@@ -1797,7 +1832,17 @@ export function renderEvent(e: SessionEvent): void {
 			const card = document.getElementById(`perm-${e.id}`);
 			if (card) {
 				card.classList.add(css.resolved);
-				card.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", e.allow ? css.allowed : css.denied, e.allow ? "Allowed" : "Denied"));
+				const message = (card as MessageCard).message;
+				if (message) {
+					// Collapse to a read-only disclosure: header and title, expanding to the message.
+					const group = el("details", css.qGroup);
+					const { header, title, body } = messageParts(message, true);
+					const summary = el("summary");
+					summary.append(header, title);
+					group.append(summary, body);
+					card.replaceChildren(group, el("div", css.permActions));
+				}
+				card.querySelector(`.${css.permActions}`)!.replaceChildren(el("span", e.allow ? css.allowed : css.denied, message ? (e.allow ? "Sent" : "Not sent") : e.allow ? "Allowed" : "Denied"));
 				// Answered, it moves into its turn, so the output the agent goes on with follows it rather than
 				// streaming into the turn above and leaving the card stranded below. A turn that has ended (or was
 				// cleared or rewound away) keeps the card where it is, after that turn and before any later one.
