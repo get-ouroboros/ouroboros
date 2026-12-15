@@ -150,7 +150,9 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  the web file's name (`index.html`, `assets/x.js`, `sw.js`, ...), and returns the headers to send, e.g.
 	 *  `(h) => ({ ...h, "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" })`
 	 *  to make the page cross-origin isolated. Leave a header out of the result to remove it. A throw or an invalid
-	 *  header name or value answers a generic 500. Not applied to /read-image, /event-image, extension routes or 404s. */
+	 *  header name or value answers a generic 500. Default `Cache-Control` is `no-store`, but
+	 *  `public, max-age=31536000, immutable` for hashed `assets/name-<hash>.ext` files. Not applied to /read-image,
+	 *  /event-image, extension routes or 404s. */
 	pageHeaders?: (headers: Record<string, string>, file: string) => Record<string, string>;
 }
 
@@ -229,6 +231,9 @@ function readIndex(path: string): string | undefined {
 		return undefined;
 	}
 }
+
+/** A content-hashed Vite asset (`assets/name-<hash>.ext`, hash of 8+ base64url characters). */
+const HASHED_ASSET = /^assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/;
 
 export function startServer<M extends { type: string } = CustomMessage>({ sessions, session, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, feedbackVisible, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
@@ -374,7 +379,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				}
 				const defaults = {
 					"Content-Security-Policy": policy,
-					"Cache-Control": "no-store",
+					// Vite's content-hashed assets never change under their name; everything else is fetched fresh.
+					"Cache-Control": HASHED_ASSET.test(file) ? "public, max-age=31536000, immutable" : "no-store",
 					"X-Content-Type-Options": "nosniff",
 				};
 				// Every response of the web UI goes through `pageHeaders`; a bad result (`Headers` throws) is a generic error.
