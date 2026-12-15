@@ -590,7 +590,7 @@ export type ClientMessage = { id?: string } & (
 	| { type: "continueLoop" }
 	/** Run the delivery stage now: one builder turn that delivers the changes per the finish setting. */
 	| { type: "ship" }
-	/** Continue the role's interrupted chat turn (see RoleState.canContinue). */
+	/** Continue the role's interrupted or failed chat turn (see RoleState.canContinue). */
 	| { type: "continueTurn"; role: Role }
 	| { type: "setModel"; role: Role; spec: string }
 	| { type: "setEffort"; role: Role; effort: Effort }

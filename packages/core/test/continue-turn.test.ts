@@ -1,5 +1,6 @@
-// continueTurn: picking up an agent's chat turn that was stopped or cut off by a restart.
+// continueTurn: picking up an agent's chat turn that was stopped, failed or cut off by a restart.
 import { expect, test } from "bun:test";
+import { CONTINUE_NOTE } from "../src/loop.ts";
 import { CONTINUE_TURN_NOTE, Session, type SessionOptions } from "../src/session.ts";
 import type { BackendKind } from "@get-ouroboros/ouroboros-protocol/types";
 import { FakeBackend } from "./fake-backend.ts";
@@ -189,4 +190,101 @@ test("switching to another backend clears the flag; changing the model within on
 	expect(session.snapshot().roles.builder?.canContinue).toBe(true);
 	await session.setModel("builder", "agy:gemini");
 	expect(session.snapshot().roles.builder).not.toHaveProperty("canContinue");
+});
+
+const HINT = "Send /continue to pick up where it left off.";
+const failed = { text: "", stopReason: "error", error: "connection lost" };
+
+test("a turn the backend ended in error is continuable, with a hint after the error", async () => {
+	const { session, builder } = setup();
+	builder.replies = [failed, "Done."];
+	await session.chat("builder", "go");
+	expect(session.snapshot().roles.builder?.canContinue).toBe(true);
+	const types = session.history().map((e) => (e.type === "info" && e.text === HINT ? "hint" : e.type));
+	expect(types.slice(-3)).toEqual(["turn-end", "error", "hint"]);
+	expect(session.history().find((e) => e.type === "turn-end")).toMatchObject({ stopReason: "error", canContinue: true });
+	expect(setup({ events: session.history() }).session.snapshot().roles.builder?.canContinue).toBe(true);
+	await session.continueTurn("builder");
+	expect(builder.prompts.at(-1)).toContain(CONTINUE_TURN_NOTE);
+	expect(session.snapshot().roles.builder).not.toHaveProperty("canContinue");
+});
+
+test("a turn whose send threw is continuable", async () => {
+	const { session, builder } = setup();
+	builder.replies = [() => Promise.reject(new Error("socket hang up")), "Done."];
+	await session.chat("builder", "go");
+	expect(session.snapshot().roles.builder?.canContinue).toBe(true);
+	const types = session.history().map((e) => (e.type === "info" && e.text === HINT ? "hint" : e.type));
+	expect(types.slice(-3)).toEqual(["turn-end", "error", "hint"]);
+	await session.continueTurn("builder");
+	expect(builder.prompts.at(-1)).toContain(CONTINUE_TURN_NOTE);
+});
+
+test("a stopped turn gets no /continue hint", async () => {
+	const { session } = await stopped();
+	expect(session.history().some((e) => e.type === "info" && e.text === HINT)).toBe(false);
+});
+
+test("a loop step that failed offers Continue loop and re-runs the step", async () => {
+	const { session, builder, simplifier } = setup();
+	builder.replies = ["Built.", failed, "Applied.", "Applied 2."];
+	simplifier.replies = ["1. cut a", "2. cut b"];
+	await session.startLoop("make it");
+	const s = session.snapshot();
+	expect(s.canContinueLoop).toBe(true);
+	expect(s.roles.builder).not.toHaveProperty("canContinue");
+	expect(session.history().some((e) => e.type === "info" && e.text === HINT)).toBe(false);
+	await session.continueLoop();
+	expect(builder.prompts[2]).toStartWith(CONTINUE_NOTE);
+	expect(builder.prompts[2]).toContain("1. cut a");
+	expect(session.snapshot().canContinueLoop).toBe(false);
+});
+
+test("a loop step whose send threw offers Continue loop and re-runs the step", async () => {
+	const { session, builder, simplifier } = setup();
+	builder.replies = ["Built.", () => Promise.reject(new Error("socket hang up")), "Applied.", "Applied 2."];
+	simplifier.replies = ["1. cut a", "2. cut b"];
+	await session.startLoop("make it");
+	expect(session.snapshot().canContinueLoop).toBe(true);
+	expect(session.history().some((e) => e.type === "error" && e.role === "builder" && e.message === "socket hang up")).toBe(true);
+	expect(session.history().findLast((e) => e.type === "loop-end")).toMatchObject({ stopped: "error", rounds: 1 });
+	await session.continueLoop();
+	expect(builder.prompts[2]).toStartWith(CONTINUE_NOTE);
+	expect(builder.prompts[2]).toContain("1. cut a");
+});
+
+for (const [name, reply] of [
+	["returned an error", failed],
+	["threw", () => Promise.reject(new Error("socket hang up"))],
+] as const) {
+	test(`a delivery turn that ${name} is continuable, with a hint`, async () => {
+		const { session, builder, simplifier } = setup();
+		session.setRounds(1);
+		builder.replies = ["Built.", "Applied.", reply, "Done."];
+		simplifier.replies = ["1. cut a"];
+		await session.startLoop("make it");
+		expect(builder.prompts).toHaveLength(3);
+		expect(session.snapshot().roles.builder?.canContinue).toBe(true);
+		expect(session.history().some((e) => e.type === "info" && e.text === HINT)).toBe(true);
+		await session.continueTurn("builder");
+		expect(builder.prompts.at(-1)).toContain(CONTINUE_TURN_NOTE);
+	});
+}
+
+test("after a failed turn, queued /after messages wait and a queued /tag is cancelled", async () => {
+	const { session, builder } = setup();
+	let fail!: () => void;
+	builder.replies = [() => new Promise((_, reject) => (fail = () => reject(new Error("socket hang up")))), "Done."];
+	const running = session.chat("builder", "go");
+	await tick();
+	await session.after("builder", "then this");
+	await session.after("builder", "/tag push");
+	fail();
+	await running;
+	expect(builder.prompts).toHaveLength(1);
+	expect(session.snapshot().roles.builder?.canContinue).toBe(true);
+	expect(session.history().some((e) => e.type === "info" && e.text.includes("queued /tag was cancelled"))).toBe(true);
+	await session.continueTurn("builder");
+	expect(builder.prompts.at(-1)).toContain(CONTINUE_TURN_NOTE);
+	expect(builder.prompts.at(-1)).toContain("then this");
 });

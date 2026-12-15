@@ -52,15 +52,15 @@ export interface LoopSummary {
 	rounds: number;
 	stopped: StopReason;
 	costUsd?: number;
-	/** When stopped is "cancelled": the interrupted step, to continue the loop from. */
+	/** When stopped is "cancelled" or "error": the interrupted step, to continue the loop from. */
 	resume?: LoopResume;
 }
 
 /** Prefixed to a partial review the user handed over before the simplifier finished. */
 export const HANDOVER_NOTE = "(The user stopped the reviewer before it finished; these are its findings so far, possibly incomplete.)";
 
-/** Prefixed to the prompt of a step that is re-run after the user stopped it. */
-export const CONTINUE_NOTE = "Your previous turn on this step was stopped by the user before it finished. Continue from where you left off.";
+/** Prefixed to the prompt of a step that is re-run after it was stopped or failed. */
+export const CONTINUE_NOTE = "Your previous turn on this step was interrupted before it finished. Continue from where you left off.";
 
 export function isNoSuggestions(reply: string): boolean {
 	const t = reply.trim();
@@ -146,6 +146,9 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 				if (e.type === "text" && !e.parentId) streamed += e.text;
 				o.onEvent(role, e);
 			});
+		} catch (e) {
+			// A backend that throws (e.g. a connection error) fails the step like an error result, so it can be continued.
+			result = { text: "", stopReason: "error", error: e instanceof Error ? e.message : String(e) };
 		} finally {
 			active = undefined;
 		}
@@ -168,7 +171,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 	};
 	const finish = (rounds: number, stopped: StopReason, phase: string, step?: LoopStep): LoopSummary => {
 		o.onPhase(phase);
-		const resume = stopped === "cancelled" && step ? { resume: { step, builderMessage } } : {};
+		const resume = (stopped === "cancelled" || stopped === "error") && step ? { resume: { step, builderMessage } } : {};
 		return { rounds, stopped, costUsd, ...resume };
 	};
 

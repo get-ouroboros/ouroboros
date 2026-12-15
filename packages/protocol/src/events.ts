@@ -23,7 +23,7 @@ export interface RoleState {
 	turn?: number;
 	/** Plan usage limits of the role's backend, when known (see startUsagePolling). */
 	usage?: Usage;
-	/** The role's last chat turn was stopped or cut off by a server restart and can be picked up (continueTurn). Absent otherwise. */
+	/** The role's last chat turn was stopped, failed or cut off by a server restart and can be picked up (continueTurn). Absent otherwise. */
 	canContinue?: boolean;
 	/** The wakeup the role's agent scheduled for itself and that has not fired yet (see BackendOptions.onWakeup). Absent otherwise. */
 	wakeup?: Wakeup;
@@ -51,7 +51,7 @@ export interface SessionState {
 	research?: boolean;
 	/** A loop is running. */
 	loop?: boolean;
-	/** A stopped loop can be continued from the step it was interrupted at (continueLoop). */
+	/** A stopped or failed loop can be continued from the step it was interrupted at (continueLoop). */
 	canContinueLoop?: boolean;
 	/** The loop's simplifier is reviewing and can be stopped with its review handed over (handOver). */
 	canHandOver?: boolean;
@@ -106,7 +106,7 @@ type SessionEventBody =
 	| { type: "steer-cancelled"; role: Role; id: string }
 	| { type: "turn-start"; role: Role; turn: number }
 	| { type: "agent"; role: Role; turn: number; event: AgentEvent }
-	/** canContinue: the turn was stopped outside a loop step (or cut off by a restart) and can be picked up with
+	/** canContinue: the turn was stopped or failed outside a loop step (or cut off by a restart) and can be picked up with
 	 *  continueTurn; saved with the transcript so a restored session offers it again. */
 	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number; canContinue?: boolean }
 	/** role: set when the phase heads one pane only (the opening build, the finish turn); otherwise it shows in every pane. */

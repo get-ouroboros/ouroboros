@@ -324,7 +324,7 @@ export class Session {
 	private sendNowPending: Record<string, boolean> = {};
 	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes. */
 	private interrupted?: { task?: string; reviewFocus?: string; resume: LoopResume };
-	/** Roles whose last chat turn was stopped (or cut off by a restart), for continueTurn. Cleared when their conversation changes. */
+	/** Roles whose last chat turn was stopped, failed or cut off by a restart, for continueTurn. Cleared when their conversation changes. */
 	private continuable: Partial<Record<Role, boolean>> = {};
 	private historyLimit: number;
 	/** Absolute paths of image files an agent read this session: the only files the server serves as previews. */
@@ -832,7 +832,7 @@ export class Session {
 		return turn;
 	}
 
-	/** continuable: whether a cancelled turn can be picked up with continueTurn; a loop step's can't (the loop has
+	/** continuable: whether a cancelled or failed turn can be picked up with continueTurn; a loop step's can't (the loop has
 	 *  Continue loop, and a handed-over review was not cut short). */
 	private endTurn(role: Role, result: TurnResult, continuable = !this.loopCtl) {
 		const turn = this.running[role];
@@ -841,7 +841,7 @@ export class Session {
 		// A model the backend moved to by itself has no reading yet, and the old one is not the new model's.
 		const b = this.backends[role];
 		if (b && this.turnModel[role] !== undefined && b.getModel() !== this.turnModel[role]) this.usage[role] = undefined;
-		const canContinue = result.stopReason === "cancelled" && continuable;
+		const canContinue = (result.stopReason === "cancelled" || result.stopReason === "error") && continuable;
 		if (canContinue) this.continuable[role] = true;
 		// A detached task (agy's background command) outlives the turn; its own final event removes it.
 		for (const [id, t] of this.bgTasks) if (t.role === role && !t.detached) this.bgTasks.delete(id);
@@ -850,6 +850,7 @@ export class Session {
 		this.emit({ type: "turn-end", role, turn, stopReason: result.stopReason, costUsd: result.costUsd, ...(canContinue && { canContinue }) });
 		// A failure the backend named apart from the reply (e.g. a usage limit) is reported once, like a thrown one.
 		if (result.stopReason === "error" && result.error) this.emit({ type: "error", role, message: result.error });
+		if (result.stopReason === "error" && canContinue) this.emit({ type: "info", role, text: "Send /continue to pick up where it left off." });
 		this.emitState();
 		if (this.usageTimer) void this.refreshUsage(role);
 		this.afterBusy();
@@ -1024,18 +1025,18 @@ export class Session {
 			stopReason = result.stopReason;
 			this.endTurn(role, result);
 		} catch (e) {
-			this.endTurn(role, { text: "", stopReason: "error" });
-			this.emit({ type: "error", role, message: errorText(e) });
+			this.endTurn(role, { text: "", stopReason: "error", error: errorText(e) });
 		}
-		// Steers that arrived during a chat turn and could not be injected get their own turn,
-		// unless the user stopped it (not via Send now); then they wait for the next prompt.
+		// Steers that arrived during a chat turn and could not be injected get their own turn, unless the user stopped
+		// it (not via Send now) or it failed; then they wait for the next prompt (e.g. /continue) and /continue stays offered.
+		const interrupted = stopReason === "cancelled" || stopReason === "error";
 		const now = this.sendNowPending[role];
 		this.sendNowPending[role] = false;
-		if ((stopReason !== "cancelled" || now) && !this.loopCtl && this.running[role] === undefined && this.steerQueue[role]!.length) {
+		if ((!interrupted || now) && !this.loopCtl && this.running[role] === undefined && this.steerQueue[role]!.length) {
 			await this.chatTurn(role, "");
 		}
 		this.flushQuestions();
-		await this.flushAfter(role, stopReason === "cancelled");
+		await this.flushAfter(role, interrupted);
 		return stopReason;
 	}
 
@@ -1083,7 +1084,7 @@ export class Session {
 			// on the next prompt, even one sent in research mode). The messages wait for the next prompt as notes.
 			const tags = queue.filter((n) => n.kind === "tag");
 			for (const n of tags) this.emit({ type: "steer-cancelled", role, id: n.id });
-			if (tags.length) this.emit({ type: "info", role, text: "The work was stopped, so the queued /tag was cancelled." });
+			if (tags.length) this.emit({ type: "info", role, text: "The work was stopped or failed, so the queued /tag was cancelled." });
 			const items = queue.splice(0).filter((n) => n.kind === "message");
 			this.steerQueue[role]!.push(...items.map(({ kind: _kind, ...n }) => n));
 			return;
@@ -1395,8 +1396,8 @@ export class Session {
 	}
 
 	/** One more builder turn that commits, opens a pull request, or does what the task asked, per the finish setting. */
-	private async finishTurn(signal: AbortSignal, task?: string): Promise<void> {
-		if (signal.aborted) return;
+	private async finishTurn(signal: AbortSignal, task?: string): Promise<string> {
+		if (signal.aborted) return "cancelled";
 		const b = this.primary;
 		this.emit({ type: "phase", text: FINISH_PHASES[this.finish], role: b });
 		// Custom mode carries the task, since it says how to deliver.
@@ -1404,10 +1405,12 @@ export class Session {
 		this.beginTurn(b);
 		try {
 			// The loop has ended, so there is no Continue loop for this turn: a stopped one gets Continue.
-			this.endTurn(b, await this.withSteers(b).send(prompt, (e) => this.onAgentEvent(b, e)), true);
+			const result = await this.withSteers(b).send(prompt, (e) => this.onAgentEvent(b, e));
+			this.endTurn(b, result, true);
+			return result.stopReason;
 		} catch (e) {
-			this.endTurn(b, { text: "", stopReason: "error" });
-			this.emit({ type: "error", role: b, message: errorText(e) });
+			this.endTurn(b, { text: "", stopReason: "error", error: errorText(e) }, true);
+			return "error";
 		}
 	}
 
@@ -1512,7 +1515,7 @@ export class Session {
 		}
 	}
 
-	/** Pick up a chat turn that was stopped (or cut off by a server restart): the agent gets a note and carries on. */
+	/** Pick up a chat turn that was stopped, failed or cut off by a server restart: the agent gets a note and carries on. */
 	async continueTurn(role: Role): Promise<void> {
 		this.assertPane(role);
 		this.assertIdle(role);
@@ -1526,6 +1529,9 @@ export class Session {
 		// The loop module names its roles builder and simplifier; the builder is the primary role here.
 		const pane = (r: Role) => (r === "builder" ? this.primary : r);
 		const ctl = (this.loopCtl = new AbortController());
+		// The loop or its delivery turn was stopped or failed: queued /after messages wait (and a queued /tag is dropped)
+		// while Continue loop or /continue is offered.
+		let interrupted = false;
 		this.interrupted = undefined;
 		this.emitState();
 		try {
@@ -1559,20 +1565,23 @@ export class Session {
 			});
 			const { resume, ...rest } = summary;
 			if (resume) this.interrupted = { task: o.task, reviewFocus: o.reviewFocus, resume };
+			interrupted = rest.stopped === "cancelled" || rest.stopped === "error";
 			if (rest.stopped === "no-suggestions" || rest.stopped === "max-rounds") {
-				await this.finishTurn(ctl.signal, o.task);
+				const stopReason = await this.finishTurn(ctl.signal, o.task);
+				interrupted = stopReason === "cancelled" || stopReason === "error";
 			}
 			this.emit({ type: "loop-end", ...rest });
 		} catch (e) {
 			for (const role of this.panes) this.endTurn(role, { text: "", stopReason: "error" });
 			this.emit({ type: "error", message: errorText(e) });
 			this.emit({ type: "loop-end", rounds: 0, stopped: "error" });
+			interrupted = true;
 		} finally {
 			this.loopCtl = undefined;
 			this.emitState();
 		}
 		this.flushQuestions();
-		await Promise.all(this.panes.map((role) => this.flushAfter(role, ctl.signal.aborted)));
+		await Promise.all(this.panes.map((role) => this.flushAfter(role, ctl.signal.aborted || interrupted)));
 		this.afterBusy();
 	}
 
