@@ -83,6 +83,7 @@ export async function generateTitle(
 				persistSession: false,
 				abortController: abort,
 				pathToClaudeCodeExecutable: claudeExecutable(),
+				settingsDelivery: "initialize",
 			},
 		});
 		for await (const m of q) {

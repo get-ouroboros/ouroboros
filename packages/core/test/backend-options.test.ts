@@ -27,6 +27,8 @@ test("buildOptions is unchanged without configure", () => {
 	const o = new Probe(base).options();
 	expect(o.settingSources).toEqual(["user", "project", "local"]);
 	expect(o.model).toBe("claude-opus-5-5");
+	// Inline settings and sandbox go over stdin, not the command line.
+	expect(o.settingsDelivery).toBe("initialize");
 });
 
 const appendOf = (o: Options) => (o.systemPrompt as { append?: string }).append ?? "";

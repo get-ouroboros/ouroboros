@@ -401,7 +401,7 @@ export class ClaudeBackend implements Backend {
 
 	/** A session whose input stream never sends a message: no paid turn runs. */
 	protected idleQuery() {
-		const options: Options = { cwd: this.opts.cwd, pathToClaudeCodeExecutable: claudeExecutable() };
+		const options: Options = { cwd: this.opts.cwd, pathToClaudeCodeExecutable: claudeExecutable(), settingsDelivery: "initialize" };
 		return query({ prompt: (async function* (): AsyncGenerator<SDKUserMessage> {})(), options: this.opts.configure?.(options, { idle: true, side: !!this.opts.side }) ?? options });
 	}
 
@@ -1006,6 +1006,8 @@ export class ClaudeBackend implements Backend {
 		const options: Options = {
 			cwd,
 			pathToClaudeCodeExecutable: claudeExecutable(),
+			// Inline settings go over stdin, not the command line other users can read.
+			settingsDelivery: "initialize",
 			model: this.model,
 			// The SDK's own in-turn fallback for overloads; it re-tries the primary each turn.
 			...(this.fallbacks.length && { fallbackModel: this.fallbacks.join(",") }),
