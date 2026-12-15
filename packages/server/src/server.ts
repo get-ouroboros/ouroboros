@@ -9,6 +9,7 @@ import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
 import { type HostLink, IMAGE_TYPES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_UPLOAD_MB } from "@get-ouroboros/ouroboros-protocol/types";
+import { webFileBody } from "./webcompress.ts";
 import { createApp, type App } from "./app.ts";
 import type { AppClient, MessageContext } from "./client.ts";
 import type { AppExtensionHandlers, ExtensionClient, ExtensionHost } from "./extensions.ts";
@@ -150,9 +151,11 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  the web file's name (`index.html`, `assets/x.js`, `sw.js`, ...), and returns the headers to send, e.g.
 	 *  `(h) => ({ ...h, "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" })`
 	 *  to make the page cross-origin isolated. Leave a header out of the result to remove it. A throw or an invalid
-	 *  header name or value answers a generic 500. Default `Cache-Control` is `no-store`, but
-	 *  `public, max-age=31536000, immutable` for hashed `assets/name-<hash>.ext` files. Not applied to /read-image,
-	 *  /event-image, extension routes or 404s. */
+	 *  header name or value answers a generic 500. Content-encodable files (.wasm, .js, .css, .html, .json, .svg, ...) are
+	 *  sent brotli or gzip compressed per Accept-Encoding (a precompressed `x.br` / `x.gz` sibling, else compressed once
+	 *  and cached), with `Vary: Accept-Encoding`; those two headers are applied after this function, which cannot
+	 *  drop them. Default `Cache-Control` is `no-store`, but `public, max-age=31536000, immutable` for hashed
+	 *  `assets/name-<hash>.ext` files. Not applied to /read-image, /event-image, extension routes or 404s. */
 	pageHeaders?: (headers: Record<string, string>, file: string) => Record<string, string>;
 }
 
@@ -384,10 +387,15 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 					"X-Content-Type-Options": "nosniff",
 				};
 				// Every response of the web UI goes through `pageHeaders`; a bad result (`Headers` throws) is a generic error.
-				const respond = (content: BodyInit, contentType?: string, status?: number) => {
+				// Content-Encoding and Vary belong to the body, so they are applied after it and it cannot drop them.
+				const respond = (content: BodyInit, contentType?: string, status?: number, encoding?: string, vary = false) => {
 					try {
 						const base = { ...defaults, ...(contentType ? { "Content-Type": contentType } : {}) };
-						return new Response(content, { status, headers: new Headers(pageHeaders ? pageHeaders(base, file) : base) });
+						const headers = new Headers(pageHeaders ? pageHeaders(base, file) : base);
+						if (vary) headers.append("Vary", "Accept-Encoding");
+						if (encoding) headers.set("Content-Encoding", encoding);
+						else headers.delete("Content-Encoding");
+						return new Response(content, { status, headers });
 					} catch {
 						return new Response("Internal error\n", { status: 500 });
 					}
@@ -412,8 +420,12 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 					}
 					return respond(text, "application/manifest+json");
 				}
-				if (file === "sw.js") return respond(body, "text/javascript; charset=utf-8");
-				return respond(body, file === "index.html" ? "text/html; charset=utf-8" : undefined);
+				const type = file === "sw.js" ? "text/javascript; charset=utf-8" : file === "index.html" ? "text/html; charset=utf-8" : undefined;
+				// A precompressed sibling (`x.js.br` / `x.js.gz`) wins over compressing here.
+				const sibling = (ext: "br" | "gz") => (compiled ? compiled.web[`${file}.${ext}`] : `${path}.${ext}`);
+				const { content, encoding, vary } = await webFileBody(file, path!, body, req.headers.get("accept-encoding"), sibling);
+				// An encoded body (perhaps the `.br` file itself) carries the original file's type.
+				return respond(content, encoding ? (type ?? body.type) : type, undefined, encoding, vary);
 			},
 			websocket: {
 				data: {} as WsData,
