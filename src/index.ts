@@ -9,6 +9,7 @@ import {
 	ImageStore,
 	loadHistory,
 	loadSaved,
+	listResumable,
 	loadWorkspace,
 	resolveWorkspace,
 	newSessionId,
@@ -40,10 +41,11 @@ import {
 	qrCode,
 } from "@get-ouroboros/ouroboros-server";
 import { terminalExtension } from "@get-ouroboros/ouroboros-terminal/server";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning } from "./banner.ts";
-import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
+import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, resumeCommand, type CliConfig } from "./cli.ts";
+import { pickSession, scopeEntries } from "./resume-picker.ts";
 import { keyPresses } from "./keys.ts";
 import { isCompiled, PACKAGE_VERSION, REPO, VERSION } from "./version.ts";
 
@@ -55,9 +57,26 @@ function fail(msg: string): never {
 	process.exit(2);
 }
 
+/** `ouroboros resume [id]`: the arguments of the plain `--resume <id>` launch, after asking which session when no id
+ *  was given. Exits when there is nothing to resume or the user cancels. */
+async function resolveResume(argv: string[]): Promise<string[]> {
+	const cmd = resumeCommand(argv);
+	if (!cmd) return argv;
+	if (cmd.kind === "id") return ["--resume", cmd.id, ...cmd.rest];
+	const all = listResumable();
+	if (!all.length) {
+		console.log("No saved sessions to resume.");
+		process.exit(0);
+	}
+	const { entries, fellBack } = scopeEntries(all, resolve(cmd.cwd ?? process.cwd()), cmd.all);
+	const id = await pickSession(entries, { showDir: cmd.all || fellBack });
+	if (id === undefined) process.exit(0);
+	return ["--resume", id, ...cmd.rest];
+}
+
 let cfg: CliConfig;
 try {
-	cfg = parseCli(Bun.argv.slice(2), (id) => loadSaved(id), (id) => loadWorkspace(id));
+	cfg = parseCli(await resolveResume(Bun.argv.slice(2)), (id) => loadSaved(id), (id) => loadWorkspace(id));
 } catch (e) {
 	if (e instanceof CliError) fail(e.message);
 	throw e;

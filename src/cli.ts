@@ -9,13 +9,14 @@ import { isServerAddress, isValidPort, type ServerAddress } from "@get-ouroboros
 
 export const DEFAULT_PORT = 4317;
 
-export const HELP = `Usage: ouroboros [rc|remote-control|update] [options] [task...]
+export const HELP = `Usage: ouroboros [rc|remote-control|update|resume] [options] [task...]
 
 Starts a local web UI for a builder agent and a simplifier agent. A task given
 as arguments starts the builder loop as soon as the page connects.
 
 Commands:
   rc, remote-control           also serve the page to your tailnet over HTTPS via \`tailscale serve\` (for a phone); prints a QR code
+  resume [id]                  list saved sessions (newest first, with when each was last used) and pick one to resume; with an id, same as --resume <id>
   update                       download and install the latest release (a source checkout reports new upstream commits); with --check, only check
 
 Options:
@@ -33,6 +34,7 @@ Options:
   -r, --resume <id>            resume a saved workspace (every session of a launch: agents'
                                conversations, models, cwd and Loop on/off) or a single saved
                                session; the id is printed when ouroboros exits
+  --all                        with resume: list sessions from every directory, not just this one
   --yolo                       skip permission prompts
   --open                       open the browser at startup
   --check                      with update: only check for a new version, don't install it
@@ -44,6 +46,26 @@ or a bare id (gemini-* goes to agy, anything else to claude).
 `;
 
 export class CliError extends Error {}
+
+const OPTIONS = {
+	"builder-model": { type: "string" },
+	"builder-effort": { type: "string" },
+	"simplifier-model": { type: "string" },
+	"simplifier-effort": { type: "string" },
+	"implementer-model": { type: "string" },
+	"implementer-effort": { type: "string" },
+	rounds: { type: "string" },
+	finish: { type: "string" },
+	cwd: { type: "string" },
+	port: { type: "string" },
+	resume: { type: "string", short: "r" },
+	all: { type: "boolean" },
+	yolo: { type: "boolean" },
+	open: { type: "boolean" },
+	check: { type: "boolean" },
+	version: { type: "boolean", short: "v" },
+	help: { type: "boolean", short: "h" },
+} as const;
 
 export interface CliConfig {
 	help: boolean;
@@ -95,33 +117,44 @@ export function implementerFrom(saved: ImplementerSettings | undefined, cfg: Imp
 	};
 }
 
+/** `ouroboros resume <id>` (resume it), or `ouroboros resume [--all]` (pick from the list); `rest` is the other
+ *  arguments, with the command, id and --all removed. */
+export type ResumeCommand = { kind: "id"; id: string; rest: string[] } | { kind: "pick"; all: boolean; cwd?: string; rest: string[] };
+
+/**
+ * The `ouroboros resume` command in `argv`. Undefined unless `resume` is the first positional (`ouroboros -- resume …`
+ * is a task), when the arguments don't parse, or with --help/--version: parseCli reports or answers those.
+ */
+export function resumeCommand(argv: string[]): ResumeCommand | undefined {
+	let args;
+	try {
+		args = parseArgs({ args: argv, allowPositionals: true, tokens: true, options: OPTIONS });
+	} catch {
+		return undefined;
+	}
+	const { tokens, values: v } = args;
+	const first = tokens.find((t) => t.kind === "positional" || t.kind === "option-terminator");
+	if (first?.kind !== "positional" || first.value !== "resume" || v.help || v.version) return undefined;
+	if (v.resume !== undefined) throw new CliError("--resume cannot be combined with `ouroboros resume`");
+	if (v.check) throw new CliError("--check is only valid with `ouroboros update`");
+	const ids = tokens.filter((t) => t.kind === "positional" && t !== first);
+	if (ids.length > 1) throw new CliError("resume takes at most one session id");
+	const all = tokens.filter((t) => t.kind === "option" && t.name === "all");
+	const drop = new Set([first.index, ...ids.map((t) => t.index), ...all.map((t) => t.index)]);
+	const rest = argv.filter((_, i) => !drop.has(i));
+	const id = ids[0]?.kind === "positional" ? ids[0].value : undefined;
+	if (id !== undefined) {
+		if (all.length) throw new CliError("--all only applies to `ouroboros resume` without an id");
+		return { kind: "id", id, rest };
+	}
+	return { kind: "pick", all: all.length > 0, ...(v.cwd !== undefined && { cwd: v.cwd }), rest };
+}
+
 /** Flags given explicitly override the resumed session's settings. */
 export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession, loadWorkspace: (id: string) => SavedWorkspace | undefined = () => undefined): CliConfig {
 	let args;
 	try {
-		args = parseArgs({
-			args: argv,
-			allowPositionals: true,
-			tokens: true,
-			options: {
-				"builder-model": { type: "string" },
-				"builder-effort": { type: "string" },
-				"simplifier-model": { type: "string" },
-				"simplifier-effort": { type: "string" },
-				"implementer-model": { type: "string" },
-				"implementer-effort": { type: "string" },
-				rounds: { type: "string" },
-				finish: { type: "string" },
-				cwd: { type: "string" },
-				port: { type: "string" },
-				resume: { type: "string", short: "r" },
-				yolo: { type: "boolean" },
-				open: { type: "boolean" },
-				check: { type: "boolean" },
-				version: { type: "boolean", short: "v" },
-				help: { type: "boolean", short: "h" },
-			},
-		});
+		args = parseArgs({ args: argv, allowPositionals: true, tokens: true, options: OPTIONS });
 	} catch (e) {
 		throw new CliError(`${(e as Error).message}\n\n${HELP}`);
 	}
@@ -141,6 +174,7 @@ export function parseCli(argv: string[], loadSaved: (id: string) => SavedSession
 		return { ...base, help: false, version: false, update: { check: !!v.check } };
 	}
 	if (v.check) throw new CliError("--check is only valid with `ouroboros update`");
+	if (v.all) throw new CliError("--all is only valid with `ouroboros resume`");
 
 	let saved: SavedSession | undefined;
 	let workspace: SavedWorkspace | undefined;

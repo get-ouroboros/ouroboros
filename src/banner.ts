@@ -356,7 +356,7 @@ const keyHint = (keys: Keys, remote: boolean) =>
 	`  ${styler(process.stdout)("2", keys ? `Press ${remote ? "" : "r for remote control, "}${keys.reload ? "R to reload, " : ""}b to open in browser, c to copy the URL, Ctrl+C to quit.` : "Press Ctrl+C to quit.")}`;
 
 /** An SGR styler for a stream: plain text unless it is a terminal with colors on. */
-function styler(stream: NodeJS.WriteStream): (sgr: string, text: string) => string {
+export function styler(stream: NodeJS.WriteStream): (sgr: string, text: string) => string {
 	const color = stream.isTTY && detectColors() !== mono;
 	return (sgr, text) => (color ? `\x1b[${sgr}m${text}\x1b[0m` : text);
 }
