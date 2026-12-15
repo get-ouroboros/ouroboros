@@ -14,3 +14,9 @@
 .qr { display: block; width: 176px; height: 176px; margin-bottom: 6px; image-rendering: pixelated; }
 .url { display: block; overflow-wrap: anywhere; }
 .popNote { margin-top: 6px; color: var(--muted); font-size: 11px; }
+.remote.stopped { color: var(--danger); }
+.restart { display: block; margin-top: 8px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.restart:hover:not(:disabled) { background: var(--line); }
+.restart:disabled { opacity: 0.6; cursor: default; }
+.popError { margin-top: 6px; color: var(--danger); }
+.popError:empty { display: none; }

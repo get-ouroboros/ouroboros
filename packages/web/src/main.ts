@@ -217,7 +217,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			// The reply to a listDirs request; its promise (the client's request) consumes it.
 			break;
 		case "remote":
-			renderRemote(m.url);
+			renderRemote(m);
 			break;
 		case "remoteEnabled":
 		case "remoteDisabled":
