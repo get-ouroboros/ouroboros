@@ -41,7 +41,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/exit", hint: "Close this chat" },
 	// No arg flag: picking /close leaves no space, so Enter closes this chat's folder; a typed space offers the others.
 	{ name: "/close", hint: "Close this chat's folder and its chats; /close <folder> closes another open folder", complete: (_r, _t, raw) => closeFolderChoices(raw), available: hasWorkspace },
-	{ name: "/continue", hint: "Pick up this agent's stopped or cut-off turn where it left off" },
+	{ name: "/continue", hint: "Pick up this agent's stopped, failed or cut-off turn where it left off" },
 	{ name: "/open", hint: "Open a new chat in a subfolder; /open <folder>, relative to this chat's", arg: true, complete: (_r, _t, raw, refresh) => openChoices(raw, refresh), path: true, available: hasWorkspace },
 	{ name: "/restart", hint: "Restart the server, resuming every chat", available: () => store.restartable },
 	{ name: "/btw", hint: "Ask a side question without interrupting", arg: true, available: (role) => !store.state?.roles[role]?.sideChatOff },
@@ -235,7 +235,7 @@ const paneHtml = () => `
 		<span class="${s.headBadge}" data-q="yolo" hidden title="Agents in this chat run tools without asking for permission; send /yolo to turn the prompts back on">YOLO · no permission prompts</span>
 		<span data-q="usage" hidden></span>
 		<span class="${ui.spacer}"></span>
-		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped at, then its remaining steps">Continue loop</button>
+		<button class="${ui.ghost} builder-only" data-q="continueLoop" hidden title="Re-run the step the loop was stopped or failed at, then its remaining steps">Continue loop</button>
 		<button class="${ui.ghost}" data-q="handOver" hidden title="Stop the review now and pass what the simplifier wrote so far to the builder">Stop &amp; hand over</button>
 	</div>
 	<div class="${s.logWrap}">
@@ -558,13 +558,13 @@ function createPane(role: Role) {
 				dropPendingDraft();
 				return send({ type: "forkSession", ...(prompt && { prompt, loop }) });
 			}
-			// "/continue": pick up this agent's chat turn that was stopped or cut off (RoleState.canContinue). In the
-			// primary, a stopped loop is picked up with Continue loop instead.
+			// "/continue": pick up this agent's chat turn that was stopped, failed or cut off (RoleState.canContinue). In the
+			// primary, a stopped or failed loop is picked up with Continue loop instead.
 			if (/^\/continue(\s|$)/.test(text)) {
 				if (text !== "/continue") return flash("Usage: /continue");
 				const r = store.state?.roles[role];
-				if (role === primaryRole() && hasLoop() && store.state?.canContinueLoop) return flash("Press Continue loop to pick up the stopped loop.");
-				if (!r?.canContinue) return flash("There is no stopped turn to continue.");
+				if (role === primaryRole() && hasLoop() && store.state?.canContinueLoop) return flash("Press Continue loop to pick up the stopped or failed loop.");
+				if (!r?.canContinue) return flash("There is no stopped or failed turn to continue.");
 				if (!isOnline()) return;
 				if (r.turn != null || store.state?.loop) return flash("Wait for the current turn to finish.");
 				p.input.value = "";
