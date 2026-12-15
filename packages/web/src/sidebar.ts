@@ -737,7 +737,7 @@ export function setHostLinks(links: HostLink[]) {
 	hostLinks.set(links);
 }
 
-/** Shows the app's full version (the launcher's with commit and "(dev)" marker, or a host's), after the app's name. */
+/** Shows the app's full version (the launcher's, with its commit, or a host's), after the app's name. */
 export function setVersion(full: string) {
 	versionLabel.textContent = versionText(appName(), version, full);
 }

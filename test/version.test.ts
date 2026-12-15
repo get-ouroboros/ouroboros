@@ -7,10 +7,9 @@ import { gitCommit, isCompiled, VERSION } from "../src/version.ts";
 
 const root = join(import.meta.dir, "..");
 
-test("running from source is marked (dev), whatever the work tree's state", () => {
+test("running from source is just the commit marked (dev), whatever the work tree's state", () => {
 	expect(isCompiled).toBe(false);
-	expect(VERSION.startsWith(`${pkg.version} `)).toBe(true);
-	expect(VERSION.endsWith(" (dev)")).toBe(true);
+	expect(VERSION).toBe(`${gitCommit()} (dev)`);
 });
 
 test("gitCommit is just the short hash", () => {

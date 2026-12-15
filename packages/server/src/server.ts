@@ -35,7 +35,7 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	/** The sessions served; or a single `session` (then new sessions can't be created). */
 	sessions?: SessionManager;
 	session?: Session;
-	/** Full app version shown in the sidebar after `appName`, e.g. "0.1.1 37e8d64 (dev)". Without it the sidebar shows
+	/** Full app version shown in the sidebar after `appName`, e.g. "37e8d64 (dev)". Without it the sidebar shows
 	 *  Ouroboros' package version, or just `appName` when that is set. */
 	version?: string;
 	/** 0 picks a free port (tests). */

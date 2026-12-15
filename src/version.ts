@@ -1,4 +1,4 @@
-// The app version: package version plus the git commit it was built from, marked "(dev)" when run from source.
+// The app version: package version plus the git commit it was built from; from source, just the commit marked "(dev)".
 
 import pkg from "../package.json" with { type: "json" };
 
@@ -26,6 +26,7 @@ export const REPO: string = String(pkg.repository).replace(/^github:/, "");
 
 const commit = typeof OUROBOROS_COMMIT === "string" ? OUROBOROS_COMMIT : gitCommit();
 
-/** e.g. "0.1.1 37e8d64" for the compiled executable, "0.1.1 37e8d64 (dev)" when run from source (`bun src/index.ts`,
- *  `bun run start`, the install-dev shim), whether or not the work tree is clean. */
-export const VERSION = [pkg.version, commit, isCompiled ? undefined : "(dev)"].filter(Boolean).join(" ");
+/** e.g. "0.1.1 37e8d64" for the compiled executable, "37e8d64 (dev)" when run from source (`bun src/index.ts`,
+ *  `bun run start`, the install-dev shim), whether or not the work tree is clean: a checkout's package version is
+ *  only the last release's, so it's left out. */
+export const VERSION = (isCompiled ? [pkg.version, commit] : [commit, "(dev)"]).filter(Boolean).join(" ");

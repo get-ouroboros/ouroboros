@@ -329,7 +329,7 @@ export function formatRunning(cwd: string, url: string, version: string, keys: K
 	const home = process.env.HOME;
 	const dir = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
 	return [
-		`  ${style("1;32", "●")} ${style("1", "ouroboros is running")} ${style("2", `v${version}`)}`,
+		`  ${style("1;32", "●")} ${style("1", "ouroboros is running")} ${style("2", /^\d+\./.test(version) ? `v${version}` : version)}`,
 		"",
 		`  ${label("Directory")}${style("1", dir)}`,
 		`  ${label("Open")}${style("1;4;36", url)}`,
