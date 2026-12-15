@@ -37,6 +37,8 @@ export {
 	SessionStore,
 	saveWorkspace,
 	loadWorkspace,
+	listResumable,
+	type ResumableEntry,
 	loadSaved,
 	loadHistory,
 	pruneSessions,

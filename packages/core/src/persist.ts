@@ -2,7 +2,7 @@
 // and the transcript (event log, title, last task) the web UI replays, in <id>.history.json,
 // and the conversations /clear removed, in <id>.archive.json.
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ImageStore } from "./image-store.ts";
@@ -555,4 +555,118 @@ export function pruneSessions(days: number, keep: Iterable<string> = [], dir = s
 	}
 	for (const w of oldWorkspaces) if (rm(join(dir, `${w}.workspace.json`))) removed.push(w);
 	return removed;
+}
+
+/** One thing `--resume` accepts, for a picker. */
+export interface ResumableEntry {
+	/** The id `--resume` takes: the workspace id, or a standalone session's id. */
+	id: string;
+	kind: "workspace" | "session";
+	/** The primary session's title (history title, else first line of lastTask, trimmed), or "" when none. */
+	title: string;
+	/** Launch directory: the primary session's `root`, else its `cwd`. */
+	dir: string;
+	/** Number of sessions it would resume (1 for a standalone session). */
+	sessions: number;
+	/** Last used, ms since epoch: latest of the workspace's updatedAt and its sessions' updatedAt; a missing/invalid
+	 *  updatedAt falls back to the file's mtime. */
+	updatedAt: number;
+}
+
+/** The title and lastTask of a history, read from the first 64 KB of the file: histories reach megabytes, and both are
+ *  top-level keys written before `events`. Walks the leading `"key": scalar` pairs, so nothing inside events is seen. */
+function historyHead(file: string): { title?: string; lastTask?: string } {
+	const buf = Buffer.alloc(65_536);
+	let n = 0;
+	let fd: number | undefined;
+	try {
+		fd = openSync(file, "r");
+		n = readSync(fd, buf, 0, buf.length, 0);
+	} catch {
+		return {};
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+	const text = buf.toString("utf8", 0, n);
+	const out: Record<string, string> = {};
+	const open = /\s*\{\s*/y;
+	if (!open.test(text)) return {};
+	const pair = /"([^"\\]*)"\s*:\s*(?:("(?:[^"\\]|\\.)*")|true|false|null|-?\d[\d.eE+-]*)\s*,?\s*/y;
+	pair.lastIndex = open.lastIndex;
+	for (let m = pair.exec(text); m; m = pair.exec(text)) {
+		if (m[2] !== undefined && (m[1] === "title" || m[1] === "lastTask"))
+			try {
+				out[m[1]] = JSON.parse(m[2]) as string;
+			} catch {}
+	}
+	return out;
+}
+
+const isoMs = (iso: unknown, fallback: () => number) => {
+	const t = typeof iso === "string" ? Date.parse(iso) : NaN;
+	return Number.isFinite(t) ? t : fallback();
+};
+const oneLine = (v: string | undefined) => v?.replace(/\s+/g, " ").trim() ?? "";
+
+/** Every saved workspace plus every saved session no workspace lists, newest first. Unreadable/malformed files are skipped. */
+export function listResumable(dir = sessionsDir()): ResumableEntry[] {
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return [];
+	}
+	const workspaces: string[] = [];
+	const sessionIds: string[] = [];
+	for (const n of names) {
+		const w = /^(.+)\.workspace\.json$/.exec(n)?.[1];
+		if (w && isValidId(w)) workspaces.push(w);
+		else {
+			const m = /^(.+?)(\.history|\.archive)?\.json$/.exec(n);
+			if (m && !m[2] && isValidId(m[1]!)) sessionIds.push(m[1]!);
+		}
+	}
+	const mtime = (id: string, suffix: string) => {
+		try {
+			return statSync(join(dir, `${id}${suffix}`)).mtimeMs;
+		} catch {
+			return 0;
+		}
+	};
+	const loaded = new Map<string, SavedSession | undefined>();
+	const load = (id: string) => {
+		if (!loaded.has(id)) {
+			let s: SavedSession | undefined;
+			try {
+				s = loadSaved(id, dir);
+			} catch {}
+			loaded.set(id, s);
+		}
+		return loaded.get(id);
+	};
+	const describe = (primary: SavedSession) => {
+		const h = historyHead(join(dir, `${primary.id}.history.json`));
+		return { title: oneLine(h.title) || oneLine(h.lastTask), dir: primary.root || primary.cwd };
+	};
+	const out: ResumableEntry[] = [];
+	const listed = new Set<string>();
+	for (const id of workspaces) {
+		let w: SavedWorkspace | undefined;
+		try {
+			w = loadWorkspace(id, dir);
+		} catch {}
+		if (!w) continue;
+		for (const s of w.sessions) listed.add(s);
+		const members = w.sessions.map(load).filter((s): s is SavedSession => !!s);
+		if (!members.length) continue;
+		const updatedAt = Math.max(isoMs(w.updatedAt, () => mtime(id, ".workspace.json")), ...members.map((s) => isoMs(s.updatedAt, () => mtime(s.id, ".json"))));
+		out.push({ id, kind: "workspace", ...describe(members[0]!), sessions: members.length, updatedAt });
+	}
+	for (const id of sessionIds) {
+		if (listed.has(id)) continue;
+		const s = load(id);
+		if (!s || !Object.values(s.roles).some((r) => r?.sessionId)) continue;
+		out.push({ id, kind: "session", ...describe(s), sessions: 1, updatedAt: isoMs(s.updatedAt, () => mtime(id, ".json")) });
+	}
+	return out.toSorted((a, b) => b.updatedAt - a.updatedAt);
 }
