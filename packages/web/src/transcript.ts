@@ -22,7 +22,7 @@ import { clearPending, dropPending } from "./pendingUpload.ts";
 import { paneCutoffChanged } from "./paneCutoff.ts";
 import { notifyEvent } from "./notify.ts";
 import { clearTasks, endTasks, removeTask, stopControls, taskEvent } from "./tasks.ts";
-import { chevron, statusDot, toolIcon } from "./toolIcons.ts";
+import { chevron, STOPPED_MARK, statusMark, toolIcon } from "./toolIcons.ts";
 import { type Intercept, onStreamFrame, streamedText, streamText } from "./stream.ts";
 
 const STOPPED: Record<string, string> = { "no-suggestions": "no more suggestions", "max-rounds": "round limit reached", cancelled: "stopped", error: "error" };
@@ -1005,9 +1005,6 @@ function addTopLevel(t: Turn, name: string, row: HTMLDetailsElement) {
 }
 
 
-/** A stopped call's mark: a small square, quieter than the Stop button's. */
-const STOPPED_MARK = { d: "M5.5 5.5h5v5h-5z", solid: true };
-
 /** Set a tool row's or group's status and its check, cross, stopped or spinner mark. */
 function setStatus(row: HTMLElement, status: string) {
 	// Same status again (a progress update): keep the mark, so its spinner or draw-in doesn't restart.
@@ -1015,7 +1012,7 @@ function setStatus(row: HTMLElement, status: string) {
 	row.dataset.status = status;
 	if (row.classList.contains(css.toolGroup) || row.classList.contains(css.toolSummary)) return;
 	if (row.classList.contains(css.tool)) {
-		row.querySelector(`:scope > summary .${css.mark}`)!.replaceChildren(status === "failed" ? statusDot("fail", replaying) : status === "completed" ? statusDot("check", replaying) : status === "stopped" ? icon(STOPPED_MARK) : spinner());
+		row.querySelector(`:scope > summary .${css.mark}`)!.replaceChildren(statusMark(status, replaying));
 		row.querySelector(`:scope > summary .${css.stateText}`)!.textContent = status === "failed" ? "Failed" : status === "stopped" ? "Stopped" : "";
 		return;
 	}

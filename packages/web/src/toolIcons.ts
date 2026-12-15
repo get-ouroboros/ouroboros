@@ -1,3 +1,5 @@
+import { icon, spinner } from "./dom.ts";
+
 const SVG = "http://www.w3.org/2000/svg";
 
 const WRENCH = "M10.2 2.4a3.5 3.5 0 0 0-4.3 4.6L2.6 10.3a1.4 1.4 0 0 0 2 2L7.9 9a3.5 3.5 0 0 0 4.6-4.3l-2 2-1.6-.4-.4-1.6 1.7-2.3Z";
@@ -80,4 +82,12 @@ export function statusDot(kind: "check" | "fail", still: boolean): SVGSVGElement
 	p.setAttribute("d", kind === "check" ? "M4.2 7.2 6.1 9.1 9.8 5" : "M7 3.8v3.6M7 10v.1");
 	p.setAttribute("pathLength", "1");
 	return s;
+}
+
+/** A stopped call's mark: a small square, quieter than the Stop button's. */
+export const STOPPED_MARK = { d: "M5.5 5.5h5v5h-5z", solid: true };
+
+/** A tool call's or task's status mark: a check or "!" dot (drawn in unless `still`), the stopped square, or a spinner. */
+export function statusMark(status: string, still: boolean): SVGSVGElement {
+	return status === "failed" ? statusDot("fail", still) : status === "completed" ? statusDot("check", still) : status === "stopped" ? icon(STOPPED_MARK) : spinner();
 }
