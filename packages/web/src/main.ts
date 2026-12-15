@@ -28,8 +28,6 @@ import { refreshUpdate, renderUpdate } from "./update.ts";
 import { clearPane, renderEvent, setReplaying, setShownSession, stepSubagent } from "./transcript.ts";
 import { subagentStep } from "./subagentKeys.ts";
 
-/** Whether the server is hosted, from the last sessions message; undefined until one arrives (treated as hosted, so no path flashes up). */
-let hosted: boolean | undefined;
 
 /** `live` is false for the state that follows a session's history: its title appears without typing, and the tabs don't follow a loop stage. */
 function renderState(live = true) {
@@ -39,7 +37,7 @@ function renderState(live = true) {
 	renderPanes(live);
 	if (!state) return;
 	showTitle(state.title ?? taskTitle.current, live);
-	renderCwd(state.cwd, state.yolo, hosted);
+	renderCwd(state.cwd, state.yolo, store.hosted);
 }
 
 ensureShell();
@@ -206,8 +204,8 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			if (panes[m.role]) renderBtw(m, panes[m.role]);
 			break;
 		case "sessions":
-			hosted = m.hosted === true;
-			if (store.state) renderCwd(store.state.cwd, store.state.yolo, hosted);
+			store.hosted = m.hosted === true;
+			if (store.state) renderCwd(store.state.cwd, store.state.yolo, store.hosted);
 			syncDrafts(m.sessions.map((x) => x.id));
 			pruneDismissedSuggestions(m.sessions.map((x) => x.id));
 			notifySessions(m.sessions);

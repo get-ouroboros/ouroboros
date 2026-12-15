@@ -14,6 +14,9 @@ export const store = {
 	restartable: false,
 	/** The downloaded update version a restart switches to (the last "restartable" message's `version`), if any. */
 	restartVersion: undefined as string | undefined,
+	/** Whether the server runs with `hosted: true` (from the last "sessions" message); undefined until one arrives. A hosted
+	 *  server has no host-wide controls such as remote control. */
+	hosted: undefined as boolean | undefined,
 };
 
 /** A role's label from the session state (e.g. "Builder"), else its id capitalised. */

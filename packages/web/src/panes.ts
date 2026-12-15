@@ -17,6 +17,7 @@ import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession, closeFolderChoices, closeTyped, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { confirmDialog } from "./confirm.ts";
+import { parseRemoteCommand, remoteControlAvailable } from "./remoteCommand.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
 import { bannerAlone, paneLogChanged, registerPaneLog } from "./paneBanner.ts";
@@ -59,7 +60,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/pr", hint: "Finish loops by opening a pull request", finish: "pr" },
 	// No arg flag: picking /tag leaves no space, so Enter sends it rather than picking "push"; a typed space offers it.
 	{ name: "/tag", hint: "Ask the builder to tag the current commit; /tag push also pushes it, /tag [push] <name> names it", complete: tagChoices },
-	{ name: "/remote-control", aliases: ["/rc"], hint: "Serve this page to your tailnet for a phone; /rc off stops it", complete: remoteChoices },
+	{ name: "/remote-control", aliases: ["/rc"], hint: "Serve this page to your tailnet for a phone; /rc off stops it", complete: remoteChoices, available: remoteControlAvailable },
 ];
 /** The command a typed word names, by its name or one of its aliases. */
 function findCommand(word: string) {
@@ -794,9 +795,10 @@ function createPane(role: Role) {
 				pinLog(p);
 				return send({ type: "chat", role, text });
 			}
-			const rc = /^\/(?:rc|remote-control)(?:\s+([\s\S]*))?$/i.exec(text);
+			// Unavailable (a hosted server), "/rc" is sent as an ordinary message, like any unknown command.
+			const rc = remoteControlAvailable() ? parseRemoteCommand(text) : undefined;
 			if (rc) {
-				const arg = (rc[1] ?? "").trim().toLowerCase();
+				const { arg } = rc;
 				if (arg !== "" && arg !== "on" && arg !== "off") return flash("Usage: /rc [off]");
 				if (!isOnline()) return;
 				const off = arg === "off";
