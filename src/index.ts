@@ -243,7 +243,7 @@ function buildSession(id: string, peers: () => string | undefined, dir = cwd, re
 					// Always asks, also in YOLO mode: the user approves every message another session gets.
 					sendToPeer: (to, text) =>
 						sessions.sendMessage(id, to, text, (peer, msg) =>
-							(o.askPermission?.({ tool: "Send message", summary: `To ${peer.label}: ${msg.trim().split("\n", 1)[0]!.trim()}`, detail: msg }) ?? Promise.resolve(false)).then((a) => a === true),
+							(o.askPermission?.({ tool: "Send message", summary: `To ${peer.label}: ${msg.trim().split("\n", 1)[0]!.trim()}`, detail: msg, message: { to: peer.label, text: msg } }) ?? Promise.resolve(false)).then((a) => a === true),
 						),
 				}),
 			}, ACP_BACKENDS);

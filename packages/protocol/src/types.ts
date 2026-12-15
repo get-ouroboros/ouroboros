@@ -241,6 +241,9 @@ export interface PermissionRequest {
 	detail?: string;
 	/** Set when a subagent made the call (Claude only): its id, and its type (`subagent_type`) when known. */
 	agent?: PermissionAgent;
+	/** Set when the request is to deliver a message to another session (send_message): the recipient's label and
+	 *  the whole message, so a client can show it as a message rather than as a tool call. */
+	message?: { to: string; text: string };
 }
 
 /** How `askPermission` answers: `true` allows; `false` denies with the default message ("The user denied this tool

@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PeerSender, FixedRole, PermissionAgent, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PeerSender, FixedRole, PermissionAgent, PermissionRequest, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -121,7 +121,7 @@ type SessionEventBody =
 	| { type: "outstanding-withdrawn"; role: Role; id: string; question: string }
 	/** The user answered (answered: true) or dismissed the outstanding-questions block with this id. */
 	| { type: "outstanding-resolved"; role: Role; id: string; answered: boolean }
-	| { type: "permission"; id: string; role: Role; tool: string; summary: string; detail?: string; agent?: PermissionAgent }
+	| { type: "permission"; id: string; role: Role; tool: string; summary: string; detail?: string; agent?: PermissionAgent; message?: PermissionRequest["message"] }
 	| { type: "permission-resolved"; id: string; allow: boolean }
 	| { type: "question"; id: string; role: Role; questions: Question[] }
 	/** answers is undefined when the user dismissed the questions (or they were cancelled). */
