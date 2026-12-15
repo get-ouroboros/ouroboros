@@ -191,6 +191,8 @@ export interface Pane {
 	loopSwitch: HTMLInputElement;
 	attachments: Attachments;
 	stick: boolean;
+	/** Shows or hides the floating "jump to latest" button for the log's current scroll; returns the distance from the bottom. */
+	syncToBottom: () => number;
 	turns: Map<number, Turn>;
 	tools: Map<string, ToolData>;
 	/** Calls a tool renderer (setToolRenderer) took over, by call id. */
@@ -379,10 +381,18 @@ function createPane(role: Role) {
 		const q = <T extends Element>(name: string) => root.querySelector(`[data-q="${name}"]`) as T;
 		const form = q<HTMLFormElement>("form");
 		const input = q<HTMLTextAreaElement>("input");
+		const log = q<HTMLElement>("log");
+		// A floating button back to the bottom, shown once the user is more than a screenful above it.
+		const toBottom = q<HTMLButtonElement>("toBottom");
+		const syncToBottom = () => {
+			const away = log.scrollHeight - log.scrollTop - log.clientHeight;
+			toBottom.hidden = !log.clientHeight || away < log.clientHeight;
+			return away;
+		};
 		const p: Pane = {
 			role,
 			root,
-			log: q("log"),
+			log,
 			form,
 			input,
 			send: q("send"),
@@ -402,6 +412,7 @@ function createPane(role: Role) {
 			loopSwitch: q("loopSwitch"),
 			attachments: initAttachments(form, input, q("bar"), q("spacer"), root),
 			stick: true,
+			syncToBottom,
 			turns: new Map(),
 			tools: new Map(),
 			custom: new Map(),
@@ -430,14 +441,7 @@ function createPane(role: Role) {
 		stopTurn.append(icon("stop"));
 		stopTurn.addEventListener("click", () => send({ type: "stop" }));
 		p.handOver.addEventListener("click", () => send({ type: "handOver" }));
-		// A floating button back to the bottom, shown once the user is more than a screenful above it.
-		const toBottom = q<HTMLButtonElement>("toBottom");
 		toBottom.append(icon({ d: "M8 3v9.5M3.5 8.5L8 13l4.5-4.5" }));
-		const syncToBottom = () => {
-			const away = p.log.scrollHeight - p.log.scrollTop - p.log.clientHeight;
-			toBottom.hidden = !p.log.clientHeight || away < p.log.clientHeight;
-			return away;
-		};
 		toBottom.addEventListener("click", () => {
 			p.stick = true;
 			p.log.scrollTo({ top: p.log.scrollHeight, behavior: "smooth" });
@@ -2132,11 +2136,13 @@ function renderContextPop(pop: HTMLElement, ctx: ContextUsage) {
 	pop.replaceChildren(head, list, ...(note ? [el("div", c.contextNote, note)] : []));
 }
 
-/** Sending anything jumps to the latest message and pins the chat there again. */
-function pinLog(p: Pane) {
+/** Sending anything (or replaying a session's history) jumps to the latest message and pins the chat there again. */
+export function pinLog(p: Pane) {
 	p.stick = true;
 	// A lone banner stays at its top (e.g. /btw adds nothing to the log); what comes next is pinned by the observer.
 	if (!bannerAlone(p.role)) p.log.scrollTop = p.log.scrollHeight;
+	// The scroll may not change (an emptied log), which fires no event: hide a jump button left from before.
+	p.syncToBottom();
 }
 
 /** Send as the composer would right now: a steer while a turn runs (to the subagent being viewed), else loop or chat. plain: a chat even when Loop would take it (/q). */

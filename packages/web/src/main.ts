@@ -21,7 +21,7 @@ import { bindDrafts, restoreDrafts, seedDraft, syncDrafts } from "./drafts.ts";
 import { bindLeaveSettings, placeComposerButtons } from "./extend.ts";
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
-import { commandsChanged, createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
+import { commandsChanged, createPanes, focusPrimaryPane, panes, pinLog, primaryPane, renderPanes, syncPanes } from "./panes.ts";
 import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setHostLinks, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { refreshUpdate, renderUpdate } from "./update.ts";
@@ -133,6 +133,10 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			pendingBtw = undefined;
 			if (btw) restoreBtw(btw.sid, btw.events, (role) => panes[role]);
 			renderState(!events);
+			// Clearing for the replay clamped each log's scroll and queued a scroll event. Pin to the bottom once the pane
+			// chrome around the log has its new size, so that event finds the new history pinned rather than unpinning it
+			// (which left the previous session's scroll position).
+			if (events) for (const p of Object.values(panes)) pinLog(p);
 			if (!focused) focused = focusPrimaryPane();
 			placeComposerButtons(primaryPane()?.send, primaryPane()?.input);
 			notifyState(m.state);
