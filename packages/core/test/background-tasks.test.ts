@@ -150,6 +150,60 @@ test("an API retry before a woken model's first output keeps the turn open past 
 	expect((await turn).text).toBe("done");
 });
 
+const retry = (attempt: number) => sys({ subtype: "api_retry", attempt, max_retries: 10, retry_delay_ms: 8000, error_status: null, error: "unknown" });
+
+test("an API retry while a task runs keeps the turn open once the task ends, and a turn cut off by it fails", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	let done = false;
+	const turn = b.send("build", () => {}).then((r) => ((done = true), r));
+	await b.ready;
+	// The turn's result, then a task notification wakes the model, whose requests keep failing while the task still runs.
+	b.q!.push(started("t1"), result, retry(1), retry(2), notified("t1", "stopped"), sys({ subtype: "background_tasks_changed", tasks: [] }));
+	await new Promise((r) => setTimeout(r, 80));
+	expect(done).toBe(false);
+	// The CLI gives up and goes idle without a reply: the turn failed, so it can be continued.
+	b.q!.push(sys({ subtype: "session_state_changed", state: "idle" }));
+	expect(await turn).toMatchObject({ stopReason: "error", error: "The API kept failing (unknown), so the turn was cut off." });
+});
+
+test("an API retry the model recovers from ends the turn normally", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	const turn = b.send("build", () => {});
+	await b.ready;
+	b.q!.push(started("t1"), result, retry(1), notified("t1"), sys({ subtype: "background_tasks_changed", tasks: [] }), { type: "stream_event", parent_tool_use_id: null, session_id: "s", event: { type: "message_start", message: { id: "m2" } } }, text("back"));
+	await tick();
+	b.q!.push(sys({ subtype: "session_state_changed", state: "idle" }));
+	expect(await turn).toMatchObject({ stopReason: "end_turn", text: "back" });
+});
+
+test("after idle, a trailing message doesn't keep a turn with a pending retry open", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	const turn = b.send("build", () => {});
+	await b.ready;
+	b.q!.push(started("t1"), result, retry(1), notified("t1", "stopped"), sys({ subtype: "background_tasks_changed", tasks: [] }));
+	await tick();
+	b.q!.push(sys({ subtype: "session_state_changed", state: "idle" }), sys({ subtype: "background_tasks_changed", tasks: [] }));
+	expect(await turn).toMatchObject({ stopReason: "error" });
+});
+
+test("a subagent that recovers from its own retry doesn't fail the turn", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	const turn = b.send("build", () => {});
+	await b.ready;
+	const sub = { type: "stream_event", parent_tool_use_id: "tool-t1", session_id: "s", event: { type: "message_start", message: { id: "sub" } } };
+	b.q!.push(started("t1", { task_type: "local_agent" }), result, retry(1), sub, notified("t1"), sys({ subtype: "background_tasks_changed", tasks: [] }));
+	expect(await turn).toMatchObject({ stopReason: "end_turn" });
+});
+
+test("the CLI's error message after its retries gave up fails the turn", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	const turn = b.send("build", () => {});
+	await b.ready;
+	const gaveUp = { type: "assistant", parent_tool_use_id: null, session_id: "s", error: "server_error", message: { id: "e", role: "assistant", content: [{ type: "text", text: "API Error" }], usage: {} } };
+	b.q!.push(started("t1"), result, retry(1), notified("t1"), sys({ subtype: "background_tasks_changed", tasks: [] }), gaveUp, sys({ subtype: "session_state_changed", state: "idle" }));
+	expect(await turn).toMatchObject({ stopReason: "error", error: "The API kept failing (server_error), so the turn was cut off." });
+});
+
 /** A session over fake backends, and its builder's backend. */
 function newSession() {
 	const created: FakeBackend[] = [];

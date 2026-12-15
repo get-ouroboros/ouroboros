@@ -589,6 +589,9 @@ export class ClaudeBackend implements Backend {
 		// last result or idle): no settle wait applies, since a foreground tool, a permission prompt or a
 		// wait_for_sessions call can keep it quiet for minutes before its result.
 		let working = false;
+		/** The error of the last API retry since the last result or top-level output, if any: the model's request is failing (or a running
+		 *  task's, which can't be told apart). A turn that settles with one pending failed rather than finished. */
+		let retrying: string | undefined;
 		let waitUntil: number | undefined; // when waiting on tasks stops (taskWaitMs), from the first wait
 		/** How long to wait for the next message before the turn is over; undefined waits for it. A message the model has
 		 *  not answered yet (a steer, a stop message) keeps the turn open until its result. */
@@ -615,6 +618,7 @@ export class ClaudeBackend implements Backend {
 				if (next === "settled") {
 					flushAllThinking();
 					flushHeld("text");
+					if (retrying !== undefined) return { text, stopReason: "error", error: `The API kept failing (${retrying}), so the turn was cut off.`, costUsd };
 					return { text, stopReason: "end_turn", costUsd };
 				}
 				if (next.done) break;
@@ -637,6 +641,8 @@ export class ClaudeBackend implements Backend {
 
 				if (msg.type === "stream_event") {
 					apiUsage?.stream(msg.event, msg.parent_tool_use_id);
+					// A response is coming, so the API is answering again (retries carry no agent, so a subagent's counts too).
+					if (msg.event.type === "message_start") retrying = undefined;
 					if (!top) continue;
 					const ev = msg.event;
 					if (ev.type === "message_start") {
@@ -678,6 +684,10 @@ export class ClaudeBackend implements Backend {
 				} else if (msg.type === "assistant") {
 					apiUsage?.assistant(msg.message, msg.parent_tool_use_id);
 					if (top) replied = working = true;
+					// The CLI's own error message for the main agent (e.g. after its retries gave up) is a failure; any
+					// other assistant message means the API is answering again.
+					if (!msg.error) retrying = undefined;
+					else if (top) retrying = msg.error;
 					if (msg.error && top) onEvent({ type: "notice", text: `API error: ${msg.error}` });
 					// Only the main agent's requests fill this conversation's context; subagents have their own.
 					if (top) {
@@ -788,10 +798,14 @@ export class ClaudeBackend implements Backend {
 				} else if (msg.type === "tool_use_summary") {
 					if (msg.summary.trim()) onEvent({ type: "tool-summary", summary: msg.summary.trim(), toolIds: msg.preceding_tool_use_ids });
 				} else if (msg.type === "system") {
+					const hadTasks = tasks.running() > 0;
 					for (const ev of tasks.handle(msg)) onEvent(ev);
+					if (msg.subtype === "api_retry") retrying = String(msg.error_status ?? msg.error ?? "unknown");
 					// The model retrying or compacting before its first output: it is working. With tasks running these may be
-					// theirs, so they only count once none is.
-					if (!tasks.running() && (msg.subtype === "api_retry" || msg.subtype === "compact_boundary" || (msg.subtype === "status" && msg.status !== null))) working = true;
+					// theirs, so they only count once none is; a retry seen meanwhile counts when the last task ends (the woken
+					// model's request may still be failing), so the turn waits for its outcome rather than closing as finished.
+					const retried = msg.subtype === "api_retry" || (hadTasks && retrying !== undefined);
+					if (!tasks.running() && (retried || msg.subtype === "compact_boundary" || (msg.subtype === "status" && msg.status !== null))) working = true;
 					if (msg.subtype === "compact_boundary") {
 						tokens = categories = undefined;
 						emitContext(msg.compact_metadata.post_tokens ?? 0);
@@ -825,6 +839,7 @@ export class ClaudeBackend implements Backend {
 					const uuids = msg.user_message_uuids ?? (msg.user_message_uuid ? [msg.user_message_uuid] : undefined);
 					const answered = input.answered(uuids, msg.queued_turn_count, replied);
 					replied = working = false;
+					retrying = undefined;
 					if (msg.subtype === "success" && !msg.is_error) {
 						// A message still unanswered: the turn is not over, so it is not waiting on tasks either.
 						if (!answered) {
