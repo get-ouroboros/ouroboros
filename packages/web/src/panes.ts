@@ -446,9 +446,16 @@ function createPane(role: Role) {
 			p.stick = true;
 			p.log.scrollTo({ top: p.log.scrollHeight, behavior: "smooth" });
 		});
+		// Near the bottom pins the log, except on the way up: a smooth scroll away from the bottom (a message rail
+		// jump) passes through that zone first, and must not pin it again for new output to snap back down.
+		let lastTop = p.log.scrollTop;
 		p.log.addEventListener("scroll", () => {
 			const away = syncToBottom();
-			if (p.log.clientHeight && !bannerAlone(role)) p.stick = away < 40;
+			const up = p.log.scrollTop < lastTop;
+			lastTop = p.log.scrollTop;
+			if (!p.log.clientHeight || bannerAlone(role)) return;
+			if (away >= 40) p.stick = false;
+			else if (!up) p.stick = true;
 		});
 		// Follow any growth while pinned to the bottom (images loading, details opening, the log shrinking
 		// as the composer grows), not just appends and stream frames.
