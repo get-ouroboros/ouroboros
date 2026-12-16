@@ -9,12 +9,21 @@ import type { BackendOptions, PeerWaitResult } from "@get-ouroboros/ouroboros-pr
 export const WAIT_SERVER = "sessions";
 export const WAIT_TOOL = `mcp__${WAIT_SERVER}__wait_for_sessions`;
 export const MESSAGE_TOOL = `mcp__${WAIT_SERVER}__send_message`;
+/** Agents mistake wait_for_sessions for a way to wait on their own subagents or background commands, and call it with
+ *  their own session or a made-up id ("none", "placeholder"): said in the note, the description and a failed call's
+ *  result. */
+const ONLY_PEERS =
+	"wait_for_sessions only waits for other sessions listed in the peer note: never call it for your own subagents, background commands or anything else " +
+	"you started (they notify you when they finish; to wait for them, end your turn), and never with your own session " +
+	"or an id the peer note doesn't list.";
+
 /** Appended to the system prompt when the tool is on. */
 export const WAIT_NOTE =
 	"Other agent sessions may be working in the same directory; the peer note in your prompt lists them. When you need " +
 	"some of them to finish first (before running the whole test suite, committing, or editing files they are likely " +
 	"changing), call the `wait_for_sessions` tool, giving the ids of the sessions you need to finish (as the peer note lists them), " +
-	"rather than polling with sleep.";
+	"rather than polling with sleep. " +
+	ONLY_PEERS;
 
 const DEFAULT_WAIT_MINUTES = 10;
 const MIN_WAIT_MINUTES = 1;
@@ -24,7 +33,8 @@ const DESCRIPTION =
 	"Wait until the ouroboros sessions with the given ids, working in this directory (or one overlapping it), are idle, then return. " +
 	"Give the ids of the sessions whose work you need finished, as the peer note lists them. Use it before running the whole test " +
 	"suite, committing, or touching files another session is editing, instead of polling with sleep. Returns at once " +
-	"when none of them is busy. With skip_review, a session whose only working agent is its reviewer (which can't edit files) counts as done.";
+	"when none of them is busy. With skip_review, a session whose only working agent is its reviewer (which can't edit files) counts as done. " +
+	ONLY_PEERS;
 
 const shape = {
 	sessions: z
@@ -75,7 +85,7 @@ export function waitTool(wait: Wait, signal?: AbortSignal, onPending?: OnPending
 		try {
 			return { content: [{ type: "text", text: waitResultText(await wait(args.sessions, minutes * 60_000, combined, id && onPending ? (p) => onPending(id, p) : undefined, args.skip_review ? { skipReview: true } : undefined), minutes) }] };
 		} catch (e) {
-			return { content: [{ type: "text", text: `Could not wait for sessions: ${e instanceof Error ? e.message : String(e)}` }], isError: true };
+			return { content: [{ type: "text", text: `Could not wait for sessions: ${e instanceof Error ? e.message : String(e)} ${ONLY_PEERS}` }], isError: true };
 		}
 	});
 }
@@ -138,7 +148,9 @@ const mainAgentOnly =
 
 /** The PreToolUse hook for WAIT_TOOL (register with that matcher): denies a subagent's calls, since a subagent's wait
  *  would mark the whole session as waiting while its other agents keep working. */
-export const waitHook = mainAgentOnly("Only the session's main agent may wait for other sessions; leave the wait to it.");
+export const waitHook = mainAgentOnly(
+	"Only the session's main agent may wait for other sessions; leave the wait to it. To wait for something you started yourself (a background command), use your own tools.",
+);
 
 /** The PreToolUse hook for MESSAGE_TOOL: the user's approval is asked inside the tool; a subagent's calls are denied. */
 export const messageHook = mainAgentOnly("Only the session's main agent may message other sessions; mention it in your report instead.");

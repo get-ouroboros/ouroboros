@@ -33,6 +33,17 @@ test("the tool requires a non-empty sessions list, and the note and description 
 	expect(WAIT_NOTE).toContain("ids of the sessions you need");
 });
 
+test("the note, description and a failed call's text say the tool is not for the agent's own work or made-up ids", async () => {
+	const description = (waitTool(noPeers) as { description: string }).description;
+	for (const text of [WAIT_NOTE, description]) {
+		expect(text).toContain("never call it for your own subagents, background commands");
+		expect(text).toContain("end your turn");
+	}
+	const r = await call(async () => { throw new Error('No session with id "none".'); }, { sessions: ["none"] });
+	expect(r.content[0]!.text).toContain('No session with id "none".');
+	expect(r.content[0]!.text).toContain("never with your own session or an id the peer note doesn't list");
+});
+
 test("read-only and side backends never get the wait tool", () => {
 	const waitForPeers = noPeers;
 	for (const o of [new Probe({ ...base, readOnly: true, waitForPeers }).options(), new Probe({ ...base, readOnly: true, side: true, waitForPeers }).options()]) {
