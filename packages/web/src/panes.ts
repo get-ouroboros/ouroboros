@@ -49,7 +49,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/after", hint: "Send once the loop or current turn finishes; /after /tag [push] tags then", arg: true },
 	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
-	{ name: "/review", hint: "Run review rounds on what the builder has already done (starts alongside a running builder turn or the loop's build step); /review <prompt> also gives the reviewer instructions, in a running loop for its next rounds", arg: true },
+	{ name: "/review", hint: "Run review rounds on what the builder has already done (starts alongside a running builder turn, or the loop's build or apply steps); /review <prompt> also gives the reviewer instructions, in a running loop for its next rounds", arg: true },
 	{ name: "/ship", hint: "Deliver the changes now as the finish setting says (commits or a pull request), without more review rounds", available: hasLoop },
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined && store.state.features?.research !== false },
 	{ name: "/yolo", hint: "Toggle YOLO for this chat: agents run tools without asking for permission", status: yoloStatus },

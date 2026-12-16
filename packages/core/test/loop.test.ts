@@ -262,6 +262,29 @@ describe("runLoop after the reviewer was cleared", () => {
 		expect(summary.stopped).toBe("cancelled");
 	});
 
+	test("an early review still waiting in onTurnStart when its builder step fails is never sent", async () => {
+		const { log, builder, base } = setup();
+		let start: (() => boolean) | undefined;
+		let release!: () => void;
+		const gate = new Promise<void>((r) => (release = r));
+		builder.replies = [
+			async () => {
+				expect(start?.()).toBe(true);
+				setTimeout(release, 10);
+				return { text: "", stopReason: "error" as const, error: "boom" };
+			},
+		];
+		const summary = await runLoop({
+			...base,
+			task: "t",
+			rounds: 2,
+			onEarlyReview: (s) => void (s && (start = s)),
+			onTurnStart: (role) => (role === "simplifier" ? gate : undefined),
+		});
+		expect(summary.stopped).toBe("error");
+		expect(log).toEqual(["builder"]);
+	});
+
 	test("stopped before the review turn: the reviewerCleared flag is not consumed", async () => {
 		const { log, base } = setup();
 		const ctl = new AbortController();

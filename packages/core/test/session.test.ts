@@ -1323,6 +1323,111 @@ test("/review <prompt> during the review rounds reaches the next review; bare /r
 	expect(events).toContainEqual({ type: "user", role: "simplifier", text: "check auth", source: "review" });
 });
 
+/** A builder reply that hangs until the returned function is called. */
+function hang(text: string) {
+	let release!: () => void;
+	const reply = () => new Promise<{ text: string; stopReason: "end_turn" }>((r) => (release = () => r({ text, stopReason: "end_turn" })));
+	return { reply, release: () => release() };
+}
+
+test("/review during apply 1 reviews beside it; apply 2 uses the findings and round 2's review is skipped", async () => {
+	const { session, builder, simplifier } = setup();
+	const apply = hang("applied");
+	builder.replies = ["built", apply.reply, "applied again", "delivered"];
+	simplifier.replies = ["fix a", "fix b"];
+	const loop = session.startLoop("make it");
+	await tick();
+	expect(builder.prompts.length).toBe(2);
+	await session.startReview();
+	await tick();
+	expect(simplifier.prompts.length).toBe(2);
+	expect(simplifier.prompts[1]).toContain("still applying");
+	await expect(session.startReview()).rejects.toThrow(/already started/);
+	apply.release();
+	await loop;
+	expect(simplifier.prompts.length).toBe(2);
+	expect(builder.prompts[2]).toContain("fix b");
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("/review in the last round's apply step is not offered: bare is refused, a prompt only adds instructions", async () => {
+	const { session, builder, simplifier } = setup();
+	const apply = hang("applied");
+	builder.replies = ["built", "applied", apply.reply];
+	simplifier.replies = ["fix a", "fix b"];
+	const loop = session.startLoop("make it");
+	await tick();
+	expect(builder.prompts.length).toBe(3);
+	await expect(session.startReview()).rejects.toThrow(/not due/);
+	await session.startReview("only logging");
+	await tick();
+	expect(simplifier.prompts.length).toBe(2);
+	apply.release();
+	await loop;
+	expect(simplifier.prompts.length).toBe(2);
+});
+
+test("an early review with no suggestions during apply falls back to the normal next review", async () => {
+	const { session, builder, simplifier } = setup();
+	const apply = hang("applied");
+	builder.replies = ["built", apply.reply, "applied again"];
+	simplifier.replies = ["fix a", "NO_SUGGESTIONS", "fix c"];
+	const loop = session.startLoop("make it");
+	await tick();
+	await session.startReview();
+	await tick();
+	apply.release();
+	await loop;
+	expect(simplifier.prompts.length).toBe(3);
+	expect(builder.prompts[2]).toContain("fix c");
+});
+
+test("stopping the apply step drops the early review and resumes at that apply", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = ["built", "hang"];
+	simplifier.replies = ["fix a", "hang"];
+	const loop = session.startLoop("make it");
+	await tick();
+	await session.startReview();
+	await tick();
+	expect(session.snapshot().roles.simplifier?.turn).toBeDefined();
+	await session.stop();
+	await loop;
+	expect(session.snapshot().busy).toBe(false);
+	expect(session.snapshot().roles.simplifier?.turn).toBeUndefined();
+	expect(events.some((e) => e.type === "loop-end" && e.stopped === "cancelled")).toBe(true);
+	expect(builder.prompts.length).toBe(2);
+	builder.replies.push("applied");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.continueLoop();
+	expect(builder.prompts[2]).toContain("fix a");
+});
+
+test("stopping while the early review runs after apply ended resumes at the next review", async () => {
+	const { session, builder, simplifier } = setup();
+	const apply = hang("applied");
+	builder.replies = ["built", apply.reply, "applied again"];
+	simplifier.replies = ["fix a", "hang"];
+	const loop = session.startLoop("make it");
+	await tick();
+	await session.startReview();
+	await tick();
+	apply.release();
+	await tick();
+	expect(session.snapshot().roles.simplifier?.turn).toBeDefined();
+	await session.stop();
+	await loop;
+	expect(session.snapshot().busy).toBe(false);
+	expect(builder.prompts.length).toBe(2);
+	builder.replies.push("applied again");
+	simplifier.replies = ["fix z", "NO_SUGGESTIONS"];
+	await session.continueLoop();
+	expect(simplifier.prompts.length).toBe(3);
+	expect(simplifier.prompts[2]).toContain("applied");
+	expect(simplifier.prompts[2]).not.toContain("still applying");
+	expect(builder.prompts[2]).toContain("fix z");
+});
+
 test("/review is refused during delivery and, in a loop, with zero rounds", async () => {
 	const { session, builder, simplifier } = setup();
 	let during: unknown;

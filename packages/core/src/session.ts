@@ -300,7 +300,7 @@ export class Session {
 	private wakeups: Partial<Record<Role, PendingWakeup>> = {};
 	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
 	private handingOver = false;
-	/** While the running loop is in its build step: starts the reviewer's round 1 beside the build (see LoopOptions.onEarlyReview). */
+	/** While the running loop is in a builder step (build or apply): starts the reviewer's next review beside it (see LoopOptions.onEarlyReview). */
 	private earlyReview?: () => boolean;
 	/** The running loop's instructions for the reviewer (a /review prompt, also added while it runs). */
 	private loopFocus?: string;
@@ -1518,9 +1518,10 @@ export class Session {
 		this.requestTitle(`Review the existing changes: ${reviewFocus}`);
 	}
 
-	/** /review while a loop runs, which returns at once. In the loop's build step it starts the round-1 review beside
-	 *  the build (the apply follows the build's end). Otherwise it can only add instructions for the reviewer's next
-	 *  reviews: a prompt is added, a bare /review has nothing to add and is refused. */
+	/** /review while a loop runs, which returns at once. In a builder step (the build, or an apply round while a further
+	 *  round is due) it starts the next review beside the builder (the next apply uses its findings once the step ends).
+	 *  In a review step, or when no review can start, it can only add instructions for the reviewer's next reviews: a
+	 *  prompt is added, a bare /review has nothing to add and is refused. */
 	private reviewInLoop(reviewFocus: string | undefined) {
 		this.assertReviewAllowed();
 		if (this.loopFinishing) throw new Error("The loop is delivering its changes; /review works again once it ends.");
@@ -1529,7 +1530,7 @@ export class Session {
 		if (!start && !reviewFocus) throw new Error("The loop is already reviewing; /review <prompt> adds instructions for its next rounds.");
 		const before = this.loopFocus;
 		if (reviewFocus) this.loopFocus = before ? `${before}\n\n${reviewFocus}` : reviewFocus;
-		if (start && !start() && !reviewFocus) throw new Error("The loop's review has already started; /review <prompt> adds instructions for its next rounds.");
+		if (start && !start() && !reviewFocus) throw new Error("The loop's next review has already started or is not due; /review <prompt> adds instructions for its next rounds.");
 		this.showReviewFocus(reviewFocus);
 	}
 
