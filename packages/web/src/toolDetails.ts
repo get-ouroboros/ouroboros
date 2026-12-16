@@ -1,6 +1,6 @@
 // Readable rendering of a tool call's input and output for the expandable tool rows.
 
-import { type AgentList, type AgentStatus, describeCron, formatSeconds, isReadTool, parseAgentList, parseScheduleInput, type ScheduleCall } from "@get-ouroboros/ouroboros-protocol";
+import { type AgentList, type AgentStatus, describeCron, formatSeconds, isReadTool, isTaskStopTool, parseAgentList, parseScheduleInput, parseTaskStop, type ScheduleCall } from "@get-ouroboros/ouroboros-protocol";
 import { cap, copyButton, el } from "./dom.ts";
 import { toJsonText, tokenizeJson } from "./jsonHighlight.ts";
 import { statusDot } from "./toolIcons.ts";
@@ -302,9 +302,9 @@ export function parseManageTask(output: string | undefined): ManageTaskResult | 
 const shortRef = (id: string) => id.slice(id.lastIndexOf("/") + 1);
 
 function manageTaskTone(status: string): "active" | "ok" | "error" | "idle" {
-	if (/^(RUNNING|ACTIVE|PENDING|STARTED|IN_PROGRESS)$/.test(status)) return "active";
-	if (/^(COMPLETED|SUCCEEDED|SUCCESS|DONE)$/.test(status)) return "ok";
-	if (/^(FAILED|ERROR)$/.test(status)) return "error";
+	if (/^(RUNNING|ACTIVE|PENDING|STARTED|IN_PROGRESS)$/i.test(status)) return "active";
+	if (/^(COMPLETED|SUCCEEDED|SUCCESS|DONE)$/i.test(status)) return "ok";
+	if (/^(FAILED|ERROR)$/i.test(status)) return "error";
 	return "idle"; // canceled, stopped, unknown
 }
 
@@ -423,9 +423,40 @@ function scheduleBlocks(call: ScheduleCall, output: string | undefined, failed: 
 	return out;
 }
 
+const TASK_KINDS: Record<string, string> = { local_bash: "shell", local_agent: "subagent", monitor: "monitor", monitor_mcp: "monitor", local_workflow: "workflow", workflow: "workflow" };
+
+/** A TaskStop call: the task it names, then how stopping it went. */
+function taskStopBlocks(input: unknown, output: string | undefined, failed: boolean): HTMLElement[] {
+	const inp = isObj(input) ? input : {};
+	const res = parseTaskStop(output);
+	const taskId = str(inp.task_id) || str(inp.shell_id) || res?.taskId;
+	const out: HTMLElement[] = [];
+	const stopped = !failed && res?.kind === "stopped" ? res : undefined;
+	const chip = stopped?.taskType ? el("span", s.chip, TASK_KINDS[stopped.taskType] ?? stopped.taskType) : undefined;
+	if (stopped?.command) {
+		const shell = stopped.taskType === "local_bash";
+		const b = block("Task", shell ? `$ ${stopped.command}` : stopped.command, undefined, false, { copy: stopped.command, chip });
+		if (taskId) b.append(Object.assign(el("div", s.agentMuted, taskId), { title: "Task id" }));
+		out.push(b);
+	} else if (taskId) {
+		const b = block("Task", taskId, undefined, false, { chip });
+		b.querySelector("pre")!.title = "Task id";
+		out.push(b);
+	}
+	if (!output?.trim() && !failed) return out.length ? out : [el("p", s.empty, "No details reported.")];
+	if (stopped) out.push(statusBlock(toneChip("Stopped", "idle")));
+	else if (res?.kind === "not-running") {
+		out.push(statusBlock(toneChip(res.status, manageTaskTone(res.status)), "Nothing to stop: it had already ended"));
+	} else if (res?.kind === "not-found") out.push(errorBlock(res.taskId ? `No task found with ID: ${res.taskId}` : "No such task found."));
+	else if (failed) out.push(errorBlock(output ?? ""));
+	else if (output) out.push(textBlock("Output", output));
+	return out;
+}
+
 export function renderDetails(input: unknown, output: string | undefined, failed: boolean, name?: string, startedAt?: number): HTMLElement[] {
 	const sched = name === "schedule" ? parseScheduleInput(input) : undefined;
 	if (sched) return scheduleBlocks(sched, output, failed, startedAt);
+	if (isTaskStopTool(name)) return taskStopBlocks(input, output, failed);
 	if (name === "manage_task" || name === "Manage") return manageTaskBlocks(input, output, failed);
 	const list = name === "ListAgents" && !failed && output ? parseAgentList(output) : undefined;
 	if (list) return agentListBlocks(list, input);
