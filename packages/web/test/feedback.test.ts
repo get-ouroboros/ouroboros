@@ -6,7 +6,7 @@ const g = globalThis as Record<string, unknown>;
 g.document ??= { title: "Ouroboros", querySelector: () => null };
 g.location ??= { search: "", href: "http://localhost/", host: "localhost", protocol: "http:" };
 const { mock } = await import("bun:test");
-mock.module("../src/sidebar.ts", () => ({ newSession: () => {}, openFolder: () => undefined }));
+mock.module("../src/sidebar.ts", () => ({ newSession: () => {}, newSessionHere: () => {}, openFolder: () => undefined }));
 const { feedbackMarkdown, feedbackMeta, unseenCount } = await import("../src/feedback.ts");
 
 const entry = (at: string): FeedbackEntry => ({

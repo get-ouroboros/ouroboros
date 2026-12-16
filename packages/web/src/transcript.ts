@@ -1,6 +1,6 @@
 // Renders session events into each pane's transcript.
 
-import { dismissSuggestion, eventTime, formatDuration, isSuggestionDismissed, lowerLabel, modelEffortLabel, paneRoles, primaryRole, roleLabel, send, sessionId, store, suggestionKey, token } from "@get-ouroboros/ouroboros-client";
+import { eventTime, formatDuration, lowerLabel, markSuggestion, modelEffortLabel, paneRoles, primaryRole, roleLabel, send, sessionId, store, suggestionStatus, token } from "@get-ouroboros/ouroboros-client";
 import { type AgentEvent, type FileRef, formatBytes, LOOP_SENTINEL, IMAGE_TYPES, imageMimeType, inputPath, isReadTool, NO_SUGGESTIONS, OTHER_OPTION, type OutstandingQuestion, type Question, type QuestionAnswer, relativePath, countdownText, parseScheduleInput, type Role, type SessionEvent, parseLimitError, resetIn, turnOk, WAIT_TOOL_NAME } from "@get-ouroboros/ouroboros-protocol";
 import { flash } from "./flash.ts";
 import { confirmDialog } from "./confirm.ts";
@@ -1733,12 +1733,13 @@ export function renderEvent(e: SessionEvent): void {
 			else if (a.type === "tool-summary") toolSummary(e.role, e.turn, a.summary, a.toolIds);
 			else if (a.type === "image") agentImage(e.role, e.turn, a);
 			else if (a.type === "suggestion") {
-				// A card the user dismissed stays gone when the transcript is replayed.
+				// A card the user dismissed stays gone when the transcript is replayed; one they started stays marked.
 				const sid = shownSession ?? sessionId;
-				const key = suggestionKey(e.role, e.turn, a.prompt);
-				if (isSuggestionDismissed(sid, key)) break;
+				const ref = { role: e.role, turn: e.turn, prompt: a.prompt };
+				const status = suggestionStatus(sid, ref);
+				if (status === "dismissed") break;
 				const t = turnBox(e.role, e.turn);
-				t.box.append(enter(suggestionCard(a, () => dismissSuggestion(sid, key))));
+				t.box.append(enter(suggestionCard(a, { onDismiss: () => markSuggestion(sid, ref, "dismissed"), onAccept: () => markSuggestion(sid, ref, "accepted"), accepted: status === "accepted" })));
 				t.kind = "suggestion";
 				touched();
 			}

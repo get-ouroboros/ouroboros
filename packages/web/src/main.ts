@@ -1,7 +1,7 @@
 // Web UI entry: wires the connection to the store and the views.
 
 // Global tokens and reset first, so component modules (imported below) come after them in the cascade.
-import { appName, badgeLabel, canConnect, connect, createTaskTitle, type CustomMessage, dispatchCustom, dropPendingCommands, dropPendingDraft, dropRejectedDraft, isOnline, notifyState, observeMessage, onNotice, primaryRole, pruneDismissedSuggestions, resetCommands, send, setRoleCommands, store, switchSession, syncCommandKinds, takeCreatedDraft } from "@get-ouroboros/ouroboros-client";
+import { appName, badgeLabel, canConnect, connect, createTaskTitle, type CustomMessage, dispatchCustom, dropPendingCommands, dropPendingDraft, dropRejectedDraft, isOnline, notifyState, observeMessage, onNotice, primaryRole, pruneSuggestions, resetCommands, send, setRoleCommands, store, switchSession, syncCommandKinds, takeCreatedDraft } from "@get-ouroboros/ouroboros-client";
 import type { ServerMessage } from "@get-ouroboros/ouroboros-protocol";
 import "./global.css";
 // Names the app and configures the connection before any module reads a storage key or the session.
@@ -211,7 +211,7 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			store.hosted = m.hosted === true;
 			if (store.state) renderCwd(store.state.cwd, store.state.yolo, store.hosted);
 			syncDrafts(m.sessions.map((x) => x.id));
-			pruneDismissedSuggestions(m.sessions.map((x) => x.id));
+			pruneSuggestions(m.sessions.map((x) => x.id));
 			notifySessions(m.sessions);
 			store.busySessions = m.sessions.filter((x) => x.busy).length;
 			renderSessions(m.sessions, m.root, m.folders);

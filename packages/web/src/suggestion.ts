@@ -7,8 +7,10 @@ import s from "./suggestion.module.css";
 /** How long the button stays disabled after a request went out, against a double click. */
 const GUARD_MS = 3000;
 
-/** The card. Its dismiss button removes it, after calling `onDismiss` (to remember the dismissal, say). */
-export function suggestionCard(sug: { prompt: string; title?: string; cwd?: string }, onDismiss?: () => void): HTMLElement {
+/** The card. Its dismiss button removes it, after calling `onDismiss` (to remember the dismissal, say). Once a session
+ *  started from it exists, it calls `onAccept` and is marked "Started"; `accepted` shows that mark from the outset (a
+ *  replay). The buttons stay usable, to start it again. */
+export function suggestionCard(sug: { prompt: string; title?: string; cwd?: string }, opts: { onDismiss?: () => void; onAccept?: () => void; accepted?: boolean } = {}): HTMLElement {
 	const card = el("div", s.suggest);
 	const body = el("div", s.suggestBody, sug.prompt);
 	const more = el("button", s.suggestMore);
@@ -44,11 +46,15 @@ export function suggestionCard(sug: { prompt: string; title?: string; cwd?: stri
 	create.type = "button";
 	create.title = "Start a new session with this prompt in its composer, to edit before sending";
 	const buttons = [go, create];
+	// Marked started only once the server has made the session: a rejected request leaves the card as it was.
+	const onCreated = () => {
+		markAccepted();
+		opts.onAccept?.();
+	};
 	const start = (draft: boolean) => {
+		const how = draft ? { draft: sug.prompt, onCreated } : { prompt: sug.prompt, onCreated };
 		// The folder the agent picked, else the one on show's.
-		const dir = sug.cwd;
-		const d = { draft: sug.prompt };
-		const sent = draft ? (dir ? newSession(dir, d) : newSessionHere(d)) : dir ? newSession(dir, sug.prompt) : newSessionHere(sug.prompt);
+		const sent = sug.cwd ? newSession(sug.cwd, how) : newSessionHere(how);
 		if (!sent) return;
 		for (const b of buttons) b.disabled = true;
 		setTimeout(() => buttons.forEach((b) => (b.disabled = false)), GUARD_MS);
@@ -65,6 +71,19 @@ export function suggestionCard(sug: { prompt: string; title?: string; cwd?: stri
 		label.append(el("span", s.suggestFolder, ` · in ${where}`));
 		label.title = `Runs in ${sug.cwd}`;
 	}
+	// Shown once a session was started from the card; the buttons then start another.
+	const started = el("span", s.suggestStarted);
+	started.append(icon("check"), el("span", null, "Started"));
+	started.title = "A session was started from this suggestion";
+	started.hidden = true;
+	const markAccepted = () => {
+		started.hidden = false;
+		go.textContent = "Chat in a new session again";
+		go.title = "Start another new session and send this prompt";
+		create.textContent = "Create again";
+	};
+	if (opts.accepted) markAccepted();
+	label.append(started);
 	head.append(label);
 	const x = el("button", `${ui.ghost} ${ui.round} ${s.suggestDismiss}`);
 	x.type = "button";
@@ -72,7 +91,7 @@ export function suggestionCard(sug: { prompt: string; title?: string; cwd?: stri
 	x.setAttribute("aria-label", "Dismiss suggestion");
 	x.append(icon("cross"));
 	x.addEventListener("click", () => {
-		onDismiss?.();
+		opts.onDismiss?.();
 		card.remove();
 	});
 	head.append(x);

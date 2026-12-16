@@ -1,7 +1,7 @@
 // Side chat (/btw): a floating window (draggable, resizable, minimizable) opened from a pane where the user asks side questions on a throwaway read-only backend.
 // The server keeps each chat's events and replays them on connect; nothing here touches the pane's transcript, busy state or context meter.
 
-import { send, storageKey } from "@get-ouroboros/ouroboros-client";
+import { markSuggestion, send, storageKey, suggestionStatus } from "@get-ouroboros/ouroboros-client";
 import type { BtwEvent, Role } from "@get-ouroboros/ouroboros-protocol";
 import s from "./btw.module.css";
 import { GRAB, type Rect, clampPos, foldTarget, rectPx } from "./btwRect.ts";
@@ -40,6 +40,8 @@ interface Drawer {
 	anim?: Animation;
 	/** The session the window belongs to (the page's session when it opened). */
 	sid: string;
+	/** Suggestion cards shown so far, to tell them apart when remembering what the user did with each. */
+	suggestions: number;
 }
 
 const MINUS = { d: "M3.5 8h9" };
@@ -336,7 +338,7 @@ function open(role: Role, host: BtwHost): Drawer {
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(() => saveRect(root), 250);
 	}).observe(root);
-	const d: Drawer = { host, root, log, working, input, busy: false, stick: true, grown, head, hide, minimized: false, sid };
+	const d: Drawer = { host, root, log, working, input, busy: false, stick: true, grown, head, hide, minimized: false, sid, suggestions: 0 };
 	syncHide(d);
 	drawers[role] = d;
 	if (minimizedFor.delete(memoKey(sid, role))) toggleMinimized(d, true, true);
@@ -431,7 +433,11 @@ export function renderBtw(e: BtwEvent, host: BtwHost, replay = false) {
 			if (a.type !== "thinking" && a.type !== "context" && d.block?.kind === "thinking") endBlock(d);
 			if (a.type === "suggestion") {
 				endBlock(d);
-				append(d, suggestionCard(a), replay);
+				// Remembered like the main pane's cards: dismissed stays gone, started stays marked, across replays.
+				const ref = { role: `btw:${e.role}`, turn: d.suggestions++, prompt: a.prompt };
+				const status = suggestionStatus(d.sid, ref);
+				if (status === "dismissed") break;
+				append(d, suggestionCard(a, { onDismiss: () => markSuggestion(d.sid, ref, "dismissed"), onAccept: () => markSuggestion(d.sid, ref, "accepted"), accepted: status === "accepted" }), replay);
 				break;
 			}
 			if ((a.type !== "text" && a.type !== "thinking" && a.type !== "narration") || !a.text) break;

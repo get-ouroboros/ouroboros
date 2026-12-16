@@ -29,7 +29,7 @@ export { agyBaseOf, customSpec, effortSliderStops, filterEntries, GROUP_LABEL, g
 export { armDraft, dropPendingDraft, dropRejectedDraft, takeCreatedDraft } from "./newSessionDraft.ts";
 export { closeChoices, closeTarget, dirChoices, openTarget, slashCompletes } from "./openDir.ts";
 export { groupSessions, listDirs, relativeTo, type SessionGroup, workspaceLabel } from "./workspaces.ts";
-export { dismissSuggestion, isSuggestionDismissed, pruneDismissedSuggestions, suggestionKey } from "./dismissedSuggestions.ts";
+export { markSuggestion, pruneSuggestions, type SuggestionRef, type SuggestionStatus, suggestionStatus } from "./suggestionStatus.ts";
 export { stageTab } from "./loopStage.ts";
 
 // Text and time
