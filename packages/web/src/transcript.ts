@@ -1330,6 +1330,8 @@ function userMessage(e: UserEvent): HTMLElement {
 	const refs = "files" in e ? e.files : undefined;
 	// The bubble, with images above it, Copy/Edit actions under it and, for a steer, a quiet status line.
 	const wrap = el("div", `${css.userWrap} ${css.msg}`);
+	// Read by the message rail (messageRail.ts) to label the message by who it is from.
+	wrap.dataset.source = e.source;
 	const mid = e.source === "chat" ? e.mid : undefined;
 	if (images) wrap.append(images);
 	const files = refs?.length ? fileChips(refs) : undefined;

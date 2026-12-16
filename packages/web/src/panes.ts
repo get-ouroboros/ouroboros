@@ -20,6 +20,7 @@ import { confirmDialog } from "./confirm.ts";
 import { parseRemoteCommand, remoteControlAvailable } from "./remoteCommand.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
+import { initMessageRail } from "./messageRail.ts";
 import { bannerAlone, paneLogChanged, registerPaneLog } from "./paneBanner.ts";
 import { paneCutoffChanged, registerCutoffPane } from "./paneCutoff.ts";
 import { type StopControls, wakeupState } from "./tasks.ts";
@@ -464,6 +465,12 @@ function createPane(role: Role) {
 			syncToBottom();
 		});
 		resized.observe(p.log);
+		initMessageRail(p.log, {
+			agentName: () => roleLabel(role),
+			onJump: () => {
+				p.stick = false;
+			},
+		});
 		// Each child resizes when anything inside it grows, so watching direct children covers nested changes.
 		new MutationObserver((records) => {
 			for (const r of records) for (const n of r.addedNodes) if (n instanceof Element) resized.observe(n);

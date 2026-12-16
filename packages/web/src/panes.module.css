@@ -91,3 +91,6 @@
 /* mode badges next to the primary pane's name: research mode, YOLO */
 .headBadge { flex: none; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 11px; line-height: 1.5; white-space: nowrap; cursor: default; }
 .headBadge[hidden] { display: none; }
+
+/* room for the message rail (messageRail.ts) so it never sits on the transcript's text */
+@media (min-width: 641px) { .logWrap:has(> [data-q="rail"]:not([hidden])) > .log { padding-right: 48px; } }
