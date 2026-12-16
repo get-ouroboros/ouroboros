@@ -2,10 +2,11 @@ import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AcpBackend, acpSandbox, acpTimings, agentOf, batchSummary, isFallbackWorthy, isQuotaExhausted, resolveFallback, toolSummary } from "../src/backend.ts";
+import { AcpBackend, type AcpBackendOptions, type McpServer, acpSandbox, acpTimings, agentOf, batchSummary, isFallbackWorthy, isQuotaExhausted, resolveFallback, toolSummary } from "../src/backend.ts";
 import { createBackend } from "@get-ouroboros/ouroboros-core";
+import { mcpHosts } from "../src/sandbox.ts";
 import { ACP_BACKENDS } from "../src/index.ts";
-import { type AgentEvent, type BackendOptions, type Question, type QuestionAnswer, parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentEvent, type Question, type QuestionAnswer, parseAgyEffort } from "@get-ouroboros/ouroboros-protocol/types";
 
 process.env.OUROBOROS_ACP_CMD = `bun ${import.meta.dir}/mock-acp-agent.ts`;
 // `opencode acp` is the same mock, told it is the other agent.
@@ -15,7 +16,7 @@ process.env.OPENCODE_BIN = opencodeBin;
 afterAll(() => rmSync(opencodeBin, { force: true }));
 
 const backends: AcpBackend[] = [];
-function make(opts: Partial<BackendOptions> = {}): AcpBackend {
+function make(opts: Partial<AcpBackendOptions> = {}): AcpBackend {
 	const b = new AcpBackend({ role: "simplifier", cwd: import.meta.dir, model: "fake-large", readOnly: false, ...opts });
 	backends.push(b);
 	return b;
@@ -543,9 +544,10 @@ const openCodeSandbox = async () => ({ argv: ["bun", `${import.meta.dir}/mock-ac
 
 /** A sandbox that "wraps" agy as the mock agent, counting cleanups. */
 function mockSandbox(github = false) {
-	const state = { cleanups: 0, wrapped: [] as string[][] };
-	const wrap = async (cmd: string[]) => {
+	const state = { cleanups: 0, wrapped: [] as string[][], opts: [] as { hosts?: string[] }[] };
+	const wrap = async (cmd: string[], _cwd?: string, _agent?: string, opts?: { hosts?: string[] }) => {
 		state.wrapped.push(cmd);
+		if (opts) state.opts.push(opts);
 		return { argv: ["bun", `${import.meta.dir}/mock-acp-agent.ts`], env: process.env, github, cleanup: () => void state.cleanups++ };
 	};
 	return { state, wrap };
@@ -1314,4 +1316,166 @@ test("a steer agy never took is not carried to the fallback model", async () => 
 test("a denial with a message is a plain rejection", async () => {
 	const b = make({ askPermission: async () => ({ allow: false, message: "not here" }) });
 	expect(await outcome(b, "PERM execute rm x")).toEqual(REJECT);
+});
+
+// --- host instructions and MCP servers ----------------------------------------
+
+async function withEnv<T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> {
+	Object.assign(process.env, env);
+	try {
+		return await fn();
+	} finally {
+		for (const k of Object.keys(env)) delete process.env[k];
+	}
+}
+
+type Call = { method: string; params: { _meta?: unknown; mcpServers?: { name: string; type?: string }[]; prompt?: { type: string; text?: string }[] } };
+/** What the mock agent received so far (a REPORT prompt asks for it; that prompt itself is not in the list). */
+async function report(b: AcpBackend): Promise<Call[]> {
+	return JSON.parse((await b.send("REPORT", () => {})).text);
+}
+const promptTexts = (calls: Call[]) => calls.filter((c) => c.method === "prompt").map((c) => (c.params.prompt ?? []).map((p) => p.text ?? ""));
+const meta = (text: string) => ({ antigravity: { systemPrompt: { append: text } } });
+
+test("instructions go in session/new's systemPrompt meta, once per conversation", () =>
+	withEnv({ MOCK_ACP_SYSPROMPT: "1" }, async () => {
+		let n = 0;
+		const b = make({ instructions: () => ` You are a tutor ${++n}. ` });
+		await b.send("one", () => {});
+		await b.send("two", () => {});
+		const first = (await report(b)).filter((c) => c.method !== "prompt");
+		expect(first.map((c) => c.method)).toEqual(["new"]);
+		expect(first[0]!.params._meta).toEqual(meta("You are a tutor 1."));
+		// No copy in the prompts.
+		expect(promptTexts(await report(b)).flat().join("")).not.toContain("tutor");
+		await b.reset();
+		await b.send("three", () => {});
+		const news = (await report(b)).filter((c) => c.method === "new");
+		expect(news.map((c) => c.params._meta)).toEqual([meta("You are a tutor 1."), meta("You are a tutor 2.")]);
+	}));
+
+test("instructions are not sent when resuming a session, but are when the resume falls back", () =>
+	withEnv({ MOCK_ACP_SYSPROMPT: "1", MOCK_ACP_RESUME: "1" }, async () => {
+		const resumed = make({ instructions: "Be a tutor.", resumeSessionId: "saved-1" });
+		await resumed.send("hi", () => {});
+		const calls = (await report(resumed)).filter((c) => c.method !== "prompt");
+		expect(calls.map((c) => c.method)).toEqual(["resume"]);
+		expect(calls[0]!.params._meta).toBeUndefined();
+		const fallback = make({ instructions: "Be a tutor.", resumeSessionId: "gone-1", onNotice: () => {} });
+		await fallback.send("hi", () => {});
+		const fb = (await report(fallback)).filter((c) => c.method !== "prompt");
+		expect(fb.map((c) => c.method)).toEqual(["resume", "new"]);
+		expect(fb[1]!.params._meta).toEqual(meta("Be a tutor."));
+	}));
+
+test("no instructions, no meta", () =>
+	withEnv({ MOCK_ACP_SYSPROMPT: "1" }, async () => {
+		const b = make({ instructions: "  " });
+		await b.send("hi", () => {});
+		expect((await report(b))[0]!.params._meta).toBeUndefined();
+	}));
+
+test("without the systemPrompt meta, instructions are the first block of the first prompt only", async () => {
+	const b = make({ instructions: "Be a tutor." });
+	await b.send("one", () => {});
+	await b.send("two", () => {});
+	const calls = await report(b);
+	expect(calls.find((c) => c.method === "new")!.params._meta).toBeUndefined();
+	const [first, second] = promptTexts(calls);
+	expect(first).toHaveLength(2);
+	expect(first![0]).toContain("Be a tutor.");
+	expect(first![1]).toBe("one");
+	expect(second).toEqual(["two"]);
+	// A new conversation delivers them again.
+	await b.reset();
+	await b.send("three", () => {});
+	const third = promptTexts(await report(b)).at(-1)!;
+	expect(third[0]).toContain("Be a tutor.");
+});
+
+test("instructions that were not delivered (a failed first prompt) are sent with the retry", async () => {
+	const b = make({ instructions: "Be a tutor." });
+	await expect(b.send("FAIL", () => {})).rejects.toThrow();
+	await b.send("again", () => {});
+	const prompts = promptTexts(await report(b));
+	expect(prompts[0]![0]).toContain("Be a tutor.");
+	expect(prompts[1]![0]).toContain("Be a tutor.");
+});
+
+test("mcpServers reach session/new, resume and load; the default is none", async () => {
+	const learn: McpServer = { type: "http", name: "learn", url: "http://127.0.0.1:1/mcp", headers: [] };
+	const stdio: McpServer = { name: "fs", command: "x", args: [], env: [] };
+	await withEnv({ MOCK_ACP_MCP: "http" }, async () => {
+		const plain = make();
+		await plain.send("hi", () => {});
+		expect((await report(plain))[0]!.params.mcpServers).toEqual([]);
+		const b = make({ mcpServers: () => [learn, stdio] });
+		await b.send("hi", () => {});
+		expect((await report(b)).find((c) => c.method === "new")!.params.mcpServers).toEqual([learn, stdio]);
+	});
+	await withEnv({ MOCK_ACP_MCP: "http", MOCK_ACP_RESUME: "1" }, async () => {
+		const b = make({ mcpServers: [learn], resumeSessionId: "saved-2" });
+		await b.send("hi", () => {});
+		const c = (await report(b))[0]!;
+		expect(c.method).toBe("resume");
+		expect(c.params.mcpServers).toEqual([learn]);
+	});
+	await withEnv({ MOCK_ACP_MCP: "http", MOCK_ACP_LOAD: "1" }, async () => {
+		const b = make({ mcpServers: [learn], resumeSessionId: "saved-3" });
+		await b.send("hi", () => {});
+		const c = (await report(b))[0]!;
+		expect(c.method).toBe("load");
+		expect(c.params.mcpServers).toEqual([learn]);
+	});
+});
+
+test("an MCP server the agent can't use is dropped with a notice", () =>
+	withEnv({ MOCK_ACP_MCP: "http" }, async () => {
+		const notices: string[] = [];
+		const sse: McpServer = { type: "sse", name: "old", url: "http://x/sse", headers: [] };
+		const http: McpServer = { type: "http", name: "learn", url: "http://x/mcp", headers: [] };
+		const b = make({ mcpServers: [sse, http], onNotice: (t) => notices.push(t) });
+		await b.send("hi", () => {});
+		expect((await report(b))[0]!.params.mcpServers).toEqual([http]);
+		expect(notices).toEqual([`agy can't use MCP server "old" (sse is not supported; it accepts stdio, http); its tools are unavailable.`]);
+		await withEnv({ MOCK_ACP_MCP: "" }, async () => {
+			const none = make({ mcpServers: [http] });
+			await none.send("hi", () => {});
+			expect((await report(none))[0]!.params.mcpServers).toEqual([]);
+		});
+	}));
+
+test("an agy MCP call is shown as mcp__<server>__<tool> with the tool's arguments, and asked as such", async () => {
+	const asked: { tool: string; summary: string; detail?: string }[] = [];
+	const b = make({ mcpServers: [{ type: "http", name: "learn", url: "http://x/mcp", headers: [] }], askPermission: async (r) => (asked.push(r), true) });
+	const events: AgentEvent[] = [];
+	await b.send("MCPCALL learn exam_open", (e) => events.push(e));
+	const input = { topic: "fractions" };
+	expect(events.filter((e) => e.type === "tool")).toEqual([
+		{ type: "tool", id: "c1", name: "mcp__learn__exam_open", summary: "fractions", status: "started", input },
+		{ type: "tool", id: "c1", name: "mcp__learn__exam_open", summary: "fractions", status: "completed", output: "exam opened" },
+	]);
+	expect(asked).toEqual([{ tool: "mcp__learn__exam_open", summary: "fractions", detail: JSON.stringify(input, null, 2) }]);
+});
+
+test("read-only lets the host's MCP servers through askPermission and refuses other servers", async () => {
+	const asked: string[] = [];
+	const b = make({ readOnly: true, mcpServers: [{ type: "http", name: "learn", url: "http://x/mcp", headers: [] }], askPermission: async (r) => (asked.push(r.tool), true) });
+	const mine = await b.send("MCPCALL learn exam_open", () => {});
+	expect(mine.text).toBe("");
+	expect(asked).toEqual(["mcp__learn__exam_open"]);
+	const events: AgentEvent[] = [];
+	await b.send("MCPCALL other do_it", (e) => events.push(e));
+	expect(asked).toEqual(["mcp__learn__exam_open"]);
+	expect(events.find((e) => e.type === "tool" && e.status === "failed")).toBeDefined();
+});
+
+test("the sandbox is told the hosts of the host's MCP servers", async () => {
+	const { state, wrap } = mockSandbox();
+	await withSandbox({ wrap }, async () => {
+		const b = make({ readOnly: true, mcpServers: [{ type: "http", name: "learn", url: "https://tutor.example.com:8443/mcp", headers: [] }] });
+		await b.send("hi", () => {});
+		expect(state.opts).toEqual([{ hosts: mcpHosts([{ type: "http", url: "https://tutor.example.com:8443/mcp" }]) }]);
+		expect(state.opts[0]!.hosts!.length).toBeGreaterThan(0);
+	});
 });

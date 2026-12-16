@@ -92,14 +92,15 @@ const unique = (paths: string[]) => [...new Set(paths)];
 
 /** The sandbox for an agy whose workspace is `cwd`. Only `filesystem` differs between workspaces; the rest (network,
  *  PTYs, mach services) is fixed when the sandbox is first set up. */
-export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: string; temp?: string; agent?: AcpAgent } = {}): SandboxRuntimeConfig {
-	const { github = false, home = homedir(), temp = tmpdir(), agent = "agy" } = opts;
+export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: string; temp?: string; agent?: AcpAgent; hosts?: string[] } = {}): SandboxRuntimeConfig {
+	const { github = false, home = homedir(), temp = tmpdir(), agent = "agy", hosts = [] } = opts;
+	const base = [...AGY_HOSTS, ...hosts];
 	return {
 		allowPty: true, // agy runs each command in a PTY.
 		network: {
 			// GitHub on 443 only: an unported entry admits every port, and srt carries git's SSH (port 22) through the proxy
 			// as an opaque tunnel the request filter never sees, so a push over SSH would get through.
-			allowedDomains: github ? [...AGY_HOSTS, ...GITHUB_HOSTS.map((h) => `${h}:443`)] : AGY_HOSTS,
+			allowedDomains: github ? [...base, ...GITHUB_HOSTS.map((h) => `${h}:443`)] : base,
 			deniedDomains: [],
 			// agy's language server listens on 127.0.0.1 (macOS; Linux gives the sandbox its own loopback).
 			allowLocalBinding: true,
@@ -130,6 +131,10 @@ let ready: Promise<void> | undefined;
 /** The GitHub token found on the host when the sandbox was set up, if any. Never logged. */
 let githubToken: string | undefined;
 let githubOn = false;
+/** Every extra host (see mcpHosts) any wrap has asked for so far. srt's network config is fixed per process, so the
+ *  union is pushed with updateConfig whenever it grows. */
+const extraHosts = new Set<string>();
+let appliedHosts = 0;
 
 /** The host's GitHub token: GH_TOKEN, GITHUB_TOKEN, or what `gh auth token` prints. */
 function findGithubToken(): string | undefined {
@@ -149,15 +154,44 @@ function initialize(cwd: string): Promise<void> {
 		const github = githubSupported();
 		if (!github && process.env.OUROBOROS_DEBUG) console.error(`[agy sandbox] GitHub stays blocked: TLS termination needs Bun 1.4 or later (this is Bun ${Bun.version})`);
 		if (github) githubToken = findGithubToken();
-		await SandboxManager.initialize(sandboxConfig(cwd, { github }), async ({ host }) => {
+		await SandboxManager.initialize(sandboxConfig(cwd, { github, hosts: [...extraHosts] }), async ({ host }) => {
 			if (process.env.OUROBOROS_DEBUG) console.error(`[agy sandbox] denied network access to ${host}`);
 			return false;
 		});
 		githubOn = github;
+		appliedHosts = extraHosts.size;
 	})().catch((e) => {
 		ready = undefined;
 		throw e;
 	}));
+}
+
+/** `host:port` network entries for the http and sse servers among ACP `mcpServers` (stdio and unparsable URLs are skipped;
+ *  the port defaults from the scheme). Pass them to wrapAgy's `hosts` so the sandboxed agent can reach those servers.
+ *  This is a deliberate, host-chosen opening: secretPaths explains why the sandbox otherwise shouldn't reach local
+ *  servers, but an MCP server the host registered is meant to be called.
+ *
+ *  Loopback (checked on macOS Seatbelt, agy 1.5.31, a Bun.serve MCP server on 127.0.0.1): srt sets NO_PROXY=localhost,
+ *  127.0.0.1,::1,private ranges, so agy connects directly, and allowLocalBinding lets Seatbelt allow it. The server was
+ *  reached (initialize, tools/list, tools/call) both with and without its host:port in allowedDomains, and nothing was
+ *  denied. The entry matters for non-loopback hosts, which go through the filtering proxy. On Linux, bwrap gives the
+ *  sandbox its own network namespace, so the host's 127.0.0.1 is not reachable at all there; srt bridges only its
+ *  proxy in. Not testable here: expect an MCP server on loopback to be unreachable under bwrap unless it listens
+ *  on a non-loopback address the proxy allows (and 10/8, 172.16/12, 192.168/16 are in NO_PROXY, so those would fail
+ *  too: use a public or hostname address). */
+export function mcpHosts(servers: { type?: string; url?: string }[]): string[] {
+	const out = new Set<string>();
+	for (const s of servers) {
+		if ((s.type !== "http" && s.type !== "sse") || !s.url) continue;
+		try {
+			const u = new URL(s.url);
+			if (u.protocol !== "http:" && u.protocol !== "https:") continue;
+			const port = u.port || (u.protocol === "https:" ? "443" : "80");
+			// URL keeps IPv6 hostnames bracketed, which is also how srt's allowlist spells them.
+			out.add(`${u.hostname}:${port}`);
+		} catch {}
+	}
+	return [...out];
 }
 
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
@@ -170,11 +204,16 @@ let wrapQueue: Promise<unknown> = Promise.resolve();
  * the sandbox can read GitHub), and `cleanup`, to call once when the process has exited or will not be started (on
  * Linux it releases what bwrap left behind).
  */
-export async function wrapAgy(cmd: string[], cwd: string, agent: AcpAgent = "agy"): Promise<{ argv: string[]; env: NodeJS.ProcessEnv; github: boolean; cleanup: () => void }> {
+export async function wrapAgy(cmd: string[], cwd: string, agent: AcpAgent = "agy", opts: { hosts?: string[] } = {}): Promise<{ argv: string[]; env: NodeJS.ProcessEnv; github: boolean; cleanup: () => void }> {
 	// bwrap skips a read deny whose path doesn't exist yet, and the app creates these only when it first saves.
 	if (process.platform === "linux") for (const dir of [appHome(), sessionsDir()]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+	for (const h of opts.hosts ?? []) extraHosts.add(h);
 	await initialize(cwd);
 	const github = githubOn;
+	if (extraHosts.size > appliedHosts) {
+		SandboxManager.updateConfig(sandboxConfig(cwd, { github, hosts: [...extraHosts] }));
+		appliedHosts = extraHosts.size;
+	}
 	const { filesystem } = sandboxConfig(cwd, { github, agent });
 	// srt points TMPDIR at /tmp/claude, which may not exist; the usual temp dir is writable.
 	// gh refuses to start when its config (hosts.yml, read-denied) can't be read, so inside the sandbox it gets an empty

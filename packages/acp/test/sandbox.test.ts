@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { filterGithubRequest, GITHUB_HOSTS } from "../src/github.ts";
-import { agySandboxAvailable, githubSupported, sandboxConfig, wrapAgy } from "../src/sandbox.ts";
+import { agySandboxAvailable, githubSupported, mcpHosts, sandboxConfig, wrapAgy } from "../src/sandbox.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "acp-sandbox-")));
 afterAll(async () => {
@@ -90,6 +90,30 @@ test("the network is limited to Google's hosts for agy", () => {
 	expect(net.tlsTerminate).toBeUndefined();
 	expect(net.filterRequest).toBeUndefined();
 	expect(sandboxConfig(root).credentials).toBeUndefined();
+});
+
+test("mcpHosts lists host:port for http and sse servers, defaulting the port from the scheme", () => {
+	expect(
+		mcpHosts([
+			{ type: "http", url: "http://127.0.0.1:4100/mcp" },
+			{ type: "sse", url: "https://mcp.example.com/sse" },
+			{ type: "http", url: "http://localhost/mcp" },
+			{ type: "http", url: "http://127.0.0.1:4100/other" },
+			{ url: "http://stdio-has-no-type:1/" },
+			{ type: "http", url: "not a url" },
+			{ type: "http" },
+			{ type: "http", url: "ftp://x/y" },
+		]),
+	).toEqual(["127.0.0.1:4100", "mcp.example.com:443", "localhost:80"]);
+});
+
+test("extra hosts join the network allowlist, with and without GitHub", () => {
+	expect(sandboxConfig(root, { hosts: ["127.0.0.1:4100"] }).network.allowedDomains).toEqual(["*.googleapis.com", "accounts.google.com", "127.0.0.1:4100"]);
+	const gh = sandboxConfig(root, { github: true, hosts: ["x.example:443"] });
+	expect(gh.network.allowedDomains).toContain("x.example:443");
+	expect(gh.network.allowedDomains).toContain("github.com:443");
+	expect(gh.network.tlsTerminate).toEqual({ excludeDomains: ["*.googleapis.com", "accounts.google.com"] });
+	expect(sandboxConfig(root).network.allowedDomains).toEqual(["*.googleapis.com", "accounts.google.com"]);
 });
 
 test("GitHub needs a runtime that can terminate TLS: Bun 1.4 or later", () => {

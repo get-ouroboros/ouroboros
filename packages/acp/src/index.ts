@@ -5,6 +5,7 @@ import type { BackendRegistry } from "@get-ouroboros/ouroboros-core";
 import { AcpBackend } from "./backend.ts";
 
 export { AcpBackend, acpTimings } from "./backend.ts";
+export type { AcpBackendOptions, McpServer } from "./backend.ts";
 
 /** Backends this package provides, by kind: pass to `createBackend`. */
 export const ACP_BACKENDS: BackendRegistry = { agy: (opts) => new AcpBackend(opts) };

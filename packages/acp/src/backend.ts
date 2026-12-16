@@ -7,7 +7,7 @@ import { scheduleSummary } from "@get-ouroboros/ouroboros-protocol/schedule";
 import { agyToolJson, agyToolOutput, toolInput, toolOutput } from "@get-ouroboros/ouroboros-core";
 import { homedir } from "node:os";
 import { isModelUnavailable } from "@get-ouroboros/ouroboros-core";
-import { type AcpAgent, agySandboxAvailable, wrapAgy } from "./sandbox.ts";
+import { type AcpAgent, agySandboxAvailable, mcpHosts, wrapAgy } from "./sandbox.ts";
 import {
 	client,
 	methods,
@@ -18,6 +18,7 @@ import {
 	type ContentBlock,
 	type CreateElicitationRequest,
 	type CreateElicitationResponse,
+	type McpServer,
 	type PromptResponse,
 	type RequestPermissionRequest,
 	type RequestPermissionResponse,
@@ -102,7 +103,7 @@ interface Turn {
 	 *  the latest one's. */
 	active?: { sessionId: string; conn: ClientConnection; request: Promise<PromptResponse> };
 	/** kind: the call's ACP kind, kept because later updates may omit it. */
-	tools: Map<string, { name: string; summary: string; done: boolean; kind?: ToolCallUpdate["kind"]; scheduled?: boolean }>;
+	tools: Map<string, { name: string; summary: string; done: boolean; kind?: ToolCallUpdate["kind"]; scheduled?: boolean; mcp?: boolean }>;
 	/** Tool calls since the last text, summarised as one tool-summary event when text resumes or the turn ends. */
 	batch: { id: string; kind?: string }[];
 	/** Plan documents agy wrote outside the project during this turn (plan mode does that). */
@@ -151,6 +152,32 @@ const CHAT_ONLY = `Write your complete answer in your chat reply. Do not create 
 
 const PLAN_FILE = /[\\/]antigravity-cli[\\/]brain[\\/].*\.md$/;
 
+export type { McpServer };
+
+/** Options of the agy backend: the base ones plus what a host app supplies. */
+export interface AcpBackendOptions extends BackendOptions {
+	/** The host's system prompt, read when a conversation starts (session/new). */
+	instructions?: string | (() => string);
+	/** MCP servers for the agent, read at each session/new, session/resume and session/load. */
+	mcpServers?: McpServer[] | (() => McpServer[]);
+}
+
+/** agy's `call_mcp_tool`: the server and tool it names, shown under the Claude naming `mcp__<server>__<tool>`. */
+function mcpCall(rawInput: unknown): { name: string; server: string; args: unknown } | undefined {
+	if (!rawInput || typeof rawInput !== "object") return undefined;
+	const r = rawInput as Record<string, unknown>;
+	if (typeof r.ServerName !== "string" || typeof r.ToolName !== "string" || !r.ServerName || !r.ToolName) return undefined;
+	return { name: `mcp__${r.ServerName}__${r.ToolName}`, server: r.ServerName, args: r.Arguments ?? {} };
+}
+
+/** First string value of a tool's arguments, as the summary (as for Claude's tools without a summary key). */
+function mcpSummary(args: unknown): string | undefined {
+	const first = args && typeof args === "object" ? Object.values(args).find((v) => typeof v === "string" && v.trim()) : undefined;
+	if (typeof first !== "string") return undefined;
+	const s = first.replace(/\s+/g, " ").trim();
+	return s.length > 100 ? `${s.slice(0, 99)}…` : s;
+}
+
 export class AcpBackend implements Backend {
 	readonly kind = "agy" as const;
 	readonly role: Role;
@@ -188,10 +215,17 @@ export class AcpBackend implements Backend {
 	/** promptCapabilities.image from initialize. */
 	private canImage = false;
 	private canLoad = false;
+	/** agentCapabilities._meta.antigravity.systemPrompt.append: session/new takes the system prompt as meta. */
+	private canSystemPrompt = false;
+	private mcpCaps: { http: boolean; sse: boolean } = { http: false, sse: false };
+	/** MCP servers already reported as unusable on this connection. */
+	private mcpNoticed = new Set<string>();
+	/** Instructions for an agent without the system prompt meta: the first prompt of this session carries them. */
+	private pendingInstructions?: { sessionId: string; text: string };
 	/** YOLO, read at each permission request (see Backend.setYolo); read-only still wins. */
 	private yolo: boolean;
 
-	constructor(private readonly opts: BackendOptions) {
+	constructor(private readonly opts: AcpBackendOptions) {
 		this.role = opts.role;
 		this.yolo = !!opts.yolo;
 		this.model = opts.model;
@@ -461,9 +495,12 @@ export class AcpBackend implements Backend {
 		if (turn.cancelled) return stopped();
 		const proc = this.proc;
 		let watchdog: ReturnType<typeof setInterval> | undefined;
+		const instructions = this.pendingInstructions?.sessionId === sessionId ? this.pendingInstructions : undefined;
 		try {
-			const active = (turn.active = { sessionId, conn, request: conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: this.promptBlocks(prompt, images) }) });
+			const active = (turn.active = { sessionId, conn, request: conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: this.promptBlocks(prompt, images, instructions?.text) }) });
 			active.request.catch(noop);
+			// Delivered once the request resolves; a rejected one leaves them for the retry.
+			if (instructions) void active.request.then(() => this.pendingInstructions === instructions && (this.pendingInstructions = undefined), noop);
 			turn.lastActivity = Date.now();
 			this.live = turn;
 			watchdog = setInterval(() => {
@@ -498,9 +535,10 @@ export class AcpBackend implements Backend {
 		}
 	}
 
-	/** The prompt's content blocks: images, then the text. */
-	private promptBlocks(text: string, images?: ImageAttachment[]): ContentBlock[] {
-		const blocks: ContentBlock[] = (images ?? []).map((img) => ({ type: "image", mimeType: img.mimeType, data: img.data }));
+	/** The prompt's content blocks: the host's instructions (first prompt only), images, then the text. */
+	private promptBlocks(text: string, images?: ImageAttachment[], instructions?: string): ContentBlock[] {
+		const blocks: ContentBlock[] = instructions ? [{ type: "text", text: `Instructions from the app hosting this conversation (follow them as your system instructions):\n\n${instructions}` }] : [];
+		blocks.push(...(images ?? []).map((img): ContentBlock => ({ type: "image", mimeType: img.mimeType, data: img.data })));
 		blocks.push({ type: "text", text: this.opts.readOnly ? `${text}\n\n${CHAT_ONLY}` : text });
 		return blocks;
 	}
@@ -665,6 +703,7 @@ export class AcpBackend implements Backend {
 		this.agyTasks.stopAll();
 		this.session = undefined;
 		this.sessionId = undefined;
+		this.pendingInstructions = undefined;
 		this.resumeId = undefined;
 		this.restartNote = undefined;
 		this.opts.onSessionId?.(undefined);
@@ -721,7 +760,7 @@ export class AcpBackend implements Backend {
 		if (sandbox) {
 			const drops = this.drops;
 			try {
-				({ argv, env, cleanup, github = false } = await acpSandbox.wrap(cmd, this.opts.cwd, agent));
+				({ argv, env, cleanup, github = false } = await acpSandbox.wrap(cmd, this.opts.cwd, agent, { hosts: mcpHosts(this.rawMcpServers() as { type?: string; url?: string }[]) }));
 			} catch (e) {
 				throw new Error(`Could not set up the sandbox for the read-only ${agent} agent (${errorText(e)}).`, { cause: e });
 			}
@@ -783,6 +822,10 @@ export class AcpBackend implements Backend {
 		this.canResume = !!init.agentCapabilities?.sessionCapabilities?.resume;
 		this.canImage = !!init.agentCapabilities?.promptCapabilities?.image;
 		this.canLoad = !!init.agentCapabilities?.loadSession;
+		const meta = init.agentCapabilities?._meta as { antigravity?: { systemPrompt?: { append?: unknown } } } | null | undefined;
+		this.canSystemPrompt = !!meta?.antigravity?.systemPrompt?.append;
+		this.mcpCaps = { http: !!init.agentCapabilities?.mcpCapabilities?.http, sse: !!init.agentCapabilities?.mcpCapabilities?.sse };
+		this.mcpNoticed.clear();
 		return conn;
 	}
 
@@ -802,7 +845,15 @@ export class AcpBackend implements Backend {
 		return (this.session ??= (async () => {
 			const conn = await this.connect();
 			const resumed = await this.resumeSession(conn);
-			const res = resumed ?? (await conn.agent.request(methods.agent.session.new, { cwd: this.opts.cwd, mcpServers: [] }));
+			let res: { sessionId: string; configOptions?: SessionConfigOption[] | null; models?: { availableModels?: { modelId: string; name: string }[] | null } | null } | undefined = resumed;
+			if (!res) {
+				// Instructions go with a new conversation only: agy keeps them with it, so a resume must not repeat them.
+				const opt = this.opts.instructions;
+				const text = (typeof opt === "function" ? opt() : opt)?.trim();
+				const meta = text && this.canSystemPrompt ? { _meta: { antigravity: { systemPrompt: { append: text } } } } : {};
+				res = await conn.agent.request(methods.agent.session.new, { cwd: this.opts.cwd, mcpServers: this.mcpServers(), ...meta });
+				this.pendingInstructions = text && !this.canSystemPrompt ? { sessionId: res.sessionId, text } : undefined;
+			}
 			this.sessionId = res.sessionId;
 			this.options = res.configOptions ?? [];
 			// session/new reports its models outside the SDK's stable types.
@@ -816,13 +867,33 @@ export class AcpBackend implements Backend {
 		}));
 	}
 
+	/** The host's MCP servers the agent can use; it is told once per connection about the others. */
+	private rawMcpServers(): McpServer[] {
+		const opt = this.opts.mcpServers;
+		return (typeof opt === "function" ? opt() : opt) ?? [];
+	}
+
+	private mcpServers(): McpServer[] {
+		const servers = this.rawMcpServers();
+		const accepted = ["stdio", ...(this.mcpCaps.http ? ["http"] : []), ...(this.mcpCaps.sse ? ["sse"] : [])];
+		return servers.filter((s) => {
+			const type = "type" in s && s.type ? s.type : "stdio";
+			if (accepted.includes(type)) return true;
+			if (!this.mcpNoticed.has(s.name)) {
+				this.mcpNoticed.add(s.name);
+				this.opts.onNotice?.(`${this.agentName} can't use MCP server "${s.name}" (${type} is not supported; it accepts ${accepted.join(", ")}); its tools are unavailable.`);
+			}
+			return false;
+		});
+	}
+
 	/** Resume (or load) the --resume session once, if the agent supports it. Undefined: start a new session. */
 	private async resumeSession(conn: ClientConnection) {
 		const saved = this.resumeId;
 		this.resumeId = undefined;
 		if (!saved) return;
 		const sessionId = this.agentName === "agy" ? await nativeSessionId(saved) : saved;
-		const req = { sessionId, cwd: this.opts.cwd, mcpServers: [] };
+		const req = { sessionId, cwd: this.opts.cwd, mcpServers: this.mcpServers() };
 		try {
 			// sessionId is set only afterwards, so the history session/load replays is not shown as a new turn.
 			const method = this.canResume ? methods.agent.session.resume : this.canLoad ? methods.agent.session.load : undefined;
@@ -948,6 +1019,8 @@ export class AcpBackend implements Backend {
 			const json = agyToolJson(u.rawInput);
 			tool = { name: toolName(u), summary: json ? toolSummary({ toolCallId: id, title: String(json.toolSummary) }) : toolSummary(u, this.opts.cwd), done: false, kind: u.kind };
 			if (agy) Object.assign(tool, agy.onToolUpdate(id, u.rawInput));
+			const mcp = agy && mcpCall(u.rawInput);
+			if (mcp) Object.assign(tool, { name: mcp.name, mcp: true }, mcpSummary(mcp.args) && { summary: mcpSummary(mcp.args) });
 			const sched = tool.name === "schedule" ? scheduleSummary(u.rawInput) : undefined;
 			if (sched) {
 				tool.summary = sched;
@@ -955,17 +1028,24 @@ export class AcpBackend implements Backend {
 			}
 			turn.tools.set(id, tool);
 			turn.batch.push({ id, kind: u.kind ?? undefined });
-			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: toolInput(u.rawInput) });
+			turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: toolInput(mcp ? mcp.args : u.rawInput) });
 		} else {
 			if (u.kind) tool.kind = u.kind;
 			const patch = agy?.onToolUpdate(id, u.rawInput);
 			if (patch?.name) tool.name = patch.name;
+			// agy's MCP call whose server and tool arrive on a later update.
+			const mcp = agy && !tool.mcp ? mcpCall(u.rawInput) : undefined;
+			if (mcp) {
+				Object.assign(tool, { name: mcp.name, mcp: true }, mcpSummary(mcp.args) && { summary: mcpSummary(mcp.args) });
+				lateInput = toolInput(mcp.args);
+				if (!tool.done && u.status !== "completed" && u.status !== "failed") turn.onEvent({ type: "tool", id, name: tool.name, summary: tool.summary, status: "started", input: lateInput });
+			}
 			// agy refines a call's title as it learns more (e.g. once the path is known): show the latest one. A
 			// manage_task call keeps the summary naming its task.
 			const sched = tool.name === "schedule" ? scheduleSummary(u.rawInput) : undefined;
 			if (sched && !tool.scheduled) lateInput = toolInput(u.rawInput);
 			if (sched) tool.scheduled = true;
-			const summary = patch?.summary ?? sched ?? (u.title && !agyToolJson(u.rawInput) && !tool.scheduled ? toolSummary({ ...u, kind: u.kind ?? tool.kind }, this.opts.cwd) : undefined);
+			const summary = patch?.summary ?? sched ?? (u.title && !agyToolJson(u.rawInput) && !tool.scheduled && !tool.mcp ? toolSummary({ ...u, kind: u.kind ?? tool.kind }, this.opts.cwd) : undefined);
 			if (summary !== undefined && summary !== tool.summary) {
 				tool.summary = summary;
 				if (!tool.done && u.status !== "completed" && u.status !== "failed") {
@@ -1063,8 +1143,12 @@ export class AcpBackend implements Backend {
 			};
 			const input = tc.rawInput && typeof tc.rawInput === "object" ? (tc.rawInput as Record<string, unknown>) : {};
 			const command = str(input.CommandLine) || str(input.command);
+			// agy's MCP calls are named as for Claude. The host's own servers are its tools (a read-only tutor's widgets),
+			// so they take the normal way below; other servers stay refused when read-only.
+			const mcp = this.agentName === "agy" ? mcpCall(tc.rawInput) : undefined;
+			const hostMcp = !!mcp && this.hostMcpNames().has(mcp.server);
 			// Read-only holds even with --yolo, as for Claude: only an allowlist runs, everything else is refused.
-			if (this.opts.readOnly) {
+			if (this.opts.readOnly && !hostMcp) {
 				const refuse = (what: string) => {
 					turn?.denied.push(what);
 					return pick(false);
@@ -1085,12 +1169,21 @@ export class AcpBackend implements Backend {
 			}
 			if (this.yolo) return pick(true);
 			if (!this.opts.askPermission) return pick(false);
+			if (mcp) {
+				const allow = await this.opts.askPermission({ tool: mcp.name, summary: mcpSummary(mcp.args) ?? toolSummary(tc, this.opts.cwd), detail: JSON.stringify(mcp.args, null, 2) });
+				return pick(allow === true);
+			}
 			const detail = command || (tc.rawInput ? (typeof tc.rawInput === "string" ? tc.rawInput : JSON.stringify(tc.rawInput, null, 2)) : undefined);
 			// agy titles a manage_task request with the bare tool name: name the task and the action instead.
 			const row = this.agentName === "agy" ? this.agyTasks.permissionRow(tc.toolCallId, tc.rawInput) : undefined;
 			const allow = await this.opts.askPermission({ tool: row?.name ?? toolName(tc), summary: row?.summary ?? toolSummary(tc, this.opts.cwd), detail });
 			return pick(allow === true);
 		});
+	}
+
+	/** Names of the host's MCP servers. */
+	private hostMcpNames(): Set<string> {
+		return new Set(this.rawMcpServers().map((s) => s.name));
 	}
 
 	/** agy asks a single-choice question as a permission request: the title is the question, the options the choices. */

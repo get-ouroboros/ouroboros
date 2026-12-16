@@ -35,6 +35,8 @@ interface MockSession {
 }
 
 const sessions = new Map<string, MockSession>();
+/** Params of session/new, resume, load and prompt, in order; a "REPORT" prompt replies with them as JSON. */
+const calls: { method: string; params: unknown }[] = [];
 let nextId = 1;
 
 function configOptions(s: MockSession): SessionConfigOption[] {
@@ -115,17 +117,22 @@ const conn = agent({ name: "mock" })
 		protocolVersion: 1,
 		agentCapabilities: {
 			loadSession: !!process.env.MOCK_ACP_LOAD,
+			// MOCK_ACP_SYSPROMPT=1 advertises agy's systemPrompt meta; MOCK_ACP_MCP is a list of http, sse.
+			_meta: process.env.MOCK_ACP_SYSPROMPT ? { antigravity: { systemPrompt: { append: true } } } : undefined,
+			mcpCapabilities: { http: !!process.env.MOCK_ACP_MCP?.includes("http"), sse: !!process.env.MOCK_ACP_MCP?.includes("sse") },
 			promptCapabilities: { image: !!process.env.MOCK_ACP_IMAGE },
 			sessionCapabilities: process.env.MOCK_ACP_RESUME ? { resume: {} } : undefined,
 		},
 	}))
 	.onRequest(methods.agent.session.resume, ({ params }) => {
+		calls.push({ method: "resume", params });
 		if (!/^(mock|saved)-/.test(params.sessionId)) throw RequestError.resourceNotFound(params.sessionId);
 		const s = newSession();
 		sessions.set(params.sessionId, s);
 		return { configOptions: configOptions(s), models };
 	})
 	.onRequest(methods.agent.session.load, async ({ params, client }) => {
+		calls.push({ method: "load", params });
 		if (!params.sessionId.startsWith("saved-")) throw RequestError.resourceNotFound(params.sessionId);
 		const s = newSession();
 		sessions.set(params.sessionId, s);
@@ -135,7 +142,8 @@ const conn = agent({ name: "mock" })
 		});
 		return { configOptions: configOptions(s), models };
 	})
-	.onRequest(methods.agent.session.new, () => {
+	.onRequest(methods.agent.session.new, ({ params }) => {
+		calls.push({ method: "new", params });
 		const sessionId = `mock-${nextId++}`;
 		const s = newSession();
 		sessions.set(sessionId, s);
@@ -154,6 +162,29 @@ const conn = agent({ name: "mock" })
 		const s = session(sessionId);
 		const text = params.prompt.map((b) => (b.type === "text" ? b.text : "")).join("");
 		const update = (u: SessionUpdate) => client.notify(methods.client.session.update, { sessionId, update: u });
+		calls.push({ method: "prompt", params });
+		if (text.includes("REPORT")) {
+			await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(calls.slice(0, -1)) } });
+			return { stopReason: "end_turn" };
+		}
+		// "MCPCALL <server> <tool>": agy's call_mcp_tool, with a permission request, reporting its outcome.
+		const mcp = /MCPCALL (\S+) (\S+)/.exec(text);
+		if (mcp) {
+			const rawInput = { ServerName: mcp[1], ToolName: mcp[2], Arguments: { topic: "fractions" } };
+			const call = { toolCallId: "c1", name: "call_mcp_tool", title: `MCP Tool ${mcp[2]}`, kind: "execute", rawInput };
+			await update({ sessionUpdate: "tool_call", ...call, status: "pending" } as never);
+			const res = await client.request(methods.client.session.requestPermission, {
+				sessionId,
+				toolCall: call as never,
+				options: [
+					{ optionId: "allow", name: "Allow", kind: "allow_once" },
+					{ optionId: "reject", name: "Reject", kind: "reject_once" },
+				],
+			});
+			const ok = res.outcome.outcome === "selected" && res.outcome.optionId === "allow";
+			await update({ sessionUpdate: "tool_call_update", toolCallId: "c1", title: call.title, status: ok ? "completed" : "failed", rawOutput: ok ? "exam opened" : "refused" } as never);
+			return { stopReason: "end_turn" };
+		}
 
 		// A new prompt while a STEERME one waits takes the turn over: agy ends the earlier request at once.
 		if (s.handover) {
