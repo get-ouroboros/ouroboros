@@ -2,6 +2,7 @@
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
+import { prBadge } from "./pullRequests.ts";
 import { appName, armDraft, closeChoices, closeTarget, groupSessions, relativeTo, dirChoices, dropPendingDraft, openTarget, paneRoles, pref, primaryRole, roleLabel, send, sessionId, switchSession } from "@get-ouroboros/ouroboros-client";
 import type { HostLink, Role, SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import { confirmDialog } from "./confirm.ts";
@@ -352,6 +353,7 @@ function sessionItem(x: SessionSummary, current: string | undefined, index: numb
 		n.setAttribute("aria-label", n.title);
 		pick.append(n);
 	}
+	if (x.prs?.length) pick.append(prBadge(x.prs));
 	if (x.busy) pick.append(busyNote(x));
 	if (index < 9) {
 		const key = el("kbd", s.key, String(index + 1));

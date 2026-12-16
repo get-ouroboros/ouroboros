@@ -16,6 +16,7 @@ import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
 import { renderCwd } from "./cwd.ts";
+import { renderPullRequests } from "./pullRequests.ts";
 import { bindNavigation } from "./navigation.ts";
 import { bindDrafts, restoreDrafts, seedDraft, syncDrafts } from "./drafts.ts";
 import { bindLeaveSettings, placeComposerButtons } from "./extend.ts";
@@ -37,6 +38,7 @@ function renderState(live = true) {
 	renderPanes(live);
 	if (!state) return;
 	showTitle(state.title ?? taskTitle.current, live);
+	renderPullRequests(state.prs);
 	renderCwd(state.cwd, state.yolo, store.hosted);
 }
 
@@ -104,6 +106,7 @@ let focused = false;
 function replay(events: ServerMessage[]) {
 	taskTitle.clear();
 	showTitle(undefined);
+	renderPullRequests(undefined);
 	restoreDrafts();
 	// Replaying already while the panes are cleared, so a tool renderer's `removed` is told the replay caused it.
 	setReplaying(true);
