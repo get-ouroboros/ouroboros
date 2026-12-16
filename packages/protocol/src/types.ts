@@ -820,11 +820,15 @@ export interface WakeLockStatus {
 
 /** A link to one of the embedding host's own pages, shown in the page's sidebar (ServerOptions.links). `href` is a
  *  same-origin path (`/admin`); the server drops any other. A link opens in the same tab; with `method: "post"` it is
- *  a form that POSTs to `href` (e.g. sign out). */
+ *  a form that POSTs to `href` (e.g. sign out). With `placement: "top"` it is a menu item at the top of the sidebar;
+ *  `"foot"` (or absent) puts it in the row at the sidebar's foot. With `appearance: "button"` it is drawn as a bordered
+ *  button, like the sidebar's "Open folder…" button, instead of a plain link. */
 export interface HostLink {
 	label: string;
 	href: string;
 	method?: "get" | "post";
+	placement?: "top" | "foot";
+	appearance?: "link" | "button";
 }
 
 /** Whether `href` is a path on the page's own origin: one leading `/` (not `//` or `/\`, which browsers read as

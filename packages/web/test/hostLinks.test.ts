@@ -64,4 +64,31 @@ describe("host links", () => {
 		expect(row.querySelectorAll("a").length).toBe(0);
 		expect(createHostLinks().el.hidden).toBe(true);
 	});
+
+	test("the top row filters the same way, is a labelled menu and is hidden while empty", () => {
+		const h = createHostLinks("top");
+		expect(h.el.hidden).toBe(true);
+		expect(h.el.className).toBe("hostLinksTop");
+		expect(h.el.getAttribute("aria-label")).toBe("Menu links");
+		h.set([{ label: "Courses", href: "/courses" }, { label: "Out", href: "/out", method: "post" }, { label: "x", href: "https://evil.example/" }, { label: " ", href: "/b" }]);
+		expect(h.el.hidden).toBe(false);
+		expect(h.el.querySelector("a")!.getAttribute("href")).toBe("/courses");
+		expect(h.el.querySelector("form")!.getAttribute("action")).toBe("/out");
+		expect(h.el.querySelectorAll("li").length).toBe(2);
+		h.set([]);
+		expect(h.el.hidden).toBe(true);
+		expect(createHostLinks().el.className).toBe("hostLinks");
+	});
+
+	test("appearance \"button\" marks the item, for a link and a form; anything else leaves it plain", () => {
+		const row = rendered([
+			{ label: "Courses", href: "/courses", appearance: "button" },
+			{ label: "Out", href: "/out", method: "post", appearance: "button" },
+			{ label: "Admin", href: "/admin" },
+		]);
+		const items = [...row.querySelectorAll("li")];
+		expect(items.map((li) => li.classList.contains("hostLinkAsButton"))).toEqual([true, true, false]);
+		expect(items[0]!.querySelector("a")!.getAttribute("href")).toBe("/courses");
+		expect(items[1]!.querySelector("form button")!.textContent).toBe("Out");
+	});
 });

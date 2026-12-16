@@ -26,6 +26,7 @@ let displayedIds: string[] = [];
 let versionLabel: HTMLElement;
 /** The host's own links, above the version; hidden while there are none. */
 const hostLinks = createHostLinks();
+const topLinks = createHostLinks("top");
 /** "Update available" button under the version; opens Settings, where the update can be installed. */
 const updatePill = el("button", s.updatePill, "Update available");
 updatePill.type = "button";
@@ -275,7 +276,7 @@ export function initSidebar(opts: { onOpenUpdate: () => void; onPickSession: () 
 	});
 	list = el("ul", s.list);
 	initFolderDrops();
-	nav.append(folderButton, list, hostLinks.el, (versionLabel = el("p", s.version, versionText(appName(), version))), updatePill);
+	nav.append(topLinks.el, folderButton, list, hostLinks.el, (versionLabel = el("p", s.version, versionText(appName(), version))), updatePill);
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
 	});
@@ -738,9 +739,11 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	if (focusCwd !== undefined) for (const b of list.querySelectorAll<HTMLElement>(`.${s.groupAdd}`)) if (b.dataset.cwd === focusCwd) b.focus();
 }
 
-/** Shows the host's links at the sidebar's foot, replacing any shown before; none hides the row. */
+/** Shows the host's links, replacing any shown before: `placement: "top"` ones as menu items at the sidebar's top, the
+ *  rest in the row at its foot; a row with none is hidden. */
 export function setHostLinks(links: HostLink[]) {
-	hostLinks.set(links);
+	topLinks.set(links.filter((l) => l?.placement === "top"));
+	hostLinks.set(links.filter((l) => l?.placement !== "top"));
 }
 
 /** Shows the app's full version (the launcher's, with its commit, or a host's), after the app's name. */

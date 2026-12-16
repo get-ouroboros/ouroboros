@@ -99,3 +99,25 @@ test("a throwing or rejecting links sends nothing and keeps the connection", asy
 		}
 	}
 });
+
+test("placement passes through only as \"top\"", async () => {
+	const t = launch({ links: () => [{ label: "A", href: "/a", placement: "top" }, { label: "B", href: "/b", placement: "foot" }, { label: "C", href: "/c", placement: "side" }, { label: "D", href: "/d", placement: 5 }] as never });
+	try {
+		const c = await t.open();
+		expect(c.msgs.find((m) => m.type === "links").links).toEqual([{ label: "A", href: "/a", placement: "top" }, { label: "B", href: "/b" }, { label: "C", href: "/c" }, { label: "D", href: "/d" }]);
+		c.sock.close();
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("appearance passes through only as \"button\"", async () => {
+	const t = launch({ links: () => [{ label: "A", href: "/a", appearance: "button" }, { label: "B", href: "/b", appearance: "link" }, { label: "C", href: "/c", appearance: "pill" }] as never });
+	try {
+		const c = await t.open();
+		expect(c.msgs.find((m) => m.type === "links").links).toEqual([{ label: "A", href: "/a", appearance: "button" }, { label: "B", href: "/b" }, { label: "C", href: "/c" }]);
+		c.sock.close();
+	} finally {
+		t.srv.stop();
+	}
+});

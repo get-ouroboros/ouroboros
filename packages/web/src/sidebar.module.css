@@ -14,9 +14,28 @@
 .hostLinkList { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .hostLink { margin: 0; }
 .hostLink form { margin: 0; }
-.hostLinkAnchor, .hostLinkButton { margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--muted); text-decoration: none; cursor: pointer; }
-.hostLinkAnchor:hover, .hostLinkButton:hover { color: var(--text); text-decoration: underline; }
-.hostLinkAnchor:focus-visible, .hostLinkButton:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; border-radius: 2px; }
+.hostLinkControl { margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--muted); text-decoration: none; cursor: pointer; }
+.hostLinkControl:hover { color: var(--text); text-decoration: underline; }
+.hostLinkControl:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; border-radius: 2px; }
+.sidebar > .hostLinksTop { padding: 0; }
+.hostLinksTop[hidden] { display: none; }
+.hostLinksTop .hostLinkList { flex-direction: column; flex-wrap: nowrap; gap: 2px; }
+.hostLinksTop .hostLinkControl { display: block; box-sizing: border-box; width: 100%; padding: 6px 8px; border-radius: 7px; font-size: inherit; color: var(--text-soft); text-align: left; text-decoration: none; }
+.hostLinksTop .hostLinkControl:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text-soft); text-decoration: none; }
+.hostLinksTop .hostLinkControl:focus-visible { outline: 2px solid var(--clay); outline-offset: -2px; border-radius: 7px; }
+/* appearance: "button": drawn like the "Open folder…" button (.new over the global button style), in either row */
+.hostLinksTop .hostLinkList:has(> .hostLinkAsButton) { gap: 6px; }
+.hostLinks .hostLinkList { align-items: center; }
+.hostLinks .hostLinkList:has(> .hostLinkAsButton) { row-gap: 6px; }
+.hostLink.hostLinkAsButton .hostLinkControl {
+	display: inline-block; box-sizing: border-box; padding: 5px 12px; border: 1px solid var(--line-strong); border-radius: 8px;
+	background: var(--raised); font-size: inherit; color: var(--text); text-align: left; text-decoration: none; white-space: nowrap;
+	transition: background-color 0.15s, border-color 0.15s, transform 0.15s var(--ease);
+}
+.hostLinksTop .hostLinkAsButton .hostLinkControl { display: block; width: 100%; }
+.hostLink.hostLinkAsButton .hostLinkControl:hover { background: var(--sunken); color: var(--text); text-decoration: none; }
+.hostLink.hostLinkAsButton .hostLinkControl:active { transform: scale(0.97); }
+.hostLink.hostLinkAsButton .hostLinkControl:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; border-radius: 8px; }
 .version { order: 1; margin: 0; padding: 0 6px; font-size: 11px; color: var(--muted); }
 .sidebar > .updatePill { min-width: 0; white-space: nowrap; order: 1; align-self: flex-start; margin: 0 0 0 6px; padding: 1px 8px; font-size: 11px; font-weight: 500; border-radius: 999px; border: 1px solid var(--clay); color: var(--clay); background: transparent; cursor: pointer; }
 .sidebar > .updatePill:hover:not(:disabled) { background: var(--clay); color: var(--on-clay); }

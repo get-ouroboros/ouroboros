@@ -19,12 +19,18 @@ export function sanitizeLinks(list: unknown): HostLink[] {
 	}
 	const out: HostLink[] = [];
 	for (const l of list) {
-		const { label, href, method } = (l ?? {}) as Record<string, unknown>;
+		const { label, href, method, placement, appearance } = (l ?? {}) as Record<string, unknown>;
 		if (typeof label !== "string" || !label.trim() || !isLocalPath(href)) {
 			console.warn("links: dropped an invalid entry");
 			continue;
 		}
-		out.push({ label, href, ...(method === "post" && { method: "post" as const }) });
+		out.push({
+			label,
+			href,
+			...(method === "post" && { method: "post" as const }),
+			...(placement === "top" && { placement: "top" as const }),
+			...(appearance === "button" && { appearance: "button" as const }),
+		});
 	}
 	return out;
 }
