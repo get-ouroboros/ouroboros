@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { ImageStore } from "./image-store.ts";
 import type { Session, SessionEvent, SessionState } from "./session.ts";
 import { parseModelSpec } from "./backends/index.ts";
-import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseAgyEffort, parseImplementer, type Role } from "@get-ouroboros/ouroboros-protocol/types";
+import { type Effort, EFFORTS, type Finish, FINISHES, type ImplementerSettings, isValidRounds, parseAgyEffort, parseImplementer, type Role, type SessionPullRequest } from "@get-ouroboros/ouroboros-protocol/types";
 
 export interface SavedRole {
 	/** `kind:model`. */
@@ -51,6 +51,8 @@ export interface SavedHistory {
 	/** The title was set by /rename. */
 	titleManual?: boolean;
 	lastTask?: string;
+	/** Pull requests the session's agents created, oldest first. */
+	prs?: SessionPullRequest[];
 	events: SessionEvent[];
 }
 

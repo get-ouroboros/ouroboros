@@ -709,6 +709,36 @@ export interface UpdateStatus {
 	downloaded?: string;
 }
 
+export type PullRequestState = "open" | "draft" | "merged" | "closed";
+/** GitHub's review decision, when the repository requires reviews or someone reviewed. */
+export type PullRequestReview = "approved" | "changes_requested" | "review_required";
+
+/** A pull request's status as `gh pr view` reports it. */
+export interface PullRequestStatus {
+	state: PullRequestState;
+	title?: string;
+	review?: PullRequestReview;
+}
+
+/** A GitHub pull request the session's own agents created: detected from a `gh pr create` call they ran (its output
+ *  names the PR's URL, also when gh refuses because the branch already has one). */
+export interface SessionPullRequest {
+	/** https://github.com/<owner>/<repo>/pull/<number> */
+	url: string;
+	number: number;
+	/** "<owner>/<repo>" */
+	repo: string;
+	/** When it was detected (ms since epoch). */
+	at: number;
+	/** The rest is read with `gh pr view` and refreshed while the PR is open; absent until it could be read. */
+	title?: string;
+	state?: PullRequestState;
+	/** GitHub's review decision, when the repository requires reviews or someone reviewed. */
+	review?: PullRequestReview;
+	/** When the status was last read (ms since epoch). */
+	checkedAt?: number;
+}
+
 /** What a session's agents wait on the user for (SessionSummary.waiting). */
 export type SessionWaiting = { kind: "question" } | { kind: "permission"; detail: string };
 
@@ -735,6 +765,8 @@ export interface SessionSummary {
 	peerWait?: true;
 	/** Set until the session's first turn starts. */
 	empty?: true;
+	/** Pull requests the session's agents created, oldest first; absent when none. */
+	prs?: SessionPullRequest[];
 }
 
 /** Reply to listDirs. path: "/"-separated, relative to root ("" is the root itself), canonical (symlinks resolved). */

@@ -1,6 +1,6 @@
 // Session and side-chat events the server streams to the page, and the session state they carry. JSON-serialisable.
 
-import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PeerSender, FixedRole, PermissionAgent, PermissionRequest, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
+import type { AgentEvent, BackendKind, Effort, Finish, ImplementerSettings, FileRef, ImageAttachment, OutstandingQuestion, PeerSender, FixedRole, SessionPullRequest, PermissionAgent, PermissionRequest, Question, QuestionAnswer, Role, RoleInfo, SessionFeatures, SteerTarget, Wakeup } from "./types.ts";
 import type { Usage } from "./usage.ts";
 
 /** Side-chat (/btw) events. Sent to clients live only: never logged, replayed, persisted or counted as busy.
@@ -66,6 +66,8 @@ export interface SessionState {
 	features: SessionFeatures;
 	/** Opaque data from the embedding app (SessionOptions.extra / Session.setExtra), passed through untouched. */
 	extra?: Record<string, unknown>;
+	/** Pull requests the session's agents created, oldest first; absent when none (see SessionPullRequest). */
+	prs?: SessionPullRequest[];
 }
 
 /** Everything the page renders. JSON-serialisable. ts: when the event happened (epoch ms), stamped by the session;

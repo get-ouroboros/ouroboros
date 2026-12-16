@@ -5,10 +5,11 @@ import { wakeupPrompt } from "./wakeup.ts";
 import { runLoop, type LoopResume } from "./loop.ts";
 import { parseFiles, saveFiles, withFileNote } from "./files.ts";
 import { parseImages } from "./images.ts";
+import { PullRequestTracker } from "./pull-requests.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, type FixedRole, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PeerSender, type PermissionRequest, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, type FixedRole, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PeerSender, type PermissionRequest, type PullRequestStatus, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionPullRequest, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -219,6 +220,9 @@ export interface SessionOptions {
 	peers?: () => string | undefined;
 	/** Where images a restored transcript references by ref are read from (SessionStore.images). */
 	images?: { get(ref: string): { mimeType: string; bytes: Uint8Array<ArrayBuffer> } | undefined };
+	/** Reads a pull request's status (`gh pr view`) for the sidebar; undefined when it can't be read (the fields stay as
+	 *  they were). Default: the gh CLI, run in the session's directory. */
+	readPullRequest?: (url: string, cwd: string) => Promise<PullRequestStatus | undefined>;
 }
 
 /** The model a kind's model-listing probe is created with. */
@@ -246,6 +250,8 @@ export interface SessionTranscript {
 	title?: string;
 	titleManual?: boolean;
 	lastTask?: string;
+	/** Pull requests the session's agents created, oldest first. */
+	prs?: SessionPullRequest[];
 }
 
 /** Whether the event is a message that requests the session's title when it has none: /review instructions, or a
@@ -336,6 +342,7 @@ export class Session {
 	private newConversation = new Set<Role>();
 	private usageTimer?: ReturnType<typeof setInterval>;
 	private usageSeq: Record<string, number> = {};
+	private prs: PullRequestTracker;
 	rounds: number;
 	finish: Finish;
 	implementer: ImplementerSettings;
@@ -371,6 +378,7 @@ export class Session {
 	}
 
 	constructor(private o: SessionOptions) {
+		this.prs = new PullRequestTracker(o.cwd, () => this.emitState(), o.readPullRequest);
 		this.rounds = o.rounds ?? DEFAULTS.rounds;
 		this.finish = o.finish ?? DEFAULTS.finish;
 		this.implementer = { ...(o.implementer ?? DEFAULTS.implementer) };
@@ -444,6 +452,7 @@ export class Session {
 		this.titleManual = !!r.title && !!r.titleManual;
 		this.titleRequested = !!r.title;
 		this.lastTask = r.lastTask;
+		this.prs.restore(r.prs);
 		const open = new Map<number, Role>();
 		// Per role: whether its last turn can be continued (still open, or ended with canContinue).
 		const lastEnd = new Map<Role, boolean>();
@@ -602,6 +611,7 @@ export class Session {
 			agents: this.roleDefs.map(({ id, label }): RoleInfo => ({ id, label })),
 			features: { ...this.features },
 			...(this.extraData && { extra: this.extraData }),
+			...this.prField(),
 		};
 	}
 
@@ -626,12 +636,12 @@ export class Session {
 		}
 		const one = unforked.length === 1;
 		const note = unforked.length ? `${unforked.join(" and ")} can't fork ${one ? "its" : "their"} conversation and start${one ? "s" : ""} fresh.` : undefined;
-		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, ...(this.research && { research: true }), loopEnabled: this.loopEnabled, resume, restore: this.transcript(), ...(note && { note }) };
+		return { roles, rounds: this.rounds, finish: this.finish, implementer: { ...this.implementer }, ...(this.research && { research: true }), loopEnabled: this.loopEnabled, resume, restore: { ...this.transcript(), prs: undefined }, ...(note && { note }) };
 	}
 
 	/** The transcript to save, or to start a fork from. */
 	transcript(): SessionTranscript {
-		return { title: this.title, ...(this.titleManual && { titleManual: true }), lastTask: this.lastTask, events: this.history() };
+		return { title: this.title, ...(this.titleManual && { titleManual: true }), lastTask: this.lastTask, ...this.prField(), events: this.history() };
 	}
 
 	/** The session's sidebar entry, less its id. */
@@ -644,10 +654,17 @@ export class Session {
 			// Whether the primary agent is the one running (or none is), for the sidebar's indicator colour.
 			busyPrimary: this.running[this.primary] !== undefined || !this.panes.some((r) => this.running[r] !== undefined),
 			...(this.runningTasks && { tasks: this.runningTasks }),
+			...this.prField(),
 			waiting: this.waiting,
 			// turnSeq is restored from saved turns and never reset, so log trimming can't make a session look empty.
 			...(this.turnSeq === 0 && { empty: true as const }),
 		};
+	}
+
+	/** The `prs` field of a snapshot, summary or transcript; left out when there are none. */
+	private prField() {
+		const prs = this.prs.list();
+		return prs.length ? { prs } : {};
 	}
 
 	private emitState() {
@@ -889,6 +906,7 @@ export class Session {
 			if (path && imageMimeType(path)) this.readImages.add(resolvePath(this.o.cwd, path));
 		}
 		this.emit({ type: "agent", role, turn: this.running[role] ?? this.lastTurn[role], event });
+		if (event.type === "tool") this.prs.onTool(event);
 		if (event.type === "task") {
 			const had = this.bgTasks.size;
 			if (event.status === "running") this.bgTasks.set(event.id, { role, description: event.description, detached: event.detached });
@@ -2044,6 +2062,7 @@ export class Session {
 	async close(): Promise<void> {
 		await Promise.all(this.panes.map((r) => this.btwClose(r)));
 		this.stopUsagePolling();
+		this.prs.close();
 		for (const r of this.panes) this.clearWakeup(r, false);
 		await this.stop().catch(() => {});
 		await Promise.all(this.panes.map((r) => this.backends[r]!.close().catch(() => {})));
