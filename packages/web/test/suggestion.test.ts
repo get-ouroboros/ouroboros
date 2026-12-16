@@ -4,7 +4,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 GlobalRegistrator.register();
 const cssProxy = { default: new Proxy({}, { get: (_t, k) => String(k) }) };
 mock.module("../src/suggestion.module.css", () => cssProxy);
-type Start = { prompt?: string; draft?: string; onCreated?: () => void };
+type Start = { prompt?: string; loop?: boolean; draft?: string; onCreated?: () => void };
 /** Each newSession request the card made: its folder and start; `sendOk` is what newSession returns. */
 const calls: { cwd?: string; start: Start }[] = [];
 let sendOk = true;
@@ -16,6 +16,7 @@ mock.module("../src/sidebar.ts", () => ({
 	newSessionHere: (start: Start) => (calls.push({ start }), sendOk),
 }));
 const { suggestionCard } = await import("../src/suggestion.ts");
+const { store } = await import("@get-ouroboros/ouroboros-client");
 
 afterAll(() => GlobalRegistrator.unregister());
 
@@ -58,6 +59,27 @@ describe("suggestionCard", () => {
 		calls[0]!.start.onCreated!();
 		expect(started.hidden).toBe(false);
 		expect(accepts()).toBe(1);
+	});
+
+	test("the prompt goes as a loop task when the Loop switch is on, the draft without one", () => {
+		setup().go.click();
+		expect(calls[0]!.start.loop).toBe(true);
+		setup().create.click();
+		expect(calls[0]!.start.loop).toBeUndefined();
+	});
+
+	test("the prompt goes as a plain message when the Loop switch is off or the session has no loop", () => {
+		const prev = store.state;
+		try {
+			for (const state of [{ loopEnabled: false }, { features: { loop: false } }]) {
+				store.state = state as unknown as typeof store.state;
+				const { go } = setup();
+				go.click();
+				expect(calls[0]!.start.loop).toBe(false);
+			}
+		} finally {
+			store.state = prev;
+		}
 	});
 
 	test("a rejected request (onCreated never runs) leaves it unmarked", () => {

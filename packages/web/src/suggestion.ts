@@ -1,5 +1,6 @@
 // The "Chat in a new session" card shown where the agent suggests continuing in a fresh session.
 
+import { loopEnabled } from "@get-ouroboros/ouroboros-client";
 import { el, icon, ui } from "./dom.ts";
 import { newSession, newSessionHere } from "./sidebar.ts";
 import s from "./suggestion.module.css";
@@ -52,7 +53,8 @@ export function suggestionCard(sug: { prompt: string; title?: string; cwd?: stri
 		opts.onAccept?.();
 	};
 	const start = (draft: boolean) => {
-		const how = draft ? { draft: sug.prompt, onCreated } : { prompt: sug.prompt, onCreated };
+		// The prompt goes as a loop task when this session's Loop switch is on, as the composer's "/new <prompt>" sends it.
+		const how = draft ? { draft: sug.prompt, onCreated } : { prompt: sug.prompt, loop: loopEnabled(), onCreated };
 		// The folder the agent picked, else the one on show's.
 		const sent = sug.cwd ? newSession(sug.cwd, how) : newSessionHere(how);
 		if (!sent) return;
