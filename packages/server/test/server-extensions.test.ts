@@ -418,3 +418,75 @@ test("with authenticate the path token is ignored", async () => {
 		t.srv.stop();
 	}
 });
+
+const pub = (u: URL) => u.pathname.startsWith("/ext/x/mcp/");
+
+test("an extension route not marked public needs authenticate to identify the request", async () => {
+	let calls = 0;
+	const t = launch({ name: "x", onRequest: () => (calls++, new Response("ok")) }, { authenticate: (req) => req.headers.get("x-user") ?? undefined });
+	try {
+		expect((await get(t.srv, "/ext/x/mcp/s/a")).status).toBe(401);
+		expect(calls).toBe(0);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("a public extension route skips authenticate and gets no principal", async () => {
+	const seen: any[] = [];
+	const t = launch({ name: "x", publicRoutes: pub, onRequest: (_r, _u, c) => (seen.push(c.principal), new Response("ok")) }, { authenticate: (req) => req.headers.get("x-user") ?? undefined });
+	try {
+		expect((await get(t.srv, "/ext/x/mcp/s/a")).status).toBe(200);
+		expect((await get(t.srv, "/ext/x/mcp/s/a", { headers: { "x-user": "ann" } })).status).toBe(200);
+		expect(seen).toEqual([undefined, undefined]);
+		expect((await get(t.srv, "/ext/x/other")).status).toBe(401);
+		expect(seen.length).toBe(2);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("a public extension route needs no token and ignores a wrong path token", async () => {
+	const seen: string[] = [];
+	const t = launch({ name: "x", publicRoutes: pub, onRequest: (_r, u) => (seen.push(u.pathname), new Response("ok")) });
+	try {
+		expect((await get(t.srv, "/ext/x/mcp/s/a")).status).toBe(200);
+		expect((await get(t.srv, "/t/wrong/ext/x/mcp/s/a")).status).toBe(200);
+		expect((await get(t.srv, "/ext/x/mcp/s/a?token=nope")).status).toBe(200);
+		expect(seen).toEqual(["/ext/x/mcp/s/a", "/ext/x/mcp/s/a", "/ext/x/mcp/s/a"]);
+		expect((await get(t.srv, "/ext/x/other")).status).toBe(401);
+		expect((await get(t.srv, "/t/wrong/ext/x/other")).status).toBe(401);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("a public extension route still refuses another Origin", async () => {
+	let calls = 0;
+	const t = launch({ name: "x", publicRoutes: pub, onRequest: () => (calls++, new Response("ok")) });
+	try {
+		const path = "/ext/x/mcp/s/a";
+		expect((await get(t.srv, path, { method: "POST", headers: { Origin: "https://evil.example" } })).status).toBe(403);
+		expect(calls).toBe(0);
+		expect((await get(t.srv, path, { method: "POST", headers: { Origin: `http://${t.srv.host}:${t.srv.port}` } })).status).toBe(200);
+		expect((await get(t.srv, path, { method: "POST" })).status).toBe(200);
+		expect(calls).toBe(2);
+	} finally {
+		t.srv.stop();
+	}
+});
+
+test("a publicRoutes that throws or returns a non-true value counts as not public", async () => {
+	let calls = 0;
+	const throws = launch({ name: "x", publicRoutes: () => { throw new Error("boom"); }, onRequest: () => (calls++, new Response("ok")) });
+	const truthy = launch({ name: "x", publicRoutes: (() => "yes") as unknown as (u: URL) => boolean, onRequest: () => (calls++, new Response("ok")) });
+	try {
+		expect((await get(throws.srv, "/ext/x/mcp/s/a")).status).toBe(401);
+		expect((await get(truthy.srv, "/ext/x/mcp/s/a")).status).toBe(401);
+		expect(calls).toBe(0);
+		expect((await get(throws.srv, `/ext/x/mcp/s/a?token=${throws.srv.token}`)).status).toBe(200);
+	} finally {
+		throws.srv.stop();
+		truthy.srv.stop();
+	}
+});

@@ -1,6 +1,6 @@
 // HTTP + WebSocket server for the web UI, bound to 127.0.0.1; optionally also reached through a local HTTPS reverse proxy.
 // This is the transport: it checks every request (Host, Origin, token or `authenticate`), serves the page, the image
-// and extension routes and upgrades /ws, and adapts each socket to the application layer (app.ts), which does
+// and extension routes (a route an extension marks public skips the token and `authenticate`) and upgrades /ws, and adapts each socket to the application layer (app.ts), which does
 // everything a connected client does.
 
 import { readFileSync } from "node:fs";
@@ -207,6 +207,13 @@ export interface ExtensionHandlers extends AppExtensionHandlers {
 	 *  The response is yours as is: the page's Content-Security-Policy is not added, so set your own headers (for example
 	 *  `X-Content-Type-Options: nosniff` and a Content-Type). */
 	onRequest?(req: Request, url: URL, client: { principal?: Principal }): Response | undefined | Promise<Response | undefined>;
+	/** Marks routes of this extension that check their own credential (an unguessable secret in the path, say), for a
+	 *  client that can't send the token or a session cookie. Only meaningful together with `onRequest`. It runs after the
+	 *  name lookup and the Origin check (a cross-origin request is still 403), with the `url` that `onRequest` would get.
+	 *  When it returns exactly `true`, the request skips the token and `authenticate` whatever it carries, and `onRequest`
+	 *  gets `client.principal` undefined: the server checks nothing about who sent it, so the route must check its own
+	 *  credential. A throw or any other result means the route isn't public and the usual identification applies. */
+	publicRoutes?(url: URL): boolean;
 }
 
 /** Per-socket data: the session asked for, the user, and the client object handed to the application layer. */
@@ -260,7 +267,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		return principal === undefined ? "denied" : { principal };
 	};
 	/** The extensions with an `onRequest`, by name (validated as the app accepts each extension). */
-	const extRoutes = new Map<string, NonNullable<ExtensionHandlers["onRequest"]>>();
+	const extRoutes = new Map<string, { handle: NonNullable<ExtensionHandlers["onRequest"]>; isPublic?: (url: URL) => boolean }>();
 	const pagePolicy = (wsOrigins: string[]) => {
 		const d = defaultPageCsp(wsOrigins);
 		return formatCsp(contentSecurityPolicy ? contentSecurityPolicy(d) : d);
@@ -275,7 +282,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			if (!h.onRequest) return;
 			if (h.name === undefined) throw new Error("An extension with onRequest needs a name.");
 			if (extRoutes.has(h.name)) throw new Error(`Duplicate extension name "${h.name}".`);
-			extRoutes.set(h.name, h.onRequest.bind(h));
+			extRoutes.set(h.name, { handle: h.onRequest.bind(h), isPublic: h.publicRoutes?.bind(h) });
 		},
 	});
 	/** The app's view of one open socket. */
@@ -358,10 +365,17 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 					// A cross-origin browser request (e.g. a form POST carrying an auth cookie) is refused; one without Origin passes.
 					const origin = req.headers.get("origin");
 					if (origin !== null && origin !== `${proxied ? "https" : "http"}://${reqHost}`) return new Response("Forbidden: bad Origin\n", { status: 403 });
-					const who = await identify(req, extUrl, pathToken);
+					// A route the extension marks public checks its own credential: no identification. A throw fails closed.
+					let isPublic = false;
+					try {
+						isPublic = ext.isPublic?.(extUrl) === true;
+					} catch {
+						// Not public: the usual identification decides.
+					}
+					const who = isPublic ? {} : await identify(req, extUrl, pathToken);
 					if (who === "denied") return new Response("Unauthorized\n", { status: 401 });
 					try {
-						return (await ext(req, extUrl, who)) ?? new Response("Not found\n", { status: 404 });
+						return (await ext.handle(req, extUrl, who)) ?? new Response("Not found\n", { status: 404 });
 					} catch {
 						return new Response("Internal error\n", { status: 500 });
 					}
