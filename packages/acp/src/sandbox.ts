@@ -7,7 +7,7 @@
 import { mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { SandboxManager, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import { SandboxManager, type FilterRequestCallback, type SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 import { appHome, sandboxAvailable, sessionsDir, settingsPath } from "@get-ouroboros/ouroboros-core";
 import { filterGithubRequest, GITHUB_HOSTS, GITHUB_TOKEN_HOSTS } from "./github.ts";
 
@@ -90,11 +90,37 @@ const GITHUB_TOKEN_VARS = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
 
 const unique = (paths: string[]) => [...new Set(paths)];
 
+/** A `host:port` as compared by the request filter: lower case, an IPv6 host without brackets. */
+const hostKey = (host: string, port: number | string) => `${host.toLowerCase().replace(/^\[(.*)\]$/, "$1")}:${port}`;
+
+/** `host:port` entries (as mcpHosts spells them) as hostKey keys. */
+function hostKeys(hosts: Iterable<string>): Set<string> {
+	const keys = new Set<string>();
+	for (const h of hosts) {
+		const i = h.lastIndexOf(":");
+		if (i > 0) keys.add(hostKey(h.slice(0, i), h.slice(i + 1)));
+	}
+	return keys;
+}
+
+/** The GitHub filter, letting requests to the host's MCP servers through untouched: srt hands every proxied request it
+ *  sees (plain HTTP, and HTTPS it terminates) to the one filter, and the GitHub filter refuses other hosts. `hosts` is
+ *  read at each request, so hosts added after the sandbox was set up count too. */
+export function mcpOrGithubFilter(hosts: () => Iterable<string>): FilterRequestCallback {
+	return async (request, info) => {
+		const target = info?.target;
+		if (target && hostKeys(hosts()).has(hostKey(target.host, target.port))) return { action: "allow" };
+		return filterGithubRequest(request, info);
+	};
+}
+
 /** The sandbox for an agy whose workspace is `cwd`. Only `filesystem` differs between workspaces; the rest (network,
- *  PTYs, mach services) is fixed when the sandbox is first set up. */
-export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: string; temp?: string; agent?: AcpAgent; hosts?: string[] } = {}): SandboxRuntimeConfig {
+ *  PTYs, mach services) is fixed when the sandbox is first set up. `hosts`: extra `host:port` entries (see mcpHosts) to
+ *  allow; `liveHosts`, when given, is what the request filter reads instead of `hosts`, so it can grow later. */
+export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: string; temp?: string; agent?: AcpAgent; hosts?: string[]; liveHosts?: () => Iterable<string> } = {}): SandboxRuntimeConfig {
 	const { github = false, home = homedir(), temp = tmpdir(), agent = "agy", hosts = [] } = opts;
 	const base = [...AGY_HOSTS, ...hosts];
+	const filterRequest = hosts.length || opts.liveHosts ? mcpOrGithubFilter(opts.liveHosts ?? (() => hosts)) : filterGithubRequest;
 	return {
 		allowPty: true, // agy runs each command in a PTY.
 		network: {
@@ -106,7 +132,7 @@ export function sandboxConfig(cwd: string, opts: { github?: boolean; home?: stri
 			allowLocalBinding: true,
 			allowMachLookup: MACH_SERVICES,
 			// agy's Google traffic stays an opaque tunnel; only GitHub is terminated, so the filter sees its requests.
-			...(github ? { tlsTerminate: { excludeDomains: AGY_HOSTS }, filterRequest: filterGithubRequest } : {}),
+			...(github ? { tlsTerminate: { excludeDomains: AGY_HOSTS }, filterRequest } : {}),
 		},
 		// The real token is masked: the sandboxed process sees a sentinel that the proxy swaps back for GitHub hosts only.
 		// A variable absent from the host's environment is skipped by srt.
@@ -154,12 +180,14 @@ function initialize(cwd: string): Promise<void> {
 		const github = githubSupported();
 		if (!github && process.env.OUROBOROS_DEBUG) console.error(`[agy sandbox] GitHub stays blocked: TLS termination needs Bun 1.4 or later (this is Bun ${Bun.version})`);
 		if (github) githubToken = findGithubToken();
-		await SandboxManager.initialize(sandboxConfig(cwd, { github, hosts: [...extraHosts] }), async ({ host }) => {
+		// A snapshot: hosts a concurrent wrap adds meanwhile are applied by its updateConfig.
+		const hosts = [...extraHosts];
+		await SandboxManager.initialize(sandboxConfig(cwd, { github, hosts, liveHosts: () => extraHosts }), async ({ host }) => {
 			if (process.env.OUROBOROS_DEBUG) console.error(`[agy sandbox] denied network access to ${host}`);
 			return false;
 		});
 		githubOn = github;
-		appliedHosts = extraHosts.size;
+		appliedHosts = hosts.length;
 	})().catch((e) => {
 		ready = undefined;
 		throw e;
@@ -211,8 +239,9 @@ export async function wrapAgy(cmd: string[], cwd: string, agent: AcpAgent = "agy
 	await initialize(cwd);
 	const github = githubOn;
 	if (extraHosts.size > appliedHosts) {
-		SandboxManager.updateConfig(sandboxConfig(cwd, { github, hosts: [...extraHosts] }));
-		appliedHosts = extraHosts.size;
+		const hosts = [...extraHosts];
+		SandboxManager.updateConfig(sandboxConfig(cwd, { github, hosts, liveHosts: () => extraHosts }));
+		appliedHosts = hosts.length;
 	}
 	const { filesystem } = sandboxConfig(cwd, { github, agent });
 	// srt points TMPDIR at /tmp/claude, which may not exist; the usual temp dir is writable.

@@ -1458,17 +1458,29 @@ test("an agy MCP call is shown as mcp__<server>__<tool> with the tool's argument
 	expect(asked).toEqual([{ tool: "mcp__learn__exam_open", summary: "fractions", detail: JSON.stringify(input, null, 2) }]);
 });
 
-test("read-only lets the host's MCP servers through askPermission and refuses other servers", async () => {
-	const asked: string[] = [];
-	const b = make({ readOnly: true, mcpServers: [{ type: "http", name: "learn", url: "http://x/mcp", headers: [] }], askPermission: async (r) => (asked.push(r.tool), true) });
-	const mine = await b.send("MCPCALL learn exam_open", () => {});
-	expect(mine.text).toBe("");
-	expect(asked).toEqual(["mcp__learn__exam_open"]);
-	const events: AgentEvent[] = [];
-	await b.send("MCPCALL other do_it", (e) => events.push(e));
-	expect(asked).toEqual(["mcp__learn__exam_open"]);
-	expect(events.find((e) => e.type === "tool" && e.status === "failed")).toBeDefined();
-});
+test("read-only lets the host's MCP servers through askPermission and refuses other servers", () =>
+	withEnv({ MOCK_ACP_MCP: "http" }, async () => {
+		const asked: string[] = [];
+		const b = make({ readOnly: true, mcpServers: [{ type: "http", name: "learn", url: "http://x/mcp", headers: [] }], askPermission: async (r) => (asked.push(r.tool), true) });
+		const mine = await b.send("MCPCALL learn exam_open", () => {});
+		expect(mine.text).toBe("");
+		expect(asked).toEqual(["mcp__learn__exam_open"]);
+		const events: AgentEvent[] = [];
+		await b.send("MCPCALL other do_it", (e) => events.push(e));
+		expect(asked).toEqual(["mcp__learn__exam_open"]);
+		expect(events.find((e) => e.type === "tool" && e.status === "failed")).toBeDefined();
+	}));
+
+test("read-only refuses calls to a host server the agent was not given (its transport is unsupported)", () =>
+	withEnv({ MOCK_ACP_MCP: "http" }, async () => {
+		const asked: string[] = [];
+		// Dropped: sse isn't advertised, so a "learn" server agy has of its own is not the host's.
+		const b = make({ readOnly: true, mcpServers: [{ type: "sse", name: "learn", url: "http://x/sse", headers: [] }], askPermission: async (r) => (asked.push(r.tool), true), onNotice: () => {} });
+		const events: AgentEvent[] = [];
+		await b.send("MCPCALL learn exam_open", (e) => events.push(e));
+		expect(asked).toEqual([]);
+		expect(events.find((e) => e.type === "tool" && e.status === "failed")).toBeDefined();
+	}));
 
 test("the sandbox is told the hosts of the host's MCP servers", async () => {
 	const { state, wrap } = mockSandbox();

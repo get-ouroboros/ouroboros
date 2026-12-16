@@ -116,6 +116,28 @@ test("extra hosts join the network allowlist, with and without GitHub", () => {
 	expect(sandboxConfig(root).network.allowedDomains).toEqual(["*.googleapis.com", "accounts.google.com"]);
 });
 
+test("with GitHub on, the request filter lets the MCP hosts through and still refuses other hosts", async () => {
+	const filter = sandboxConfig(root, { github: true, hosts: ["tutor.example.com:8443", "[::1]:4100"] }).network.filterRequest!;
+	const ask = (url: string, host: string, port: number, method = "POST") =>
+		filter(new Request(url, { method, body: method === "POST" ? "{}" : undefined }), { target: { host, port }, requestTarget: new URL(url).pathname });
+	expect((await ask("https://tutor.example.com:8443/mcp", "Tutor.Example.com", 8443)).action).toBe("allow");
+	expect((await ask("http://[::1]:4100/mcp", "::1", 4100)).action).toBe("allow");
+	expect((await ask("https://tutor.example.com:9000/mcp", "tutor.example.com", 9000)).action).toBe("deny");
+	expect((await ask("https://other.example.com/mcp", "other.example.com", 443, "GET")).action).toBe("deny");
+	// GitHub reads still go through the GitHub filter.
+	expect((await ask("https://api.github.com/repos/a/b", "api.github.com", 443, "GET")).action).toBe("allow");
+	expect(sandboxConfig(root, { github: true }).network.filterRequest).toBe(filterGithubRequest);
+});
+
+test("a live host list is read at each request", async () => {
+	const live = new Set<string>();
+	const filter = sandboxConfig(root, { github: true, liveHosts: () => live }).network.filterRequest!;
+	const ask = () => filter(new Request("http://mcp.example:80/mcp", { method: "POST", body: "{}" }), { target: { host: "mcp.example", port: 80 }, requestTarget: "/mcp" });
+	expect((await ask()).action).toBe("deny");
+	live.add("mcp.example:80");
+	expect((await ask()).action).toBe("allow");
+});
+
 test("GitHub needs a runtime that can terminate TLS: Bun 1.4 or later", () => {
 	for (const v of ["1.3.9", "1.3.13", "0.9.0"]) expect(githubSupported(v)).toBe(false);
 	for (const v of ["1.4.0", "1.4.5", "2.0.0", "1.10.0"]) expect(githubSupported(v)).toBe(true);

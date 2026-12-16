@@ -220,6 +220,9 @@ export class AcpBackend implements Backend {
 	private mcpCaps: { http: boolean; sse: boolean } = { http: false, sse: false };
 	/** MCP servers already reported as unusable on this connection. */
 	private mcpNoticed = new Set<string>();
+	/** Names of the host's MCP servers the current session was given (those the agent can use): their calls are the
+	 *  host's own tools, which a read-only agent may run. */
+	private hostMcp = new Set<string>();
 	/** Instructions for an agent without the system prompt meta: the first prompt of this session carries them. */
 	private pendingInstructions?: { sessionId: string; text: string };
 	/** YOLO, read at each permission request (see Backend.setYolo); read-only still wins. */
@@ -704,6 +707,7 @@ export class AcpBackend implements Backend {
 		this.session = undefined;
 		this.sessionId = undefined;
 		this.pendingInstructions = undefined;
+		this.hostMcp = new Set();
 		this.resumeId = undefined;
 		this.restartNote = undefined;
 		this.opts.onSessionId?.(undefined);
@@ -837,6 +841,7 @@ export class AcpBackend implements Backend {
 		this.conn = undefined;
 		this.session = undefined;
 		this.sessionId = undefined;
+		this.hostMcp = new Set();
 		this.options = [];
 		this.waitedForModels = false;
 	}
@@ -876,7 +881,7 @@ export class AcpBackend implements Backend {
 	private mcpServers(): McpServer[] {
 		const servers = this.rawMcpServers();
 		const accepted = ["stdio", ...(this.mcpCaps.http ? ["http"] : []), ...(this.mcpCaps.sse ? ["sse"] : [])];
-		return servers.filter((s) => {
+		const usable = servers.filter((s) => {
 			const type = "type" in s && s.type ? s.type : "stdio";
 			if (accepted.includes(type)) return true;
 			if (!this.mcpNoticed.has(s.name)) {
@@ -885,6 +890,8 @@ export class AcpBackend implements Backend {
 			}
 			return false;
 		});
+		this.hostMcp = new Set(usable.map((s) => s.name));
+		return usable;
 	}
 
 	/** Resume (or load) the --resume session once, if the agent supports it. Undefined: start a new session. */
@@ -1146,7 +1153,7 @@ export class AcpBackend implements Backend {
 			// agy's MCP calls are named as for Claude. The host's own servers are its tools (a read-only tutor's widgets),
 			// so they take the normal way below; other servers stay refused when read-only.
 			const mcp = this.agentName === "agy" ? mcpCall(tc.rawInput) : undefined;
-			const hostMcp = !!mcp && this.hostMcpNames().has(mcp.server);
+			const hostMcp = !!mcp && this.hostMcp.has(mcp.server);
 			// Read-only holds even with --yolo, as for Claude: only an allowlist runs, everything else is refused.
 			if (this.opts.readOnly && !hostMcp) {
 				const refuse = (what: string) => {
@@ -1179,11 +1186,6 @@ export class AcpBackend implements Backend {
 			const allow = await this.opts.askPermission({ tool: row?.name ?? toolName(tc), summary: row?.summary ?? toolSummary(tc, this.opts.cwd), detail });
 			return pick(allow === true);
 		});
-	}
-
-	/** Names of the host's MCP servers. */
-	private hostMcpNames(): Set<string> {
-		return new Set(this.rawMcpServers().map((s) => s.name));
 	}
 
 	/** agy asks a single-choice question as a permission request: the title is the question, the options the choices. */
