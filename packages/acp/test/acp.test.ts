@@ -1158,6 +1158,30 @@ test("interrupt after a steer resolves the turn as cancelled", async () => {
 	expect(await b.steer("ANSWER late")).toBe(false);
 });
 
+test("a steer held during a permission request can be cancelled and is never sent; one sent directly cannot", async () => {
+	const answer = Promise.withResolvers<boolean>();
+	const asked = Promise.withResolvers<void>();
+	const b = make({ askPermission: () => (asked.resolve(), answer.promise) });
+	const { turn } = await steerable(b, "STEERME STEERPERM");
+	await asked.promise;
+	const steer = (await b.steer("ANSWER banana")) as { delivered: Promise<boolean>; cancel?: () => Promise<boolean> };
+	expect(steer.cancel).toBeDefined();
+	expect(await steer.cancel!()).toBe(true);
+	expect(await steer.delivered).toBe(false);
+	expect(await steer.cancel!()).toBe(false);
+	answer.resolve(true);
+	await Bun.sleep(150);
+	await b.interrupt();
+	const res = await turn;
+	expect(res.text).not.toContain("answer:");
+
+	const c = make();
+	const run = await steerable(c);
+	const direct = (await c.steer("ANSWER x")) as { delivered: Promise<boolean>; cancel?: () => Promise<boolean> };
+	expect(direct.cancel).toBeUndefined();
+	await run.turn;
+});
+
 test("a steer during an open permission request is held until it is answered", async () => {
 	const answer = Promise.withResolvers<boolean>();
 	const asked = Promise.withResolvers<void>();

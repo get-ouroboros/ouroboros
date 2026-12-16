@@ -193,3 +193,31 @@ test("an Agent or Task call reports its subagent type, general-purpose when unna
 	expect(subagentKind("Task", {})).toBe("general-purpose");
 	expect(subagentKind("Bash", { subagent_type: "x" })).toBeUndefined();
 });
+
+test("a steer can be withdrawn before the query reads it, or through the query once it has", async () => {
+	const input = new InputStream();
+	const seen: boolean[] = [];
+	const first = input.push("build");
+	const a = input.push("oops", "next", undefined, (d) => seen.push(d));
+	// Still in the local queue: dropped without asking the query.
+	expect(await input.cancel(a)).toBe(true);
+	expect(seen).toEqual([false]);
+	expect((await input.messages().next()).value?.message.content).toBe("build");
+	expect(input.answered([first], 0)).toBe(true);
+
+	// Read by the query but not consumed: the query's cancelAsyncMessage decides.
+	const b = input.push("again", "next", undefined, (d) => seen.push(d));
+	await input.messages().next();
+	expect(await input.cancel(b, async () => false)).toBe(false);
+	expect(await input.cancel(b)).toBe(false);
+	expect(input.hasPending()).toBe(true);
+	expect(await input.cancel(b, async () => true)).toBe(true);
+	expect(seen).toEqual([false, false]);
+	expect(input.hasPending()).toBe(false);
+
+	// Consumed while the cancel request was in flight: too late.
+	const c = input.push("late", "next", undefined, (d) => seen.push(d));
+	await input.messages().next();
+	expect(await input.cancel(c, async () => (input.consumed([c]), true))).toBe(false);
+	expect(seen).toEqual([false, false, true]);
+});

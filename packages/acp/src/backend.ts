@@ -551,15 +551,26 @@ export class AcpBackend implements Backend {
 	 * request resolves at once, the new one when agy is done), so a steer is just another prompt request. Other
 	 * agents' behaviour is unverified, so they queue the message for the next prompt (false).
 	 */
-	async steer(text: string, images?: ImageAttachment[]): Promise<false | { delivered: Promise<boolean> }> {
+	async steer(text: string, images?: ImageAttachment[]): Promise<false | { delivered: Promise<boolean>; cancel?: () => Promise<boolean> }> {
 		const turn = this.live;
 		if (this.agentName !== "agy" || !turn?.active || turn.cancelled || turn.ended) return false;
 		if (images?.length && !this.canImage) return false;
 		const steer: Steer = { text, images, delivered: Promise.withResolvers<boolean>() };
 		// agy waiting on one of our requests (permission, question) is not taking input: send once it is answered.
 		// Behind steers already held too, so they keep their order.
-		if (turn.openRequests > 0 || turn.held.length) turn.held.push(steer);
-		else this.sendSteer(turn, steer);
+		if (turn.openRequests > 0 || turn.held.length) {
+			turn.held.push(steer);
+			// Withdrawable only while still held back: once sent, agy has the message.
+			const cancel = async () => {
+				const i = turn.held.indexOf(steer);
+				if (i < 0) return false;
+				turn.held.splice(i, 1);
+				steer.delivered.resolve(false);
+				return true;
+			};
+			return { delivered: steer.delivered.promise, cancel };
+		}
+		this.sendSteer(turn, steer);
 		return { delivered: steer.delivered.promise };
 	}
 

@@ -327,7 +327,7 @@ export class ClaudeBackend implements Backend {
 	/** Tracks the API responses of every query for onApiUsage, and the session's cumulative token counts the way
 	 *  {@link sessionCost} tracks its cost; set when onApiUsage is. */
 	private apiUsage: ApiUsageTracker | undefined;
-	private running: { abort: AbortController; waits: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask" | "setPermissionMode">; onCancel: () => void } | undefined;
+	private running: { abort: AbortController; waits: AbortController; cancelled: boolean; input: InputStream; q: Pick<Query, "interrupt" | "stopTask" | "setPermissionMode"> & { cancelAsyncMessage?: (uuid: string) => Promise<boolean> }; onCancel: () => void } | undefined;
 	/** The uuid the next send()'s prompt is stamped with, set by checkpoint(), and the session it was taken in (null:
 	 *  none yet). Dropped once the session changes otherwise (reset, rewind), so it never lands in another one. */
 	private nextPrompt?: { session: string | null; id: UUID };
@@ -614,8 +614,26 @@ export class ClaudeBackend implements Backend {
 
 		try {
 			const it = q[Symbol.asyncIterator]();
+			let read: Promise<IteratorResult<SDKMessage>> | undefined; // the in-flight read, kept across wake-ups
+			let resultStop: string | undefined; // stop reason of a success result still waiting on unanswered messages
 			while (true) {
-				const next: IteratorResult<SDKMessage> | "settled" = await nextMessage(it, settleAfter());
+				read ??= it.next();
+				const next: IteratorResult<SDKMessage> | "settled" | "woken" = await raceNext(read, settleAfter(), (wake) => input.onCancel(wake));
+				if (next === "woken") {
+					// A cancel emptied the unanswered messages: the result already seen may now end the turn.
+					if (resultStop !== undefined && !input.hasPending()) {
+						const stopReason = resultStop;
+						resultStop = undefined;
+						waiting = tasks.running() > 0;
+						if (waiting && this.opts.taskWaitMs !== undefined) waitUntil ??= Date.now() + this.opts.taskWaitMs;
+						if (!waiting) {
+							read.catch(() => {}); // the query is closed next; its pending read may reject
+							return { text, stopReason, costUsd };
+						}
+					}
+					continue;
+				}
+				read = undefined;
 				if (next === "settled") {
 					flushAllThinking();
 					flushHeld("text");
@@ -843,12 +861,15 @@ export class ClaudeBackend implements Backend {
 					// turn with its own result. Keep reading until every message we sent has been answered.
 					const uuids = msg.user_message_uuids ?? (msg.user_message_uuid ? [msg.user_message_uuid] : undefined);
 					const answered = input.answered(uuids, msg.queued_turn_count, replied);
+					// A later result supersedes one that was waiting on unanswered messages.
+					resultStop = undefined;
 					replied = working = false;
 					retrying = undefined;
 					if (msg.subtype === "success" && !msg.is_error) {
 						// A message still unanswered: the turn is not over, so it is not waiting on tasks either.
 						if (!answered) {
 							waiting = false;
+							resultStop = msg.stop_reason ?? "end_turn";
 							continue;
 						}
 						// Background tasks still running: keep reading. When one settles the CLI wakes the model,
@@ -888,11 +909,14 @@ export class ClaudeBackend implements Backend {
 		return query({ prompt, options });
 	}
 
-	async steer(text: string, images?: ImageAttachment[]): Promise<false | { delivered: Promise<boolean> }> {
+	async steer(text: string, images?: ImageAttachment[]): Promise<false | { delivered: Promise<boolean>; cancel: () => Promise<boolean> }> {
 		const run = this.running;
 		if (!run || run.cancelled || run.input.ended) return false;
 		// "next": fold into the running turn at its next step rather than waiting for the turn to end.
-		return { delivered: new Promise<boolean>((resolve) => run.input.push(text, "next", images, resolve)) };
+		const { promise: delivered, resolve } = Promise.withResolvers<boolean>();
+		const uuid = run.input.push(text, "next", images, resolve);
+		const cancel = () => run.input.cancel(uuid, run.q.cancelAsyncMessage?.bind(run.q));
+		return { delivered, cancel };
 	}
 
 	async stopTask(id: string): Promise<void> {
@@ -1158,6 +1182,8 @@ export class InputStream {
 	private queue: SDKUserMessage[] = [];
 	private pending = new Set<string>();
 	private wake?: () => void;
+	/** Called whenever a cancel withdraws a message (see onCancel). */
+	private cancelListeners = new Set<() => void>();
 	/** Callbacks for pushed messages the model has not consumed yet, by uuid. */
 	private watchers = new Map<string, (delivered: boolean) => void>();
 
@@ -1184,6 +1210,32 @@ export class InputStream {
 		return true;
 	}
 
+	/** Withdraw a pushed message the model has not received: dropped locally if not yet handed to the query, else via
+	 *  the query's cancelAsyncMessage. True when withdrawn (its watcher then hears "not delivered"). */
+	async cancel(uuid: string, cancelInQuery?: (uuid: string) => Promise<boolean>): Promise<boolean> {
+		if (this.ended || !this.watchers.has(uuid)) return false;
+		const i = this.queue.findIndex((m) => m.uuid === uuid);
+		if (i < 0) {
+			if (!this.watchers.has(uuid) || !cancelInQuery) return false;
+			const ok = await cancelInQuery(uuid).catch(() => false);
+			// The model may have consumed it while the request was in flight.
+			if (!ok || !this.watchers.has(uuid)) return false;
+		} else this.queue.splice(i, 1);
+		this.pending.delete(uuid);
+		const cb = this.watchers.get(uuid);
+		this.watchers.delete(uuid);
+		cb?.(false);
+		for (const l of this.cancelListeners) l();
+		return true;
+	}
+
+	/** Calls `cb` whenever a cancel withdraws a message (pending shrank, so a waiting reader should look again);
+	 *  returns the function that unsubscribes it. */
+	onCancel(cb: () => void): () => void {
+		this.cancelListeners.add(cb);
+		return () => this.cancelListeners.delete(cb);
+	}
+
 	/** A pushed message has not been answered by a result yet. */
 	hasPending(): boolean {
 		return this.pending.size > 0;
@@ -1204,6 +1256,7 @@ export class InputStream {
 		this.ended = true;
 		for (const cb of this.watchers.values()) cb(false);
 		this.watchers.clear();
+		this.queue = [];
 		this.wake?.();
 	}
 
@@ -1222,16 +1275,27 @@ export class InputStream {
 
 /** The query's next message, or "settled" when settleMs (if given) passes first. */
 export async function nextMessage<T>(it: AsyncIterator<T>, settleMs?: number): Promise<IteratorResult<T> | "settled"> {
-	const next = it.next();
-	if (settleMs === undefined) return next;
+	const r = await raceNext(it.next(), settleMs);
+	return r === "woken" ? "settled" : r;
+}
+
+/** An already started read of the query, or "settled" when settleMs (if given) passes first, or "woken" when the
+ *  callback `subscribe` registers is called first (subscribe returns its unsubscribe, called once the race is over).
+ *  On "woken" the read is still in flight: pass the same promise again. */
+export async function raceNext<T>(next: Promise<IteratorResult<T>>, settleMs?: number, subscribe?: (wake: () => void) => () => void): Promise<IteratorResult<T> | "settled" | "woken"> {
+	if (settleMs === undefined && !subscribe) return next;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const settled = new Promise<"settled">((r) => (timer = setTimeout(() => r("settled"), settleMs)));
+	let unsubscribe: (() => void) | undefined;
+	const rivals: Promise<"settled" | "woken">[] = [];
+	if (settleMs !== undefined) rivals.push(new Promise<"settled">((r) => (timer = setTimeout(() => r("settled"), settleMs))));
+	if (subscribe) rivals.push(new Promise<"woken">((r) => (unsubscribe = subscribe(() => r("woken")))));
 	try {
-		const r = await Promise.race([next, settled]);
+		const r = await Promise.race([next, ...rivals]);
 		if (r === "settled") next.catch(() => {}); // the query is closed next; its pending read may reject
 		return r;
 	} finally {
 		clearTimeout(timer);
+		unsubscribe?.();
 	}
 }
 

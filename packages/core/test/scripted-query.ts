@@ -15,6 +15,9 @@ export class ScriptedQuery {
 	private wake?: () => void;
 	private closed = false;
 	stopped: string[] = [];
+	/** Uuids asked to be withdrawn through cancelAsyncMessage, which answers `cancelResult`. */
+	cancelAsked: string[] = [];
+	cancelResult = true;
 	private prompts: AsyncIterator<SDKUserMessage>;
 	constructor(prompt: AsyncIterable<SDKUserMessage>) {
 		this.prompts = prompt[Symbol.asyncIterator]();
@@ -42,6 +45,10 @@ export class ScriptedQuery {
 		return this.gen();
 	}
 	async interrupt() {}
+	async cancelAsyncMessage(uuid: string) {
+		this.cancelAsked.push(uuid);
+		return this.cancelResult;
+	}
 	async stopTask(id: string) {
 		this.stopped.push(id);
 	}

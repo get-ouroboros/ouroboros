@@ -137,6 +137,69 @@ test("a steer sent while the turn waits on its tasks keeps it open past idle unt
 	expect(await steer.delivered).toBe(true);
 });
 
+test("cancelling the only unanswered steer after the prompt's result ends the turn", async () => {
+	const b = new Scripted();
+	let done = false;
+	const turn = b.send("build", () => {}).then((r) => ((done = true), r));
+	await b.ready;
+	b.q!.push(text("built"));
+	const steer = await b.steer("also tests");
+	if (!steer) throw new Error("steer refused");
+	// The result answers only the prompt; the steer is still unanswered.
+	b.q!.push(result);
+	await tick();
+	expect(done).toBe(false);
+	if (typeof steer !== "object" || !steer.cancel) throw new Error("not cancellable");
+	// The query has read it already, so the withdrawal goes through the query.
+	await b.q!.nextPrompt();
+	expect(await steer.cancel()).toBe(true);
+	expect(b.q!.cancelAsked).toHaveLength(1);
+	expect(await steer.delivered).toBe(false);
+	expect(await turn).toMatchObject({ text: "built", stopReason: "end_turn" });
+});
+
+test("a cancel later in the turn does not end it on an earlier result that waited on a steer", async () => {
+	const b = new Scripted();
+	let done = false;
+	const turn = b.send("build", () => {}).then((r) => ((done = true), r));
+	await b.ready;
+	b.q!.push(text("built"));
+	if (!(await b.steer("also tests"))) throw new Error("steer refused");
+	// The first result answers only the prompt; the second answers the steer while a task runs.
+	b.q!.push(result);
+	await tick();
+	const sent = await b.q!.nextPrompt();
+	b.q!.push(started("t1"), text(" tested"), { ...result, user_message_uuid: sent.uuid });
+	await tick();
+	// The task ends and wakes the model, which starts replying.
+	b.q!.push(notified("t1"), messageStart, text(" more"));
+	await tick();
+	const steer = await b.steer("never mind");
+	if (typeof steer !== "object" || !steer.cancel) throw new Error("not cancellable");
+	expect(await steer.cancel()).toBe(true);
+	await tick();
+	expect(done).toBe(false);
+	b.q!.push(result);
+	expect((await turn).text).toContain("more");
+});
+
+test("cancelling a pending steer lets a turn waiting on settled tasks close", async () => {
+	const b = new Scripted({ taskSettleMs: 20 });
+	let done = false;
+	const turn = b.send("build", () => {}).then((r) => ((done = true), r));
+	await b.ready;
+	b.q!.push(started("t1"), result);
+	await tick();
+	const steer = await b.steer("look at the tokens instead");
+	if (typeof steer !== "object" || !steer.cancel) throw new Error("not cancellable");
+	b.q!.push(notified("t1", "stopped"), sys({ subtype: "session_state_changed", state: "idle" }));
+	await new Promise((r) => setTimeout(r, 80));
+	// The unanswered steer holds the turn open past idle.
+	expect(done).toBe(false);
+	expect(await steer.cancel()).toBe(true);
+	expect((await turn).stopReason).toBe("end_turn");
+});
+
 test("an API retry before a woken model's first output keeps the turn open past the settle wait", async () => {
 	const b = new Scripted({ taskSettleMs: 20 });
 	let done = false;

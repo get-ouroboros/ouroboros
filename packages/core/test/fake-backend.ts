@@ -15,6 +15,15 @@ export class FakeBackend implements Backend {
 	/** steer() result; undefined makes it look like a backend without steer. */
 	canSteer: boolean | undefined = true;
 	steered: string[] = [];
+	/** When set, steer() resolves { delivered, cancel } and records each delivery here for the test to settle. */
+	trackSteers = false;
+	steerDeliveries: PromiseWithResolvers<boolean>[] = [];
+	/** What a steer's cancel() resolves; when true it also settles delivered false, as a real backend does. */
+	cancelResult = true;
+	/** Whether a successful cancel() settles delivered false itself (a real backend does). */
+	settleOnCancel = true;
+	/** Replaces cancel() when set. */
+	steerCancel?: () => Promise<boolean>;
 	/** Images passed with each send() / steer(), in order. */
 	sentImages: (ImageAttachment[] | undefined)[] = [];
 	steeredImages: (ImageAttachment[] | undefined)[] = [];
@@ -113,6 +122,22 @@ export class FakeBackend implements Backend {
 	async steer(text: string, images?: ImageAttachment[]) {
 		this.steered.push(text);
 		this.steeredImages.push(images);
+		if (this.canSteer === true && this.trackSteers) {
+			const d = Promise.withResolvers<boolean>();
+			this.steerDeliveries.push(d);
+			return {
+				delivered: d.promise,
+				cancel: async () => {
+					if (this.steerCancel) {
+						const ok = await this.steerCancel();
+						if (ok && this.settleOnCancel) d.resolve(false);
+						return ok;
+					}
+					if (this.cancelResult && this.settleOnCancel) d.resolve(false);
+					return this.cancelResult;
+				},
+			};
+		}
 		return this.canSteer === true;
 	}
 	async interrupt() {

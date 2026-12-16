@@ -274,6 +274,10 @@ const isLoopMsg = (e: SessionEvent): e is Extract<SessionEvent, { type: "user"; 
 const loopTask = (typed: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined) =>
 	withFileNote(typed, files) || (images?.length ? "See the attached image" + (images.length > 1 ? "s." : ".") : undefined);
 
+type TrackedSteer = { state: "pending"; role: Role; cancel: () => Promise<boolean> } | { state: "cancelling"; role: Role; delivered?: boolean } | { state: "cancelled"; role: Role };
+
+const deliveryEvent = (role: Role, id: string, ok: boolean): SessionEvent => (ok ? { type: "steer-delivered", role, ids: [id] } : { type: "steer-undelivered", role, id });
+
 export class Session {
 	private backends = {} as Record<Role, Backend>;
 	/** Every agent, in order, with its config. */
@@ -335,6 +339,10 @@ export class Session {
 	/** Questions agents queued with submit_question; emitted once the loop (or the turn, with no loop) ends. */
 	private outstanding: { id: string; q: OutstandingQuestion }[] = [];
 	private steerSeq = 0;
+	/** Tracked steers (taken mid-turn) by id, until their delivery settles: pending (can be withdrawn), cancelling (a
+	 *  cancel is in flight; `delivered` is the delivery outcome that arrived meanwhile) or cancelled (steer-cancelled
+	 *  was emitted; the delivery settling later is silent). */
+	private trackedSteers = new Map<string, TrackedSteer>();
 	/** Last id given to an editable chat message (SessionEvent mid). */
 	private msgSeq = 0;
 	/** Set by sendNow: the interrupted chat turn is followed by one carrying the queued steers. */
@@ -1339,9 +1347,20 @@ export class Session {
 		const steered = b.steer && this.running[role] !== undefined ? await b.steer(prompt, images).catch(() => false as const) : false;
 		if (steered) {
 			const tracked = typeof steered === "object";
-			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra, ...(tracked && { tracked }) });
+			this.emit({ type: "user", role, text, source: "steer", id, queued: false, ...this.turnOf(role), ...extra, ...(tracked && { tracked }), ...(tracked && steered.cancel && { cancellable: true as const }) });
 			// Runs after the emit above even if the model already received it.
-			if (tracked) void steered.delivered.then((ok) => this.emit(ok ? { type: "steer-delivered", role, ids: [id] } : { type: "steer-undelivered", role, id }));
+			if (tracked) {
+				const { cancel } = steered;
+				if (cancel) this.trackedSteers.set(id, { state: "pending", role, cancel });
+				void steered.delivered.then((ok) => {
+					const t = this.trackedSteers.get(id);
+					// A cancel is in flight: cancelSteer reports the outcome once it knows whether the withdrawal worked.
+					if (t?.state === "cancelling") return void (t.delivered = ok);
+					this.trackedSteers.delete(id);
+					if (t?.state === "cancelled") return;
+					this.emit(deliveryEvent(role, id, ok));
+				});
+			}
 			return "injected";
 		}
 		this.steerQueue[role]!.push({ id, text: prompt, ...(images && { images }), ...(extra.from && { plain: true }) });
@@ -1402,12 +1421,33 @@ export class Session {
 		return turn === undefined ? {} : { turn };
 	}
 
-	/** Withdraw a queued steer that has not been delivered yet. Steers the backend took mid-turn are already
-	 *  in the agent's input and can't be withdrawn. */
-	cancelSteer(role: Role, id: string): void {
+	/** Withdraw a steer that has not been delivered yet: a queued one, or one the backend took mid-turn that the
+	 *  model has not received (when the backend can still pull it back). */
+	async cancelSteer(role: Role, id: string): Promise<void> {
 		this.assertPane(role);
 		const queue = [this.steerQueue[role]!, this.afterQueue[role]!].find((q) => q.some((n) => n.id === id));
-		if (!queue) throw new Error("That message was already sent.");
+		if (!queue) {
+			const t = this.trackedSteers.get(id);
+			if (!t || t.role !== role) throw new Error("That message was already sent.");
+			if (t.state !== "pending") throw new Error("That message is already being cancelled.");
+			// The backend settles `delivered` as part of a cancel; hold that event back until the outcome is known.
+			const cancelling: TrackedSteer = { state: "cancelling", role };
+			this.trackedSteers.set(id, cancelling);
+			const ok = await t.cancel().catch(() => false);
+			const { delivered } = cancelling;
+			if (ok) {
+				if (delivered === undefined) this.trackedSteers.set(id, { state: "cancelled", role });
+				else this.trackedSteers.delete(id);
+				this.emit({ type: "steer-cancelled", role, id });
+				return;
+			}
+			if (delivered === undefined) this.trackedSteers.set(id, t);
+			else {
+				this.trackedSteers.delete(id);
+				this.emit(deliveryEvent(role, id, delivered));
+			}
+			throw new Error("That message was already sent.");
+		}
 		queue.splice(queue.findIndex((n) => n.id === id), 1);
 		this.emit({ type: "steer-cancelled", role, id });
 	}

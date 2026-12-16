@@ -595,13 +595,100 @@ test("a queued steer can be cancelled before it is delivered", async () => {
 	const running = session.chat("simplifier", "review");
 	await session.steer("simplifier", "first");
 	await session.steer("simplifier", "second");
-	session.cancelSteer("simplifier", "s1");
+	await session.cancelSteer("simplifier", "s1");
 	expect(events).toContainEqual({ type: "steer-cancelled", role: "simplifier", id: "s1" });
-	expect(() => session.cancelSteer("simplifier", "s1")).toThrow("already sent");
+	await expect(session.cancelSteer("simplifier", "s1")).rejects.toThrow("already sent");
 	await session.sendNow("simplifier");
 	await running;
 	expect(simplifier.prompts).toEqual(["review", "Note from the user, sent while you were working:\nsecond"]);
-	expect(() => session.cancelSteer("simplifier", "s2")).toThrow("already sent");
+	await expect(session.cancelSteer("simplifier", "s2")).rejects.toThrow("already sent");
+});
+
+test("a steer the backend took but the model has not received can be cancelled", async () => {
+	const { session, builder, events } = setup();
+	builder.trackSteers = true;
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	await session.steer("builder", "never mind");
+	await session.cancelSteer("builder", "s1");
+	expect(events).toContainEqual({ type: "steer-cancelled", role: "builder", id: "s1" });
+	await Promise.resolve();
+	expect(events.some((e) => e.type === "steer-undelivered")).toBe(false);
+	await expect(session.cancelSteer("builder", "s1")).rejects.toThrow("already sent");
+	await session.stop();
+	await running;
+});
+
+test("cancelling a tracked steer fails once the model has received it", async () => {
+	const { session, builder, events } = setup();
+	builder.trackSteers = true;
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	await session.steer("builder", "also tests");
+	builder.steerDeliveries[0]!.resolve(true);
+	await new Promise((r) => setTimeout(r, 0));
+	expect(events).toContainEqual({ type: "steer-delivered", role: "builder", ids: ["s1"] });
+	await expect(session.cancelSteer("builder", "s1")).rejects.toThrow("already sent");
+	await session.steer("builder", "second");
+	builder.cancelResult = false;
+	await expect(session.cancelSteer("builder", "s2")).rejects.toThrow("already sent");
+	expect(events.some((e) => e.type === "steer-cancelled")).toBe(false);
+	await session.stop();
+	await running;
+});
+
+test("a delivery settling while a cancel is in flight is replayed when the cancel fails, dropped when it works", async () => {
+	for (const cancelOk of [false, true]) {
+		const { session, builder, events } = setup();
+		builder.trackSteers = true;
+		builder.replies = ["hang"];
+		const gate = Promise.withResolvers<void>();
+		const running = session.chat("builder", "build");
+		await session.steer("builder", "tweak");
+		const d = builder.steerDeliveries[0]!;
+		builder.steerCancel = async () => {
+			await gate.promise;
+			return cancelOk;
+		};
+		const cancelling = session.cancelSteer("builder", "s1");
+		const settled = cancelling.then(() => undefined, (e: Error) => e);
+		await Promise.resolve();
+		// Delivered while the cancel is still out; a second cancel is refused without asking the backend again.
+		d.resolve(true);
+		await expect(session.cancelSteer("builder", "s1")).rejects.toThrow("already being cancelled");
+		await new Promise((r) => setTimeout(r, 0));
+		expect(events.some((e) => e.type === "steer-delivered")).toBe(false);
+		gate.resolve();
+		const err = await settled;
+		if (cancelOk) {
+			expect(err).toBeUndefined();
+			expect(events.filter((e) => e.type === "steer-cancelled")).toHaveLength(1);
+			expect(events.some((e) => e.type === "steer-delivered" || e.type === "steer-undelivered")).toBe(false);
+		} else {
+			expect(err?.message).toContain("already sent");
+			expect(events).toContainEqual({ type: "steer-delivered", role: "builder", ids: ["s1"] });
+			expect(events.some((e) => e.type === "steer-cancelled")).toBe(false);
+		}
+		await session.stop();
+		await running;
+	}
+});
+
+test("a late delivered(false) after a successful cancel emits nothing", async () => {
+	const { session, builder, events } = setup();
+	builder.trackSteers = true;
+	builder.cancelResult = true;
+	builder.settleOnCancel = false;
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "build");
+	await session.steer("builder", "tweak");
+	await session.cancelSteer("builder", "s1");
+	builder.steerDeliveries[0]!.resolve(false);
+	await new Promise((r) => setTimeout(r, 0));
+	expect(events.filter((e) => e.type === "steer-cancelled")).toHaveLength(1);
+	expect(events.some((e) => e.type === "steer-undelivered")).toBe(false);
+	await session.stop();
+	await running;
 });
 
 test("send now on a stopped turn's queued steers starts a turn with them", async () => {
@@ -1031,7 +1118,7 @@ test("/after on a stopped turn waits for the next prompt; it can be cancelled", 
 	await running;
 	expect(simplifier.prompts).toEqual(["review"]);
 	const id = (events.find((e) => e.type === "user" && e.source === "steer") as { id: string }).id;
-	session.cancelSteer("simplifier", id);
+	await session.cancelSteer("simplifier", id);
 	await session.chat("simplifier", "hi");
 	expect(simplifier.prompts).toEqual(["review", "hi"]);
 });

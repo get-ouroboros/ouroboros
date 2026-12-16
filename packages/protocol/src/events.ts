@@ -84,10 +84,11 @@ type SessionEventBody =
 	/** A message sent while the role was working. queued: the backend could not take it mid-turn, so it waits
 	 *  for the role's next prompt (see steer-delivered). turn: the role's running turn when it was sent, so the page
 	 *  places it among that turn's output at this point rather than after the whole turn. tracked: injected, and a
-	 *  steer-delivered (injected) or steer-undelivered event will follow once the backend knows its fate. after: sent
+	 *  steer-delivered (injected) or steer-undelivered event will follow once the backend knows its fate. cancellable: with tracked, it can still be
+	 *  withdrawn (cancelSteer) until the model receives it. after: sent
 	 *  with /after; it waits for the loop (or the running turn) to end and then goes as a turn of its own. hidden: sent
 	 *  for the agent only; saved with the history, but the page shows no bubble for it. */
-	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; tracked?: boolean; after?: boolean; hidden?: true; from?: PeerSender }
+	| { type: "user"; role: Role; text: string; source: "steer"; id: string; queued: boolean; turn?: number; images?: ImageAttachment[]; files?: FileRef[]; to?: SteerTarget; tracked?: boolean; cancellable?: true; after?: boolean; hidden?: true; from?: PeerSender }
 	/** The user's answers to question request id, as a chat line per question; follows its question-resolved. */
 	| { type: "user"; role: Role; text: string; source: "question"; id: string }
 	/** The user's instructions for the reviewer in a review-only loop (`/review <prompt>`), shown in the reviewer's pane.
