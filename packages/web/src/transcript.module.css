@@ -72,6 +72,11 @@
 .codeBtn:hover { color: var(--text); }
 .codeBlock:hover .codeActions, .codeBlock:focus-within .codeActions { opacity: 1; }
 @media (hover: none) { .codeActions { opacity: 1; } }
+/* pointing at the code itself hides the buttons so they don't cover it; the padding and blank space still show them.
+   Hidden, they let the pointer through to the text beneath; the padding spans the leading so moving between lines
+   doesn't flash them. */
+.codeText { padding-block: 0.3em; }
+@media (hover: hover) { .codeBlock:has(.codeText:hover) .codeActions:not(:focus-within) { opacity: 0; pointer-events: none; } }
 
 .narration { font: 400 15px/1.6 var(--serif); color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
 .thinking { color: var(--muted); font-size: 13.5px; }

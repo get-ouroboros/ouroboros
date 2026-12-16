@@ -178,13 +178,16 @@ function fence(parent: HTMLElement, tok: Token, run: CommandRunner | undefined) 
 	// The token spans the opening line, the body and, only if there is one, the closing fence; an unclosed fence
 	// (still streaming) runs to the end of the text.
 	const closed = tok.map![1] - tok.map![0] === (tok.content ? body.split("\n").length : 0) + 2;
-	const pre = el("pre", null, body);
 	const lang = tok.info.trim().split(/\s+/)[0]!.toLowerCase();
 	// A fence still streaming, or an empty one, has nothing worth copying or running yet.
 	if (!closed || !body.trim()) {
-		parent.append(pre);
+		parent.append(el("pre", null, body));
 		return;
 	}
+	// The text sits in its own inline span so hovering it (and not the block's padding or blank space) can hide the
+	// buttons, which would otherwise cover the first line's end.
+	const pre = el("pre");
+	pre.append(el("span", t.codeText, body));
 	const actions = el("div", t.codeActions);
 	actions.append(copyButton(t.codeBtn, "Copy code", body));
 	const command = run && SHELL_LANGS.has(lang) ? shellCommand(body) : "";
