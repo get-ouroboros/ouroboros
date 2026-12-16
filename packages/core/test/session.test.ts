@@ -1186,15 +1186,8 @@ test("stop while the apply step waits for the builder's turn begins no loop turn
 	expect(session.snapshot().busy).toBe(false);
 });
 
-test("/review is still refused during a loop, a simplifier-only turn, a busy simplifier beside the builder, and with zero rounds", async () => {
+test("/review is refused beside a simplifier-only turn, a busy simplifier beside the builder, and with zero rounds", async () => {
 	const { session, builder, simplifier } = setup();
-	let release!: () => void;
-	builder.replies = [async () => (await new Promise<void>((r) => (release = r)), { text: "built", stopReason: "end_turn" })];
-	const loop = session.startLoop("make it");
-	await expect(session.startReview()).rejects.toThrow(/Wait for the running turn/);
-	await tick();
-	release();
-	await loop;
 	simplifier.replies = ["hang"];
 	const side = session.chat("simplifier", "x");
 	await expect(session.startReview()).rejects.toThrow(/Wait for the running turn/);
@@ -1210,6 +1203,142 @@ test("/review is still refused during a loop, a simplifier-only turn, a busy sim
 	await expect(session.startReview()).rejects.toThrow(/rounds is set to 0/);
 	await session.stop();
 	await running2;
+});
+
+test("/review during the loop's build starts the review at once; the apply uses its findings after the build", async () => {
+	const { session, builder, simplifier, events } = setup();
+	const bs = trackSends(builder);
+	const ss = trackSends(simplifier);
+	const finish = hangingBuilder(builder);
+	builder.replies.push("applied", "done");
+	simplifier.replies = ["rename the foo", "NO_SUGGESTIONS"];
+	const loop = session.startLoop("make it");
+	await tick();
+	await session.startReview("check auth");
+	await tick();
+	expect(simplifier.prompts.length).toBe(1);
+	expect(simplifier.prompts[0]).toContain("check auth");
+	expect(builder.prompts.length).toBe(1);
+	expect(events).toContainEqual({ type: "user", role: "simplifier", text: "check auth", source: "review" });
+	// A second one has nothing left to start: bare is refused, a prompt is added for the next rounds.
+	await expect(session.startReview()).rejects.toThrow(/already started/);
+	await session.startReview("and logging");
+	finish();
+	await loop;
+	expect(builder.prompts[1]).toContain("rename the foo");
+	expect(simplifier.prompts.length).toBe(2);
+	expect(simplifier.prompts[1]).toContain("check auth\n\nand logging");
+	expect(bs.max).toBe(1);
+	expect(ss.max).toBe(1);
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("/review <prompt> while the early review is still running adds instructions for the next rounds", async () => {
+	const { session, builder, simplifier } = setup();
+	const finish = hangingBuilder(builder);
+	builder.replies.push("applied", "done");
+	let finishReview!: () => void;
+	simplifier.replies = [() => new Promise((r) => (finishReview = () => r({ text: "rename the foo", stopReason: "end_turn" }))), "NO_SUGGESTIONS"];
+	const loop = session.startLoop("make it");
+	await tick();
+	await session.startReview();
+	await tick();
+	expect(simplifier.prompts.length).toBe(1);
+	await expect(session.startReview()).rejects.toThrow(/already started/);
+	await session.startReview("and logging");
+	finishReview();
+	finish();
+	await loop;
+	expect(builder.prompts[1]).toContain("rename the foo");
+	expect(simplifier.prompts[1]).toContain("and logging");
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("an early review with no suggestions falls back to the normal round-1 review after the build", async () => {
+	const { session, builder, simplifier } = setup();
+	const finish = hangingBuilder(builder);
+	builder.replies.push("applied", "done");
+	simplifier.replies = ["NO_SUGGESTIONS", "fix x", "NO_SUGGESTIONS"];
+	const loop = session.startLoop("make it");
+	await tick();
+	await session.startReview();
+	await tick();
+	expect(simplifier.prompts.length).toBe(1);
+	finish();
+	await loop;
+	expect(simplifier.prompts.length).toBe(3);
+	expect(simplifier.prompts[1]).toContain("built");
+	expect(builder.prompts[1]).toContain("fix x");
+});
+
+test("an early review that fails falls back to the normal round-1 review", async () => {
+	const { session, builder, simplifier } = setup();
+	const finish = hangingBuilder(builder);
+	builder.replies.push("applied", "done");
+	simplifier.replies = [{ text: "", stopReason: "error", error: "boom" }, "fix x", "NO_SUGGESTIONS"];
+	const loop = session.startLoop("make it");
+	await tick();
+	await session.startReview();
+	await tick();
+	finish();
+	await loop;
+	expect(simplifier.prompts.length).toBe(3);
+	expect(builder.prompts[1]).toContain("fix x");
+});
+
+test("stop during the loop's parallel build and early review stops both and leaves nothing busy", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = ["hang"];
+	simplifier.replies = ["hang"];
+	const loop = session.startLoop("make it");
+	await tick();
+	await session.startReview();
+	await tick();
+	expect(session.snapshot().roles.simplifier?.turn).toBeDefined();
+	await session.stop();
+	await loop;
+	expect(session.snapshot().busy).toBe(false);
+	expect(session.snapshot().roles.builder?.turn).toBeUndefined();
+	expect(session.snapshot().roles.simplifier?.turn).toBeUndefined();
+	expect(events.some((e) => e.type === "loop-end" && e.stopped === "cancelled")).toBe(true);
+	expect(builder.prompts.length).toBe(1);
+});
+
+test("/review <prompt> during the review rounds reaches the next review; bare /review is refused there", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = ["built", "applied", "done"];
+	let during: unknown;
+	simplifier.replies = [
+		async () => {
+			during = await session.startReview().catch((e) => e);
+			await session.startReview("  check auth ");
+			return { text: "fix x", stopReason: "end_turn" };
+		},
+		"NO_SUGGESTIONS",
+	];
+	await session.startLoop("make it");
+	expect((during as Error).message).toMatch(/already reviewing/);
+	expect(simplifier.prompts[0]).not.toContain("check auth");
+	expect(simplifier.prompts[1]).toContain("check auth");
+	expect(events).toContainEqual({ type: "user", role: "simplifier", text: "check auth", source: "review" });
+});
+
+test("/review is refused during delivery and, in a loop, with zero rounds", async () => {
+	const { session, builder, simplifier } = setup();
+	let during: unknown;
+	builder.replies = ["built", async () => ((during = await session.startReview("x").catch((e) => e)), { text: "ok", stopReason: "end_turn" })];
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.startLoop("make it");
+	expect((during as Error).message).toMatch(/delivering/);
+	const finish = hangingBuilder(builder);
+	const loop = session.startLoop("again");
+	await tick();
+	session.setRounds(0);
+	await expect(session.startReview("x")).rejects.toThrow(/rounds is set to 0/);
+	builder.replies.push("done");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	finish();
+	await loop;
 });
 
 test("/ship does not need review rounds", async () => {

@@ -10,8 +10,8 @@ export { NO_SUGGESTIONS };
 export interface LoopOptions {
 	/** The task for the initial build turn; also shown to the simplifier as context. */
 	task?: string;
-	/** The user's instructions for the reviewer; added to every review prompt. */
-	reviewFocus?: string;
+	/** The user's instructions for the reviewer; added to every review prompt. A function is read before each review, so a running loop picks up added instructions. */
+	reviewFocus?: string | (() => string | undefined);
 	/** Skip the build turn and review the work the builder has already done. */
 	skipBuild?: boolean;
 	/** With skipBuild: the builder's last message, shown to the simplifier. */
@@ -32,6 +32,8 @@ export interface LoopOptions {
 	reviewerCleared?: () => boolean;
 	/** Asked after each builder turn (build or apply): the prompt of a further builder turn the builder still needs before its step is done (a wakeup it scheduled, once due), or undefined when it is done. May wait. */
 	nextBuilderTurn?: (signal?: AbortSignal) => Promise<string | undefined>;
+	/** Called with a function while the loop is in its build step (the build turn and the builder's follow-up turns), and with undefined when that step ends. The function starts the round-1 review at once, in parallel with the build, and returns whether it did (false when one is already started or the loop was stopped). The review's findings go to apply round 1 once the build ends; a review that finds nothing, or fails on its own, is replaced by the normal round-1 review after the build. */
+	onEarlyReview?: (start: (() => boolean) | undefined) => void;
 	/** Continue an interrupted loop from this step (task and rounds as before). */
 	resume?: LoopResume;
 }
@@ -117,15 +119,18 @@ function failed(h: StopReason, who: string): string {
 export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 	if (!o.resume && !o.skipBuild && !o.task?.trim()) throw new Error("runLoop: a task is required unless skipBuild is set");
 	let costUsd: number | undefined;
-	let active: LoopOptions["builder"] | undefined;
-	const onAbort = () => void active?.interrupt();
+	// The backends with a turn in flight: two at once while an early review runs beside the build.
+	const active = new Set<LoopOptions["builder"]>();
+	const onAbort = () => void [...active].map((b) => b.interrupt());
+	const focus = () => (typeof o.reviewFocus === "function" ? o.reviewFocus() : o.reviewFocus);
 	o.signal?.addEventListener("abort", onAbort);
 
+	let earlySuggestions: string | undefined;
 	let builderMessage = o.resume ? o.resume.builderMessage : o.builderMessage;
 	/** The first turn re-runs a step the user stopped. */
 	let continuing = !!o.resume;
 	const cancelled: TurnResult = { text: "", stopReason: "cancelled" };
-	const turn = async (role: Role, promptOf: string | (() => string)): Promise<TurnResult> => {
+	const turn = async (role: Role, promptOf: string | (() => string), early = false): Promise<TurnResult> => {
 		// Stopped between turns: don't start the next one.
 		if (o.signal?.aborted) return cancelled;
 		await o.onTurnStart?.(role);
@@ -136,13 +141,15 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 		}
 		// Evaluated only now, so a prompt that consumes state (reviewerCleared) is not spent by a turn that never runs.
 		let prompt = typeof promptOf === "function" ? promptOf() : promptOf;
-		if (continuing) prompt = `${CONTINUE_NOTE}\n\n${prompt}`;
-		continuing = false;
-		active = role === "builder" ? o.builder : o.simplifier;
+		// An early review is not the step that was stopped.
+		if (continuing && !early) prompt = `${CONTINUE_NOTE}\n\n${prompt}`;
+		if (!early) continuing = false;
+		const backend = role === "builder" ? o.builder : o.simplifier;
+		active.add(backend);
 		let result: TurnResult;
 		let streamed = ""; // top-level text so far, in case a cancelled turn reports none
 		try {
-			result = await active.send(prompt, (e) => {
+			result = await backend.send(prompt, (e) => {
 				if (e.type === "text" && !e.parentId) streamed += e.text;
 				o.onEvent(role, e);
 			});
@@ -150,7 +157,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 			// A backend that throws (e.g. a connection error) fails the step like an error result, so it can be continued.
 			result = { text: "", stopReason: "error", error: e instanceof Error ? e.message : String(e) };
 		} finally {
-			active = undefined;
+			active.delete(backend);
 		}
 		if (result.stopReason === "cancelled" && !result.text.trim()) result = { ...result, text: streamed };
 		o.onTurnEnd?.(role, result);
@@ -178,14 +185,49 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 	try {
 		const start: LoopStep = o.resume?.step ?? (o.skipBuild ? { phase: "review", round: 1 } : { phase: "build" });
 		if (o.signal?.aborted) return finish(0, "cancelled", "cancelled", start);
+		/** The round-1 review started beside the build (see onEarlyReview). */
+		let early: Promise<TurnResult> | undefined;
 		if (start.phase === "build") {
 			o.onPhase("build", "builder");
-			const r = await turn("builder", o.task!);
-			const h = halt(r);
-			if (h) return finish(0, h, failed(h, "builder"), start);
-			builderMessage = r.text;
-			const hf = await followUps();
-			if (hf) return finish(0, hf, failed(hf, "builder"), start);
+			o.onEarlyReview?.(() => {
+				if (early || o.signal?.aborted) return false;
+				const note = "(The builder is still working and has not written its summary yet.)";
+				early = turn("simplifier", () => reviewPrompt(1, o.task, note, focus()), true);
+				return true;
+			});
+			// The build failed or was stopped: an early review still running is dropped, and the loop resumes at the build.
+			const abandon = async (h: StopReason): Promise<LoopSummary> => {
+				o.onEarlyReview?.(undefined);
+				if (early) {
+					void o.simplifier.interrupt();
+					await early.catch(() => {});
+				}
+				return finish(0, h, failed(h, "builder"), start);
+			};
+			let h: StopReason | undefined;
+			try {
+				const r = await turn("builder", o.task!);
+				h = halt(r);
+				if (!h) {
+					builderMessage = r.text;
+					h = await followUps();
+				}
+			} catch (e) {
+				await abandon("error");
+				throw e;
+			}
+			if (h) return abandon(h);
+			o.onEarlyReview?.(undefined);
+			if (early) {
+				const review = await early;
+				// Stopped meanwhile: the build is done, so resume at the first review.
+				if (o.signal?.aborted) return finish(1, "cancelled", "cancelled", { phase: "review", round: 1 });
+				const handedOver = review.stopReason === "cancelled" && !!o.handedOver?.();
+				// Anything else that went wrong, or nothing to apply, falls back to the normal round-1 review.
+				if ((review.stopReason !== "error" && review.stopReason !== "cancelled") || handedOver) {
+					if (!isNoSuggestions(review.text)) earlySuggestions = handedOver ? `${HANDOVER_NOTE}\n\n${review.text.trim()}` : review.text.trim();
+				}
+			}
 		}
 		const maxRounds = () => (typeof o.rounds === "function" ? o.rounds() : o.rounds);
 		const first = start.phase === "build" ? 1 : start.round;
@@ -194,9 +236,10 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 		for (let round = first; round <= maxRounds() || (round === first && start.phase === "apply"); round++) {
 			let suggestions: string;
 			if (round === first && start.phase === "apply") suggestions = start.suggestions;
+			else if (round === first && earlySuggestions !== undefined) suggestions = earlySuggestions;
 			else {
 				o.onPhase(`review ${round}/${maxRounds()}`);
-				const review = await turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : round, o.task, builderMessage, o.reviewFocus));
+				const review = await turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : round, o.task, builderMessage, focus()));
 				let hr = halt(review);
 				// Stopped with "hand over": pass on whatever the simplifier wrote so far instead of discarding it.
 				const handedOver = hr === "cancelled" && !o.signal?.aborted && !!o.handedOver?.();

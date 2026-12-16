@@ -300,6 +300,12 @@ export class Session {
 	private wakeups: Partial<Record<Role, PendingWakeup>> = {};
 	/** Set by handOver: the loop's cancelled simplifier turn passes its partial review on. */
 	private handingOver = false;
+	/** While the running loop is in its build step: starts the reviewer's round 1 beside the build (see LoopOptions.onEarlyReview). */
+	private earlyReview?: () => boolean;
+	/** The running loop's instructions for the reviewer (a /review prompt, also added while it runs). */
+	private loopFocus?: string;
+	/** The running loop is on its delivery turn. */
+	private loopFinishing = false;
 	/** The simplifier's conversation was cleared since its last loop review: its next review is a first-round one. */
 	private reviewerCleared = false;
 	/** Resets in flight per role: the loop waits for one before starting that role's turn. */
@@ -1493,17 +1499,38 @@ export class Session {
 	 *  it: the loop's builder step waits for that turn to end (see runLoop's onTurnStart). Otherwise the session must be idle. */
 	async startReview(focus?: string): Promise<void> {
 		const reviewFocus = focus?.trim() || undefined;
-		const beside = !this.loopCtl && this.running[this.primary] !== undefined && this.panes.every((r) => this.resetting[r] === undefined && (r === this.primary || this.running[r] === undefined));
+		if (this.loopCtl) return this.reviewInLoop(reviewFocus);
+		const beside = this.running[this.primary] !== undefined && this.panes.every((r) => this.resetting[r] === undefined && (r === this.primary || this.running[r] === undefined));
 		if (beside) this.assertReviewAllowed();
 		else {
 			this.assertLoopReady();
 			this.assertReviewAllowed();
 		}
-		// Shown in the simplifier's pane, not editable: an edit there would rewind the reviewer, not rerun the loop.
-		if (reviewFocus) this.emit({ type: "user", role: SIMPLIFIER, text: reviewFocus, source: "review" });
-		// An untitled session (a /review before any task) is titled from the instructions, framed as a review task.
-		if (reviewFocus) this.requestTitle(`Review the existing changes: ${reviewFocus}`);
+		this.showReviewFocus(reviewFocus);
 		await this.runLoop({ task: this.lastTask, skipBuild: true, reviewFocus });
+	}
+
+	/** Shown in the simplifier's pane, not editable: an edit there would rewind the reviewer, not rerun the loop. */
+	private showReviewFocus(reviewFocus: string | undefined) {
+		if (!reviewFocus) return;
+		this.emit({ type: "user", role: SIMPLIFIER, text: reviewFocus, source: "review" });
+		// An untitled session (a /review before any task) is titled from the instructions, framed as a review task.
+		this.requestTitle(`Review the existing changes: ${reviewFocus}`);
+	}
+
+	/** /review while a loop runs, which returns at once. In the loop's build step it starts the round-1 review beside
+	 *  the build (the apply follows the build's end). Otherwise it can only add instructions for the reviewer's next
+	 *  reviews: a prompt is added, a bare /review has nothing to add and is refused. */
+	private reviewInLoop(reviewFocus: string | undefined) {
+		this.assertReviewAllowed();
+		if (this.loopFinishing) throw new Error("The loop is delivering its changes; /review works again once it ends.");
+		if (this.loopCtl?.signal.aborted) throw new Error("Wait for the running turn to finish, or stop it.");
+		const start = this.earlyReview;
+		if (!start && !reviewFocus) throw new Error("The loop is already reviewing; /review <prompt> adds instructions for its next rounds.");
+		const before = this.loopFocus;
+		if (reviewFocus) this.loopFocus = before ? `${before}\n\n${reviewFocus}` : reviewFocus;
+		if (start && !start() && !reviewFocus) throw new Error("The loop's review has already started; /review <prompt> adds instructions for its next rounds.");
+		this.showReviewFocus(reviewFocus);
 	}
 
 	/** Start the loop with a task; without one (no text, images or files), review rounds on existing work. */
@@ -1591,12 +1618,14 @@ export class Session {
 		// The loop or its delivery turn was stopped or failed: queued /after messages wait (and a queued /tag is dropped)
 		// while Continue loop or /continue is offered.
 		let interrupted = false;
+		this.loopFocus = o.reviewFocus;
 		this.interrupted = undefined;
 		this.emitState();
 		try {
 			const summary = await runLoop({
 				task: o.task,
-				reviewFocus: o.reviewFocus,
+				reviewFocus: () => this.loopFocus,
+				onEarlyReview: (start) => void (this.earlyReview = start),
 				skipBuild: o.skipBuild,
 				resume: o.resume,
 				builderMessage: this.lastBuilderText,
@@ -1623,9 +1652,10 @@ export class Session {
 				onTurnEnd: (role, result) => this.endTurn(pane(role), result),
 			});
 			const { resume, ...rest } = summary;
-			if (resume) this.interrupted = { task: o.task, reviewFocus: o.reviewFocus, resume };
+			if (resume) this.interrupted = { task: o.task, reviewFocus: this.loopFocus, resume };
 			interrupted = rest.stopped === "cancelled" || rest.stopped === "error";
 			if (rest.stopped === "no-suggestions" || rest.stopped === "max-rounds") {
+				this.loopFinishing = true;
 				const stopReason = await this.finishTurn(ctl.signal, o.task);
 				interrupted = stopReason === "cancelled" || stopReason === "error";
 			}
@@ -1638,6 +1668,8 @@ export class Session {
 			interrupted = true;
 		} finally {
 			this.loopCtl = undefined;
+			this.earlyReview = undefined;
+			this.loopFinishing = false;
 			this.emitState();
 		}
 		this.flushQuestions();
