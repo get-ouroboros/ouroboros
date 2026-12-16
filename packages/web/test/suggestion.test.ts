@@ -8,7 +8,10 @@ type Start = { prompt?: string; draft?: string; onCreated?: () => void };
 /** Each newSession request the card made: its folder and start; `sendOk` is what newSession returns. */
 const calls: { cwd?: string; start: Start }[] = [];
 let sendOk = true;
+// mock.module is process-wide and leaks into later test files (feedback.test.ts imports openFolder), so stub
+// every export another test's module graph might import, not just the ones suggestion.ts uses.
 mock.module("../src/sidebar.ts", () => ({
+	openFolder: () => undefined,
 	newSession: (cwd: string, start: Start) => (calls.push({ cwd, start }), sendOk),
 	newSessionHere: (start: Start) => (calls.push({ start }), sendOk),
 }));
