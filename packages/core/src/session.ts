@@ -221,7 +221,7 @@ export interface SessionOptions {
 	/** Where images a restored transcript references by ref are read from (SessionStore.images). */
 	images?: { get(ref: string): { mimeType: string; bytes: Uint8Array<ArrayBuffer> } | undefined };
 	/** Reads a pull request's status (`gh pr view`) for the sidebar; undefined when it can't be read (the fields stay as
-	 *  they were). Default: the gh CLI, run in the session's directory. */
+	 *  they were). Default: the gh CLI, run in the session's directory. Unused when features.pullRequests is off. */
 	readPullRequest?: (url: string, cwd: string) => Promise<PullRequestStatus | undefined>;
 }
 
@@ -342,7 +342,8 @@ export class Session {
 	private newConversation = new Set<Role>();
 	private usageTimer?: ReturnType<typeof setInterval>;
 	private usageSeq: Record<string, number> = {};
-	private prs: PullRequestTracker;
+	/** Undefined when features.pullRequests is off. */
+	private prs?: PullRequestTracker;
 	rounds: number;
 	finish: Finish;
 	implementer: ImplementerSettings;
@@ -378,7 +379,6 @@ export class Session {
 	}
 
 	constructor(private o: SessionOptions) {
-		this.prs = new PullRequestTracker(o.cwd, () => this.emitState(), o.readPullRequest);
 		this.rounds = o.rounds ?? DEFAULTS.rounds;
 		this.finish = o.finish ?? DEFAULTS.finish;
 		this.implementer = { ...(o.implementer ?? DEFAULTS.implementer) };
@@ -393,7 +393,8 @@ export class Session {
 		if (!this.panes.length) throw new Error("A session needs at least one role.");
 		this.primary = this.panes[0]!;
 		const hasSimplifier = this.panes.includes(SIMPLIFIER) && this.primary !== SIMPLIFIER;
-		this.features = { loop: o.features?.loop ?? hasSimplifier, questions: o.features?.questions ?? true, suggestions: o.features?.suggestions ?? true, research: o.features?.research ?? true };
+		this.features = { loop: o.features?.loop ?? hasSimplifier, questions: o.features?.questions ?? true, suggestions: o.features?.suggestions ?? true, research: o.features?.research ?? true, pullRequests: o.features?.pullRequests ?? true };
+		if (this.features.pullRequests) this.prs = new PullRequestTracker(o.cwd, () => this.emitState(), o.readPullRequest);
 		if (this.features.loop && !hasSimplifier) throw new Error('The loop needs a "simplifier" role besides the primary one.');
 		if (!this.features.research) this.research = false;
 		for (const r of this.panes) {
@@ -452,7 +453,7 @@ export class Session {
 		this.titleManual = !!r.title && !!r.titleManual;
 		this.titleRequested = !!r.title;
 		this.lastTask = r.lastTask;
-		this.prs.restore(r.prs);
+		this.prs?.restore(r.prs);
 		const open = new Map<number, Role>();
 		// Per role: whether its last turn can be continued (still open, or ended with canContinue).
 		const lastEnd = new Map<Role, boolean>();
@@ -663,7 +664,7 @@ export class Session {
 
 	/** The `prs` field of a snapshot, summary or transcript; left out when there are none. */
 	private prField() {
-		const prs = this.prs.list();
+		const prs = this.prs?.list() ?? [];
 		return prs.length ? { prs } : {};
 	}
 
@@ -906,7 +907,7 @@ export class Session {
 			if (path && imageMimeType(path)) this.readImages.add(resolvePath(this.o.cwd, path));
 		}
 		this.emit({ type: "agent", role, turn: this.running[role] ?? this.lastTurn[role], event });
-		if (event.type === "tool") this.prs.onTool(event);
+		if (event.type === "tool") this.prs?.onTool(event);
 		if (event.type === "task") {
 			const had = this.bgTasks.size;
 			if (event.status === "running") this.bgTasks.set(event.id, { role, description: event.description, detached: event.detached });
@@ -2062,7 +2063,7 @@ export class Session {
 	async close(): Promise<void> {
 		await Promise.all(this.panes.map((r) => this.btwClose(r)));
 		this.stopUsagePolling();
-		this.prs.close();
+		this.prs?.close();
 		for (const r of this.panes) this.clearWakeup(r, false);
 		await this.stop().catch(() => {});
 		await Promise.all(this.panes.map((r) => this.backends[r]!.close().catch(() => {})));

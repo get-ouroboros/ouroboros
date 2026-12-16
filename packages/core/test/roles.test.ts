@@ -40,7 +40,7 @@ test("the default app's state carries labels and the loop feature", () => {
 	]);
 	expect(s.rounds).toBe(2);
 	expect(s.loop).toBe(false);
-	expect(s.features).toEqual({ loop: true, questions: true, suggestions: true, research: true });
+	expect(s.features).toEqual({ loop: true, questions: true, suggestions: true, research: true, pullRequests: true });
 	expect(Object.keys(s.roles)).toEqual(["builder", "simplifier"]);
 	expect(s.extra).toBeUndefined();
 });
@@ -55,7 +55,7 @@ test("a session with a single custom role chats, and rejects loop operations", a
 	expect(s.agents).toEqual([{ id: "root", label: "Root" }]);
 	// Without the loop the loop fields are left out of the state.
 	for (const k of ["rounds", "finish", "loop", "canContinueLoop", "canHandOver"]) expect(k in s).toBe(false);
-	expect(s.features).toEqual({ loop: false, questions: true, suggestions: true, research: true });
+	expect(s.features).toEqual({ loop: false, questions: true, suggestions: true, research: true, pullRequests: true });
 	expect(Object.keys(s.roles)).toEqual(["root"]);
 
 	// startLoop runs a plain chat turn on the primary role.
@@ -80,7 +80,7 @@ test("a session with a single custom role chats, and rejects loop operations", a
 test("builder only: no simplifier, no loop", async () => {
 	const { session, created } = setup({ builder: { spec: "claude:opus" } });
 	expect(created.map((b) => b.role)).toEqual(["builder"]);
-	expect(session.snapshot().features).toEqual({ loop: false, questions: true, suggestions: true, research: true });
+	expect(session.snapshot().features).toEqual({ loop: false, questions: true, suggestions: true, research: true, pullRequests: true });
 	await session.startLoop("task");
 	expect(created[0]!.prompts).toEqual(["task"]);
 	expect(session.snapshot().loop).toBeUndefined();

@@ -239,6 +239,20 @@ describe("Session", () => {
 		await session.close();
 	});
 
+	test("features.pullRequests off detects nothing, reads nothing and drops restored PRs", async () => {
+		const reads: string[] = [];
+		const good: SessionPullRequest = { url: URL1, number: 12, repo: "acme/widgets", at: 5 };
+		const { session, builder } = setup({ features: { pullRequests: false }, restore: { events: [], prs: [good] }, readPullRequest: async (url) => (reads.push(url), undefined) });
+		expect(session.snapshot().features.pullRequests).toBe(false);
+		await run(builder, session, bash("t1", "gh pr create", URL2));
+		await Bun.sleep(5);
+		expect(session.snapshot().prs).toBeUndefined();
+		expect(session.summary().prs).toBeUndefined();
+		expect(session.transcript().prs).toBeUndefined();
+		expect(reads).toEqual([]);
+		await session.close();
+	});
+
 	test("reads the status with the injected reader, on detection and on restore, emitting only on change", async () => {
 		const reads: string[] = [];
 		let status: PullRequestStatus | undefined = { title: "Add widgets", state: "open", review: "review_required" };

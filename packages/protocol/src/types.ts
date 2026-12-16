@@ -22,12 +22,14 @@ export interface RoleInfo {
 export type FixedRole = ({ model: true; effort?: true } | { model?: true; effort: true }) & { reason?: string };
 /** Optional parts of a session. loop: builder/simplifier review rounds and finish modes (needs a "simplifier"
  *  role). questions: the agents' outstanding-questions tool. suggestions: the agents' suggest-sessions tool.
- *  research: research mode (/research). The last three default on. */
+ *  research: research mode (/research). pullRequests: detecting the pull requests the agents create (`gh pr create`)
+ *  and reading their status (`gh pr view`). All but loop default on. */
 export interface SessionFeatures {
 	loop: boolean;
 	questions: boolean;
 	suggestions: boolean;
 	research: boolean;
+	pullRequests: boolean;
 }
 export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
