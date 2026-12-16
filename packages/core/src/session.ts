@@ -290,6 +290,11 @@ export class Session {
 	private bgTasks = new Map<string, { role: Role; description: string; detached?: boolean }>();
 	private turnSeq = 0;
 	private loopCtl?: AbortController;
+	/** Whether the role's running turn was begun by the loop (a step of it): such a turn is not continuable, while a chat
+	 *  turn that ends during a loop (the builder's, when /review started beside it) is. */
+	private loopTurn: Record<string, boolean> = {};
+	/** Settles when the role's running chatTurn has ended its turn; the loop's step on that role waits for it. */
+	private chatEnded: Record<string, Promise<void> | undefined> = {};
 	/** The wakeup each role's agent scheduled (ScheduleWakeup) and has not fired yet. Not persisted: a wakeup does not
 	 *  survive a server restart. */
 	private wakeups: Partial<Record<Role, PendingWakeup>> = {};
@@ -320,7 +325,7 @@ export class Session {
 	private steerQueue: Record<string, { id: string; text: string; images?: ImageAttachment[]; plain?: boolean }[]> = {};
 	/** Messages sent with /after: each role gets them as a turn of its own once the loop (or its running turn) ends.
 	 *  A "tag" item is a queued /tag (text holds its expanded prompt): it runs as a turn of its own, apart from the others. */
-	private afterQueue: Record<string, ({ kind: "message"; id: string; text: string; images?: ImageAttachment[] } | { kind: "tag"; id: string; text: string } | { kind: "review"; id: string; focus?: string })[]> = {};
+	private afterQueue: Record<string, ({ kind: "message"; id: string; text: string; images?: ImageAttachment[] } | { kind: "tag"; id: string; text: string })[]> = {};
 	/** Questions agents queued with submit_question; emitted once the loop (or the turn, with no loop) ends. */
 	private outstanding: { id: string; q: OutstandingQuestion }[] = [];
 	private steerSeq = 0;
@@ -429,7 +434,7 @@ export class Session {
 	}
 
 	/** A loop command (/review, Continue loop, /ship) can start: not in research mode, the loop feature on, nothing running.
-	 *  (/review alone may instead be queued behind the primary's running chat turn; see startReview.) */
+	 *  (/review alone may also start beside the primary's running chat turn; see startReview.) */
 	private assertLoopReady() {
 		if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
 		this.assertLoop();
@@ -846,10 +851,11 @@ export class Session {
 		}, 0);
 	}
 
-	private beginTurn(role: Role): number {
+	private beginTurn(role: Role, byLoop = false): number {
 		if (role === SIMPLIFIER) this.handingOver = false;
 		const turn = ++this.turnSeq;
 		this.running[role] = turn;
+		this.loopTurn[role] = byLoop;
 		this.continuable[role] = false;
 		this.turnModel[role] = this.backends[role]?.getModel();
 		this.lastTurn[role] = turn;
@@ -860,7 +866,7 @@ export class Session {
 
 	/** continuable: whether a cancelled or failed turn can be picked up with continueTurn; a loop step's can't (the loop has
 	 *  Continue loop, and a handed-over review was not cut short). */
-	private endTurn(role: Role, result: TurnResult, continuable = !this.loopCtl) {
+	private endTurn(role: Role, result: TurnResult, continuable = !this.loopTurn[role]) {
 		const turn = this.running[role];
 		if (turn === undefined) return;
 		this.running[role] = undefined;
@@ -1045,6 +1051,8 @@ export class Session {
 	/** Returns the turn's stop reason ("error" when it threw). */
 	private async chatTurn(role: Role, text: string, images?: ImageAttachment[]): Promise<string> {
 		this.beginTurn(role);
+		let release!: () => void;
+		const ended = (this.chatEnded[role] = new Promise<void>((r) => (release = r)));
 		let stopReason = "error";
 		try {
 			const p = this.withNotes(role, text, images);
@@ -1054,6 +1062,8 @@ export class Session {
 		} catch (e) {
 			this.endTurn(role, { text: "", stopReason: "error", error: errorText(e) });
 		}
+		release();
+		if (this.chatEnded[role] === ended) this.chatEnded[role] = undefined;
 		// Steers that arrived during a chat turn and could not be injected get their own turn, unless the user stopped
 		// it (not via Send now) or it failed; then they wait for the next prompt (e.g. /continue) and /continue stays offered.
 		const interrupted = stopReason === "cancelled" || stopReason === "error";
@@ -1064,8 +1074,6 @@ export class Session {
 		}
 		this.flushQuestions();
 		await this.flushAfter(role, interrupted);
-		// A /review queued behind the primary's turn waits for the whole session to go idle: this may have been the last turn.
-		if (role !== this.primary) await this.flushAfter(this.primary, false);
 		return stopReason;
 	}
 
@@ -1111,54 +1119,20 @@ export class Session {
 		if (stopped) {
 			// Work the user stopped is no commit to tag: a queued /tag is cancelled (it would otherwise ride along as a note
 			// on the next prompt, even one sent in research mode). The messages wait for the next prompt as notes.
-			for (const kind of ["tag", "review"] as const) {
-				const cancelled = queue.filter((n) => n.kind === kind);
-				for (const n of cancelled) this.emit({ type: "steer-cancelled", role, id: n.id });
-				if (cancelled.length) this.emit({ type: "info", role, text: `The work was stopped or failed, so the queued /${kind} was cancelled.` });
-			}
+			const tags = queue.filter((n) => n.kind === "tag");
+			for (const n of tags) this.emit({ type: "steer-cancelled", role, id: n.id });
+			if (tags.length) this.emit({ type: "info", role, text: "The work was stopped or failed, so the queued /tag was cancelled." });
 			const items = queue.splice(0).filter((n) => n.kind === "message");
 			this.steerQueue[role]!.push(...items.map(({ kind: _kind, ...n }) => n));
 			return;
 		}
 		// A /tag goes as a turn of its own: the messages before it run first, the ones after it once it ends
 		// (chatTurn flushes the rest).
-		// A /review likewise runs on its own once everything else is idle; until then it stays queued.
-		const first = queue[0];
-		if (!first) return;
-		if (first.kind === "review") {
-			if (this.busy) return;
-			queue.shift();
-			// One that can no longer run starts nothing that would flush the rest: flush it now.
-			if (!(await this.runQueuedReview(role, first.id, first.focus))) await this.flushAfter(role, false);
-			return;
-		}
-		if (first.kind === "tag") {
-			queue.shift();
-			this.steerQueue[role]!.push({ id: first.id, text: first.text, plain: true });
-			await this.chatTurn(role, "");
-			return;
-		}
-		const items: { id: string; text: string; images?: ImageAttachment[]; plain: true }[] = [];
-		while (queue[0]?.kind === "message") {
-			const { kind: _kind, ...n } = queue.shift() as Extract<(typeof queue)[number], { kind: "message" }>;
-			items.push({ ...n, plain: true });
-		}
-		this.steerQueue[role]!.push(...items);
+		const tagAt = queue.findIndex((n) => n.kind === "tag");
+		const items = queue.splice(0, tagAt === -1 ? queue.length : Math.max(tagAt, 1));
+		if (!items.length) return;
+		this.steerQueue[role]!.push(...items.map(({ kind: _kind, ...n }) => ({ ...n, plain: true })));
 		await this.chatTurn(role, "");
-	}
-
-	/** Start a /review that was queued behind the primary's turn, unless it can no longer run. Returns whether it started. */
-	private async runQueuedReview(role: Role, id: string, focus?: string): Promise<boolean> {
-		try {
-			this.assertReviewAllowed();
-		} catch (e) {
-			this.emit({ type: "steer-cancelled", role, id });
-			this.emit({ type: "info", role, text: `The queued /review was cancelled: ${errorText(e)}` });
-			return false;
-		}
-		this.emit({ type: "steer-delivered", role, ids: [id] });
-		await this.startReview(focus);
-		return true;
 	}
 
 	/** The folders open in the owner's sidebar (absolute paths), for the agents' suggest_new_session `folder`; set by
@@ -1458,10 +1432,26 @@ export class Session {
 		};
 	}
 
+	/** Until the role is free for a loop's turn: a reset in flight, or a chat turn still running on it (the builder's,
+	 *  when /review started beside it: the backend takes one send at a time), ends first. waiting: shown in the role's
+	 *  pane, once, when it has to wait for a chat turn. */
+	private async waitForRole(r: Role, waiting: string): Promise<void> {
+		let told = false;
+		for (;;) {
+			if (this.resetting[r]) await this.resetting[r]!.catch(() => {});
+			else if (this.running[r] !== undefined && this.chatEnded[r]) {
+				if (!told) this.emit({ type: "info", role: r, text: waiting });
+				told = true;
+				await this.chatEnded[r];
+			} else break;
+		}
+	}
+
 	/** One more builder turn that commits, opens a pull request, or does what the task asked, per the finish setting. */
 	private async finishTurn(signal: AbortSignal, task?: string): Promise<string> {
-		if (signal.aborted) return "cancelled";
 		const b = this.primary;
+		await this.waitForRole(b, "Waiting for the builder's turn to end before it delivers the changes.");
+		if (signal.aborted) return "cancelled";
 		this.emit({ type: "phase", text: FINISH_PHASES[this.finish], role: b });
 		// Custom mode carries the task, since it says how to deliver.
 		const prompt = finishPrompt(LOOP_FINISHED, this.finish, task);
@@ -1499,20 +1489,16 @@ export class Session {
 	}
 
 	/** Review+apply rounds on the work the builder has already done. focus: the user's instructions for the reviewer.
-	 *  While the primary runs a plain chat turn (no loop), the review is queued like an /after message and starts once
-	 *  the whole session is idle; a loop, or the primary idle or mid-reset, still refuses it. */
+	 *  While the primary runs a plain chat turn (no loop) and every other role is idle, the review starts at once beside
+	 *  it: the loop's builder step waits for that turn to end (see runLoop's onTurnStart). Otherwise the session must be idle. */
 	async startReview(focus?: string): Promise<void> {
 		const reviewFocus = focus?.trim() || undefined;
-		const role = this.primary;
-		if (!this.loopCtl && this.running[role] !== undefined && !this.resetting[role]) {
+		const beside = !this.loopCtl && this.running[this.primary] !== undefined && this.panes.every((r) => this.resetting[r] === undefined && (r === this.primary || this.running[r] === undefined));
+		if (beside) this.assertReviewAllowed();
+		else {
+			this.assertLoopReady();
 			this.assertReviewAllowed();
-			const id = `s${++this.steerSeq}`;
-			this.afterQueue[role]!.push({ kind: "review", id, ...(reviewFocus && { focus: reviewFocus }) });
-			this.emit({ type: "user", role, text: reviewFocus ? `/review ${reviewFocus}` : "/review", source: "steer", id, queued: true, after: true, ...this.turnOf(role) });
-			return;
 		}
-		this.assertLoopReady();
-		this.assertReviewAllowed();
 		// Shown in the simplifier's pane, not editable: an edit there would rewind the reviewer, not rerun the loop.
 		if (reviewFocus) this.emit({ type: "user", role: SIMPLIFIER, text: reviewFocus, source: "review" });
 		// An untitled session (a /review before any task) is titled from the instructions, framed as a review task.
@@ -1629,10 +1615,10 @@ export class Session {
 				},
 				onTurnStart: async (role) => {
 					const r = pane(role);
-					while (this.resetting[r]) await this.resetting[r]!.catch(() => {});
+					await this.waitForRole(r, "Waiting for the builder's turn to end before it applies the review.");
 					// Stopped while waiting: no turn begins in the cleared pane.
 					if (ctl.signal.aborted) return;
-					this.beginTurn(r);
+					this.beginTurn(r, true);
 				},
 				onTurnEnd: (role, result) => this.endTurn(pane(role), result),
 			});
@@ -1645,7 +1631,8 @@ export class Session {
 			}
 			this.emit({ type: "loop-end", ...rest });
 		} catch (e) {
-			for (const role of this.panes) this.endTurn(role, { text: "", stopReason: "error" });
+			// Only the loop's own turns: the builder's chat turn beside it ends itself.
+			for (const role of this.panes) if (this.loopTurn[role]) this.endTurn(role, { text: "", stopReason: "error" });
 			this.emit({ type: "error", message: errorText(e) });
 			this.emit({ type: "loop-end", rounds: 0, stopped: "error" });
 			interrupted = true;
@@ -1904,9 +1891,6 @@ export class Session {
 			// The reset counted as busy: deliver questions it held back, and tell clients it is over, even if it failed.
 			this.flushQuestions();
 			this.emitState();
-			// A /review queued behind the primary's turn may have been waiting for this reset (the primary's own reset
-			// drops it). Not awaited: the reset is over, and the review loop it starts is not part of it.
-			if (!roles.includes(this.primary)) void this.flushAfter(this.primary, false).catch(() => {});
 		}
 	}
 
