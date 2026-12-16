@@ -1373,7 +1373,13 @@ function steerStatus(wrap: HTMLElement, e: Extract<UserEvent, { source: "steer" 
 	}
 	// Another session's message that arrived while this one was busy.
 	if (e.from) wrap.insertBefore(el("div", css.steerMeta, `\u2709 From ${e.from.label}`), wrap.firstChild);
-	if (!e.queued && e.tracked) wrap.appendChild(statusLine()).append(el("span", null, "Sending\u2026"));
+	if (!e.queued && e.tracked) {
+		// Taken mid-turn but not yet received by the model: it can still be withdrawn. The steer-delivered / -cancelled
+		// event rewrites the line, which drops the button.
+		const line = wrap.appendChild(statusLine());
+		line.append(el("span", null, "Sending\u2026"));
+		if (e.cancellable) cancelButton(line, null, e);
+	}
 	if (e.queued) {
 		const meta = wrap.appendChild(statusLine());
 		setQueued(wrap, true);
@@ -1401,15 +1407,20 @@ function steerStatus(wrap: HTMLElement, e: Extract<UserEvent, { source: "steer" 
 				send({ type: "sendNow", role: e.role });
 			};
 		}
-		const cancel = host.insertBefore(el("button", css.cancelSteer, "\u00d7"), host === meta ? null : host.firstChild);
-		cancel.type = "button";
-		cancel.title = "Cancel this message";
-		cancel.setAttribute("aria-label", "Cancel this message");
-		cancel.onclick = () => {
-			cancel.disabled = true;
-			send({ type: "cancelSteer", role: e.role, id: e.id });
-		};
+		cancelButton(host, host === meta ? null : host.firstChild, e);
 	}
+}
+
+/** The × that withdraws a steer, inserted into `host` before `before` (the end when null). */
+function cancelButton(host: HTMLElement, before: Node | null, e: Extract<UserEvent, { source: "steer" }>) {
+	const cancel = host.insertBefore(el("button", css.cancelSteer, "\u00d7"), before);
+	cancel.type = "button";
+	cancel.title = "Cancel this message";
+	cancel.setAttribute("aria-label", "Cancel this message");
+	cancel.onclick = () => {
+		cancel.disabled = true;
+		send({ type: "cancelSteer", role: e.role, id: e.id });
+	};
 }
 
 /** The status line under a steer's bubble, which steerDelivered and steerCancelled rewrite. */
