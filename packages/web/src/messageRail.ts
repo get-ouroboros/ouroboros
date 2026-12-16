@@ -2,7 +2,7 @@ import css from "./messageRail.module.css";
 import tr from "./transcript.module.css";
 import { isQueued } from "./logFoot.ts";
 
-export type Marker = { kind: "user" | "agent"; target: HTMLElement; label: string };
+export type Marker = { kind: "user" | "agent" | "round"; target: HTMLElement; label: string };
 
 const LABEL_MAX = 80;
 
@@ -20,6 +20,8 @@ const shown = (el: HTMLElement) => el.getClientRects().length > 0;
 /**
  * The user messages and agent replies currently shown in the log, in document order. A turn's reply is its first
  * top-level text; a message sent into a running turn sits inside it, and the text after it is a reply of its own.
+ * A turn the loop started under a round divider with no message shown (a review round in the reviewer's pane, an
+ * apply round in the builder's) gets a marker of its own on that divider, labelled with it (e.g. "Review 1/10").
  * `agent` names the pane's agent in the labels (e.g. "Builder", "Simplifier").
  */
 export function findMarkers(log: HTMLElement, agent = "Agent"): Marker[] {
@@ -31,10 +33,26 @@ export function findMarkers(log: HTMLElement, agent = "Agent"): Marker[] {
 		const text = el.querySelector<HTMLElement>(`.${tr.user}`) ?? el.querySelector<HTMLElement>(`.${tr.userFiles}`);
 		out.push({ kind: "user", target: el, label: labelOf(USER_WHO[el.dataset.source ?? ""] ?? "You", text, "attachment") });
 	};
+	// Since the last turn: whether a user message was shown, and the last round divider.
+	let prompted = false;
+	let divider: HTMLElement | undefined;
 	for (const child of log.children) {
 		if (!(child instanceof HTMLElement)) continue;
-		if (child.classList.contains(tr.userWrap)) user(child);
+		if (child.classList.contains(tr.userWrap)) {
+			user(child);
+			if (!isQueued(child) && shown(child)) prompted = true;
+		} else if (child.classList.contains(tr.wakeupNote)) {
+			// A scheduled wakeup or another session's message prompts the turn after it, not the loop.
+			if (shown(child)) prompted = true;
+		} else if (child.classList.contains(tr.phase) && child.classList.contains(tr.end)) {
+			// "Loop finished": a turn after it belongs to no round.
+			prompted = false;
+			divider = undefined;
+		} else if (child.classList.contains(tr.phase) && shown(child)) divider = child;
 		else if (child.classList.contains(tr.turn)) {
+			if (divider && !prompted && shown(child)) out.push({ kind: "round", target: divider, label: (divider.textContent ?? "").replace(/\s+/g, " ").trim() });
+			prompted = false;
+			divider = undefined;
 			// Awaiting a reply: at the turn's start and after each message sent into it.
 			let awaiting = true;
 			for (const n of child.children) {
@@ -138,7 +156,7 @@ export function initMessageRail(log: HTMLElement, opts: { agentName?: () => stri
 		markers.forEach((m, i) => {
 			const bar = bars[i];
 			if (!bar) return;
-			bar.className = `${css.bar} ${m.kind === "agent" ? css.agent : ""}`;
+			bar.className = `${css.bar} ${m.kind === "agent" ? css.agent : m.kind === "round" ? css.round : ""}`;
 			if (bar === hovered) bar.classList.add(css.hover);
 			bar.title = bar.ariaLabel = m.label;
 		});

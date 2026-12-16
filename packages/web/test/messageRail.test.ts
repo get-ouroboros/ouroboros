@@ -72,6 +72,54 @@ describe("findMarkers in a turn", () => {
 	});
 });
 
+describe("findMarkers for loop rounds", () => {
+	test("a turn the loop started under a round divider, with no message shown, is marked on the divider", () => {
+		const log = document.createElement("div");
+		log.innerHTML = `
+			<div class="phase">Review 1/10</div>
+			<div class="turn"><div class="tool">t</div><div class="prose">Simplify the parser</div></div>
+			<div class="phase">Apply 1/10</div>
+			<div class="phase">Review 2/10</div>
+			<div class="turn"><div class="prose">No suggestions</div></div>
+			<div class="phase end">Loop finished: done (2 rounds)</div>`;
+		const m = withLayout(() => findMarkers(log, "Simplifier"));
+		expect(m.map((x) => [x.kind, x.label])).toEqual([
+			["round", "Review 1/10"],
+			["agent", "Simplifier: Simplify the parser"],
+			["round", "Review 2/10"],
+			["agent", "Simplifier: No suggestions"],
+		]);
+		expect(m[2]?.target.textContent).toBe("Review 2/10");
+	});
+
+	test("a turn after the loop finished, or after a wakeup or peer message, gets no round marker", () => {
+		const log = document.createElement("div");
+		log.innerHTML = `
+			<div class="phase">Waiting for the builder's scheduled wakeup</div>
+			<div class="wakeupNote msg">Scheduled wakeup</div>
+			<div class="turn"><div class="prose">Woke up</div></div>
+			<div class="phase">Done: simplifier had no suggestions</div>
+			<div class="phase end">Loop finished: done (1 round)</div>
+			<div class="info">Continuing</div>
+			<div class="turn"><div class="prose">Continued</div></div>
+			<div class="wakeupNote peerNote msg">Message from peer</div>
+			<div class="turn"><div class="prose">Replied</div></div>`;
+		const m = withLayout(() => findMarkers(log, "Builder"));
+		expect(m.map((x) => x.kind)).toEqual(["agent", "agent", "agent"]);
+	});
+
+	test("a round started by a message shown gets no round marker", () => {
+		const log = document.createElement("div");
+		log.innerHTML = `
+			<div class="userWrap" data-source="chat"><div class="user">build it</div></div>
+			<div class="phase">Build</div>
+			<div class="turn"><div class="prose">Done</div></div>
+			<div class="turn"><div class="prose">Unprompted</div></div>`;
+		const m = withLayout(() => findMarkers(log, "Builder"));
+		expect(m.map((x) => x.kind)).toEqual(["user", "agent", "agent"]);
+	});
+});
+
 describe("fitStack", () => {
 	const sz = { bar: 2, gap: 3, minBar: 1, minGap: 1 };
 	test("keeps the preferred sizes when they fit", () => {

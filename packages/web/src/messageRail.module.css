@@ -46,6 +46,8 @@
 	transition: opacity 0.12s, width 0.12s, height 0.12s;
 }
 .agent { background: var(--accent); }
+/* a loop round's start (no message shown for it): hollow, so it reads as a divider, not a message */
+.round { background: transparent; box-shadow: inset 0 0 0 1px var(--text-soft); }
 .bar.inView { opacity: 1; width: 12px; }
 .group.open .bar, .group:focus-within .bar { width: 12px; height: var(--open-bar-h, 4px); opacity: 0.55; }
 .group.open .bar.inView, .group:focus-within .bar.inView { opacity: 1; }
