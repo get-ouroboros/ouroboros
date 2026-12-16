@@ -139,6 +139,11 @@ export class TaskTracker {
 		}
 	}
 
+	/** A tracked task's description (its command or agent description), if known and not empty. */
+	description(id: string): string | undefined {
+		return this.tasks.get(id)?.description || undefined;
+	}
+
 	/** How many background tasks are still running. The SDK's live set wins when it has sent one, so a missed
 	 *  task_notification cannot keep a turn open forever. */
 	running(): number {

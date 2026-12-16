@@ -15,6 +15,7 @@ import { cleanupSettings } from "./claude-settings.ts";
 import { callInput, toolDescription, toolOutput, toolText } from "./tool-detail.ts";
 import { type ContextCategory, type ContextTokens, contextTokens, contextUsed, contextWindow } from "@get-ouroboros/ouroboros-protocol/context";
 import { agentListSummary } from "@get-ouroboros/ouroboros-protocol/agentList";
+import { isTaskStopTool, parseTaskStop, taskStopSummary } from "@get-ouroboros/ouroboros-protocol/taskStop";
 import { parseClaudeUsage, type Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { runWithFallback } from "./fallback.ts";
 import { isReadOnlyCommand, readOnlyCommandPolicy } from "./read-only.ts";
@@ -725,7 +726,8 @@ export class ClaudeBackend implements Backend {
 							}
 							const early = block.name === WAIT_TOOL ? pendingWaits.get(block.id) : undefined;
 							pendingWaits.delete(block.id);
-							const summary = early?.first || summarize(block.name, args, this.opts.cwd);
+							const stopped = isTaskStopTool(block.name) ? tasks.description(str(args.task_id) || str(args.shell_id)) : undefined;
+							const summary = early?.first || (stopped ? taskStopSummary({ command: stopped }) : summarize(block.name, args, this.opts.cwd));
 							const description = toolDescription(args, summary);
 							const subagentType = subagentKind(block.name, args);
 							const launch = subagentType ? subagentLaunch(options.agents, subagentType, args, this.model, this.effort) : undefined;
@@ -792,7 +794,10 @@ export class ClaudeBackend implements Backend {
 						const output = r ? r.report || (r.delivered ? (handbacks.get(block.tool_use_id) ?? "").trim() : "") || undefined : toolOutput(block.content);
 						// ListAgents: the row's summary counts what the listing holds.
 						const listed = tool.name === "ListAgents" && !block.is_error && output ? agentListSummary(output) : undefined;
-						onEvent({ type: "tool", id: block.tool_use_id, ...tool, ...(listed && { summary: listed }), status, output, ...(agentId && { agentId }) });
+						// TaskStop: on success the row names what was stopped.
+						const stoppedTask = isTaskStopTool(tool.name) && !block.is_error ? parseTaskStop(output) : undefined;
+						const stoppedSummary = stoppedTask?.kind === "stopped" && stoppedTask.command ? taskStopSummary(stoppedTask) : undefined;
+						onEvent({ type: "tool", id: block.tool_use_id, ...tool, ...((listed || stoppedSummary) && { summary: listed ?? stoppedSummary }), status, output, ...(agentId && { agentId }) });
 						for (const img of resultImages(block.content)) onEvent({ type: "image", ...img, parentId: block.tool_use_id });
 					}
 				} else if (msg.type === "tool_use_summary") {
@@ -1336,6 +1341,7 @@ function summarize(name: string, input: Record<string, unknown>, cwd?: string): 
 	}
 	// ListAgents has no summary of its own (its cursor is no title); the result supplies one.
 	if (name === "ListAgents") return str(input.cursor) ? "next page" : "";
+	if (isTaskStopTool(name)) return taskStopSummary({ taskId: str(input.task_id) || str(input.shell_id) });
 	if (!s) s = Object.values(input).map(str).find(Boolean) ?? "";
 	return oneLineSummary(s);
 }
