@@ -29,6 +29,10 @@ export const lowerLabel = (r: string) => roleLabel(r).toLowerCase();
 /** Whether the session has the loop; assumed on until the first state arrives. */
 export const hasLoop = () => store.state?.features?.loop ?? true;
 
+/** Whether a message sent now goes as a loop task: the session has the loop and its Loop switch is on (assumed on
+ *  until the first state arrives). */
+export const loopEnabled = () => (store.state?.loopEnabled ?? true) && hasLoop();
+
 let name = "Ouroboros";
 /** The app's id for storage keys: its name in lowercase, dashed. */
 let appId = "ouroboros";

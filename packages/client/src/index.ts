@@ -15,7 +15,7 @@ export { bufferedAmount, canConnect, type ConnectionHandlers, type ConnectionOpt
 export { type CustomMessage, dispatchCustom, isPending, notifyState, observeMessage, onConnection, onServerMessage, onState, type Reply, request, RequestRejected, sendCustom } from "./bus.ts";
 
 // Store and preferences
-export { appName, EFFORTS, hasLoop, KIND_LABEL, lowerLabel, paneRoles, pref, primaryRole, ROLES, roleLabel, setAppName, setStorage, store, storageKey } from "./store.ts";
+export { appName, EFFORTS, hasLoop, KIND_LABEL, loopEnabled, lowerLabel, paneRoles, pref, primaryRole, ROLES, roleLabel, setAppName, setStorage, store, storageKey } from "./store.ts";
 
 // Agent commands
 export { AGENT_COMMANDS_MAX, agentCommandRows, dropPendingCommands, isAgentCommand, requestRoleCommands, resetCommands, roleCommands, setRoleCommands, syncCommandKinds } from "./agentCommands.ts";

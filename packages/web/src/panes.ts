@@ -1,6 +1,6 @@
 // One pane per role: header, transcript log, and the composer with its model/effort pickers.
 
-import { agentCommandRows, type Reply, request, RequestRejected, agyBaseOf, completeImplementer, customSpec, dropPendingDraft, EFFORTS, effortSliderStops, filterEntries, GROUP_LABEL, hasLoop, implementerModelChoices, implementerModelName, isAgentCommand, isOnline, KIND_LABEL, lowerLabel, modelEffortLabel, modelEntries, paneRoles, prettyModel, primaryRole, readOnlyCanRun, requestRoleCommands, roleCommands, roleLabel, send, sessionId, slashCompletes, stageTab, store, stripEffort } from "@get-ouroboros/ouroboros-client";
+import { agentCommandRows, type Reply, request, RequestRejected, agyBaseOf, completeImplementer, customSpec, dropPendingDraft, EFFORTS, effortSliderStops, filterEntries, GROUP_LABEL, hasLoop, implementerModelChoices, implementerModelName, isAgentCommand, isOnline, KIND_LABEL, loopEnabled, lowerLabel, modelEffortLabel, modelEntries, paneRoles, prettyModel, primaryRole, readOnlyCanRun, requestRoleCommands, roleCommands, roleLabel, send, sessionId, slashCompletes, stageTab, store, stripEffort } from "@get-ouroboros/ouroboros-client";
 import type { ServerMessage } from "@get-ouroboros/ouroboros-protocol";
 import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, normalizeSessionTitle, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
 import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
@@ -223,7 +223,7 @@ export function focusPrimaryPane(): boolean {
 /** The panes on show, in order. */
 const shownPanes = () => paneRoles().flatMap((r) => (panes[r] ? [panes[r]] : []));
 /** Loop as it applies: off when the session doesn't have the feature, whatever the preference says. */
-const loopOn = () => loopMode() && hasLoop() && !store.state?.research;
+const loopOn = () => loopEnabled() && !store.state?.research;
 /** Loop on/off of the session on show (on until its first state arrives). */
 const loopMode = () => store.state?.loopEnabled ?? true;
 
@@ -571,7 +571,7 @@ function createPane(role: Role) {
 				const prompt = newCmd[2]?.trim();
 				// The prompt goes as a loop task when the Loop switch is on, as a message typed here would; research mode
 				// is this session's (a fork inherits it, and the server then runs the prompt as a plain chat).
-				const loop = loopMode() && hasLoop();
+				const loop = loopEnabled();
 				if (newCmd[1] === "new") return newSessionHere(prompt, loop);
 				dropPendingDraft();
 				return send({ type: "forkSession", ...(prompt && { prompt, loop }) });
