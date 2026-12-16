@@ -1036,6 +1036,163 @@ test("/after on a stopped turn waits for the next prompt; it can be cancelled", 
 	expect(simplifier.prompts).toEqual(["review", "hi"]);
 });
 
+function hangingBuilder(builder: { replies: unknown[] }) {
+	let finish!: () => void;
+	builder.replies = [() => new Promise((r) => (finish = () => r({ text: "built", stopReason: "end_turn" })))];
+	return () => finish();
+}
+
+test("/review during a builder chat turn is queued and runs when the turn ends", async () => {
+	const { session, builder, simplifier, events } = setup();
+	const finish = hangingBuilder(builder);
+	const running = session.chat("builder", "add a parser");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.startReview();
+	expect(events.find((e) => e.type === "user" && e.source === "steer")).toMatchObject({ role: "builder", text: "/review", queued: true, after: true });
+	expect(simplifier.prompts).toEqual([]);
+	finish();
+	await running;
+	expect(simplifier.prompts.length).toBe(1);
+	expect(events.some((e) => e.type === "steer-delivered")).toBe(true);
+	expect(events.some((e) => e.type === "loop-end")).toBe(true);
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("a queued /review keeps its focus", async () => {
+	const { session, builder, simplifier, events } = setup();
+	const finish = hangingBuilder(builder);
+	const running = session.chat("builder", "add a parser");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	await session.startReview("  check auth ");
+	expect(events.find((e) => e.type === "user" && e.source === "steer")).toMatchObject({ text: "/review check auth" });
+	finish();
+	await running;
+	expect(simplifier.prompts[0]).toContain("check auth");
+	expect(events).toContainEqual({ type: "user", role: "simplifier", text: "check auth", source: "review" });
+});
+
+test("a queued /review can be withdrawn", async () => {
+	const { session, builder, simplifier, events } = setup();
+	const finish = hangingBuilder(builder);
+	const running = session.chat("builder", "add a parser");
+	await session.startReview();
+	const id = (events.find((e) => e.type === "user" && e.source === "steer") as { id: string }).id;
+	session.cancelSteer("builder", id);
+	expect(events).toContainEqual({ type: "steer-cancelled", role: "builder", id });
+	finish();
+	await running;
+	expect(simplifier.prompts).toEqual([]);
+});
+
+test("a stopped builder turn cancels the queued /review", async () => {
+	const { session, builder, simplifier, events } = setup();
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "add a parser");
+	await session.startReview();
+	const id = (events.find((e) => e.type === "user" && e.source === "steer") as { id: string }).id;
+	await session.stop();
+	await running;
+	expect(events).toContainEqual({ type: "steer-cancelled", role: "builder", id });
+	expect(events.some((e) => e.type === "info" && /queued \/review was cancelled/.test(e.text))).toBe(true);
+	expect(simplifier.prompts).toEqual([]);
+});
+
+test("a queued /review waits for a running simplifier chat turn", async () => {
+	const { session, builder, simplifier } = setup();
+	const finish = hangingBuilder(builder);
+	let finishSimp!: () => void;
+	simplifier.replies = [() => new Promise((r) => (finishSimp = () => r({ text: "ok", stopReason: "end_turn" }))), "NO_SUGGESTIONS"];
+	const running = session.chat("builder", "add a parser");
+	await session.startReview();
+	// The simplifier starting its own turn while the builder still runs: nothing starts until both end.
+	const side = session.chat("simplifier", "hi");
+	finish();
+	await running;
+	expect(simplifier.prompts).toEqual(["hi"]);
+	finishSimp();
+	await side;
+	expect(simplifier.prompts.length).toBe(2);
+	expect(session.snapshot().busy).toBe(false);
+});
+
+test("/review is still refused during a loop, a simplifier-only turn, and with zero rounds", async () => {
+	const { session, builder, simplifier } = setup();
+	let release!: () => void;
+	builder.replies = [async () => (await new Promise<void>((r) => (release = r)), { text: "built", stopReason: "end_turn" })];
+	const loop = session.startLoop("make it");
+	await expect(session.startReview()).rejects.toThrow(/Wait for the running turn/);
+	release();
+	await loop;
+	simplifier.replies = ["hang"];
+	const side = session.chat("simplifier", "x");
+	await expect(session.startReview()).rejects.toThrow(/Wait for the running turn/);
+	await session.stop();
+	await side;
+	session.setRounds(0);
+	builder.replies = ["hang"];
+	const running = session.chat("builder", "y");
+	await expect(session.startReview()).rejects.toThrow(/rounds is set to 0/);
+	await session.stop();
+	await running;
+});
+
+test("/review is queued while the builder and the simplifier both run chat turns", async () => {
+	const { session, builder, simplifier, events } = setup();
+	const finish = hangingBuilder(builder);
+	let finishSimp!: () => void;
+	simplifier.replies = [() => new Promise((r) => (finishSimp = () => r({ text: "ok", stopReason: "end_turn" }))), "NO_SUGGESTIONS"];
+	const running = session.chat("builder", "add a parser");
+	const side = session.chat("simplifier", "hi");
+	await session.startReview();
+	expect(events.find((e) => e.type === "user" && e.source === "steer")).toMatchObject({ role: "builder", text: "/review", queued: true });
+	finish();
+	await running;
+	finishSimp();
+	await side;
+	expect(simplifier.prompts.length).toBe(2);
+});
+
+test("a queued /review that can no longer run is dropped and later /after messages still go", async () => {
+	const { session, builder, simplifier, events } = setup();
+	const finish = hangingBuilder(builder);
+	const running = session.chat("builder", "add a parser");
+	await session.startReview();
+	await session.after("builder", "summarize the changes");
+	session.setRounds(0);
+	builder.replies.push("summary");
+	finish();
+	await running;
+	expect(events.some((e) => e.type === "info" && /queued \/review was cancelled: Review rounds is set to 0/.test(e.text))).toBe(true);
+	expect(simplifier.prompts).toEqual([]);
+	expect(builder.prompts.at(-1)).toContain("summarize the changes");
+});
+
+test("a queued /review waiting on a simplifier reset starts once the reset ends", async () => {
+	const { session, builder, simplifier } = setup();
+	const finish = hangingBuilder(builder);
+	const running = session.chat("builder", "add a parser");
+	await session.startReview();
+	let openGate!: () => void;
+	simplifier.resetGate = new Promise((r) => (openGate = r));
+	const reset = session.reset("simplifier");
+	simplifier.replies = ["NO_SUGGESTIONS"];
+	finish();
+	await running;
+	expect(simplifier.prompts).toEqual([]);
+	openGate();
+	await reset;
+	for (let i = 0; i < 20 && !simplifier.prompts.length; i++) await new Promise((r) => setTimeout(r, 0));
+	expect(simplifier.prompts.length).toBe(1);
+});
+
+test("/ship does not need review rounds", async () => {
+	const { session, builder } = setup();
+	session.setRounds(0);
+	builder.replies = ["shipped"];
+	await session.ship();
+	expect(builder.prompts.length).toBe(1);
+});
+
 test("/after with nothing running is a normal chat message", async () => {
 	const { session, simplifier } = setup();
 	await session.after("simplifier", "hello");

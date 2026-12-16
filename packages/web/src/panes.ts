@@ -49,7 +49,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/after", hint: "Send once the loop or current turn finishes; /after /tag [push] tags then", arg: true },
 	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
-	{ name: "/review", hint: "Run review rounds on what the builder has already done; /review <prompt> also gives the reviewer instructions", arg: true },
+	{ name: "/review", hint: "Run review rounds on what the builder has already done (queued if its turn is running); /review <prompt> also gives the reviewer instructions", arg: true },
 	{ name: "/ship", hint: "Deliver the changes now as the finish setting says (commits or a pull request), without more review rounds", available: hasLoop },
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined && store.state.features?.research !== false },
 	{ name: "/yolo", hint: "Toggle YOLO for this chat: agents run tools without asking for permission", status: yoloStatus },
@@ -635,13 +635,14 @@ function createPane(role: Role) {
 				return flash(`Loops finish with: ${FINISH_LABELS[finish]}.`);
 			}
 			// /review and /ship run on the primary's work in a loop-capable session: flashes why not (silent offline).
+			// /review alone may also be sent while the builder's chat turn runs (no loop): it queues until the session is idle.
 			const loopCommandReady = (name: string): boolean => {
 				let why: string | undefined;
 				if (role !== primaryRole()) why = `${name} works in the ${primaryRole()}'s composer only.`;
 				else if (store.state?.research) why = "Research mode is on: send /research to turn it off first.";
 				else if (!hasLoop()) why = "This session has no loop.";
 				else if (!isOnline()) return false;
-				else if (store.state?.busy) why = "Wait for the current turn to finish.";
+				else if (store.state?.busy && !(name === "/review" && store.state.roles[role]?.turn != null && !store.state.loop)) why = "Wait for the current turn to finish.";
 				if (why) flash(why);
 				return !why;
 			};
