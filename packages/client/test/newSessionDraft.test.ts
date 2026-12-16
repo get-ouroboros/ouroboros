@@ -32,4 +32,17 @@ describe("a new session's pending draft", () => {
 		expect(armDraft(undefined)).toBeUndefined();
 		expect(takeCreatedDraft()).toBeUndefined();
 	});
+
+	test("runs onCreated once the session is made, not when its request is rejected", () => {
+		let created = 0;
+		const rid = armDraft(undefined, () => created++);
+		expect(rid).toBeString();
+		dropRejectedDraft(rid);
+		expect(takeCreatedDraft()).toBeUndefined();
+		expect(created).toBe(0);
+		armDraft("d", () => created++);
+		expect(takeCreatedDraft()).toBe("d");
+		expect(takeCreatedDraft()).toBeUndefined();
+		expect(created).toBe(1);
+	});
 });

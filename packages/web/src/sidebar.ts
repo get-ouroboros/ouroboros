@@ -445,8 +445,8 @@ export const closeFolderChoices = (raw: string) => (root === undefined ? [] : cl
 
 /** Start a session in the folder of the one on show (the composer's /new), with an optional first message. */
 export function newSessionHere(prompt?: string, loop?: boolean): boolean;
-export function newSessionHere(start: { draft: string }): boolean;
-export function newSessionHere(start?: string | { draft: string }, loop?: boolean): boolean {
+export function newSessionHere(start: NewSessionStart): boolean;
+export function newSessionHere(start?: string | NewSessionStart, loop?: boolean): boolean {
 	return typeof start === "object" ? newSession(onShow?.session.cwd, start) : newSession(onShow?.session.cwd, start, loop);
 }
 
@@ -462,15 +462,19 @@ export function openTyped(typed?: string): string | undefined {
 	newSession(dir);
 }
 
+/** How a new session starts: `prompt`, a first message to send, or `draft`, text left unsent in its composer (see
+ *  takeCreatedDraft); `onCreated` runs once the server has made it (not when it rejects the request). */
+export type NewSessionStart = ({ prompt?: string; draft?: never } | { draft: string; prompt?: never }) & { onCreated?: () => void };
+
 /** Start a session in `cwd` (the default directory when omitted or the server has no workspace root), with an optional
- *  first message to send, or `{ draft }`: text left unsent in its composer (see takeCreatedDraft). */
+ *  first message to send, or a NewSessionStart. Returns whether the request went out. */
 export function newSession(cwd?: string, prompt?: string, loop?: boolean): boolean;
-export function newSession(cwd: string | undefined, start: { draft: string }): boolean;
-export function newSession(cwd?: string, start?: string | { draft: string }, loop?: boolean): boolean {
+export function newSession(cwd: string | undefined, start: NewSessionStart): boolean;
+export function newSession(cwd?: string, start?: string | NewSessionStart, loop?: boolean): boolean {
 	const dir = (root !== undefined && cwd) || undefined;
-	const draft = typeof start === "object" ? start.draft : undefined;
-	const prompt = typeof start === "string" ? start : undefined;
-	const rid = armDraft(draft);
+	const opts = typeof start === "object" ? start : { prompt: start };
+	const { draft, prompt } = opts;
+	const rid = armDraft(draft, opts.onCreated);
 	const sent = send({ type: "newSession", cwd: dir, ...(rid && { id: rid }), ...(prompt && { prompt, loop }) });
 	if (!sent) dropPendingDraft();
 	return sent;

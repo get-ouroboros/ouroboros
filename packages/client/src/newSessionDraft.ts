@@ -1,25 +1,28 @@
-// The draft a new session should open with (a suggestion's "Create"): its text waits here from the newSession request
-// until the server replies sessionCreated, and is dropped if the request is rejected, the socket closes, or the page
-// starts another session first.
+// The draft a new session should open with (a suggestion's "Create"), and what to run once it exists (marking the
+// suggestion started): they wait here from the newSession request until the server replies sessionCreated, and are
+// dropped if the request is rejected, the socket closes, or the page starts another session first.
 
-/** The request in flight: its id (echoed on rejection) and the text for the new session's composer. */
-let pending: { rid: string; text: string } | undefined;
+/** The request in flight: its id (echoed on rejection), the text for the new session's composer, and its callback. */
+let pending: { rid: string; text?: string; onCreated?: () => void } | undefined;
 let requests = 0;
 
-/** For a newSession request about to be sent: the id to send it with when it carries a draft (forgetting any earlier one). */
-export function armDraft(text: string | undefined): string | undefined {
+/** For a newSession request about to be sent: the id to send it with when it carries a draft or an `onCreated`
+ *  (forgetting any earlier one). */
+export function armDraft(text: string | undefined, onCreated?: () => void): string | undefined {
 	pending = undefined;
-	if (text === undefined) return undefined;
+	if (text === undefined && !onCreated) return undefined;
 	const rid = `new-session-draft-${++requests}`;
-	pending = { rid, text };
+	pending = { rid, text, onCreated };
 	return rid;
 }
 
-/** For sessionCreated: the draft for the session just made, if this page asked for one (once). */
+/** For sessionCreated: runs the request's `onCreated`, and returns the draft for the session just made, if this page
+ *  asked for one (once). */
 export function takeCreatedDraft(): string | undefined {
-	const text = pending?.text;
+	const p = pending;
 	pending = undefined;
-	return text;
+	p?.onCreated?.();
+	return p?.text;
 }
 
 /** Forget the pending draft: its request never went out, the socket closed, the page switched sessions, or the page
