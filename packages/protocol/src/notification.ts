@@ -7,8 +7,9 @@ import { turnOk } from "./types.ts";
 export interface EventNotification {
 	title: string;
 	detail: string;
-	/** The agent waits on the user (a permission or a question), as opposed to work that ended. */
-	urgent: boolean;
+	/** urgent: the agent waits on the user (a permission or a question). failed / done: work that ended, with an
+	 *  error or not. */
+	kind: "urgent" | "failed" | "done";
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -19,13 +20,13 @@ export function eventNotification(e: SessionEvent, inLoop: boolean): EventNotifi
 	if (e.type === "turn-end") {
 		if (inLoop) return undefined;
 		const what = e.stopReason === "cancelled" ? "was interrupted" : turnOk(e.stopReason) ? "finished" : `stopped: ${e.stopReason}`;
-		return { title: `${cap(e.role)} ${what}`, detail: "Your task is done.", urgent: false };
+		return { title: `${cap(e.role)} ${what}`, detail: "Your task is done.", kind: turnOk(e.stopReason) ? "done" : "failed" };
 	}
 	if (e.type === "loop-end") {
-		return { title: e.stopped === "error" ? "Task failed" : "Task done", detail: `${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`, urgent: false };
+		return { title: e.stopped === "error" ? "Task failed" : "Task done", detail: `${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`, kind: e.stopped === "error" ? "failed" : "done" };
 	}
-	if (e.type === "permission") return { title: `${cap(e.role)} needs you`, detail: permissionDetail(e.tool, e.summary), urgent: true };
-	if (e.type === "question") return { title: `${cap(e.role)} needs you`, detail: "Has a question for you", urgent: true };
+	if (e.type === "permission") return { title: `${cap(e.role)} needs you`, detail: permissionDetail(e.tool, e.summary), kind: "urgent" };
+	if (e.type === "question") return { title: `${cap(e.role)} needs you`, detail: "Has a question for you", kind: "urgent" };
 	return undefined;
 }
 

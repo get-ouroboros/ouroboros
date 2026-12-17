@@ -4,7 +4,7 @@ import { eventNotification } from "../src/notification.ts";
 const perm = (tool: string, summary: string) => eventNotification({ type: "permission", id: "p1", role: "builder", tool, summary }, false);
 
 test("a permission notification says what the tool would do", () => {
-	expect(perm("manage_task", "Stop npm run dev")).toEqual({ title: "Builder needs you", detail: "Permission: manage_task · Stop npm run dev", urgent: true });
+	expect(perm("manage_task", "Stop npm run dev")).toEqual({ title: "Builder needs you", detail: "Permission: manage_task · Stop npm run dev", kind: "urgent" });
 	expect(perm("Bash", "git commit -m x\n-m y")?.detail).toBe("Permission: Bash · git commit -m x");
 });
 
@@ -15,5 +15,5 @@ test("a permission notification without a useful summary names just the tool", (
 });
 
 test("a question notification is unchanged", () => {
-	expect(eventNotification({ type: "question", id: "q1", role: "builder", questions: [] }, false)).toEqual({ title: "Builder needs you", detail: "Has a question for you", urgent: true });
+	expect(eventNotification({ type: "question", id: "q1", role: "builder", questions: [] }, false)).toEqual({ title: "Builder needs you", detail: "Has a question for you", kind: "urgent" });
 });

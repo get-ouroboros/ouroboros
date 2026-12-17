@@ -20,8 +20,8 @@
 
 import { findEventImage, replayEvent, replayEvents, SessionManager, type FeedbackStore, type ManagedSession, type Principal, type Session, type SettingsStore } from "@get-ouroboros/ouroboros-core";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
-import { eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
-import { type ClientMessage, type HostLink, turnOk } from "@get-ouroboros/ouroboros-protocol/types";
+import { type EventNotification, eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
+import type { ClientMessage, HostLink } from "@get-ouroboros/ouroboros-protocol/types";
 import type { AppClient, ClientState } from "./client.ts";
 import { type AppExtensionHandlers, type ExtensionHost, extClientOf } from "./extensions.ts";
 import { handle, type HandleContext, type MessageHandler } from "./handle.ts";
@@ -32,6 +32,9 @@ import type { RemoteControl } from "./tailscale.ts";
 import { extTopic, feedbackTopic, GLOBAL_TOPIC, sessionTopic, Topics, userTopic } from "./topics.ts";
 import type { Updater } from "./update.ts";
 import type { WakeLock } from "./wakelock.ts";
+
+/** The ntfy tag (an emoji) of each kind of notification. */
+const NTFY_TAGS: Record<EventNotification["kind"], string> = { urgent: "warning", failed: "x", done: "white_check_mark" };
 
 /** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
 export function checkRemoteHost(hostname: string) {
@@ -262,11 +265,10 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 			const n = eventNotification(e, e.type === "turn-end" && !!session.snapshot().loop);
 			if (!n) return;
 			const task = notificationTask(session.title ?? session.lastTask);
-			const failed = e.type === "turn-end" ? !turnOk(e.stopReason) : e.type === "loop-end" && e.stopped === "error";
 			const click = clickUrl(id);
 			void publishNtfy(
 				{ url: cfg.ntfyUrl, token: cfg.ntfyToken },
-				{ title: n.title, message: task ? `${task}\n${n.detail}` : n.detail, priority: n.urgent ? 4 : 3, ...(click && { click }), tags: [n.urgent ? "warning" : failed ? "x" : "white_check_mark"] },
+				{ title: n.title, message: task ? `${task}\n${n.detail}` : n.detail, priority: n.kind === "urgent" ? 4 : 3, ...(click && { click }), tags: [NTFY_TAGS[n.kind]] },
 			).catch(() => {});
 		} catch {
 			// a notification must never break the session
