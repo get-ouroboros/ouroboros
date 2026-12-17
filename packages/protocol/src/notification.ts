@@ -1,8 +1,9 @@
 // What to tell the user about a session event while they are away: shared by the page's own notifications and the
-// server's Web Push, so both say the same thing.
+// server's phone notifications (ntfy), so both say the same thing. A host app can reword them with a NotificationText
+// (and, for sessions not on show, a WaitingText); the default wording is eventNotification and waitingNotification.
 
 import type { SessionEvent } from "./events.ts";
-import { turnOk } from "./types.ts";
+import { type SessionSummary, type SessionWaiting, turnOk } from "./types.ts";
 
 export interface EventNotification {
 	title: string;
@@ -10,6 +11,32 @@ export interface EventNotification {
 	/** urgent: the agent waits on the user (a permission or a question). notify: the agent's own notify_user
 	 *  notification. failed / done: work that ended, with an error or not. */
 	kind: "urgent" | "notify" | "failed" | "done";
+}
+
+/** Chooses the notification for a session event: `eventNotification` is the default. Return undefined for no
+ *  notification. `kind` still drives the phone notification's priority and tags. A host may wrap the default and
+ *  reword only some events:
+ *
+ *    const text: NotificationText = (e, inLoop) =>
+ *      e.type === "turn-end" && !inLoop ? { title: "Tutor replied", detail: "Your tutor is waiting for your answer.", kind: "done" } : eventNotification(e, inLoop);
+ *
+ *  Give the same function to the server (`notification` option of `startServer`) and to the page (`setNotificationText`
+ *  from "@get-ouroboros/ouroboros-web/extend") so the phone and the page say the same thing. */
+export type NotificationText = (e: SessionEvent, inLoop: boolean) => EventNotification | undefined;
+
+/** What the page says about a session not on show that is waiting on the user. */
+export interface WaitingNotification {
+	title: string;
+	detail: string;
+}
+
+/** Chooses the notification for a session not on show that started waiting on the user (`waitingNotification` is the
+ *  default); return undefined for none. `session` is the session's summary, to word the text by its title or role. */
+export type WaitingText = (w: SessionWaiting, session: SessionSummary) => WaitingNotification | undefined;
+
+/** The default text for a session not on show that waits on the user. */
+export function waitingNotification(w: SessionWaiting): WaitingNotification {
+	return { title: "Needs you", detail: w.kind === "permission" ? w.detail : "Has a question for you" };
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

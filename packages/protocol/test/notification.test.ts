@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { eventNotification } from "../src/notification.ts";
+import { eventNotification, waitingNotification } from "../src/notification.ts";
 
 const perm = (tool: string, summary: string) => eventNotification({ type: "permission", id: "p1", role: "builder", tool, summary }, false);
 
@@ -23,4 +23,9 @@ const notify = (event: { type: "notify"; message: string; title?: string }) => e
 test("a notify event notifies with its title and message", () => {
 	expect(notify({ type: "notify", message: "Need your input on X", title: "Blocked" })).toEqual({ title: "Blocked", detail: "Need your input on X", kind: "notify" });
 	expect(notify({ type: "notify", message: "Done" })).toEqual({ title: "Builder notification", detail: "Done", kind: "notify" });
+});
+
+test("waitingNotification words a session not on show that waits on the user", () => {
+	expect(waitingNotification({ kind: "question" })).toEqual({ title: "Needs you", detail: "Has a question for you" });
+	expect(waitingNotification({ kind: "permission", detail: "Permission: Bash" })).toEqual({ title: "Needs you", detail: "Permission: Bash" });
 });
