@@ -1998,6 +1998,8 @@ export class Session {
 			}
 			// A /review that titled the session stays in the simplifier's pane, but no longer holds the title.
 			this.titleSource = undefined;
+			// The pull requests belong to the conversation the builder had: a fresh one starts without them.
+			this.prs?.clear();
 		}
 		this.log = this.log.filter((e) => !("role" in e) || e.role !== r);
 		// A title kept over the reset (a /rename, or one from /review instructions when another pane is cleared) stays

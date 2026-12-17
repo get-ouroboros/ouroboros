@@ -100,6 +100,8 @@ export class PullRequestTracker {
 	/** URLs whose status is being read. */
 	private reading = new Set<string>();
 	private closed = false;
+	/** Bumped by clear(): a read started before it must not touch what came after. */
+	private generation = 0;
 
 	constructor(
 		private cwd: string,
@@ -139,6 +141,16 @@ export class PullRequestTracker {
 		void this.refresh(added);
 	}
 
+	/** Forgets every pull request (a cleared conversation starts with none) and stops the refresh timer; calls still
+	 *  running and reads in flight are dropped. */
+	clear() {
+		this.generation++;
+		this.prs = [];
+		this.calls.clear();
+		this.reading.clear();
+		this.watch();
+	}
+
 	/** Stops the refresh timer; later reads are dropped. */
 	close() {
 		this.closed = true;
@@ -149,6 +161,8 @@ export class PullRequestTracker {
 	 *  something changed; a failed read leaves the fields as they were. Keeps the timer running while any is watched.
 	 *  Always reports after a read has finished, so never synchronously. */
 	private async refresh(urls = this.prs.filter(isWatched).map((p) => p.url)) {
+		const gen = this.generation;
+		const stale = () => this.closed || this.generation !== gen;
 		let changed = false;
 		await Promise.all(
 			urls.map(async (url) => {
@@ -157,18 +171,18 @@ export class PullRequestTracker {
 				try {
 					const status = await this.read(url, this.cwd).catch(() => undefined);
 					const pr = this.prs.find((p) => p.url === url);
-					if (!status || !pr || this.closed) return;
+					if (!status || !pr || stale()) return;
 					if (pr.title !== (status.title ?? pr.title) || pr.state !== status.state || pr.review !== status.review) changed = true;
 					pr.title = status.title ?? pr.title;
 					pr.state = status.state;
 					pr.review = status.review;
 					pr.checkedAt = Date.now();
 				} finally {
-					this.reading.delete(url);
+					if (this.generation === gen) this.reading.delete(url);
 				}
 			}),
 		);
-		if (this.closed) return;
+		if (stale()) return;
 		if (changed) this.onChange();
 		this.watch();
 	}

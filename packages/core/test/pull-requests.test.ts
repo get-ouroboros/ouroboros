@@ -144,6 +144,37 @@ describe("PullRequestTracker refresh", () => {
 	});
 });
 
+describe("PullRequestTracker clear", () => {
+	test("drops the PRs, and a read in flight neither reports nor lands on a PR detected again after it", async () => {
+		const pending: ((s: PullRequestStatus | undefined) => void)[] = [];
+		let changes = 0;
+		const t = tracker(
+			() => new Promise((resolve) => pending.push(resolve)),
+			() => changes++,
+		);
+		call(t, "gh pr create", `${URL1} ${URL2}`);
+		expect(changes).toBe(1);
+		// URL1's read settles with a change while URL2's is still pending; then the conversation is cleared.
+		pending[0]!({ state: "open", title: "Old" });
+		await Bun.sleep(1);
+		t.clear();
+		expect(t.list()).toEqual([]);
+		// The fresh conversation finds URL2, still being read from before the clear: it is read anew, not skipped.
+		call(t, "gh pr create", URL2, { id: "b" });
+		expect(pending.length).toBe(3);
+		expect(changes).toBe(2);
+		pending[1]!({ state: "merged", title: "Stale" });
+		await Bun.sleep(1);
+		expect(changes).toBe(2);
+		expect(t.list()[0]?.state).toBeUndefined();
+		pending[2]!({ state: "draft", title: "New" });
+		await Bun.sleep(1);
+		expect(t.list()).toMatchObject([{ url: URL2, state: "draft", title: "New" }]);
+		expect(changes).toBe(3);
+		t.close();
+	});
+});
+
 describe("parsePullRequestView", () => {
 	test("maps gh pr view's JSON", () => {
 		expect(view({ title: "T", state: "OPEN", isDraft: true, reviewDecision: "" })).toEqual({ title: "T", state: "draft" });
@@ -228,6 +259,24 @@ describe("Session", () => {
 		session.subscribe((e) => e.type === "state" && prs.push(e.state.prs?.length ?? 0));
 		await run(builder, session, bash("t1", "gh pr create", URL1));
 		expect(prs).toContain(1);
+		await session.close();
+	});
+
+	test("clearing the builder's conversation drops the PRs and stops reading them; clearing another pane keeps them", async () => {
+		const { session, builder } = setup({ simplifier: { spec: "claude:opus" }, readPullRequest: async () => ({ state: "open" }) });
+		await run(builder, session, bash("t1", "gh pr create", URL1));
+		await Bun.sleep(5);
+		await session.reset("simplifier");
+		expect(session.snapshot().prs?.map((p) => p.url)).toEqual([URL1]);
+		const states: (number | undefined)[] = [];
+		session.subscribe((e) => e.type === "state" && states.push(e.state.prs?.length));
+		await session.chat("builder", "/clear");
+		expect(session.snapshot().prs).toBeUndefined();
+		expect(session.summary().prs).toBeUndefined();
+		expect(session.transcript().prs).toBeUndefined();
+		expect(states.at(-1)).toBeUndefined();
+		await run(builder, session, bash("t2", "gh pr create", URL2));
+		expect(session.snapshot().prs?.map((p) => p.url)).toEqual([URL2]);
 		await session.close();
 	});
 
