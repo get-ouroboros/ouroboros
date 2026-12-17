@@ -8,6 +8,7 @@ import { compiled, type FeedbackStore, type Principal, type SessionManager, type
 import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
+import type { NotificationText } from "@get-ouroboros/ouroboros-protocol/notification";
 import { type HostLink, IMAGE_TYPES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_UPLOAD_MB } from "@get-ouroboros/ouroboros-protocol/types";
 import { webFileBody } from "./webcompress.ts";
 import { createApp, type App } from "./app.ts";
@@ -76,6 +77,13 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	webDir?: string;
 	/** Product name shown as the page title (default "Ouroboros"). */
 	appName?: string;
+	/**
+	 * The wording of phone (ntfy) notifications; default `eventNotification` from
+	 * "@get-ouroboros/ouroboros-protocol". Return undefined for no notification; `kind` of the result still sets the
+	 * priority and tags. Give the page the same function (`setNotificationText` from
+	 * "@get-ouroboros/ouroboros-web/extend") so both say the same thing. A throw sends nothing.
+	 */
+	notification?: NotificationText;
 	/**
 	 * Handles a client message type this server does not know. Return true when handled;
 	 * false (or no handler) rejects it as unknown. Throwing rejects it with the error's message.
@@ -245,7 +253,7 @@ function readIndex(path: string): string | undefined {
 /** A content-hashed Vite asset (`assets/name-<hash>.ext`, hash of 8+ base64url characters). */
 const HASHED_ASSET = /^assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/;
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions, session, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, feedbackVisible, settings, wakeLock, feedback, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions, session, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, feedbackVisible, settings, wakeLock, feedback, webDir, appName: givenAppName, notification, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -275,7 +283,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	// The app first: options and extensions are checked before the port is bound, so a refusal leaves nothing listening.
 	// It reads the port only once a client or the remote control needs it.
 	const app: App = createApp<ExtensionHandlers>({
-		sessions, session, version, authenticated: authenticate !== undefined, onFirstSession, settingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings, wakeLock, feedback, appName, onMessage, updater, onConnect, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, hosted, authorizeMessage, links, extensions, token,
+		sessions, session, version, authenticated: authenticate !== undefined, onFirstSession, settingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings, wakeLock, feedback, appName, notification, onMessage, updater, onConnect, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, hosted, authorizeMessage, links, extensions, token,
 		port: () => server.port!,
 		registerExtension(h) {
 			if (h.name !== undefined && !/^[a-z0-9][a-z0-9-]*$/i.test(h.name)) throw new Error(`Invalid extension name "${h.name}": expected one path segment (letters, digits, "-").`);

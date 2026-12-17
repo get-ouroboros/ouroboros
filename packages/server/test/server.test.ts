@@ -958,6 +958,31 @@ test("ntfy: an agent's notify event publishes with the bell tag, normal priority
 	}
 });
 
+test("ntfy: the host's notification text words the message; its kind sets priority and tags; undefined sends nothing", async () => {
+	const fake = fakeNtfy();
+	const t = ntfyServer(fake.url, {
+		notification: (e) => {
+			if (e.type === "turn-end") return { title: "Tutor replied", detail: "Your tutor is waiting for your answer.", kind: "done" };
+			if (e.type === "question") return { title: "Your tutor asks", detail: "Has a question", kind: "urgent" };
+			if (e.type === "loop-end") throw new Error("host bug");
+			return undefined;
+		},
+	});
+	try {
+		t.emit({ type: "turn-end", role: "builder", stopReason: "end_turn" });
+		t.emit({ type: "question", id: "q1", role: "builder", questions: [] });
+		t.emit({ type: "loop-end", rounds: 1, stopped: "no-suggestions" });
+		t.emit({ type: "permission", id: "p1", role: "builder", tool: "Bash", summary: "ls" });
+		await Bun.sleep(100);
+		expect(fake.got).toHaveLength(2);
+		expect(fake.got[0]!.body).toMatchObject({ title: "Tutor replied", message: "Your tutor is waiting for your answer.", priority: 3, tags: ["white_check_mark"] });
+		expect(fake.got[1]!.body).toMatchObject({ title: "Your tutor asks", priority: 4, tags: ["warning"] });
+	} finally {
+		t.cleanup();
+		fake.srv.stop(true);
+	}
+});
+
 test("ntfy: only the first line of a long task is sent, and click needs remote control", async () => {
 	const fake = fakeNtfy();
 	const t = ntfyServer(fake.url, { remote: { hostname: "mac.example.ts.net" } });

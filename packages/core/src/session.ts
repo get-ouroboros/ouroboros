@@ -707,6 +707,11 @@ export class Session {
 		return req && { kind: "permission", detail: permissionDetail(req.tool, req.summary) };
 	}
 
+	/** Whether a loop is running (cheaper than snapshot().loop). */
+	get inLoop(): boolean {
+		return !!this.loopCtl;
+	}
+
 	get busy(): boolean {
 		// A role mid-reset counts: a turn or loop started then would be wiped (or reset) when the reset finishes.
 		return !!this.loopCtl || this.panes.some((r) => this.running[r] !== undefined || this.resetting[r] !== undefined);

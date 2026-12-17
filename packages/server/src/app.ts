@@ -20,7 +20,7 @@
 
 import { findEventImage, replayEvent, replayEvents, SessionManager, type FeedbackStore, type ManagedSession, type Principal, type Session, type SettingsStore } from "@get-ouroboros/ouroboros-core";
 import type { SessionEvent } from "@get-ouroboros/ouroboros-protocol/events";
-import { type EventNotification, eventNotification, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
+import { type EventNotification, eventNotification, type NotificationText, notificationTask } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { ClientMessage, HostLink } from "@get-ouroboros/ouroboros-protocol/types";
 import type { AppClient, ClientState } from "./client.ts";
 import { type AppExtensionHandlers, type ExtensionHost, extClientOf } from "./extensions.ts";
@@ -65,6 +65,8 @@ export interface AppOptions<H extends AppExtensionHandlers = AppExtensionHandler
 	wakeLock?: WakeLock;
 	feedback?: FeedbackStore;
 	appName?: string;
+	/** The text of phone notifications (default `eventNotification`). */
+	notification?: NotificationText;
 	onMessage?: MessageHandler;
 	updater?: Updater;
 	onConnect?: (send: (msg: unknown) => void, ctx: { sessionId: string; session: Session; principal?: Principal }) => void;
@@ -128,7 +130,7 @@ export interface App {
 /** Builds the application layer; see the module comment. Throws on an invalid `remote` hostname, without `sessions` or
  *  `session`, or when `registerExtension` throws. */
 export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>(options: AppOptions<H>): App {
-	const { sessions: given, session: single, version, authenticated = false, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings: givenSettings, wakeLock: givenWakeLock, feedback, appName: givenAppName, onMessage, updater: givenUpdater, onConnect, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, hosted = false, authorizeMessage, links, extensions = [], registerExtension, token, port } = options;
+	const { sessions: given, session: single, version, authenticated = false, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings: givenSettings, wakeLock: givenWakeLock, feedback, appName: givenAppName, notification = eventNotification, onMessage, updater: givenUpdater, onConnect, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, hosted = false, authorizeMessage, links, extensions = [], registerExtension, token, port } = options;
 	// A hosted server has no host-wide controls: whatever the embedder passed for them is ignored (see HOST_WIDE_TYPES).
 	const settingsFor = hosted ? undefined : givenSettingsFor;
 	const settings = hosted ? undefined : givenSettings;
@@ -262,7 +264,7 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 			const owner = sessions.ownerOf(id);
 			const cfg = settingsOf(owner)?.get();
 			if (!cfg?.ntfyUrl || anyActive(owner)) return;
-			const n = eventNotification(e, e.type === "turn-end" && !!session.snapshot().loop);
+			const n = notification(e, session.inLoop);
 			if (!n) return;
 			const task = notificationTask(session.title ?? session.lastTask);
 			const click = clickUrl(id);
