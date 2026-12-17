@@ -1,10 +1,12 @@
-import { beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, expect, mock, test } from "bun:test";
 import type { SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 
-// notify pulls in browser-only modules; give them the globals they read at load.
+// show() reads document, window, location and Notification on every call. Other test files replace these globals
+// with their own stubs (markdown.test.ts swaps in a document without querySelector), so install complete ones
+// before each test, whatever ran before, and put the originals back afterwards.
 const g = globalThis as Record<string, unknown>;
-g.document ??= { title: "Ouroboros", querySelector: () => null, hasFocus: () => false, visibilityState: "hidden" };
-g.location ??= { search: "", href: "http://localhost/", host: "localhost", protocol: "http:" };
+const keys = ["document", "window", "location", "Notification"] as const;
+const saved = new Map(keys.map((k) => [k, Object.getOwnPropertyDescriptor(g, k)]));
 const shown: { title: string; body?: string }[] = [];
 class FakeNotification {
 	static permission = "granted";
@@ -13,14 +15,26 @@ class FakeNotification {
 		shown.push({ title, body: o?.body });
 	}
 }
-g.Notification = FakeNotification;
-g.window = { ...(g.window as object), Notification: FakeNotification };
-if (!(g.document as { hasFocus?: unknown }).hasFocus) (g.document as { hasFocus: () => boolean }).hasFocus = () => false;
+function installGlobals() {
+	g.document = { title: "Ouroboros", querySelector: () => null, hasFocus: () => false, visibilityState: "hidden" };
+	g.location = { search: "", href: "http://localhost/", host: "localhost", protocol: "http:" };
+	g.Notification = FakeNotification;
+	g.window = { Notification: FakeNotification, focus: () => {} };
+}
+installGlobals(); // notify pulls in browser-only modules that read these at load.
 const { notifyEvent, notifySessions, setNotificationText, setWaitingText } = await import("../src/notify.ts");
+
+afterAll(() => {
+	for (const [k, d] of saved) {
+		if (d) Object.defineProperty(g, k, d);
+		else delete g[k];
+	}
+});
 
 const sum = (id: string, waiting?: SessionSummary["waiting"]): SessionSummary => ({ id, title: "Fractions", waiting }) as SessionSummary;
 
 beforeEach(() => {
+	installGlobals();
 	shown.length = 0;
 	setNotificationText();
 	setWaitingText();
