@@ -1,5 +1,18 @@
 import { isOnline, pref, send, sessionId, store, switchSession } from "@get-ouroboros/ouroboros-client";
-import { eventNotification, notificationTask, type SessionEvent, type SessionSummary, type SessionWaiting } from "@get-ouroboros/ouroboros-protocol";
+import { eventNotification, type NotificationText, notificationTask, type SessionEvent, type SessionSummary, type WaitingText, waitingNotification } from "@get-ouroboros/ouroboros-protocol";
+
+let notificationText: NotificationText = eventNotification;
+let waitingText: WaitingText = waitingNotification;
+
+/** The wording of notifications for the shown session's events; undefined restores the default (`eventNotification`). */
+export function setNotificationText(fn?: NotificationText) {
+	notificationText = fn ?? eventNotification;
+}
+
+/** The wording of notifications for sessions not on show; undefined restores the default (`waitingNotification`). */
+export function setWaitingText(fn?: WaitingText) {
+	waitingText = fn ?? waitingNotification;
+}
 
 const asked = pref("ouroboros.notifyAsked", "no", ["no", "yes"] as const);
 
@@ -75,7 +88,16 @@ function show(title: string, detail: string, other?: SessionSummary) {
 /** The previous session list, by id; undefined until the first list arrives (that one only seeds it). */
 let lastSummaries: Map<string, SessionSummary> | undefined;
 
-const waitingText = (w: SessionWaiting | undefined) => w && (w.kind === "permission" ? w.detail : "Has a question for you");
+/** What a session not on show says about waiting on the user; undefined when it isn't waiting or says nothing. */
+function waitingSays(x: SessionSummary): { title: string; detail: string } | undefined {
+	if (!x.waiting) return undefined;
+	try {
+		return waitingText(x.waiting, x);
+	} catch (err) {
+		console.error("waiting text failed", err);
+		return undefined;
+	}
+}
 
 /** Notify about sessions not on show (the shown one notifies from its events): an agent started waiting on the
  *  user. */
@@ -88,13 +110,21 @@ export function notifySessions(next: SessionSummary[]) {
 		const before = prev.get(x.id);
 		if (!before || x.id === current) continue;
 		// By what it says: the list is rebroadcast for unrelated changes, and a newer permission prompt says something else.
-		const text = waitingText(x.waiting);
-		if (text && text !== waitingText(before.waiting)) show("Needs you", text, x);
+		const text = waitingSays(x);
+		if (!text) continue;
+		const was = waitingSays(before);
+		if (text.title !== was?.title || text.detail !== was.detail) show(text.title, text.detail, x);
 	}
 }
 
 /** Notify when work finishes while the window is unfocused: once per loop, or per standalone turn. */
 export function notifyEvent(e: SessionEvent) {
-	const n = eventNotification(e, !!store.state?.loop && e.type === "turn-end");
+	let n;
+	try {
+		n = notificationText(e, !!store.state?.loop);
+	} catch (err) {
+		console.error("notification text failed", err);
+		return;
+	}
 	if (n) show(n.title, n.detail);
 }

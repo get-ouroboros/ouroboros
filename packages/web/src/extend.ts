@@ -1,5 +1,5 @@
 // Extension points for a fork's entry file: side panels opened from a header button, header and composer buttons,
-// tool renderers, composer slash commands, pane banners, feet and cutoffs, the sidebar's group label and its session and subagent grouping, the composer's text, and the
+// tool renderers, composer slash commands, pane banners, feet and cutoffs, the sidebar's group label and its session and subagent grouping, the composer's text, notification wording, and the
 // pane access an extension needs. Everything about the connection (messages, state, requests) is in
 // @get-ouroboros/ouroboros-client, and the dom kit and dialogs are in "@get-ouroboros/ouroboros-web/ui".
 // Register before (or right after) importing "@get-ouroboros/ouroboros-web/page": panels and renderers work in either
@@ -580,3 +580,28 @@ export { setPaneFoot } from "./paneBanner.ts";
  *   setPaneCutoff("builder", { all: true, placeholder: () => notice("Closed-book test in progress.") });
  */
 export { setPaneCutoff, type PaneCutoff } from "./paneCutoff.ts";
+
+/**
+ * Reword the notifications the page shows for the shown session's events (a turn or loop ended, the agent asks a
+ * question or a permission, or notify_user). The function gets the event and whether a loop is running (its turns
+ * end without a notification) and returns the notification, or undefined for none; wrap `eventNotification` (from
+ * "@get-ouroboros/ouroboros-protocol") to reword only some events. `kind` still sets how the phone notification is
+ * prioritised and tagged. A function that throws is logged and shows no notification. Pass undefined to restore the
+ * default. Give the same function to the server's `notification` option (startServer) so the phone and the page say
+ * the same thing; sessions not on show are worded by `setWaitingText`.
+ *
+ *   setNotificationText((e, inLoop) =>
+ *     e.type === "turn-end" && !inLoop ? { title: "Tutor replied", detail: "Your tutor is waiting for your answer.", kind: "done" } : eventNotification(e, inLoop));
+ */
+export { setNotificationText } from "./notify.ts";
+
+/**
+ * Reword the notification for a session not on show that started waiting on the user (a question or a permission).
+ * The function gets what it waits on and the session's summary and returns `{ title, detail }`, or undefined for no
+ * notification. A notification is shown again when its title or detail changes. A function that throws is logged and
+ * shows nothing. Pass undefined to restore the default ("Needs you"; the permission detail or "Has a question for you").
+ *
+ *   setWaitingText((w) => ({ title: "Your tutor is waiting", detail: w.kind === "question" ? "Your tutor asked you a question." : w.detail }));
+ */
+export { setWaitingText } from "./notify.ts";
+export type { NotificationText, WaitingNotification, WaitingText } from "@get-ouroboros/ouroboros-protocol";
