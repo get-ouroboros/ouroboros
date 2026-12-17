@@ -23,6 +23,7 @@ import { type ReadOnlySandbox, readOnlySandbox, sandboxAvailable } from "./sandb
 import { CORRECTNESS_CHECK, DESIGN_CHECK } from "../review-criteria.ts";
 import { DELIVERED_NOTE, TaskTracker } from "./tasks.ts";
 import { FEEDBACK_LIST_NOTE, FEEDBACK_LIST_TOOL, FEEDBACK_NOTE, FEEDBACK_SERVER, FEEDBACK_TOOL, FeedbackCallers, type FeedbackSubagent, feedbackServer } from "./feedback-tool.ts";
+import { NOTIFY_NOTE, NOTIFY_SERVER, NOTIFY_TOOL, notifyHook, notifyServer, type UserNotification } from "./notify-tool.ts";
 import { type SessionSuggestion, SUGGEST_NOTES, SUGGEST_SERVER, SUGGEST_TOOL, suggestHook, suggestServer } from "./suggest-tool.ts";
 import { MESSAGE_NOTE, MESSAGE_TOOL, messageHook, sessionsServer, WAIT_NOTE, WAIT_SERVER, WAIT_TOOL, waitHook } from "./wait-tool.ts";
 import { CANCEL_QUESTION_TOOL, QUESTION_NOTE, QUESTION_SERVER, QUESTION_TOOL, questionTools } from "./question-tool.ts";
@@ -530,7 +531,11 @@ export class ClaudeBackend implements Backend {
 			if (waits.signal.aborted) return;
 			onEvent({ type: "suggestion", prompt: s.prompt, ...(s.title && { title: s.title }), ...(s.cwd && { cwd: s.cwd }) });
 		};
-		const options = this.buildOptions(abort, AbortSignal.any([abort.signal, waits.signal]), onWaitPending, onSuggest);
+		const onNotify = (n: UserNotification) => {
+			if (waits.signal.aborted) return;
+			onEvent({ type: "notify", message: n.message, ...(n.title && { title: n.title }) });
+		};
+		const options = this.buildOptions(abort, AbortSignal.any([abort.signal, waits.signal]), onWaitPending, onSuggest, onNotify);
 		const q = this.startQuery(input.messages(), options);
 		const run = { abort, waits, cancelled: false, input, q, onCancel };
 		this.running = run;
@@ -1003,7 +1008,7 @@ export class ClaudeBackend implements Backend {
 	}
 
 	/** `waits`: ends the query's wait_for_sessions calls (default: the abort's signal). */
-	protected buildOptions(abort: AbortController, waits: AbortSignal = abort.signal, onWaitPending?: (toolUseId: string, pending: string[]) => void, onSuggest: (s: SessionSuggestion) => void = () => {}): Options {
+	protected buildOptions(abort: AbortController, waits: AbortSignal = abort.signal, onWaitPending?: (toolUseId: string, pending: string[]) => void, onSuggest: (s: SessionSuggestion) => void = () => {}, onNotify: (n: UserNotification) => void = () => {}): Options {
 		const { cwd, askPermission, askQuestion, onFeedback, listFeedback } = this.opts;
 		// A /btw side chat is read-only whatever the factory passed.
 		const readOnly = this.opts.readOnly || !!this.opts.side;
@@ -1028,6 +1033,7 @@ export class ClaudeBackend implements Backend {
 			waitForPeers && WAIT_NOTE,
 			sendToPeer && MESSAGE_NOTE,
 			this.opts.suggestSessions && suggestNote,
+			this.opts.notifyUser && NOTIFY_NOTE,
 			onFeedback && `${FEEDBACK_NOTE}${listFeedback ? ` ${FEEDBACK_LIST_NOTE}` : ""}`,
 		]
 			.filter(Boolean)
@@ -1076,6 +1082,8 @@ export class ClaudeBackend implements Backend {
 		if (waitForPeers || sendToPeer) options.mcpServers = { ...options.mcpServers, [WAIT_SERVER]: sessionsServer({ wait: waitForPeers, signal: waits, onPending: onWaitPending, send: sendToPeer }) };
 		if (this.opts.suggestSessions) options.mcpServers = { ...options.mcpServers, [SUGGEST_SERVER]: suggestServer(onSuggest, typeof this.opts.suggestSessions === "object" ? this.opts.suggestSessions.folders : undefined) };
 
+		if (this.opts.notifyUser) options.mcpServers = { ...options.mcpServers, [NOTIFY_SERVER]: notifyServer(onNotify) };
+
 		const preToolUse: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]> = [];
 		// Read-only agents get Bash only to inspect the repository (git diff, log, ...); the hook runs in every mode.
 		if (bash) preToolUse.push({ matcher: "Bash", hooks: [readOnlyBashGate(cwd, sandbox)] });
@@ -1094,6 +1102,7 @@ export class ClaudeBackend implements Backend {
 		if (waitForPeers) preToolUse.push({ matcher: WAIT_TOOL, hooks: [waitHook] });
 		if (sendToPeer) preToolUse.push({ matcher: MESSAGE_TOOL, hooks: [messageHook] });
 		if (this.opts.suggestSessions) preToolUse.push({ matcher: SUGGEST_TOOL, hooks: [suggestHook] });
+		if (this.opts.notifyUser) preToolUse.push({ matcher: NOTIFY_TOOL, hooks: [notifyHook] });
 		// Questions go through a PreToolUse hook, which runs in every mode (bypassPermissions never consults
 		// canUseTool). The long timeout leaves the user time to answer.
 		if (askQuestion) {
@@ -1112,7 +1121,7 @@ export class ClaudeBackend implements Backend {
 		if (preToolUse.length) options.hooks = { PreToolUse: preToolUse };
 		// Always installed, also in a yolo query: /yolo can be turned off mid-turn (back to auto mode), and on mid-turn.
 		const canUseTool: CanUseTool = async (name, input, opts) => {
-			if (this.yolo || name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === CANCEL_QUESTION_TOOL || name === WAIT_TOOL || name === SUGGEST_TOOL) return { behavior: "allow", updatedInput: input };
+			if (this.yolo || name === FEEDBACK_TOOL || name === FEEDBACK_LIST_TOOL || name === QUESTION_TOOL || name === CANCEL_QUESTION_TOOL || name === WAIT_TOOL || name === SUGGEST_TOOL || name === NOTIFY_TOOL) return { behavior: "allow", updatedInput: input };
 			const answer: PermissionAnswer = askPermission ? await askPermission(permissionRequest(name, input, opts?.agentID, this.agentTypes)) : true;
 			if (answer === true) return { behavior: "allow", updatedInput: input };
 			return { behavior: "deny", message: typeof answer === "object" ? answer.message : "The user denied this tool call." };
@@ -1342,6 +1351,7 @@ function toolName(name: string, input: Record<string, unknown>): string {
 	if (name === CANCEL_QUESTION_TOOL) return "Cancel question";
 	if (name === WAIT_TOOL) return WAIT_TOOL_NAME;
 	if (name === SUGGEST_TOOL) return "Suggest session";
+	if (name === NOTIFY_TOOL) return "Notify user";
 	if (name === MESSAGE_TOOL) return "Message session";
 	return name;
 }
@@ -1390,9 +1400,11 @@ function summarize(name: string, input: Record<string, unknown>, cwd?: string): 
 		[QUESTION_TOOL]: "question",
 		[CANCEL_QUESTION_TOOL]: "id",
 		[SUGGEST_TOOL]: "title",
+		[NOTIFY_TOOL]: "title",
 	};
 	let s = key[name] ? str(input[key[name]]) : "";
 	if (name === SUGGEST_TOOL && !s) s = str(input.prompt);
+	if (name === NOTIFY_TOOL && !s) s = str(input.message);
 	if (FILE_SUMMARY_TOOLS.has(name) && s) s = relativePath(s, cwd);
 	if (name === "Grep" && s) {
 		const scope = [input.glob, input.type, input.path].map(str).filter(Boolean).join(" ");

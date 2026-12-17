@@ -28,6 +28,7 @@ export { isModelUnavailable } from "./backends/fallback.ts";
 export { sandboxAvailable } from "./backends/sandbox.ts";
 export { FEEDBACK_TOOL, FEEDBACK_LIST_TOOL, FEEDBACK_SERVER, FEEDBACK_NOTE, FEEDBACK_LIST_NOTE } from "./backends/feedback-tool.ts";
 export { SUGGEST_TOOL, SUGGEST_SERVER, SUGGEST_NOTES } from "./backends/suggest-tool.ts";
+export { NOTIFY_TOOL, NOTIFY_SERVER, NOTIFY_NOTE } from "./backends/notify-tool.ts";
 export { WAIT_TOOL, WAIT_SERVER, WAIT_NOTE, MESSAGE_TOOL, MESSAGE_NOTE } from "./backends/wait-tool.ts";
 export { type ApiUsage } from "./api-usage.ts";
 export { generateTitle, cleanTitle, TITLE_PROMPT, type TitleOptions } from "./title.ts";

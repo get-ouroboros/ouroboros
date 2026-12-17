@@ -34,7 +34,7 @@ import type { Updater } from "./update.ts";
 import type { WakeLock } from "./wakelock.ts";
 
 /** The ntfy tag (an emoji) of each kind of notification. */
-const NTFY_TAGS: Record<EventNotification["kind"], string> = { urgent: "warning", failed: "x", done: "white_check_mark" };
+const NTFY_TAGS: Record<EventNotification["kind"], string> = { urgent: "warning", notify: "bell", failed: "x", done: "white_check_mark" };
 
 /** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
 export function checkRemoteHost(hostname: string) {

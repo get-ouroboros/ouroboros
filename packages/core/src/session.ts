@@ -86,7 +86,7 @@ type PendingWakeup = { wakeup: Wakeup; timer: ReturnType<typeof setTimeout> } | 
 
 export type BackendFactory = (
 	kind: BackendKind,
-	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "yolo" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onNewConversation" | "outstandingQuestions" | "suggestSessions" | "onWakeup">> & {
+	opts: Pick<BackendOptions, "role" | "model" | "effort" | "implementer" | "research" | "yolo" | "askPermission" | "askQuestion"> & Partial<Pick<BackendOptions, "resumeSessionId" | "fallbackModels" | "onNewConversation" | "outstandingQuestions" | "suggestSessions" | "notifyUser" | "onWakeup">> & {
 		/** A throwaway side-chat backend (see Session.btw): read-only, never resumes or records the role's saved session. */
 		side?: boolean;
 	},
@@ -412,7 +412,7 @@ export class Session {
 		if (!this.panes.length) throw new Error("A session needs at least one role.");
 		this.primary = this.panes[0]!;
 		const hasSimplifier = this.panes.includes(SIMPLIFIER) && this.primary !== SIMPLIFIER;
-		this.features = { loop: o.features?.loop ?? hasSimplifier, questions: o.features?.questions ?? true, suggestions: o.features?.suggestions ?? true, research: o.features?.research ?? true, pullRequests: o.features?.pullRequests ?? true };
+		this.features = { loop: o.features?.loop ?? hasSimplifier, questions: o.features?.questions ?? true, suggestions: o.features?.suggestions ?? true, notifications: o.features?.notifications ?? true, research: o.features?.research ?? true, pullRequests: o.features?.pullRequests ?? true };
 		if (this.features.pullRequests) this.prs = new PullRequestTracker(o.cwd, () => this.emitState(), o.readPullRequest);
 		if (this.features.loop && !hasSimplifier) throw new Error('The loop needs a "simplifier" role besides the primary one.');
 		if (!this.features.research) this.research = false;
@@ -764,6 +764,7 @@ export class Session {
 				},
 			} }),
 			...(this.features.suggestions && { suggestSessions: { folders: () => this.openFolders?.() ?? [] } }),
+			...(this.features.notifications && { notifyUser: true }),
 		});
 		return backend;
 	}

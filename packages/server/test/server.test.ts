@@ -941,6 +941,23 @@ test("ntfy: events publish only while no page is active", async () => {
 	}
 });
 
+test("ntfy: an agent's notify event publishes with the bell tag, normal priority and its own title and message", async () => {
+	const fake = fakeNtfy();
+	const t = ntfyServer(fake.url);
+	try {
+		t.emit({ type: "agent", role: "builder", event: { type: "notify", message: "Deploy needs a look", title: "Blocked" } });
+		t.emit({ type: "agent", role: "builder", event: { type: "notify", message: "No title" } });
+		await Bun.sleep(100);
+		expect(fake.got).toHaveLength(2);
+		expect(fake.got[0]!.body).toMatchObject({ topic: "my-topic", title: "Blocked", priority: 3, tags: ["bell"] });
+		expect(fake.got[0]!.body.message).toContain("Deploy needs a look");
+		expect(fake.got[1]!.body).toMatchObject({ title: "Builder notification", priority: 3, tags: ["bell"] });
+	} finally {
+		t.cleanup();
+		fake.srv.stop(true);
+	}
+});
+
 test("ntfy: only the first line of a long task is sent, and click needs remote control", async () => {
 	const fake = fakeNtfy();
 	const t = ntfyServer(fake.url, { remote: { hostname: "mac.example.ts.net" } });

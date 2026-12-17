@@ -22,12 +22,14 @@ export interface RoleInfo {
 export type FixedRole = ({ model: true; effort?: true } | { model?: true; effort: true }) & { reason?: string };
 /** Optional parts of a session. loop: builder/simplifier review rounds and finish modes (needs a "simplifier"
  *  role). questions: the agents' outstanding-questions tool. suggestions: the agents' suggest-sessions tool.
+ *  notifications: the agents' notify-user tool.
  *  research: research mode (/research). pullRequests: detecting the pull requests the agents create (`gh pr create`)
  *  and reading their status (`gh pr view`). All but loop default on. */
 export interface SessionFeatures {
 	loop: boolean;
 	questions: boolean;
 	suggestions: boolean;
+	notifications: boolean;
 	research: boolean;
 	pullRequests: boolean;
 }
@@ -169,6 +171,9 @@ export type AgentEvent =
 	/** The agent suggests the user start a new session with this prompt as its first message (suggest_new_session);
 	 *  title: a short label for it; cwd: the open folder (absolute path) the agent picked for it, when it picked one. */
 	| { type: "suggestion"; prompt: string; title?: string; cwd?: string }
+	/** The agent notifies the user (notify_user): shown as a desktop notification on the page and sent to their phone,
+	 *  not in the transcript. title: a short heading for it. */
+	| { type: "notify"; message: string; title?: string }
 	/** A background task (a backgrounded shell command or subagent, a Monitor, ...) started, progressed or ended.
 	 *  Each event carries the task's state so far; later events for the same id replace earlier ones. */
 	| ({ type: "task" } & BackgroundTask)
@@ -406,6 +411,9 @@ export interface BackendOptions {
 	 *  `folders`: the folders (absolute paths) open in the user's sidebar, read at each query and each call; with two
 	 *  or more, the tool takes a `folder` (one of them) for the new session to run in. */
 	suggestSessions?: boolean | { folders?: () => string[] };
+	/** Turns on the notify_user tool (Claude only): the agent can send the user a notification, which comes back as a
+	 *  `notify` event in the turn's stream. */
+	notifyUser?: boolean;
 	/** Waits until the given sessions are idle, at most `timeoutMs`, or until `signal` aborts. `sessions` are ids of
 	 *  other sessions working in this session's directory (or one overlapping it), as the peer note lists them; an
 	 *  unknown id (or an empty list) rejects. Giving it turns the wait_for_sessions

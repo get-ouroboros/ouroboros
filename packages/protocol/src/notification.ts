@@ -7,9 +7,9 @@ import { turnOk } from "./types.ts";
 export interface EventNotification {
 	title: string;
 	detail: string;
-	/** urgent: the agent waits on the user (a permission or a question). failed / done: work that ended, with an
-	 *  error or not. */
-	kind: "urgent" | "failed" | "done";
+	/** urgent: the agent waits on the user (a permission or a question). notify: the agent's own notify_user
+	 *  notification. failed / done: work that ended, with an error or not. */
+	kind: "urgent" | "notify" | "failed" | "done";
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -25,6 +25,7 @@ export function eventNotification(e: SessionEvent, inLoop: boolean): EventNotifi
 	if (e.type === "loop-end") {
 		return { title: e.stopped === "error" ? "Task failed" : "Task done", detail: `${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`, kind: e.stopped === "error" ? "failed" : "done" };
 	}
+	if (e.type === "agent" && e.event.type === "notify") return { title: e.event.title ?? `${cap(e.role)} notification`, detail: e.event.message, kind: "notify" };
 	if (e.type === "permission") return { title: `${cap(e.role)} needs you`, detail: permissionDetail(e.tool, e.summary), kind: "urgent" };
 	if (e.type === "question") return { title: `${cap(e.role)} needs you`, detail: "Has a question for you", kind: "urgent" };
 	return undefined;

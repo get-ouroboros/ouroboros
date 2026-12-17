@@ -17,3 +17,10 @@ test("a permission notification without a useful summary names just the tool", (
 test("a question notification is unchanged", () => {
 	expect(eventNotification({ type: "question", id: "q1", role: "builder", questions: [] }, false)).toEqual({ title: "Builder needs you", detail: "Has a question for you", kind: "urgent" });
 });
+
+const notify = (event: { type: "notify"; message: string; title?: string }) => eventNotification({ type: "agent", role: "builder", turn: 1, event }, false);
+
+test("a notify event notifies with its title and message", () => {
+	expect(notify({ type: "notify", message: "Need your input on X", title: "Blocked" })).toEqual({ title: "Blocked", detail: "Need your input on X", kind: "notify" });
+	expect(notify({ type: "notify", message: "Done" })).toEqual({ title: "Builder notification", detail: "Done", kind: "notify" });
+});

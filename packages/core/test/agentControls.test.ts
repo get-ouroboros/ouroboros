@@ -145,3 +145,12 @@ test("setFixed fixes and lifts a role's model and effort on a live session", asy
 	expect(states).toBe(after);
 	expect(() => session.setFixed("nope", { model: true })).toThrow();
 });
+
+test("notifyUser is passed to every role's backend by default, not with features.notifications off, never to a side chat", async () => {
+	const on = setup({ roles: [{ id: "root", spec: "claude:opus" }] });
+	expect(on.created[0]!.opts?.notifyUser).toBe(true);
+	await on.session.btw("root", "q");
+	expect(on.created[1]!.opts?.notifyUser).toBeUndefined();
+	const off = setup({ roles: [{ id: "root", spec: "claude:opus" }], features: { notifications: false } });
+	expect(off.created[0]!.opts?.notifyUser).toBeUndefined();
+});

@@ -14,15 +14,17 @@ const PATHS = {
 	clock: "M2 8a6 6 0 1 0 12 0A6 6 0 1 0 2 8ZM8 4.5V8l2.2 1.5",
 	people: "M6 7.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6ZM1.8 13c0-2.3 1.9-4 4.2-4s4.2 1.7 4.2 4M10.8 3.2a2.3 2.3 0 0 1 0 4.2M12 9.3c1.4.5 2.3 1.8 2.3 3.7",
 	plug: "M6 2v3M10 2v3M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0ZM8 11v3",
+	bell: "M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3ZM6.5 14a1.5 1.5 0 0 0 3 0",
 	stop: "M2 8a6 6 0 1 0 12 0A6 6 0 1 0 2 8ZM6 5.8h4a.2.2 0 0 1 .2.2v4a.2.2 0 0 1-.2.2H6a.2.2 0 0 1-.2-.2V6a.2.2 0 0 1 .2-.2Z",
 	wrench: WRENCH,
 };
 type Kind = keyof typeof PATHS;
 
 /** Which glyph a tool gets, by its name (case-insensitive). */
-function toolIconKind(name: string): Kind {
+export function toolIconKind(name: string): Kind {
 	const n = name.toLowerCase();
 	if (isTaskStopTool(n)) return "stop";
+	if (n === "notify user" || n.endsWith("__notify_user")) return "bell";
 	if (n.startsWith("mcp__")) return "plug";
 	if (/^(bash|shell|run_command|powershell|exec|terminal)/.test(n)) return "terminal";
 	if (/^(read|view_file|view|cat)/.test(n)) return "file";
