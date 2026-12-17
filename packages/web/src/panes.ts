@@ -24,6 +24,7 @@ import { initMessageRail } from "./messageRail.ts";
 import { bannerAlone, paneLogChanged, registerPaneLog } from "./paneBanner.ts";
 import { paneCutoffChanged, registerCutoffPane } from "./paneCutoff.ts";
 import { type StopControls, wakeupState } from "./tasks.ts";
+import { isTextEntry, NO_TEXT, stopPane } from "./stopKeys.ts";
 
 /** REPL commands offered by the composer's autocomplete. `complete` offers the argument choices for what is typed so far
  *  (lowercased; `raw` as typed); one that has to fetch them returns what it has and calls `refresh` once they arrive. */
@@ -996,9 +997,6 @@ function initSubagentReturn(p: Pane) {
 const STOP_WINDOW_MS = 2000;
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
-/** Input types that hold no text, so there is nothing in them to copy. */
-const NO_TEXT = /^(checkbox|radio|range|file|color|button|submit|reset|image)$/;
-
 /**
  * Whether Ctrl+C may be a Copy: text selected in the focused text field (one without selection support, such as a
  * number input, counts, as its value may be selected), or, focus being elsewhere, on the page.
@@ -1008,6 +1006,9 @@ function hasSelection(focused: Element | null): boolean {
 		return focused.selectionStart === null || focused.selectionStart !== focused.selectionEnd;
 	return !!window.getSelection()?.toString();
 }
+
+/** The pane that last held focus, to pick between several stoppable ones when focus is elsewhere. */
+let lastPane: Pane | undefined;
 
 /** A first Ctrl+C waiting for its second: the pane and session it was pressed in. */
 let stopArmed: { pane: Pane; session: string | undefined; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -1020,11 +1021,15 @@ function disarmStop() {
 }
 
 /**
- * Ctrl+C twice to stop: with an agent working, a first Ctrl+C (focus in its pane, or nowhere in particular) shows
+ * Ctrl+C twice to stop: with an agent working, a first Ctrl+C (focus in its pane, or outside every pane) shows
  * a hint by the composer and a second one within two seconds stops it. Off the Mac, where Ctrl+C is also Copy, it
  * copies instead while text is selected. Ignored while a modal dialog is open.
  */
 function initCtrlCStop() {
+	document.addEventListener("focusin", (ev) => {
+		const pane = shownPanes().find((x) => x.root.contains(ev.target as Node));
+		if (pane) lastPane = pane;
+	});
 	document.addEventListener("keydown", (ev) => {
 		if (!ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
 		// ev.key follows the layout (AZERTY, Dvorak); off Latin layouts (Cyrillic, Greek) fall back to the physical key.
@@ -1034,9 +1039,11 @@ function initCtrlCStop() {
 		const focused = document.activeElement;
 		if (!IS_MAC && hasSelection(focused)) return disarmStop();
 		let pane = shownPanes().find((x) => x.root.contains(focused));
-		if (!pane && (!focused || focused === document.body)) {
+		// Focus outside every pane (the sidebar, a link, nothing at all): a stoppable pane on show, preferring the
+		// one last used. Text fields elsewhere keep their own Ctrl+C.
+		if (!pane && !isTextEntry(focused)) {
 			const stoppable = shownPanes().filter((x) => x.root.classList.contains("can-stop") && x.root.offsetParent);
-			pane = stoppable.length === 1 ? stoppable[0] : undefined;
+			pane = stopPane(stoppable, lastPane, (x) => x.root.classList.contains(s.isBusy));
 		}
 		if (!pane?.root.classList.contains("can-stop")) return disarmStop();
 		ev.preventDefault();
