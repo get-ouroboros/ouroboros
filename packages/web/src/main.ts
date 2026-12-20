@@ -28,6 +28,7 @@ import { closeDrawer, initSidebar, renderSessions, setHostLinks, setUpdateBadge,
 import { refreshUpdate, renderUpdate } from "./update.ts";
 import { clearPane, renderEvent, setReplaying, setShownSession, stepSubagent } from "./transcript.ts";
 import { subagentStep } from "./subagentKeys.ts";
+import { createTyper } from "./typeText.ts";
 
 
 /** `live` is false for the state that follows a session's history: its title appears without typing, and the tabs don't follow a loop stage. */
@@ -45,7 +46,8 @@ function renderState(live = true) {
 ensureShell();
 
 const heading = document.querySelector("h1")!;
-let typing: ReturnType<typeof setTimeout> | undefined;
+/** Types the heading over to a new title. */
+const headingText = createTyper(heading.textContent ?? "", heading);
 /** The task title on show; undefined while the page shows the base title. */
 let currentTitle: string | undefined;
 /** What the page is titled until the session has a generated title: the primary's first message. */
@@ -62,26 +64,8 @@ function showTitle(title?: string, animate = false) {
 	const text = title ?? appName();
 	document.title = title ? `${title} \u00b7 ${appName()}` : appName();
 	heading.title = text;
-	clearTimeout(typing);
-	if (!animate || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-		heading.textContent = text;
-		return;
-	}
-	const step = () => {
-		const cur = heading.textContent ?? "";
-		if (cur === text) return;
-		const erase = !text.startsWith(cur);
-		heading.textContent = erase ? cur.slice(0, -1) : text.slice(0, cur.length + 1);
-		typing = setTimeout(step, erase ? 22 : 50);
-	};
-	step();
+	headingText.set(text, animate);
 }
-// Timers crawl in a hidden tab: finish typing the heading when it is left, so coming back doesn't type a stale title.
-document.addEventListener("visibilitychange", () => {
-	if (!document.hidden) return;
-	clearTimeout(typing);
-	heading.textContent = currentTitle ?? appName();
-});
 /** Titles the page after the task (the first message sent to the primary role) while there is no generated title. */
 function setTaskTitle(text: string, mid: string | undefined, animate: boolean) {
 	taskTitle.add(text, mid);
