@@ -15,6 +15,7 @@ import { sessionKeys } from "./sessionKeys.ts";
 import { bindSessionGroupLabel } from "./extend.ts";
 import { bindSessionGrouping, hostGroups, type HostSessionGroup, type SessionGroupAction } from "./sessionGroups.ts";
 import { createHostLinks } from "./hostLinks.ts";
+import { createTyper, type Typer } from "./typeText.ts";
 
 /** The session hotkeys here: Ctrl+1..9 and Ctrl+N on the Mac, Alt+1..9 and Alt+N on Windows, Ctrl+Alt+1..9 and Ctrl+Alt+N on Linux. */
 const KEYS = sessionKeys(navigator.platform);
@@ -338,6 +339,20 @@ function sessionDot(x: SessionSummary): HTMLElement {
 /** What a busy session's dot means, for screen readers. */
 const busyNote = (x: SessionSummary) => el("span", s.srOnly, x.peerWait ? " (waiting for other sessions)" : " (working)");
 
+/** Each listed session's name, kept across renders (which replace the list): a renamed session types its new name like
+ *  the page heading does, and a render mid-way carries on in the new entry. */
+const names = new Map<string, Typer>();
+
+/** A session's name: shown at once the first time, typed over when it changes. */
+function sessionName(id: string, name: string): HTMLElement {
+	const span = el("span", s.name);
+	const typer = names.get(id) ?? createTyper(name);
+	names.set(id, typer);
+	typer.attach(span);
+	typer.set(name, true);
+	return span;
+}
+
 /** One session's entry. */
 function sessionItem(x: SessionSummary, current: string | undefined, index: number): HTMLLIElement {
 	const li = el("li", s.item);
@@ -347,7 +362,7 @@ function sessionItem(x: SessionSummary, current: string | undefined, index: numb
 	pick.type = "button";
 	pick.title = name;
 	if (x.id === current) pick.setAttribute("aria-current", "true");
-	pick.append(sessionDot(x), el("span", s.name, name));
+	pick.append(sessionDot(x), sessionName(x.id, name));
 	if (x.tasks) {
 		const n = el("span", s.tasks, String(x.tasks));
 		n.title = `${x.tasks} background task${x.tasks === 1 ? "" : "s"} running`;
@@ -385,7 +400,7 @@ function blankItem(x: SessionSummary): HTMLLIElement {
 	const pick = row.appendChild(el("button", s.pick));
 	pick.type = "button";
 	pick.setAttribute("aria-current", "true");
-	pick.append(sessionDot(x), el("span", s.name, "New session"));
+	pick.append(sessionDot(x), sessionName(x.id, "New session"));
 	if (x.busy) pick.append(busyNote(x));
 	pick.addEventListener("click", () => {
 		if (onPickSession()) closeDrawer();
@@ -674,6 +689,12 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	const shown = next.find((x) => x.id === current);
 	onShow = shown && { session: shown, fallback };
 	displayedIds = ordered.map((x) => x.id);
+	// Forget the names of sessions no longer listed (stopping any typing), so one listed again shows its name at once.
+	for (const [id, typer] of names) {
+		if (next.some((x) => x.id === id)) continue;
+		typer.finish();
+		names.delete(id);
+	}
 	let index = 0;
 	// Called in display order, so `index` is the session's place in `ordered`.
 	const item = (x: SessionSummary) => (host && blank ? blankItem(x) : sessionItem(x, current, index++));
