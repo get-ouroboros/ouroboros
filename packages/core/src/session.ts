@@ -80,12 +80,18 @@ export function tagPrompt(push: boolean, name?: string): string {
 
 const RESEARCH_LOOP_ERROR = "Research mode is on: send /research to turn it off before running the loop.";
 
-/** Where a repeated loop (`/loop-review`) stands: the pass it is on, and the most it runs. */
-type Pass = { pass: number; of: number };
+/** Where a repeated loop (`/loop-review`) stands: the pass it is on, and the most it runs. report: the previous
+ *  pass's delivery reply. */
+type Pass = { pass: number; of: number; report?: string };
 
-/** Follows the task in the build prompt of a repeated loop's later passes. */
-const passNote = ({ pass, of }: Pass) =>
-	`(This is pass ${pass} of ${of} of the same task. The earlier passes' work is already delivered: look at the current code afresh and carry the task further rather than reporting it done from memory. If nothing is left to do, change nothing and say so.)`;
+/** Follows the task in the build prompt of a repeated loop's later passes, whose builder starts a fresh conversation.
+ *  The report also tells it about a pull request to update: FINISH_STEPS.pr only updates one opened in the conversation. */
+const passNote = ({ pass, of, report }: Pass) =>
+	`(This is pass ${pass} of ${of} of the same task. Earlier passes, in conversations you can't see, already delivered their work: look at the current code (and the recent history) and carry the task further. If nothing is left to do, change nothing and say so.)` +
+	(report ? `\n\nThe previous pass's delivery report follows. A pull request named in it counts as one you opened earlier in this conversation.\n<previous_delivery_report>\n${report.trim()}\n</previous_delivery_report>` : "");
+
+/** The images of a loop's task. sent: the builder's current conversation has them. */
+type TaskImages = { list: ImageAttachment[]; sent: boolean };
 
 /** A role's scheduled wakeup: waiting on its timer, or due (its time came while the role was busy; it fires once the
  *  role is idle). */
@@ -321,6 +327,8 @@ export class Session {
 	private loopFinishing = false;
 	/** The simplifier's conversation was cleared since its last loop review: its next review is a first-round one. */
 	private reviewerCleared = false;
+	/** The simplifier ran a turn in this loop (over its continuations) since it began or last got a fresh context. */
+	private loopReviewed = false;
 	/** Resets in flight per role: the loop waits for one before starting that role's turn. */
 	private resetting: Partial<Record<Role, Promise<void>>> = {};
 	private permissions = new Map<string, { role: Role; req: PermissionRequest; resolve: (allow: boolean) => void }>();
@@ -358,7 +366,7 @@ export class Session {
 	private sendNowPending: Record<string, boolean> = {};
 	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes.
 	 *  passes: the pass of a repeated loop it was stopped in. */
-	private interrupted?: { task?: string; reviewFocus?: string; resume: LoopResume; passes?: Pass };
+	private interrupted?: { task?: string; reviewFocus?: string; images?: TaskImages; resume: LoopResume; passes?: Pass };
 	/** Roles whose last chat turn was stopped, failed or cut off by a restart, for continueTurn. Cleared when their conversation changes. */
 	private continuable: Partial<Record<Role, boolean>> = {};
 	private historyLimit: number;
@@ -1482,13 +1490,14 @@ export class Session {
 		await this.backends[role]!.interrupt();
 	}
 
-	/** The role's backend, with queued steers prepended to each prompt (for the loop). images go with the first prompt. */
-	private withSteers(role: Role, images?: ImageAttachment[]): Pick<Backend, "send" | "interrupt"> {
+	/** The role's backend, with queued steers prepended to each prompt (for the loop). images go with the first prompt
+	 *  sent, unless the conversation has them already. */
+	private withSteers(role: Role, images?: TaskImages): Pick<Backend, "send" | "interrupt"> {
 		// Looked up per call: the simplifier's model can change between loop turns.
 		return {
 			send: (prompt: string, onEvent: (e: AgentEvent) => void) => {
-				const p = this.withNotes(role, prompt, images);
-				images = undefined;
+				const p = this.withNotes(role, prompt, images && !images.sent ? images.list : undefined);
+				if (images) images.sent = true;
 				return this.backends[role]!.send(p.prompt, onEvent, p.images);
 			},
 			interrupt: () => this.backends[role]!.interrupt(),
@@ -1511,10 +1520,10 @@ export class Session {
 	}
 
 	/** One more builder turn that commits, opens a pull request, or does what the task asked, per the finish setting. */
-	private async finishTurn(signal: AbortSignal, task?: string): Promise<string> {
+	private async finishTurn(signal: AbortSignal, task?: string): Promise<TurnResult> {
 		const b = this.primary;
 		await this.waitForRole(b, "Waiting for the builder's turn to end before it delivers the changes.");
-		if (signal.aborted) return "cancelled";
+		if (signal.aborted) return { text: "", stopReason: "cancelled" };
 		this.emit({ type: "phase", text: FINISH_PHASES[this.finish], role: b });
 		// Custom mode carries the task, since it says how to deliver.
 		const prompt = finishPrompt(LOOP_FINISHED, this.finish, task);
@@ -1523,10 +1532,11 @@ export class Session {
 			// The loop has ended, so there is no Continue loop for this turn: a stopped one gets Continue.
 			const result = await this.withSteers(b).send(prompt, (e) => this.onAgentEvent(b, e));
 			this.endTurn(b, result, true);
-			return result.stopReason;
+			return result;
 		} catch (e) {
-			this.endTurn(b, { text: "", stopReason: "error", error: errorText(e) }, true);
-			return "error";
+			const result: TurnResult = { text: "", stopReason: "error", error: errorText(e) };
+			this.endTurn(b, result, true);
+			return result;
 		}
 	}
 
@@ -1593,8 +1603,8 @@ export class Session {
 
 	/** Start the loop with a task; without one (no text, images or files), review rounds on existing work.
 	 *  passes (`/loop-review`): run the whole loop, delivery included, up to that many times with the task, ending early
-	 *  after a pass whose first review finds nothing. It needs a task and the loop: nothing falls back to a plain
-	 *  message or a bare review. */
+	 *  after a pass whose first review finds nothing. Each later pass starts the agents' conversations afresh (see
+	 *  freshContext). It needs a task and the loop: nothing falls back to a plain message or a bare review. */
 	async startLoop(task?: string, rawImages?: unknown, rawFiles?: unknown, passes?: number): Promise<void> {
 		if (passes !== undefined) {
 			if (!isValidPasses(passes)) throw new Error("Passes must be a whole number from 1 to 20.");
@@ -1642,10 +1652,11 @@ export class Session {
 	private async beginLoop(typed: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined, passes?: number): Promise<void> {
 		const task = loopTask(typed, images, files)!;
 		this.lastTask = task;
+		this.loopReviewed = false;
 		// Nothing may send on the primary between this checkpoint and the loop's build send.
 		this.emitChat(this.primary, typed, images, files, { passes });
 		this.requestTitle(typed, images, files);
-		await this.runLoop({ task, images, ...(passes !== undefined && { passes: { pass: 1, of: passes } }) });
+		await this.runLoop({ task, images: images && { list: images, sent: false }, ...(passes !== undefined && { passes: { pass: 1, of: passes } }) });
 	}
 
 	/** Continue the last stopped loop: re-run the interrupted step (with a note saying so), then the remaining ones
@@ -1655,7 +1666,7 @@ export class Session {
 		const it = this.interrupted;
 		if (!it) throw new Error("There is no stopped loop to continue.");
 		this.emit({ type: "info", role: this.primary, text: "Continuing the stopped loop." });
-		await this.runLoop({ task: it.task, reviewFocus: it.reviewFocus, resume: it.resume, passes: it.passes });
+		await this.runLoop({ task: it.task, reviewFocus: it.reviewFocus, images: it.images, resume: it.resume, passes: it.passes });
 	}
 
 	/** Run the delivery stage now (/ship): the builder turn a finished loop ends with, as a plain chat turn, without
@@ -1685,8 +1696,9 @@ export class Session {
 
 	/** Runs the loop: one pass (see runPass), or, for a repeated loop, pass after pass from passes.pass, for as long as
 	 *  each is delivered and its first review had something to say. Its passes are one loop to the session: busy until
-	 *  the last ends, one loop-end, and only then the queued questions and /after messages. */
-	private async runLoop(o: { task?: string; reviewFocus?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume; passes?: Pass }): Promise<void> {
+	 *  the last ends, one loop-end, and only then the queued questions and /after messages. Each pass after the first
+	 *  runs in fresh conversations (see freshContext); the last one's stay for follow-ups. */
+	private async runLoop(o: { task?: string; reviewFocus?: string; skipBuild?: boolean; images?: TaskImages; resume?: LoopResume; passes?: Pass }): Promise<void> {
 		this.assertLoop();
 		const ctl = (this.loopCtl = new AbortController());
 		// The loop or its delivery turn was stopped or failed: queued /after messages wait (and a queued /tag is dropped)
@@ -1702,25 +1714,34 @@ export class Session {
 		const end = (stopped: string) => this.emit({ type: "loop-end", rounds, stopped, costUsd, ...(o.passes && { passes }) });
 		try {
 			const of = o.passes?.of ?? 1;
+			let report = o.passes?.report;
 			for (let pass = o.passes?.pass ?? 1; ; pass++) {
-				const series = o.passes && { pass, of };
+				const series = o.passes && { pass, of, report };
 				if (series) this.emit({ type: "phase", text: `pass ${pass}/${of}` });
 				passes++;
 				const r = await this.runPass(ctl.signal, {
 					task: o.task,
 					skipBuild: o.skipBuild,
-					// Only the first pass run here picks up a stopped step or sends the images: they are in the conversation by then.
-					...(passes === 1 && { resume: o.resume, images: o.images }),
+					images: o.images,
+					// Only the first pass run here picks up a stopped step.
+					...(passes === 1 && { resume: o.resume }),
 					...(series && pass > 1 && { buildNote: passNote(series) }),
 				});
 				rounds += r.rounds;
 				if (r.costUsd !== undefined) costUsd = (costUsd ?? 0) + r.costUsd;
-				if (r.resume) this.interrupted = { task: o.task, reviewFocus: this.loopFocus, resume: r.resume, passes: series };
-				const last = r.delivery ?? r.stopped;
+				if (r.resume) this.interrupted = { task: o.task, reviewFocus: this.loopFocus, images: o.images, resume: r.resume, passes: series };
+				const last = r.delivery?.stopReason ?? r.stopped;
 				interrupted = last === "cancelled" || last === "error";
 				// A stop that landed after the delivery still goes on: the next pass then ends at once, leaving its build to continue.
-				const delivered = r.delivery !== undefined && turnOk(r.delivery);
-				if (pass < of && delivered && !r.clean) continue;
+				const delivered = r.delivery !== undefined && turnOk(r.delivery.stopReason);
+				if (pass < of && delivered && !r.clean) {
+					report = r.delivery?.text.trim() || undefined;
+					// A simplifier that didn't review since the last fresh context keeps its conversation: edit() takes a role with no turn since
+					// the loop message to be where it stood then.
+					await this.freshContext(this.loopReviewed ? [this.primary, SIMPLIFIER] : [this.primary], `Pass ${pass + 1} of ${of} starts with a fresh context.`);
+					if (o.images) o.images.sent = false;
+					continue;
+				}
 				if (pass < of && delivered) this.emit({ type: "phase", text: `done: pass ${pass} of ${of} had no suggestions in its first review` });
 				end(r.stopped);
 				break;
@@ -1742,10 +1763,34 @@ export class Session {
 		this.afterBusy();
 	}
 
+	/** Before a later pass of a repeated loop: the roles' agents start new conversations. Unlike reset() (/clear), what
+	 *  the user sees or has queued stays; only what is tied to the old conversations goes. */
+	private async freshContext(roles: Role[], text: string): Promise<void> {
+		for (const r of roles) {
+			// The user may be clearing the simplifier.
+			while (this.resetting[r]) await this.resetting[r]!.catch(() => {});
+			// Registered as reset() does, so no steer or model switch lands in between.
+			const p = (this.resetting[r] = this.backends[r]!.reset());
+			try {
+				await p;
+			} finally {
+				if (this.resetting[r] === p) delete this.resetting[r];
+			}
+			this.forgetAgentState(r);
+			if (r === SIMPLIFIER) {
+				this.reviewerCleared = true;
+				this.loopReviewed = false;
+			}
+			if (r === this.primary) this.lastBuilderText = undefined;
+			this.emit({ type: "info", role: r, text });
+		}
+		this.emitState();
+	}
+
 	/** One pass of the loop: the build and review rounds, then, once they ran their course, the delivery turn.
-	 *  delivery: that turn's stop reason. clean: the first review found nothing (one the user cut short to hand over
+	 *  delivery: that turn's result. clean: the first review found nothing (one the user cut short to hand over
 	 *  doesn't count). */
-	private async runPass(signal: AbortSignal, o: { task?: string; buildNote?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume }): Promise<LoopSummary & { delivery?: string; clean: boolean }> {
+	private async runPass(signal: AbortSignal, o: { task?: string; buildNote?: string; skipBuild?: boolean; images?: TaskImages; resume?: LoopResume }): Promise<LoopSummary & { delivery?: TurnResult; clean: boolean }> {
 		// The loop module names its roles builder and simplifier; the builder is the primary role here.
 		const pane = (r: Role) => (r === "builder" ? this.primary : r);
 		// An earlier pass's state: /review works again.
@@ -1777,6 +1822,7 @@ export class Session {
 				await this.waitForRole(r, "Waiting for the builder's turn to end before it applies the review.");
 				// Stopped while waiting: no turn begins in the cleared pane.
 				if (signal.aborted) return;
+				if (r === SIMPLIFIER) this.loopReviewed = true;
 				this.beginTurn(r, true);
 			},
 			onTurnEnd: (role, result) => this.endTurn(pane(role), result),
@@ -2037,6 +2083,14 @@ export class Session {
 		}
 	}
 
+	/** Drops what is tied to the conversation r's agent had before its backend was reset. */
+	private forgetAgentState(r: Role) {
+		this.clearWakeup(r);
+		for (const [id, t] of this.bgTasks) if (t.role === r) this.bgTasks.delete(id);
+		delete this.peersSeen[r];
+		delete this.continuable[r];
+	}
+
 	private async resetRole(r: Role): Promise<void> {
 		await this.btwClose(r);
 		// The housekeeping a previous reset left (its cleared marker and notice) is not part of the conversation.
@@ -2049,12 +2103,9 @@ export class Session {
 			}
 		}
 		await this.backends[r]!.reset();
-		this.clearWakeup(r);
-		for (const [id, t] of this.bgTasks) if (t.role === r) this.bgTasks.delete(id);
+		this.forgetAgentState(r);
 		this.steerQueue[r] = [];
 		this.afterQueue[r] = [];
-		delete this.peersSeen[r];
-		delete this.continuable[r];
 		// Questions it queued in the old conversation must not reach the fresh one.
 		this.outstanding = this.outstanding.filter((e) => e.q.role !== r);
 		if (r === this.primary) {

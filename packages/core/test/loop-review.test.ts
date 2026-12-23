@@ -59,7 +59,25 @@ test("each pass builds, reviews and delivers; one user event and one loop-end", 
 		expect(builder.prompts[i]).toStartWith(`/fix add a parser\n\n(This is pass ${pass} of 3 of the same task.`);
 		expect(builder.prompts[i]).toContain("change nothing and say so");
 	}
-	expect(builder.sentImages.map((x) => !!x)).toEqual([true, false, false, false, false, false, false, false, false]);
+	// Each pass's build sends the images: its conversation is a fresh one.
+	expect(builder.sentImages.map((x) => !!x)).toEqual([true, false, false, true, false, false, true, false, false]);
+	// Before passes 2 and 3 only.
+	expect([builder.resets, simplifier.resets]).toEqual([2, 2]);
+	expect(events.flatMap((e) => (e.type === "info" ? [`${e.role}: ${e.text}`] : []))).toEqual([
+		"builder: Pass 2 of 3 starts with a fresh context.",
+		"simplifier: Pass 2 of 3 starts with a fresh context.",
+		"builder: Pass 3 of 3 starts with a fresh context.",
+		"simplifier: Pass 3 of 3 starts with a fresh context.",
+	]);
+	// The page keeps everything.
+	expect(events.some((e) => e.type === "cleared")).toBe(false);
+	expect(userEvents(session.history())).toHaveLength(1);
+	expect(session.history().filter((e) => e.type === "turn-start")).toHaveLength(12);
+	// The builder is told what the previous pass delivered; the reviewer is not.
+	expect(builder.prompts[0]).not.toContain("previous_delivery_report");
+	expect(builder.prompts[3]).toContain("<previous_delivery_report>\ncommitted 1\n</previous_delivery_report>");
+	expect(builder.prompts[6]).toContain("<previous_delivery_report>\ncommitted 2\n</previous_delivery_report>");
+	for (const p of simplifier.prompts) expect(p).not.toContain("previous_delivery_report");
 	expect(deliveries(builder)).toBe(3);
 	for (const p of simplifier.prompts) {
 		expect(p).toContain("<task>\n/fix add a parser\n</task>");
@@ -83,14 +101,17 @@ test("a pass whose first review finds nothing is delivered and ends the series",
 	// Pass 1's clean round 2 came after suggestions, so it did not end the series.
 	expect(builder.prompts).toHaveLength(5);
 	expect(deliveries(builder)).toBe(2);
+	expect([builder.resets, simplifier.resets]).toEqual([1, 1]);
 	expect(loopEnds(events)).toEqual([{ type: "loop-end", rounds: 3, stopped: "no-suggestions", passes: 2 }]);
 	expect(phases(events)).toContain("done: pass 2 of 5 had no suggestions in its first review");
 });
 
 test("without review rounds there is no early stop", async () => {
-	const { session, builder, events } = setup({ rounds: 0 });
+	const { session, builder, simplifier, events } = setup({ rounds: 0 });
 	await session.startLoop("task", undefined, undefined, 3);
 	expect(builder.prompts).toHaveLength(6);
+	// The simplifier never ran, so it keeps its conversation.
+	expect([builder.resets, simplifier.resets]).toEqual([2, 0]);
 	expect(loopEnds(events)).toEqual([{ type: "loop-end", rounds: 0, stopped: "max-rounds", passes: 3 }]);
 });
 
@@ -109,7 +130,7 @@ test("a stop in pass 2 is continued, and the remaining passes follow with the sa
 	const { session, builder, simplifier, events } = setup({ rounds: 1 });
 	builder.replies = ["built 1", "applied", "committed 1", "hang"];
 	simplifier.replies = ["1. a"];
-	const running = session.startLoop("task", undefined, undefined, 4);
+	const running = session.startLoop("task", [{ mimeType: "image/png", data: "aGk=" }], undefined, 4);
 	await tick();
 	await session.stop();
 	await running;
@@ -118,12 +139,16 @@ test("a stop in pass 2 is continued, and the remaining passes follow with the sa
 
 	events.length = 0;
 	builder.prompts.length = 0;
+	builder.sentImages.length = 0;
 	builder.replies = ["built 2", "applied", "committed 2", "built 3", "committed 3"];
 	simplifier.replies = ["2. b", NO_SUGGESTIONS];
 	await session.continueLoop();
 	expect(builder.prompts[0]).toStartWith("Your previous turn on this step was interrupted");
 	expect(builder.prompts[0]).toContain("task\n\n(This is pass 2 of 4");
 	expect(builder.prompts[3]).toStartWith("task\n\n(This is pass 3 of 4");
+	expect(builder.prompts[0]).toContain("<previous_delivery_report>\ncommitted 1\n");
+	// The stopped build's conversation has the images; pass 3's is a fresh one.
+	expect(builder.sentImages.map((x) => !!x)).toEqual([false, false, false, true, false]);
 	expect(deliveries(builder)).toBe(2);
 	expect(phases(events)).toContain("done: pass 3 of 4 had no suggestions in its first review");
 	// Totals of what ran since the continue.
@@ -143,11 +168,15 @@ test("a stop that lands after a delivery finished leaves the next pass's build t
 	];
 	// The scripted turn's own interrupt would win the race, so make it a no-op for this stop.
 	builder.interrupt = async () => {};
-	await session.startLoop("task", undefined, undefined, 2);
+	await session.startLoop("task", [{ mimeType: "image/png", data: "aGk=" }], undefined, 2);
 	expect(builder.prompts).toHaveLength(2);
 	expect(loopEnds(events)).toMatchObject([{ stopped: "cancelled", passes: 2 }]);
+	expect(builder.resets).toBe(1);
 	await session.continueLoop();
 	expect(builder.prompts[2]).toContain("(This is pass 2 of 2");
+	expect(builder.prompts[2]).toContain("<previous_delivery_report>\ncommitted 1\n");
+	// Pass 2's build never went out, so it sends the images now.
+	expect(builder.sentImages.map((x) => !!x)).toEqual([true, false, true, false]);
 	expect(deliveries(builder)).toBe(2);
 });
 
@@ -161,6 +190,89 @@ test("a stopped or failed delivery ends the series", async () => {
 		expect(session.snapshot()).toMatchObject({ busy: false, canContinueLoop: false });
 		expect(!!session.snapshot().roles.builder!.canContinue).toBe(stopReason !== "max_turns");
 	}
+});
+
+test("a simplifier that did not review in a pass keeps its conversation", async () => {
+	const { session, builder, simplifier } = setup({ rounds: 1 });
+	simplifier.replies = ["1. a", "2. b"];
+	session.subscribe((e) => {
+		if (e.type === "phase" && e.text === "pass 2/3") session.setRounds(0);
+		if (e.type === "phase" && e.text === "pass 3/3") session.setRounds(1);
+	});
+	await session.startLoop("task", undefined, undefined, 3);
+	expect([builder.resets, simplifier.resets]).toEqual([2, 1]);
+	expect(simplifier.prompts).toHaveLength(2);
+	expect(simplifier.prompts[1]).toStartWith("You are reviewing work");
+});
+
+test("an early review counts as one, though rounds drop to 0 before it is used", async () => {
+	for (const stopped of [false, true]) {
+		const { session, builder, simplifier } = setup({ rounds: 1 });
+		const gate = Promise.withResolvers<void>();
+		builder.replies = [
+			stopped
+				? "hang"
+				: async () => {
+						await gate.promise;
+						return { text: "built 1", stopReason: "end_turn" };
+					},
+		];
+		simplifier.replies = ["1. a"];
+		const running = session.startLoop("task", undefined, undefined, 2);
+		await tick();
+		await session.startReview();
+		await tick();
+		expect(simplifier.prompts).toHaveLength(1);
+		session.setRounds(0);
+		if (stopped) await session.stop();
+		gate.resolve();
+		await running;
+		if (stopped) await session.continueLoop();
+		expect([builder.resets, simplifier.resets]).toEqual([1, 1]);
+	}
+});
+
+test("a delivery without a reply leaves no report, rather than an earlier reply", async () => {
+	const { session, builder } = setup({ rounds: 0 });
+	builder.replies = ["built 1", { text: " ", stopReason: "end_turn" }];
+	await session.startLoop("task", undefined, undefined, 2);
+	expect(builder.prompts[2]).toContain("(This is pass 2 of 2");
+	expect(builder.prompts[2]).not.toContain("previous_delivery_report");
+});
+
+test("queued messages survive the fresh context", async () => {
+	const { session, builder } = setup({ rounds: 0 });
+	builder.canSteer = false;
+	const gate = Promise.withResolvers<void>();
+	builder.replies = [
+		"built 1",
+		async () => {
+			await gate.promise;
+			return { text: "committed 1", stopReason: "end_turn" };
+		},
+	];
+	const running = session.startLoop("task", undefined, undefined, 2);
+	await tick();
+	await session.steer("builder", "mind the docs");
+	await session.after("builder", "then this");
+	gate.resolve();
+	await running;
+	await tick();
+	expect(builder.resets).toBe(1);
+	expect(builder.prompts[2]).toContain("mind the docs");
+	expect(builder.prompts.at(-1)).toBe("then this");
+});
+
+test("a failing reset ends the loop once, with an error", async () => {
+	const { session, builder, events } = setup({ rounds: 0 });
+	builder.reset = async () => {
+		throw new Error("no fresh conversation");
+	};
+	await session.startLoop("task", undefined, undefined, 3);
+	expect(builder.prompts).toHaveLength(2);
+	expect(events.filter((e) => e.type === "error")).toMatchObject([{ message: "no fresh conversation" }]);
+	expect(loopEnds(events)).toEqual([{ type: "loop-end", rounds: 0, stopped: "error", passes: 1 }]);
+	expect(session.snapshot().busy).toBe(false);
 });
 
 test("/after messages wait for the last pass, and /review works again in each pass", async () => {
@@ -247,8 +359,9 @@ test("a reset or /tag as the prompt is refused, and the conversation stays", asy
 });
 
 test("an ordinary loop's events carry no passes and no pass phase", async () => {
-	const { session, events } = setup({ rounds: 0 });
+	const { session, builder, simplifier, events } = setup({ rounds: 0 });
 	await session.startLoop("task");
+	expect([builder.resets, simplifier.resets]).toEqual([0, 0]);
 	expect(userEvents(events)[0]).not.toHaveProperty("passes");
 	expect(loopEnds(events)[0]).not.toHaveProperty("passes");
 	expect(phases(events)).toEqual(["build", "done: ran 0 rounds", "Committing"]);

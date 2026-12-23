@@ -606,7 +606,8 @@ export type ClientMessage = { id?: string } & (
 	| { type: "cancelWakeup"; role: Role }
 	/** Start the loop with a task (build, then review rounds), or without one: review rounds on existing work.
 	 *  passes (with a task only; `/loop-review`): run the whole loop, delivery included, up to that many times with the
-	 *  same task, ending early after a pass whose first review finds nothing. Absent runs it once. */
+	 *  same task, ending early after a pass whose first review finds nothing. Each later pass starts the agents'
+	 *  conversations afresh. Absent runs it once. */
 	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[]; passes?: number; review?: never }
 	/** Review rounds on existing work (`/review <prompt>`) with the user's instructions for the reviewer (the
 	 *  simplifier), e.g. "focus on the auth module". */
