@@ -2,7 +2,7 @@
 
 import { agentCommandRows, type Reply, request, RequestRejected, agyBaseOf, completeImplementer, customSpec, dropPendingDraft, EFFORTS, effortSliderStops, filterEntries, GROUP_LABEL, hasLoop, implementerModelChoices, implementerModelName, isAgentCommand, isOnline, KIND_LABEL, loopEnabled, lowerLabel, modelEffortLabel, modelEntries, paneRoles, prettyModel, primaryRole, readOnlyCanRun, requestRoleCommands, roleCommands, roleLabel, send, sessionId, slashCompletes, stageTab, store, stripEffort } from "@get-ouroboros/ouroboros-client";
 import type { ServerMessage } from "@get-ouroboros/ouroboros-protocol";
-import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidRounds, normalizeSessionTitle, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
+import { type ClientMessage, type ContextUsage, contextBreakdown, contextLevel, contextPercent, contextTitle, DEFAULT_PASSES, type Effort, IMPLEMENTER_MODELS, type ImplementerSettings, isValidImplementerModel, isValidPasses, isValidRounds, normalizeSessionTitle, type Finish, formatTokens, parseAgyEffort, type Role } from "@get-ouroboros/ouroboros-protocol";
 import { type Attachments, initAttachments, type Taken } from "./attachments.ts";
 import c from "./composer.module.css";
 import { type CommandContext, commandWords, listCommands, onCommandsChange, ownCommandNames as ownNames, resolveCommand } from "./commands.ts";
@@ -17,6 +17,7 @@ import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession, closeFolderChoices, closeTyped, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { confirmDialog } from "./confirm.ts";
+import { parseLoopReviewCommand } from "./loopReviewCommand.ts";
 import { parseRemoteCommand, remoteControlAvailable } from "./remoteCommand.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
@@ -50,6 +51,7 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/after", hint: "Send once the loop or current turn finishes; /after /tag [push] tags then", arg: true },
 	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
+	{ name: "/loop-review", aliases: ["/lr"], hint: `Run the whole loop up to ${DEFAULT_PASSES} times with one prompt; /loop-review <n> <prompt> sets the number, and a clean first review ends early`, arg: true, available: hasLoop },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done (starts alongside a running builder turn, or the loop's build or apply steps); /review <prompt> also gives the reviewer instructions, in a running loop for its next rounds", arg: true },
 	{ name: "/ship", hint: "Deliver the changes now as the finish setting says (commits or a pull request), without more review rounds", available: hasLoop },
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined && store.state.features?.research !== false },
@@ -656,6 +658,24 @@ function createPane(role: Role) {
 				p.input.value = "";
 				const focus = reviewCmd[1]?.trim();
 				return send(focus ? { type: "loop", review: focus } : { type: "loop" });
+			}
+			// "/loop-review [n] <prompt>": the whole loop, delivery included, up to n times, whatever the Loop switch says.
+			const loopReview = parseLoopReviewCommand(text);
+			if (loopReview) {
+				if (!loopCommandReady("/loop-review")) return;
+				const { passes, prompt } = loopReview;
+				if (!isValidPasses(passes) || (!prompt && !p.attachments.count())) return flash("Usage: /loop-review [passes 1-20] <prompt>");
+				if (p.send.disabled) return;
+				p.input.value = "";
+				let shown: Shown;
+				try {
+					shown = await takeShown(p, text);
+				} catch (e) {
+					p.input.value ||= text;
+					return flash(e instanceof Error ? e.message : String(e));
+				}
+				pinLog(p);
+				return sendShown(shown, { type: "loop", task: prompt, passes, ...shown.att });
 			}
 			// "/ship": the delivery stage a finished loop ends with, on demand.
 			if (/^\/ship(\s|$)/.test(text)) {
