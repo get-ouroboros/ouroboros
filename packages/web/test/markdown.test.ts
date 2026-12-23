@@ -6,6 +6,12 @@ class Text {
 	get out(): string {
 		return this.data;
 	}
+	get text(): string {
+		return this.data;
+	}
+	cloneNode() {
+		return new Text(this.data);
+	}
 }
 class Elem {
 	children: (Elem | Text)[] = [];
@@ -23,7 +29,8 @@ class Elem {
 		this.children.push(...n);
 	}
 	appendChild<T extends Elem | Text>(n: T): T {
-		this.children.push(n);
+		// A fragment hands over its children.
+		this.children.push(...(n instanceof Fragment ? n.children : [n]));
 		return n;
 	}
 	prepend(n: Elem | Text) {
@@ -41,12 +48,25 @@ class Elem {
 	get classList() {
 		return { add: (c: string) => (this.className = `${this.className} ${c}`.trim()) };
 	}
+	get text(): string {
+		return this.children.map((c) => c.text).join("");
+	}
+	/** Deep, as math.ts asks for. */
+	cloneNode(): Elem {
+		const e = new Elem(this.tagName);
+		Object.assign(e, { className: this.className, style: { ...this.style }, attrs: { ...this.attrs } });
+		e.children = this.children.map((c) => c.cloneNode());
+		return e;
+	}
 	get out(): string {
 		const tag = this.tagName.toLowerCase();
 		if (tag === "svg" || tag === "path") return "";
+		// A formula's MathML as just its characters; `<math block>` in display style.
+		if (tag === "math") return `<math${this.attrs.display ? " block" : ""}>${this.text}</math>`;
 		return `<${tag}>${this.children.map((c) => c.out).join("")}</${tag}>`;
 	}
 }
+class Fragment extends Elem {}
 class OList extends Elem {}
 class UList extends Elem {}
 class Anchor extends Elem {}
@@ -58,6 +78,7 @@ g.document = Object.assign((g.document as object | undefined) ?? { title: "Ourob
 	createElement: (tag: string) => (tag === "ol" ? new OList("OL") : tag === "ul" ? new UList("UL") : tag === "a" ? new Anchor("A") : new Elem(tag.toUpperCase())),
 	createElementNS: (_ns: string, tag: string) => new Elem(tag),
 	createTextNode: (s: string) => new Text(s),
+	createDocumentFragment: () => new Fragment("#fragment"),
 });
 const { renderRich, setCommandRunner, shellCommand } = await import("../src/markdown.ts");
 
@@ -396,5 +417,119 @@ describe("markdown-it rendering", () => {
 
 	test("a loose list item keeps its first paragraph bare, later ones as <p>", () => {
 		expect(render("- a\n\n  b\n\n- c")).toBe("<ul><li>a<p>b</p></li><li>c</li></ul>");
+	});
+});
+
+/** A formula in a line of text, as its characters; `dm` in display style, `block` on lines of its own. */
+const m = (chars: string) => `<span><math>${chars}</math></span>`;
+const dm = (chars: string) => `<span><math block>${chars}</math></span>`;
+const block = (chars: string) => `<div><math block>${chars}</math></div>`;
+
+describe("math", () => {
+	test("all four delimiters", () => {
+		expect(render("a $x+1$ b")).toBe(`<p>a ${m("x+1")} b</p>`);
+		expect(render("a \\(x+1\\) b")).toBe(`<p>a ${m("x+1")} b</p>`);
+		expect(render("a $$x+1$$ b")).toBe(`<p>a ${dm("x+1")} b</p>`);
+		expect(render("a \\[x+1\\] b")).toBe(`<p>a ${dm("x+1")} b</p>`);
+		expect(render("$$x+1$$")).toBe(block("x+1"));
+		expect(render("\\[x+1\\]")).toBe(block("x+1"));
+		expect(render("$$x$$ and $$y$$")).toBe(`<p>${dm("x")} and ${dm("y")}</p>`);
+	});
+
+	test("formulas from real replies are typeset", () => {
+		for (const [md, count] of [
+			["outputs logits $z = [2, 1, 0]$. The true class is the **first** one.", 1],
+			["$32\\times32\\times3$", 1],
+			["$v \\leftarrow \\beta v + g$ and $w \\leftarrow w - \\alpha v$", 2],
+			["$h = \\sigma(W_1 x)$, $\\hat y = \\mathrm{softmax}(W_2 h)$, loss $L = $ NLL", 3],
+			["$BP = \\min(1, e^{1 - r/c})$", 1],
+			["$c = \\sum_i \\alpha_i h_i$", 1],
+		] as const) {
+			const out = render(md);
+			expect([md, out.split("<math>").length - 1]).toEqual([md, count]);
+			expect(out).not.toContain("$");
+		}
+		expect(render("the **first**, $z = [2, 1, 0]$.")).toBe(`<p>the <strong>first</strong>, ${m("z=[2,1,0]")}.</p>`);
+		expect(render("loss $L = $ NLL")).toBe(`<p>loss ${m("L=")} NLL</p>`);
+		expect(render("the $n$th")).toBe(`<p>the ${m("n")}th</p>`);
+		expect(render("costs $5 and x is $y$")).toBe(`<p>costs $5 and x is ${m("y")}</p>`);
+	});
+
+	test("a formula may start with a bar", () => {
+		expect(render("so $|x|$ and $|V| = n$")).toBe(`<p>so ${m("|x|")} and ${m("|V|=n")}</p>`);
+		expect(render("$||w||_2$")).toContain("<math>");
+	});
+
+	test("underscores and asterisks in math don't make emphasis", () => {
+		const out = render('> *"… the $\\sqrt{d_k}$ in $\\mathrm{softmax}(QK^T/\\sqrt{d_k})V$ is just there."*');
+		expect(out).toBe(`<blockquote><p><em>"… the ${m("dk")} in ${m("softmax(QKT/dk)V")} is just there."</em></p></blockquote>`);
+		expect(render("$a*b$ and $c*d$")).toBe(`<p>${m("a∗b")} and ${m("c∗d")}</p>`);
+	});
+
+	test("money and shell variables stay text", () => {
+		for (const text of ["$5 and $10", "$5-$10", "US$5", "$HOME/$PATH", "${a}${b}", "Cost ($) and price ($)", "set $x = $y first", "echo $$", "a $ b $ c", "$x $", "$a\nb\nc$"]) {
+			expect(render(text)).not.toContain("<math");
+		}
+		expect(render("$5 and $10")).toBe("<p>$5 and $10</p>");
+		expect(render("| $5 | $10 |\n|---|---|\n| $1 | $2 |")).toBe(
+			"<div><table><thead><tr><th>$5</th><th>$10</th></tr></thead><tbody><tr><td>$1</td><td>$2</td></tr></tbody></table></div>",
+		);
+	});
+
+	test("code wins over math, and escaped dollars are literal", () => {
+		expect(render("`$x$` and `\\(y\\)`")).toBe("<p><code>$x$</code> and <code>\\(y\\)</code></p>");
+		expect(render("$a `b$` c")).toBe("<p>$a <code>b$</code> c</p>");
+		expect(render("```\n$$\nx\n$$\n```")).toBe("<div><pre><span>$$\nx\n$$</span></pre><div><button></button></div></div>");
+		expect(render("\\$x\\$")).toBe("<p>$x$</p>");
+		expect(render("$a\\$b$")).toBe(`<p>${m("a$b")}</p>`);
+		expect(render("\\$$N$ dollars")).toBe(`<p>$${m("N")} dollars</p>`);
+	});
+
+	test("a display block keeps lines that look like markdown, and interrupts a paragraph", () => {
+		for (const md of ["$$\na\n- b\n+ c\n\n= d\n$$", "\\[\na\n- b\n+ c\n\n= d\n\\]", "$$a\n- b\n+ c\n\n= d$$"]) {
+			expect(render(md)).toBe(block("a−b+c=d"));
+		}
+		expect(render("so\n$$\nx\n$$\nthen")).toBe(`<p>so</p>${block("x")}<p>then</p>`);
+		expect(render("$$x$$ done")).toBe(`<p>${dm("x")} done</p>`);
+	});
+
+	test("display blocks in list items and quotes", () => {
+		expect(render("- one\n  $$\n  - x\n  $$\n- two")).toBe(`<ul><li>one${block("−x")}</li><li>two</li></ul>`);
+		expect(render("> $$\n> = x\n> $$\n\nafter")).toBe(`<blockquote>${block("=x")}</blockquote><p>after</p>`);
+		// A closer outside the item doesn't close the item's formula.
+		expect(render("- $$\n  x\n\ny\n$$")).not.toContain("<math");
+	});
+
+	test("unclosed math (still streaming) is literal", () => {
+		expect(render("so $x + ")).toBe("<p>so $x +</p>");
+		expect(render("so \\(x")).toBe("<p>so (x</p>");
+		expect(render("$$\nx + y")).toBe("<p>$$<br></br>x + y</p>");
+	});
+
+	test("invalid or untrusted TeX shows its source, also when rendered again", () => {
+		for (const tex of ["$\\foo$", "$x^^$", "$\\href{https://e.com}{x}$", "$\\includegraphics{a.png}$", "$\\def\\a{\\a}\\a$", "$\\ref{a}$"]) {
+			expect(render(tex)).toBe(`<p><span>${tex}</span></p>`);
+			expect(render(tex)).toBe(`<p><span>${tex}</span></p>`);
+		}
+		expect(render("$$\n\\foo\n$$")).toBe("<div>$$\n\\foo\n$$</div>");
+	});
+
+	test("a cached formula is cloned, not moved", () => {
+		const [first, second] = [0, 1].map(() => ((renderTree("$q_1$").children[0] as Elem).children[0] as Elem).children[0] as Elem);
+		expect(second).not.toBe(first);
+		expect(first!.out).toBe("<math>q1</math>");
+	});
+
+	test("a pipe in a formula stays in its table cell", () => {
+		expect(tableBody("| a | b |\n|---|---|\n| $P(A|B)$ | \\(|x|\\) |")).toBe(`<tbody><tr><td>${m("P(A|B)")}</td><td>${m("|x|")}</td></tr></tbody></table></div>`);
+		expect(render("| $P(A|B)$ | b |\n|---|---|\n| 1 | 2 |")).toContain(`<th>${m("P(A|B)")}</th><th>b</th>`);
+		expect(tableBody("| a | b |\n|---|---|\n| $|x|$ | y |")).toBe(`<tbody><tr><td>${m("|x|")}</td><td>y</td></tr></tbody></table></div>`);
+		expect(tableBody("|a|b|\n|---|---|\n|$|$|")).toBe("<tbody><tr><td>$</td><td>$</td></tr></tbody></table></div>");
+		// An escaped pipe is left as it is: GFM's plain pipe.
+		expect(tableBody("| a |\n|---|\n| $A\\|B$ |")).toBe(`<tbody><tr><td>${m("A|B")}</td></tr></tbody></table></div>`);
+	});
+
+	test("bullet characters in a display block are not list items", () => {
+		expect(render("$$\n• x\n$$\n• y")).toBe(`${block("•x")}<ul><li>y</li></ul>`);
 	});
 });

@@ -1,7 +1,7 @@
 // Smooth reveal of streamed assistant text: deltas are buffered and shown a few characters per frame,
 // with the newest characters fading in. The markdown is re-rendered from the revealed prefix each frame.
 
-import { renderRich } from "./markdown.ts";
+import { atomicLength, renderRich } from "./markdown.ts";
 
 /** How long a freshly revealed run of characters takes to fade in. */
 const FADE_MS = 900;
@@ -145,15 +145,26 @@ function renderPlain(b: HTMLElement, st: StreamState, now: number) {
 }
 
 function fadeTail(root: HTMLElement, runs: { len: number; opacity: number }[]) {
-	const nodes: Text[] = [];
-	// Not a code block's Run button label, which the tail of a just-closed fence would otherwise fade and split.
-	const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, (n) => (n.parentElement?.closest("button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
-	while (walk.nextNode()) nodes.push(walk.currentNode as Text);
+	// The text nodes, and each formula as a whole: a span inside `<math>` would break it.
+	const nodes: Node[] = [];
+	const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (n) => {
+		// Nor a code block's Run button label, which the tail of a just-closed fence would otherwise fade and split.
+		if (atomicLength(n.parentNode!) !== undefined || n.nodeName === "BUTTON") return NodeFilter.FILTER_REJECT;
+		return n.nodeType === 3 || atomicLength(n) !== undefined ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+	});
+	while (walk.nextNode()) nodes.push(walk.currentNode);
 	let ni = nodes.length - 1;
+	let over = 0; // characters of older runs already faded as part of a formula
 	for (const run of runs) {
-		let left = run.len;
+		let left = run.len - over;
 		while (left > 0 && ni >= 0) {
-			const node = nodes[ni]!;
+			const source = atomicLength(nodes[ni]!);
+			if (source !== undefined) {
+				(nodes[ni--] as HTMLElement).style.opacity = run.opacity.toFixed(3);
+				left -= source;
+				continue;
+			}
+			const node = nodes[ni] as Text;
 			const len = node.data.length;
 			if (!len) {
 				ni--;
@@ -168,5 +179,6 @@ function fadeTail(root: HTMLElement, runs: { len: number; opacity: number }[]) {
 			span.append(tail);
 			left -= take;
 		}
+		over = Math.max(0, -left);
 	}
 }

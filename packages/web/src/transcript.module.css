@@ -425,6 +425,15 @@ details:is(.toolGroup, .toolSummary) > summary:focus-visible { outline: 2px soli
 .rich table { border-collapse: collapse; font-size: 14.5px; line-height: 1.5; }
 .rich th, .rich td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; vertical-align: top; overflow-wrap: normal; }
 .rich th { font-weight: 600; background: var(--sunken); }
+/* formulas (math.ts): a display one is a centred block that scrolls sideways rather than widening the transcript */
+.rich .mathDisplay { display: block; overflow-x: auto; overflow-y: hidden; padding-block: 4px; }
+.rich p > .mathDisplay { margin-block: 0.5em; }
+/* auto margins fall to 0 once the formula is wider than the block, so its start can still be scrolled to */
+.rich .mathDisplay > math { width: max-content; margin-inline: auto; }
+/* numbered equations put their number at the block's edge (Chrome and Safari only move MathML with -webkit-right, which Firefox lacks) */
+.rich .mathDisplay > math:has(:global(.tml-tageqn), :global(.tml-eqn)) { width: 100%; min-width: max-content; }
+.rich .mathDisplay :global(.tml-tageqn) > mtd:last-child { text-align: right; text-align: -webkit-right; }
+.rich .mathSource { white-space: pre-wrap; }
 .swatch { display: inline-block; width: 0.8em; height: 0.8em; margin-right: 4px; vertical-align: -0.05em; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(127 127 127 / 0.4); }
 
 /* a message with hover actions (Copy, and Edit for the user's) under it */

@@ -26,6 +26,14 @@ class TextNode {
 	get textContent() {
 		return this.data;
 	}
+	get parentNode() {
+		return this.parent;
+	}
+	nodeType = 3;
+	nodeName = "#text";
+	cloneNode() {
+		return new TextNode(this.data);
+	}
 	/** Serialised form: spans show their opacity. */
 	get out(): string {
 		return this.data;
@@ -40,8 +48,21 @@ class Elem {
 	type = "";
 	title = "";
 	constructor(public tagName: string) {}
+	nodeType = 1;
+	get nodeName() {
+		return this.tagName;
+	}
 	get parentElement() {
 		return this.parent;
+	}
+	get parentNode() {
+		return this.parent;
+	}
+	/** Deep, as math.ts asks for. */
+	cloneNode(): Elem {
+		const e = new Elem(this.tagName);
+		e.append(...this.children.map((c) => c.cloneNode()));
+		return e;
 	}
 	get textContent(): string {
 		return this.children.map((c) => c.textContent).join("");
@@ -63,7 +84,8 @@ class Elem {
 		}
 	}
 	appendChild<T extends Elem | TextNode>(n: T): T {
-		this.append(n);
+		// A fragment hands over its children.
+		this.append(...(n instanceof Fragment ? [...n.children] : [n]));
 		return n;
 	}
 	prepend(n: Elem | TextNode) {
@@ -91,6 +113,7 @@ class Elem {
 		return `<${tag}${o}>${this.children.map((c) => c.out).join("")}</${tag}>`;
 	}
 }
+class Fragment extends Elem {}
 
 const g = globalThis as Record<string, any>;
 const media = { matches: false };
@@ -98,7 +121,7 @@ let rafQueue: ((t: number) => void)[] = [];
 g.matchMedia ??= () => media;
 g.requestAnimationFrame = (cb: (t: number) => void) => rafQueue.push(cb);
 g.cancelAnimationFrame = () => {};
-g.NodeFilter ??= { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 };
+g.NodeFilter ??= { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 };
 
 /** Listeners stream.ts added to the document (its visibilitychange handler). */
 const docListeners: Record<string, (() => void)[]> = {};
@@ -110,13 +133,14 @@ function installDocument() {
 		createElement: (tag: string) => new Elem(tag.toUpperCase()),
 		createElementNS: (_ns: string, tag: string) => new Elem(tag),
 		createTextNode: (s: string) => new TextNode(s),
+		createDocumentFragment: () => new Fragment("#fragment"),
 		createTreeWalker(root: Elem, _show: number, filter: (n: TextNode) => number) {
-			const list: TextNode[] = [];
+			const list: (Elem | TextNode)[] = [];
 			const walk = (e: Elem) => {
 				for (const c of e.children) {
-					if (c instanceof TextNode) {
-						if (filter(c) === NodeFilter.FILTER_ACCEPT) list.push(c);
-					} else walk(c);
+					const verdict = filter(c as TextNode);
+					if (verdict === NodeFilter.FILTER_ACCEPT) list.push(c);
+					if (verdict !== NodeFilter.FILTER_REJECT && c instanceof Elem) walk(c);
 				}
 			};
 			walk(root);
@@ -472,5 +496,37 @@ describe("markdown mode", () => {
 		stream(b, "a", true, true, () => "hold");
 		frame(16);
 		expect(b.textContent).toBe("a");
+	});
+});
+
+const findMath = (b: Elem): Elem | undefined => b.children.flatMap((c) => (c instanceof Elem ? [c.tagName === "math" ? c : findMath(c)] : [])).find(Boolean);
+
+describe("fading formulas", () => {
+	const all = (e: Elem): Elem[] => e.children.flatMap((c) => (c instanceof Elem ? [c, ...all(c)] : []));
+
+	test("a formula fades as a whole, with no span inside <math>", () => {
+		const b = div();
+		stream(b, "so $a+b+c+d+e+f+g+h$");
+		let faded = 0;
+		for (let i = 0; i < 100 && rafQueue.length; i++) {
+			frame(now + 16);
+			const formula = findMath(b);
+			if (!formula) continue;
+			expect(all(formula).some((e) => e.tagName === "SPAN")).toBe(false);
+			if (Number(formula.parent!.style.opacity) < 1) faded++;
+		}
+		expect(faded).toBeGreaterThan(1);
+		flush();
+		expect(findMath(b)!.parent!.style.opacity).toBeUndefined();
+	});
+
+	test("its source length counts against the older runs", () => {
+		const b = div();
+		stream(b, "word word ", true);
+		frame(16);
+		stream(b, "$x_1 + x_2$");
+		for (let i = 0; i < 100 && !findMath(b); i++) frame(now + 16);
+		// The runs that revealed the source go to the formula; the settled words before it stay unwrapped.
+		expect(all(b).filter((e) => e.style.opacity)).toEqual([findMath(b)!.parent!]);
 	});
 });

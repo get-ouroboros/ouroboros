@@ -3,6 +3,7 @@
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
 import { copyButton, el, type IconName, icon } from "./dom.ts";
+import { formula, type MathMode, matchMath, mathRules } from "./math.ts";
 import t from "./transcript.module.css";
 
 /** Closed code blocks get a Copy button. `runnable: false` leaves out the shell blocks' Run and Paste buttons, for text that isn't about this session's directory. */
@@ -50,6 +51,7 @@ const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographe
 md.validateLink = () => true; // clickability is decided in link(); the default refuses the file: links agents write
 md.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false }); // only URLs with a scheme, not README.md
 md.disable(["lheading", "code"]); // no setext headings (a streaming "Intro:\n-" would flash one), no indented code
+md.use(mathRules);
 
 /** The end of an escaped-backtick code span opening at `start` (a single backtick), or 0. */
 function escapedSpanEnd(text: string, start: number, max: number): number {
@@ -96,13 +98,23 @@ md.inline.ruler.before("backticks", "escaped_code", (state, silent) => {
 const BULLET = /^((?:[ \t]*>[ \t]?)*[ \t]*)•(?=[ \t])/;
 const DIVIDER = /^(?=.*\|)[ \t>]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
+const escapeBare = (span: string) => span.replace(/(?<!\\)\|/g, "\\|");
+/** Text that may hold a `|` markdown-it mustn't split a table cell at. */
+const SPANNED = /[`$]|\\[([]/;
+
 /**
- * Escapes each `|` inside a code span on a table row: markdown-it splits cells there, and GFM unescapes `\|` in
- * cells. Spans pair as in inline(): backslash escapes outside code, whole backtick runs, escaped template literals.
+ * Escapes each `|` inside a code span or formula on a table row: markdown-it splits cells there, and GFM unescapes `\|`
+ * in cells. Spans pair as in inline(): math, backslash escapes outside code, whole backtick runs, escaped template literals.
  */
 function escapePipes(line: string): string {
 	let out = "";
 	for (let i = 0; i < line.length; ) {
+		const math = matchMath(line, i);
+		if (math) {
+			out += escapeBare(line.slice(i, math.end));
+			i = math.end;
+			continue;
+		}
 		if (line[i] === "\\") {
 			out += line.slice(i, i + 2);
 			i += 2;
@@ -130,7 +142,7 @@ function escapePipes(line: string): string {
 			i = j;
 			continue;
 		}
-		out += line.slice(i, end).replace(/(?<!\\)\|/g, "\\|");
+		out += escapeBare(line.slice(i, end));
 		i = end;
 	}
 	return out;
@@ -138,22 +150,22 @@ function escapePipes(line: string): string {
 
 /**
  * Source fixes markdown-it has no option for: "•" at the start of a line (also in a quote) is a list bullet like "-",
- * and a `|` inside a code span in a table row doesn't split the cell. A block-level parse of the fixed text decides
- * which lines are fenced code (left alone, but for a fence's opening line) and which are table rows; a header line
- * over a divider gets its pipes escaped for that parse, so a code-span pipe in it doesn't hide the table.
+ * and a `|` inside a code span or formula in a table row doesn't split the cell. A block-level parse of the fixed text
+ * decides which lines are fenced code or display math (left alone, but for the opening line) and which are table rows;
+ * a header line over a divider gets its pipes escaped for that parse, so a pipe in such a span doesn't hide the table.
  */
 function prepare(text: string): string {
-	const pipes = text.includes("|") && text.includes("`");
+	const pipes = text.includes("|") && SPANNED.test(text);
 	if (!pipes && !text.includes("•")) return text;
 	const lines = text.split(/\r\n?|\n/);
 	const bulleted = lines.map((l) => l.replace(BULLET, "$1-"));
-	const probe = bulleted.map((l, i) => (pipes && l.includes("`") && l.includes("|") && DIVIDER.test(bulleted[i + 1] ?? "") ? escapePipes(l) : l));
+	const probe = bulleted.map((l, i) => (pipes && SPANNED.test(l) && l.includes("|") && DIVIDER.test(bulleted[i + 1] ?? "") ? escapePipes(l) : l));
 	const fenced = new Uint8Array(lines.length);
 	const tabled = new Uint8Array(lines.length);
 	const tokens: Token[] = [];
 	md.block.parse(probe.join("\n"), md, {}, tokens);
 	for (const tok of tokens) {
-		if (tok.type === "fence" && tok.map) fenced.fill(1, tok.map[0] + 1, tok.map[1]);
+		if ((tok.type === "fence" || tok.type === "math_block") && tok.map) fenced.fill(1, tok.map[0] + 1, tok.map[1]);
 		if (tok.type === "table_open" && tok.map) tabled.fill(1, tok.map[0], tok.map[1]);
 	}
 	return lines.map((l, i) => (fenced[i] ? l : tabled[i] && pipes ? escapePipes(bulleted[i]!) : bulleted[i]!)).join("\n");
@@ -195,6 +207,17 @@ function fence(parent: HTMLElement, tok: Token, run: CommandRunner | undefined) 
 	parent.appendChild(el("div", t.codeBlock)).append(pre, actions);
 }
 
+/** The source length of each rendered formula, by its element. */
+const atomic = new WeakMap<Node, number>();
+/** The source length of an element renderRich made that must be faded as one piece (a formula), else undefined. */
+export const atomicLength = (node: Node): number | undefined => atomic.get(node);
+
+function mathElement(tok: Token, mode: MathMode): HTMLElement {
+	const e = formula(tok.content, mode, tok.markup);
+	atomic.set(e, tok.markup.length);
+	return e;
+}
+
 const BLOCK_TAGS: Record<string, "blockquote" | "ul" | "ol" | "li" | "thead" | "tbody" | "tr"> = {
 	blockquote_open: "blockquote",
 	bullet_list_open: "ul",
@@ -230,6 +253,7 @@ function blocks(target: HTMLElement, tokens: Token[], run: CommandRunner | undef
 		} else if (tok.nesting === -1) stack.pop();
 		else if (tok.type === "inline") inline(top, tok.children ?? []);
 		else if (tok.type === "fence") fence(top, tok, run);
+		else if (tok.type === "math_block") top.append(mathElement(tok, "block"));
 		else if (tok.type === "hr") top.append(el("hr"));
 	}
 }
@@ -243,6 +267,9 @@ function inline(target: HTMLElement, tokens: Token[]) {
 			case "text":
 			case "text_special":
 				top.append(document.createTextNode(tok.content));
+				break;
+			case "math_inline":
+				top.append(mathElement(tok, tok.meta?.display ? "display" : "inline"));
 				break;
 			case "softbreak":
 			case "hardbreak":
