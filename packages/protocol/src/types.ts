@@ -74,6 +74,8 @@ export const MAX_FILES = 10;
 
 /** A byte count as "512 B", "3.4 KB" or "1.2 MB". */
 export const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+/** A size limit as "10 MB" when it is a whole number of MB, else as formatBytes. */
+export const formatLimit = (bytes: number) => (bytes % (1024 * 1024) === 0 ? `${bytes / 1024 / 1024} MB` : formatBytes(bytes));
 
 /** The display name of Claude's wait_for_sessions tool calls; their summary lists the sessions still pending. */
 export const WAIT_TOOL_NAME = "Wait for sessions";

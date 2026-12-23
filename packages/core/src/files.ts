@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { MAX_FILE_BYTES, MAX_FILES, formatBytes, type FileRef } from "@get-ouroboros/ouroboros-protocol/types";
+import { MAX_FILE_BYTES, MAX_FILES, formatBytes, formatLimit, type FileRef } from "@get-ouroboros/ouroboros-protocol/types";
 import { base64Bytes, isBase64 } from "./images.ts";
 
 /** Where a workspace's attachments go. */
@@ -47,7 +47,7 @@ export function parseFiles(raw: unknown, cwd: string, maxBytes = MAX_FILE_BYTES)
 		}
 		if (!isBase64(o.data)) throw new Error(`${label}: the data is not valid base64.`);
 		const bytes = base64Bytes(o.data);
-		if (bytes > maxBytes) throw new Error(`${label} is ${(bytes / 1024 / 1024).toFixed(1)} MB; the limit is ${maxBytes / 1024 / 1024} MB.`);
+		if (bytes > maxBytes) throw new Error(`${label} is ${formatBytes(bytes)}; the limit is ${formatLimit(maxBytes)}.`);
 		return { name: sanitizeFileName(typeof o.name === "string" ? o.name : ""), data: o.data, ...(mimeType && { mimeType }) };
 	});
 }
