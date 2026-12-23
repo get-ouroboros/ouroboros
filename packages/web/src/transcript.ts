@@ -1819,7 +1819,8 @@ export function renderEvent(e: SessionEvent): void {
 		case "loop-end": {
 			const cost = e.costUsd != null ? ` · ${money(e.costUsd)}` : "";
 			const why = STOPPED[e.stopped] ?? e.stopped;
-			appendAll(undefined, () => el("div", `${css.phase} ${css.end}`, `Loop finished: ${why} (${e.rounds} round${e.rounds === 1 ? "" : "s"})${cost}`));
+			const passes = e.passes ? `${e.passes} pass${e.passes === 1 ? "" : "es"}, ` : "";
+			appendAll(undefined, () => el("div", `${css.phase} ${css.end}`, `Loop finished: ${why} (${passes}${e.rounds} round${e.rounds === 1 ? "" : "s"})${cost}`));
 			break;
 		}
 		case "outstanding-questions":

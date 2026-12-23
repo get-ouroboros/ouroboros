@@ -50,7 +50,8 @@ export function eventNotification(e: SessionEvent, inLoop: boolean): EventNotifi
 		return { title: `${cap(e.role)} ${what}`, detail: "Your task is done.", kind: turnOk(e.stopReason) ? "done" : "failed" };
 	}
 	if (e.type === "loop-end") {
-		return { title: e.stopped === "error" ? "Task failed" : "Task done", detail: `${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`, kind: e.stopped === "error" ? "failed" : "done" };
+		const passes = e.passes ? `${e.passes} pass${e.passes === 1 ? "" : "es"} · ` : "";
+		return { title: e.stopped === "error" ? "Task failed" : "Task done", detail: `${passes}${e.rounds} round${e.rounds === 1 ? "" : "s"} · ${e.stopped}`, kind: e.stopped === "error" ? "failed" : "done" };
 	}
 	if (e.type === "agent" && e.event.type === "notify") return { title: e.event.title ?? `${cap(e.role)} notification`, detail: e.event.message, kind: "notify" };
 	if (e.type === "permission") return { title: `${cap(e.role)} needs you`, detail: permissionDetail(e.tool, e.summary), kind: "urgent" };

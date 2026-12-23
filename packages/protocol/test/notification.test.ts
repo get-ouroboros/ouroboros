@@ -29,3 +29,11 @@ test("waitingNotification words a session not on show that waits on the user", (
 	expect(waitingNotification({ kind: "question" })).toEqual({ title: "Needs you", detail: "Has a question for you" });
 	expect(waitingNotification({ kind: "permission", detail: "Permission: Bash" })).toEqual({ title: "Needs you", detail: "Permission: Bash" });
 });
+
+const loopDetail = (rounds: number, passes?: number) => eventNotification({ type: "loop-end", rounds, stopped: "max-rounds", ...(passes && { passes }) }, false)?.detail;
+
+test("a finished loop's notification counts its rounds, and its passes when it repeated", () => {
+	expect(loopDetail(1)).toBe("1 round · max-rounds");
+	expect(loopDetail(7, 3)).toBe("3 passes · 7 rounds · max-rounds");
+	expect(loopDetail(2, 1)).toBe("1 pass · 2 rounds · max-rounds");
+});
