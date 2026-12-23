@@ -84,7 +84,15 @@ function readBase64(file: Blob, onProgress: (loaded: number) => void): Promise<s
 	return new Promise((resolve, reject) => {
 		const r = new FileReader();
 		r.onprogress = (ev) => onProgress(ev.loaded);
-		r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+		r.onload = () => {
+			// Past the browser's longest string, Chrome loads an empty result instead of failing; an empty file's is "data:".
+			const url = String(r.result);
+			const comma = url.indexOf(",");
+			// A slice of the result, not a copy of a string that may be hundreds of MB.
+			const data = comma < 0 ? "" : url.slice(comma + 1);
+			if (data.length === 4 * Math.ceil(file.size / 3)) resolve(data);
+			else reject(new Error(`Could not read all of ${(file as File).name || "the file"}; it may be too large for this browser.`));
+		};
 		r.onerror = () => reject(new Error(`Could not read ${(file as File).name || "the file"}${file.type ? "" : " (folders can't be attached)"}.`));
 		r.readAsDataURL(file);
 	});
@@ -165,6 +173,8 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 					node.append(icon("file"), el("span", s.fileName, name), el("span", s.fileSize, formatBytes(file.size)));
 					data = read().then((d) => ({ name, ...(file.type && { mimeType: file.type }), data: d }));
 				}
+				// A failed read is reported when the message takes it; until then it must not count as unhandled.
+				data.catch(() => {});
 				const item: Item = { name, size: file.size, loaded: 0, url, node, image, data };
 				const x = node.appendChild(el("button", s.thumbRemove));
 				x.type = "button";
