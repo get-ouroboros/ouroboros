@@ -12,9 +12,11 @@ import { token } from "@get-ouroboros/ouroboros-client";
 import {
 	type FileAttachment,
 	formatBytes,
+	formatLimit,
 	IMAGE_TYPES,
 	type ImageAttachment,
 	type ImageType,
+	MAX_ATTACHMENTS_BYTES,
 	MAX_FILE_BYTES,
 	MAX_FILES,
 	MAX_IMAGE_BYTES,
@@ -63,17 +65,39 @@ interface Item {
 	data: Promise<ImageAttachment | FileAttachment>;
 }
 
-const IMAGE_MB = MAX_IMAGE_BYTES / 1024 / 1024;
-const mb = (bytes: number) => bytes / 1024 / 1024;
-
-/** The largest non-image file, from the "Max upload size" setting (until the server sends it, the default). */
-let maxFileBytes = MAX_FILE_BYTES;
+/** The largest non-image file by the "Max upload size" setting (until the server sends it, the default). */
+let settingFileBytes = MAX_FILE_BYTES;
+/** The host app's own limit (`maxFileBytes` in startServer), which wins over the setting; undefined without one. */
+let hostLimit: number | "unlimited" | undefined;
 const limitListeners = new Set<() => void>();
-
-/** Applies the server's current limit to the picker hint and to later size checks. */
-export function setMaxUploadMB(megabytes: number) {
-	maxFileBytes = megabytes * 1024 * 1024;
+const limitChanged = () => {
 	for (const fn of limitListeners) fn();
+};
+
+/** Applies the server's current setting to the picker hint and to later size checks (unless the host overrides it). */
+export function setMaxUploadMB(megabytes: number) {
+	settingFileBytes = megabytes * 1024 * 1024;
+	limitChanged();
+}
+
+/** Applies the host's limit, which wins over the setting; "unlimited" is no limit per file, undefined removes the override. */
+export function setHostUploadLimit(limit: number | "unlimited" | undefined) {
+	hostLimit = limit;
+	limitChanged();
+}
+
+/** The largest non-image file to accept. With "unlimited", only the total per message (MAX_ATTACHMENTS_BYTES) limits it. */
+function maxFileBytes(): number {
+	if (hostLimit === undefined) return settingFileBytes;
+	return hostLimit === "unlimited" ? Infinity : Math.min(hostLimit, MAX_ATTACHMENTS_BYTES);
+}
+
+/** The picker hint's words for non-image files. A host limit above the total per message can't be reached, so isn't promised. */
+function fileHint(): string {
+	const unreachable = hostLimit === "unlimited" || (hostLimit !== undefined && hostLimit > MAX_ATTACHMENTS_BYTES);
+	return unreachable
+		? `other files with no size limit of their own, up to ${formatLimit(MAX_ATTACHMENTS_BYTES)} per message in total`
+		: `other files up to ${formatLimit(maxFileBytes())} each`;
 }
 
 /** Where the server serves a replayed image it sent by reference instead of inline. The ref is a content hash, so the
@@ -119,7 +143,7 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 	const attach = el("button", `${ui.ghost} ${ui.round} ${s.attach}`);
 	attach.type = "button";
 	const setTitle = () => {
-		attach.title = `Attach files: images up to ${IMAGE_MB} MB, other files up to ${mb(maxFileBytes)} MB each. You can also paste them or drop them anywhere on the chat.`;
+		attach.title = `Attach files: images up to ${formatLimit(MAX_IMAGE_BYTES)}, ${fileHint()}. You can also paste them or drop them anywhere on the chat.`;
 	};
 	setTitle();
 	limitListeners.add(setTitle);
@@ -145,10 +169,12 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 		for (const file of files) {
 			const image = isImage(file);
 			const name = file.name || (image ? "Pasted image" : "Pasted file");
-			const [maxBytes, max, kind] = image ? [MAX_IMAGE_BYTES, MAX_IMAGES, "images"] : [maxFileBytes, MAX_FILES, "files"];
-			if (file.size > maxBytes) errors.push(`${name} is ${(file.size / 1024 / 1024).toFixed(1)} MB; ${kind} can be up to ${mb(maxBytes)} MB.`);
+			const [maxBytes, max, kind] = image ? [MAX_IMAGE_BYTES, MAX_IMAGES, "images"] : [maxFileBytes(), MAX_FILES, "files"];
+			if (file.size > maxBytes) errors.push(`${name} is ${formatBytes(file.size)}; ${kind} can be up to ${formatLimit(maxBytes)}.`);
 			else if (items.filter((i) => i.image === image).length >= max) errors.push(`At most ${max} ${kind} per message.`);
-			else {
+			else if (hostLimit !== undefined && items.reduce((n, i) => n + i.size, file.size) > MAX_ATTACHMENTS_BYTES) {
+				errors.push(`${name} doesn't fit: a message can carry up to ${formatLimit(MAX_ATTACHMENTS_BYTES)} of attachments in total.`);
+			} else {
 				let node: HTMLElement, url: string | undefined, data: Item["data"];
 				const read = () =>
 					readBase64(file, (loaded) => {

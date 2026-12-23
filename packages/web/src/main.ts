@@ -7,7 +7,7 @@ import "./global.css";
 // Names the app and configures the connection before any module reads a storage key or the session.
 import "./pageContext.ts";
 import { trackKeyboard } from "./keyboard.ts";
-import { guardPageDrops, setMaxUploadMB } from "./attachments.ts";
+import { guardPageDrops, setHostUploadLimit, setMaxUploadMB } from "./attachments.ts";
 import { connectionLost, rejectPending } from "./pendingUpload.ts";
 import { flash } from "./flash.ts";
 import { detachBtw, renderBtw, restoreBtw } from "./btw.ts";
@@ -23,7 +23,7 @@ import { bindLeaveSettings, placeComposerButtons } from "./extend.ts";
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { commandsChanged, createPanes, focusPrimaryPane, panes, pinLog, primaryPane, renderPanes, syncPanes } from "./panes.ts";
-import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, showNtfyTested } from "./settings.ts";
+import { enableSettings, initSettings, leaveSettings, openSettings, renderSettings, handleSettingsRejected, setUploadLimitOverridden, showNtfyTested } from "./settings.ts";
 import { closeDrawer, initSidebar, renderSessions, setHostLinks, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { refreshUpdate, renderUpdate } from "./update.ts";
 import { clearPane, renderEvent, setReplaying, setShownSession, stepSubagent } from "./transcript.ts";
@@ -150,6 +150,9 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			if (m.settings.maxUploadMB !== undefined) setMaxUploadMB(m.settings.maxUploadMB);
 			break;
 		}
+		case "uploadLimit":
+			setUploadLimit(m.maxFileBytes);
+			break;
 		case "ntfyTested":
 			showNtfyTested(m);
 			break;
@@ -249,6 +252,12 @@ function handle(m: ServerMessage, replaying = false): boolean {
 	return false;
 }
 
+/** The host's upload limit (undefined: none): the composers follow it, and the setting it replaces is hidden. */
+function setUploadLimit(limit: number | "unlimited" | undefined) {
+	setHostUploadLimit(limit);
+	setUploadLimitOverridden(limit !== undefined);
+}
+
 createPanes();
 guardPageDrops();
 trackKeyboard();
@@ -293,6 +302,8 @@ if (canConnect) {
 			store.restartVersion = undefined;
 			// A live server sends the remote message right after; without it the badge from before is stale.
 			renderRemote(undefined);
+			// Likewise sent again on connect, by a server that still has the option.
+			setUploadLimit(undefined);
 			send({ type: "listModels" });
 			// Asked again on the next "/": the reply to a request from before the drop is lost.
 			dropPendingCommands();

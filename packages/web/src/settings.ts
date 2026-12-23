@@ -35,6 +35,10 @@ const urlShowsSettings = () => new URL(location.href).searchParams.get("view") =
 /** The controls backed by the server's settings store: hidden until it sends { type: "settings" }, since a server
  *  started with an updater but no settings store still shows the Updates section. */
 const settingsOnly: HTMLElement[] = [];
+/** The "Attachments" section, also hidden while the host overrides the upload limit, since the setting then has no effect. */
+let attachmentsNode: HTMLElement | undefined;
+let settingsReceived = false;
+let uploadLimitOverridden = false;
 
 export interface SettingsHooks {
 	/** The page opened (or was asked to while open): e.g. close the sessions drawer. */
@@ -78,7 +82,7 @@ export function initSettings(opts: SettingsHooks) {
 	checkUpdates.classList.add(s.spaced!);
 	settingsOnly.push(updates.appendChild(checkUpdates));
 	inner.append(updates);
-	settingsOnly.push(inner.appendChild(sessionsSection()), inner.appendChild(attachmentsSection()), inner.appendChild(phoneSection()), statusLine, noticeLine);
+	settingsOnly.push(inner.appendChild(sessionsSection()), (attachmentsNode = inner.appendChild(attachmentsSection())), inner.appendChild(phoneSection()), statusLine, noticeLine);
 	for (const node of settingsOnly) node.hidden = true;
 	// On the document, not the page: a click on text (or, in Safari, on a button) leaves focus on the body.
 	document.addEventListener("keydown", (e) => {
@@ -367,9 +371,17 @@ export function enableSettings() {
 	button.disabled = false;
 }
 
+/** Whether the host sets the upload limit (the server's uploadLimit message). */
+export function setUploadLimitOverridden(overridden: boolean) {
+	uploadLimitOverridden = overridden;
+	if (attachmentsNode) attachmentsNode.hidden = overridden || !settingsReceived;
+}
+
 export function renderSettings(m: SettingsMessage) {
 	enableSettings();
 	for (const node of settingsOnly) node.hidden = false;
+	settingsReceived = true;
+	if (attachmentsNode) attachmentsNode.hidden = uploadLimitOverridden;
 	const { settings, status } = m;
 	for (const o of [...OPTIONS, CHECK_UPDATES]) boxes[o.key].checked = settings[o.key] as boolean;
 	for (const [key, input] of [["ntfyUrl", ntfyUrl], ["ntfyToken", ntfyToken]] as const) {
