@@ -28,6 +28,15 @@ class FakeSocket {
 	}
 }
 
+/** A message whose serialization throws `error`, as JSON.stringify does past the longest string. */
+const failing = (error: Error) =>
+	({
+		type: "listModels",
+		toJSON() {
+			throw error;
+		},
+	}) as const;
+
 const handlers = { message: () => {}, open: () => {}, close: () => {}, switched: () => events.push("switched") };
 const events: string[] = [];
 
@@ -72,6 +81,20 @@ describe("connection", () => {
 		expect(status).toEqual(["open", "online", "close", "offline"]);
 		expect(isOnline()).toBe(false);
 		offStatus();
+		offNotice();
+	});
+
+	test("a message too long to serialize is refused with a notice; other errors are thrown", () => {
+		configureConnection({ host: "h", secure: false, token: "t", createSocket: (url) => new FakeSocket(url) as unknown as WebSocket });
+		const notices: string[] = [];
+		const offNotice = onNotice((t) => notices.push(t));
+		connect(handlers);
+		const sock = FakeSocket.all.at(-1)!;
+		sock.open();
+		expect(send(failing(new RangeError("Invalid string length")))).toBe(false);
+		expect(notices).toEqual(["The message is too large to send; attach fewer or smaller files."]);
+		expect(() => send(failing(new TypeError("cycle")))).toThrow("cycle");
+		expect(sock.sent).toEqual([]);
 		offNotice();
 	});
 

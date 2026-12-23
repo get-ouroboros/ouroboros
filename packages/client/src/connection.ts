@@ -101,13 +101,22 @@ export const isOnline = () => ws?.readyState === OPEN;
 /** Bytes queued on the socket and not yet sent (0 without a socket): a big message drains from here after `send`. */
 export const bufferedAmount = () => ws?.bufferedAmount ?? 0;
 
-/** Send a message to the server; false (after emitting the notice "Not connected.") when not connected. */
+/** Send a message to the server; false, after emitting a notice, when not connected or the message is too large to send. */
 export function send(msg: ClientMessage): boolean {
 	if (!isOnline()) {
 		emit(noticeListeners, "Not connected.");
 		return false;
 	}
-	ws!.send(JSON.stringify(msg));
+	let data: string;
+	try {
+		data = JSON.stringify(msg);
+	} catch (e) {
+		// Past the longest string the engine can build (large attachments).
+		if (!(e instanceof RangeError)) throw e;
+		emit(noticeListeners, "The message is too large to send; attach fewer or smaller files.");
+		return false;
+	}
+	ws!.send(data);
 	return true;
 }
 
