@@ -31,6 +31,9 @@ export type ServerMessage =
 	| { type: "replay"; events: SessionEvent[]; sessionId: string; btw?: BtwEvent[] }
 	| { type: "version"; version: string; boot?: string }
 	| { type: "links"; links: HostLink[] }
+	/** The host's own per-file limit for non-image attachments (`maxFileBytes` in startServer), sent on connect; it wins over
+	 *  the `maxUploadMB` setting. "unlimited" stands for Infinity, which JSON can't carry. Not sent without the option. */
+	| { type: "uploadLimit"; maxFileBytes: number | "unlimited" }
 	| { type: "models"; models: Partial<Record<BackendKind, ModelInfo[]>> }
 	| { type: "commands"; role: Role; commands: AgentCommand[] }
 	| { type: "rejected"; message: string; id?: string }

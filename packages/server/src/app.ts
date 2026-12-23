@@ -7,8 +7,8 @@
 // its headers, and the WebSocket upgrade. It hands the app a client (see AppClient) per opened socket and calls
 //
 //   connect(client)          once the socket is open and the user is identified: sends the initial messages
-//                            (replay, state, sessions, version, links, restartable, settings, feedback, remote, update),
-//                            lets the extensions and `onConnect` act, and subscribes the client to its topics;
+//                            (replay, state, sessions, version, links, restartable, uploadLimit, settings, feedback,
+//                            remote, update), lets the extensions and `onConnect` act, and subscribes the client to its topics;
 //   message(client, raw)     for every message the client sends: parses it, checks its `id`, applies the hosted refusals
 //                            and `authorizeMessage`, and dispatches it (see handle.ts);
 //   disconnect(client)       when the socket closed.
@@ -80,6 +80,7 @@ export interface AppOptions<H extends AppExtensionHandlers = AppExtensionHandler
 	hosted?: boolean;
 	authorizeMessage?: (msg: { type: string; [key: string]: unknown }, ctx: { principal?: Principal; sessionId: string }) => unknown | Promise<unknown>;
 	links?: (principal: Principal | undefined) => HostLink[] | Promise<HostLink[]>;
+	maxFileBytes?: (principal: Principal | undefined) => number;
 	/** The extension factories, each called once, now. */
 	extensions?: ((host: ExtensionHost) => H)[];
 	/** Called with each extension's handlers right after they were accepted (a `hosted` app drops host-wide ones first), to
@@ -130,7 +131,7 @@ export interface App {
 /** Builds the application layer; see the module comment. Throws on an invalid `remote` hostname, without `sessions` or
  *  `session`, or when `registerExtension` throws. */
 export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>(options: AppOptions<H>): App {
-	const { sessions: given, session: single, version, authenticated = false, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings: givenSettings, wakeLock: givenWakeLock, feedback, appName: givenAppName, notification = eventNotification, onMessage, updater: givenUpdater, onConnect, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, hosted = false, authorizeMessage, links, extensions = [], registerExtension, token, port } = options;
+	const { sessions: given, session: single, version, authenticated = false, onFirstSession, settingsFor: givenSettingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings: givenSettings, wakeLock: givenWakeLock, feedback, appName: givenAppName, notification = eventNotification, onMessage, updater: givenUpdater, onConnect, remote: givenRemote, remoteControl: givenRemoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart: givenOnRestart, canRestart: givenCanRestart, hosted = false, authorizeMessage, links, maxFileBytes, extensions = [], registerExtension, token, port } = options;
 	// A hosted server has no host-wide controls: whatever the embedder passed for them is ignored (see HOST_WIDE_TYPES).
 	const settingsFor = hosted ? undefined : givenSettingsFor;
 	const settings = hosted ? undefined : givenSettings;
@@ -383,6 +384,17 @@ export function createApp<H extends AppExtensionHandlers = AppExtensionHandlers>
 			}
 		}
 		if (onRestart) client.send(restarter.restartableMsg());
+		if (maxFileBytes) {
+			// Not a host-wide control, so `hosted` keeps it. Before the settings message, whose limit it overrides.
+			try {
+				const n: unknown = maxFileBytes(principal);
+				// JSON can't carry Infinity.
+				if (typeof n === "number" && n >= 0) send({ type: "uploadLimit", maxFileBytes: n === Infinity ? "unlimited" : n });
+				else console.warn("maxFileBytes returned an invalid limit:", n);
+			} catch (e) {
+				console.error("maxFileBytes failed:", e);
+			}
+		}
 		const sm = settingsMsg(settingsOf(principal));
 		if (sm) client.send(sm);
 		if (feedbackShown) {

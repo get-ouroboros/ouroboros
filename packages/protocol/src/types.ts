@@ -71,6 +71,10 @@ export const MAX_UPLOAD_MB = 100;
 /** The default per-file limit (DEFAULT_UPLOAD_MB), in bytes. */
 export const MAX_FILE_BYTES = DEFAULT_UPLOAD_MB * 1024 * 1024;
 export const MAX_FILES = 10;
+/** The most all attachments of one message (images included) may add up to, decoded, when the host overrides the per-file
+ *  limit (`maxFileBytes` in startServer), "no limit" included. A message is one JSON string with the files as base64, and
+ *  Chrome's longest string is 2^29 - 24 characters (about 384 MB of file; reading a larger one yields an empty string). */
+export const MAX_ATTACHMENTS_BYTES = 380 * 1024 * 1024;
 
 /** A byte count as "512 B", "3.4 KB" or "1.2 MB". */
 export const formatBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);

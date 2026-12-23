@@ -9,7 +9,7 @@ import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
 import type { NotificationText } from "@get-ouroboros/ouroboros-protocol/notification";
-import { type HostLink, IMAGE_TYPES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_UPLOAD_MB } from "@get-ouroboros/ouroboros-protocol/types";
+import { type HostLink, IMAGE_TYPES, MAX_ATTACHMENTS_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_UPLOAD_MB } from "@get-ouroboros/ouroboros-protocol/types";
 import { webFileBody } from "./webcompress.ts";
 import { createApp, type App } from "./app.ts";
 import type { AppClient, MessageContext } from "./client.ts";
@@ -22,6 +22,12 @@ export type { ExtensionClient, ExtensionHost, MessageContext };
 /** Largest WebSocket message: a full set of base64 images and files plus text. Fixed at startup, so files are counted at
  *  the largest allowed `maxUploadMB`; the actual (smaller) limit is enforced per message in core. */
 export const MAX_MESSAGE_BYTES = Math.ceil(((MAX_IMAGES * MAX_IMAGE_BYTES + MAX_FILES * MAX_UPLOAD_MB * 1024 * 1024) * 4) / 3) + 1024 * 1024;
+
+/** The largest WebSocket message with `maxFileBytes`: the attachments as base64, plus 16 MiB for text (Chrome's string
+ *  has at most about 5.4M characters left beside them, up to 3 UTF-8 bytes each). The page refuses a message whose
+ *  attachments total over MAX_ATTACHMENTS_BYTES, so it never reaches this; it bounds what one client can make the server
+ *  buffer, and is lower than the default cap. */
+export const MAX_OVERRIDE_MESSAGE_BYTES = Math.ceil((MAX_ATTACHMENTS_BYTES * 4) / 3) + 16 * 1024 * 1024;
 
 /** "/" or a hashed Vite asset; anything else (including path traversal) is not served. */
 const ROOT_FILES = new Set(["/sw.js", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"]);
@@ -143,6 +149,16 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  or `/\\`, no whitespace or control characters); `method: "post"` makes it a form POST, anything else is a plain
 	 *  link. Invalid entries are dropped. A throw or rejection is logged and nothing is sent. */
 	links?: (principal: Principal | undefined) => HostLink[] | Promise<HostLink[]>;
+	/** Overrides the largest non-image file a chat message may carry, in bytes; `Infinity` means no limit. Called once for
+	 *  every connecting client with what `authenticate` returned (undefined without it); a change applies from the next
+	 *  connect. The result goes to that client only, as an `uploadLimit` message, and wins over the `maxUploadMB` setting.
+	 *  It works with `hosted` too. The server only tells the page: sessions enforce the limit, so give them the same
+	 *  function (`maxFileBytes` in SessionOptions, e.g. `maxFileBytes: () => limit(owner)` in a SessionManager's builder).
+	 *  The attachments of one message can total at most MAX_ATTACHMENTS_BYTES even with no limit, and the WebSocket's
+	 *  message cap becomes MAX_OVERRIDE_MESSAGE_BYTES. Images keep MAX_IMAGE_BYTES. A throw, or a result that is not a
+	 *  number of 0 or more, is logged and nothing is sent, so the page keeps its setting or default. Without the option
+	 *  none is sent. */
+	maxFileBytes?: (principal: Principal | undefined) => number;
 	/** Extensions to add to the server (e.g. the terminal): each is called once, now, and handles the client messages the
 	 *  server doesn't know. */
 	extensions?: ServerExtension[];
@@ -253,7 +269,7 @@ function readIndex(path: string): string | undefined {
 /** A content-hashed Vite asset (`assets/name-<hash>.ext`, hash of 8+ base64url characters). */
 const HASHED_ASSET = /^assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/;
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions, session, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, feedbackVisible, settings, wakeLock, feedback, webDir, appName: givenAppName, notification, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions, session, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, feedbackVisible, settings, wakeLock, feedback, webDir, appName: givenAppName, notification, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, version, extensions = [], contentSecurityPolicy, pageHeaders, hosted = false, authorizeMessage, links, maxFileBytes }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -283,7 +299,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	// The app first: options and extensions are checked before the port is bound, so a refusal leaves nothing listening.
 	// It reads the port only once a client or the remote control needs it.
 	const app: App = createApp<ExtensionHandlers>({
-		sessions, session, version, authenticated: authenticate !== undefined, onFirstSession, settingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings, wakeLock, feedback, appName, notification, onMessage, updater, onConnect, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, hosted, authorizeMessage, links, extensions, token,
+		sessions, session, version, authenticated: authenticate !== undefined, onFirstSession, settingsFor, feedbackFor, feedbackVisible, onFirstConnect, settings, wakeLock, feedback, appName, notification, onMessage, updater, onConnect, remote, remoteControl, onEnableRemote, onDisableRemote, onRestart, canRestart, hosted, authorizeMessage, links, maxFileBytes, extensions, token,
 		port: () => server.port!,
 		registerExtension(h) {
 			if (h.name !== undefined && !/^[a-z0-9][a-z0-9-]*$/i.test(h.name)) throw new Error(`Invalid extension name "${h.name}": expected one path segment (letters, digits, "-").`);
@@ -451,7 +467,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			},
 			websocket: {
 				data: {} as WsData,
-				maxPayloadLength: MAX_MESSAGE_BYTES,
+				maxPayloadLength: maxFileBytes ? MAX_OVERRIDE_MESSAGE_BYTES : MAX_MESSAGE_BYTES,
 				open(ws) {
 					const client = clientOf(ws);
 					ws.data.client = client;

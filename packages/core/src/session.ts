@@ -171,7 +171,9 @@ export interface SessionFork {
 
 export interface SessionOptions {
 	create: BackendFactory;
-	/** The largest non-image file, in bytes, read on each message so a changed setting applies at once. Default MAX_FILE_BYTES. */
+	/** The largest non-image file, in bytes, read on each message so a changed setting applies at once; Infinity means no
+	 *  limit. This is what enforces it. A host that passes `maxFileBytes` to startServer must pass the same limit here
+	 *  (in a multi-user host, the SessionManager builder's `owner` is the principal). Default MAX_FILE_BYTES. */
 	maxFileBytes?: () => number;
 	parseSpec: (spec: string) => { kind: BackendKind; model: string };
 	cwd: string;

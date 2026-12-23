@@ -50,7 +50,8 @@ test("parseFiles checks count, encoding, size and references", () => {
 	expect(() => parseFiles([{ name: "a", data: "not base64!" }], cwd)).toThrow(/not valid base64/);
 	const big = "A".repeat(Math.ceil(((MAX_FILE_BYTES + 3) * 4) / 3 / 4) * 4);
 	expect(() => parseFiles([{ name: "big.bin", data: big }], cwd)).toThrow(/big\.bin is 10\.0 MB; the limit is 10 MB/);
-	// A limit that is not a whole number of MB reads as such.
+	// Infinity is no limit; a limit that is not a whole number of MB reads as such.
+	expect(parseFiles([{ name: "ok.bin", data: Buffer.alloc(11 * 1024 * 1024).toString("base64") }], cwd, Infinity)).toHaveLength(1);
 	expect(() => parseFiles([{ name: "two.bin", data: Buffer.alloc(2048).toString("base64") }], cwd, 1536)).toThrow("two.bin is 2.0 KB; the limit is 1.5 KB.");
 	// Only files an earlier message saved can be referenced.
 	expect(() => parseFiles([{ name: "two.bin", data: Buffer.alloc(2 * 1024 * 1024 + 1).toString("base64") }], cwd, 2 * 1024 * 1024)).toThrow(/two\.bin is 2\.0 MB; the limit is 2 MB/);
