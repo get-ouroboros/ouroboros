@@ -2,14 +2,14 @@
 
 import { resolve as resolvePath } from "node:path";
 import { wakeupPrompt } from "./wakeup.ts";
-import { runLoop, type LoopResume } from "./loop.ts";
+import { runLoop, type LoopResume, type LoopSummary } from "./loop.ts";
 import { parseFiles, saveFiles, withFileNote } from "./files.ts";
 import { parseImages } from "./images.ts";
 import { PullRequestTracker } from "./pull-requests.ts";
 import type { Usage } from "@get-ouroboros/ouroboros-protocol/usage";
 import { permissionDetail } from "@get-ouroboros/ouroboros-protocol/notification";
 import type { BtwEvent, RoleState, SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol/events";
-import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, type FixedRole, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PeerSender, type PermissionRequest, type PullRequestStatus, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionPullRequest, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
+import { type AgentCommand, type AgentEvent, type Backend, type BackendKind, type BackendOptions, DEFAULTS, type Effort, EFFORTS, FINISHES, type FileRef, type Finish, type FixedRole, isValidRounds, normalizeSessionTitle, type ImageAttachment, type ImplementerSettings, isValidImplementerModel, isValidPasses, type ModelInfo, OTHER_OPTION, type OutstandingQuestion, type PeerSender, type PermissionRequest, type PullRequestStatus, type Question, type QuestionAnswer, type Role, type RoleInfo, type SessionFeatures, type SessionPullRequest, type SessionSummary, type SessionWaiting, type SteerTarget, type TurnResult, type Wakeup, turnOk, imageMimeType, inputPath, isReadTool } from "@get-ouroboros/ouroboros-protocol/types";
 
 export type { BtwEvent, RoleState, SessionEvent, SessionState };
 
@@ -79,6 +79,13 @@ export function tagPrompt(push: boolean, name?: string): string {
 }
 
 const RESEARCH_LOOP_ERROR = "Research mode is on: send /research to turn it off before running the loop.";
+
+/** Where a repeated loop (`/loop-review`) stands: the pass it is on, and the most it runs. */
+type Pass = { pass: number; of: number };
+
+/** Follows the task in the build prompt of a repeated loop's later passes. */
+const passNote = ({ pass, of }: Pass) =>
+	`(This is pass ${pass} of ${of} of the same task. The earlier passes' work is already delivered: look at the current code afresh and carry the task further rather than reporting it done from memory. If nothing is left to do, change nothing and say so.)`;
 
 /** A role's scheduled wakeup: waiting on its timer, or due (its time came while the role was busy; it fires once the
  *  role is idle). */
@@ -310,7 +317,7 @@ export class Session {
 	private earlyReview?: () => boolean;
 	/** The running loop's instructions for the reviewer (a /review prompt, also added while it runs). */
 	private loopFocus?: string;
-	/** The running loop is on its delivery turn. */
+	/** The running loop (its current pass, when repeated) is on its delivery turn. */
 	private loopFinishing = false;
 	/** The simplifier's conversation was cleared since its last loop review: its next review is a first-round one. */
 	private reviewerCleared = false;
@@ -349,8 +356,9 @@ export class Session {
 	private msgSeq = 0;
 	/** Set by sendNow: the interrupted chat turn is followed by one carrying the queued steers. */
 	private sendNowPending: Record<string, boolean> = {};
-	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes. */
-	private interrupted?: { task?: string; reviewFocus?: string; resume: LoopResume };
+	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes.
+	 *  passes: the pass of a repeated loop it was stopped in. */
+	private interrupted?: { task?: string; reviewFocus?: string; resume: LoopResume; passes?: Pass };
 	/** Roles whose last chat turn was stopped, failed or cut off by a restart, for continueTurn. Cleared when their conversation changes. */
 	private continuable: Partial<Record<Role, boolean>> = {};
 	private historyLimit: number;
@@ -1062,11 +1070,12 @@ export class Session {
 
 	/** Shows the user's chat message. It can be edited later when the role's backend can rewind: note where the
 	 *  conversation stood before it. loop: the message started a loop, so editing it reruns the loop; it also notes
-	 *  where the simplifier's conversation stood, so the edit can take back the simplifier's part in the loop. */
-	private emitChat(role: Role, text: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined, loop?: true, hidden?: boolean) {
+	 *  where the simplifier's conversation stood, so the edit can take back the simplifier's part in the loop.
+	 *  loop.passes: of a repeated loop, which the rerun repeats too. */
+	private emitChat(role: Role, text: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined, loop?: { passes?: number }, hidden?: boolean) {
 		const checkpoint = this.backends[role]!.checkpoint?.();
 		const sc = loop && checkpoint !== undefined && role !== SIMPLIFIER ? this.backends[SIMPLIFIER]?.checkpoint?.() : undefined;
-		const editable = checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint, ...(loop && { loop }), ...(sc !== undefined && { checkpoints: { [SIMPLIFIER]: sc } }) };
+		const editable = checkpoint !== undefined && { mid: `m${++this.msgSeq}`, checkpoint, ...(loop && { loop: true as const, ...(loop.passes !== undefined && { passes: loop.passes }) }), ...(sc !== undefined && { checkpoints: { [SIMPLIFIER]: sc } }) };
 		this.emit({ type: "user", role, text, source: "chat", ...(hidden && { hidden: true as const }), ...(images && { images }), ...(files && { files }), ...editable });
 	}
 
@@ -1284,7 +1293,7 @@ export class Session {
 		for (const [r, why] of failed) this.emit({ type: "info", role: r, text: `The ${r}'s part in the edited loop stays: ${why}` });
 		if (rerun) {
 			if (with_?.spec !== undefined || with_?.effort !== undefined) await this.switchTo(role, with_);
-			return this.beginLoop(text.trim(), images, keepFiles);
+			return this.beginLoop(text.trim(), images, keepFiles, old.passes);
 		}
 		await this.chat(role, text, images, { ...with_, ...(old.hidden && { hidden: true }) }, keepFiles);
 	}
@@ -1582,8 +1591,19 @@ export class Session {
 		this.showReviewFocus(reviewFocus);
 	}
 
-	/** Start the loop with a task; without one (no text, images or files), review rounds on existing work. */
-	async startLoop(task?: string, rawImages?: unknown, rawFiles?: unknown): Promise<void> {
+	/** Start the loop with a task; without one (no text, images or files), review rounds on existing work.
+	 *  passes (`/loop-review`): run the whole loop, delivery included, up to that many times with the task, ending early
+	 *  after a pass whose first review finds nothing. It needs a task and the loop: nothing falls back to a plain
+	 *  message or a bare review. */
+	async startLoop(task?: string, rawImages?: unknown, rawFiles?: unknown, passes?: number): Promise<void> {
+		if (passes !== undefined) {
+			if (!isValidPasses(passes)) throw new Error("Passes must be a whole number from 1 to 20.");
+			if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
+			this.assertLoop();
+			// These act once and are no task: repeated, one would wipe the conversation or tag instead of running a loop.
+			const command = /^\/(?:clear|clear-all|ca|tag)(?=\s|$)/.exec(task?.trim() ?? "")?.[0];
+			if (command) throw new Error(`${command} can't be repeated; send it on its own.`);
+		}
 		// Research mode: a task is a plain question to the primary; there is no loop to run.
 		if (this.research) {
 			if (!task?.trim() && rawImages === undefined && rawFiles === undefined) throw new Error(RESEARCH_LOOP_ERROR);
@@ -1600,7 +1620,10 @@ export class Session {
 		const reset = this.resetIfCommand(this.primary, task, !!(images || pending));
 		if (reset) return reset;
 		const typed = task?.trim() ?? "";
-		if (!typed && !images && !pending) return this.startReview();
+		if (!typed && !images && !pending) {
+			if (passes !== undefined) throw new Error("A repeated loop needs a task.");
+			return this.startReview();
+		}
 		if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		if (images) {
 			await this.checkImages(this.primary, images);
@@ -1611,27 +1634,28 @@ export class Session {
 			files = await saveFiles(pending, this.o.cwd);
 			if (this.busy) throw new Error("Wait for the running turn to finish, or stop it.");
 		}
-		await this.beginLoop(typed, images, files);
+		await this.beginLoop(typed, images, files, passes);
 	}
 
 	/** The part of startLoop after the attachments are checked and saved: show the task message (editable, with the
 	 *  primary's checkpoint, and marked as having started a loop), request a title, run the loop. */
-	private async beginLoop(typed: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined): Promise<void> {
+	private async beginLoop(typed: string, images: ImageAttachment[] | undefined, files: FileRef[] | undefined, passes?: number): Promise<void> {
 		const task = loopTask(typed, images, files)!;
 		this.lastTask = task;
 		// Nothing may send on the primary between this checkpoint and the loop's build send.
-		this.emitChat(this.primary, typed, images, files, true);
+		this.emitChat(this.primary, typed, images, files, { passes });
 		this.requestTitle(typed, images, files);
-		await this.runLoop({ task, images });
+		await this.runLoop({ task, images, ...(passes !== undefined && { passes: { pass: 1, of: passes } }) });
 	}
 
-	/** Continue the last stopped loop: re-run the interrupted step (with a note saying so), then the remaining ones. */
+	/** Continue the last stopped loop: re-run the interrupted step (with a note saying so), then the remaining ones
+	 *  (and, of a repeated loop, the remaining passes). */
 	async continueLoop(): Promise<void> {
 		this.assertLoopReady();
 		const it = this.interrupted;
 		if (!it) throw new Error("There is no stopped loop to continue.");
 		this.emit({ type: "info", role: this.primary, text: "Continuing the stopped loop." });
-		await this.runLoop({ task: it.task, reviewFocus: it.reviewFocus, resume: it.resume });
+		await this.runLoop({ task: it.task, reviewFocus: it.reviewFocus, resume: it.resume, passes: it.passes });
 	}
 
 	/** Run the delivery stage now (/ship): the builder turn a finished loop ends with, as a plain chat turn, without
@@ -1659,10 +1683,11 @@ export class Session {
 		await this.chatTurn(role, CONTINUE_TURN_NOTE);
 	}
 
-	private async runLoop(o: { task?: string; reviewFocus?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume }): Promise<void> {
+	/** Runs the loop: one pass (see runPass), or, for a repeated loop, pass after pass from passes.pass, for as long as
+	 *  each is delivered and its first review had something to say. Its passes are one loop to the session: busy until
+	 *  the last ends, one loop-end, and only then the queued questions and /after messages. */
+	private async runLoop(o: { task?: string; reviewFocus?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume; passes?: Pass }): Promise<void> {
 		this.assertLoop();
-		// The loop module names its roles builder and simplifier; the builder is the primary role here.
-		const pane = (r: Role) => (r === "builder" ? this.primary : r);
 		const ctl = (this.loopCtl = new AbortController());
 		// The loop or its delivery turn was stopped or failed: queued /after messages wait (and a queued /tag is dropped)
 		// while Continue loop or /continue is offered.
@@ -1670,50 +1695,41 @@ export class Session {
 		this.loopFocus = o.reviewFocus;
 		this.interrupted = undefined;
 		this.emitState();
+		// Totals of the passes run by this call.
+		let passes = 0;
+		let rounds = 0;
+		let costUsd: number | undefined;
+		const end = (stopped: string) => this.emit({ type: "loop-end", rounds, stopped, costUsd, ...(o.passes && { passes }) });
 		try {
-			const summary = await runLoop({
-				task: o.task,
-				reviewFocus: () => this.loopFocus,
-				onEarlyReview: (start) => void (this.earlyReview = start),
-				skipBuild: o.skipBuild,
-				resume: o.resume,
-				builderMessage: this.lastBuilderText,
-				rounds: () => this.rounds,
-				builder: this.withSteers(this.primary, o.images),
-				simplifier: this.withSteers(SIMPLIFIER),
-				signal: ctl.signal,
-				nextBuilderTurn: (signal) => this.builderWakeup(signal),
-				handedOver: () => this.handingOver,
-				onEvent: (role, e) => this.onAgentEvent(pane(role), e),
-				onPhase: (text, role) => this.emit({ type: "phase", text, ...(role && { role: pane(role) }) }),
-				reviewerCleared: () => {
-					const c = this.reviewerCleared;
-					this.reviewerCleared = false;
-					return c;
-				},
-				onTurnStart: async (role) => {
-					const r = pane(role);
-					await this.waitForRole(r, "Waiting for the builder's turn to end before it applies the review.");
-					// Stopped while waiting: no turn begins in the cleared pane.
-					if (ctl.signal.aborted) return;
-					this.beginTurn(r, true);
-				},
-				onTurnEnd: (role, result) => this.endTurn(pane(role), result),
-			});
-			const { resume, ...rest } = summary;
-			if (resume) this.interrupted = { task: o.task, reviewFocus: this.loopFocus, resume };
-			interrupted = rest.stopped === "cancelled" || rest.stopped === "error";
-			if (rest.stopped === "no-suggestions" || rest.stopped === "max-rounds") {
-				this.loopFinishing = true;
-				const stopReason = await this.finishTurn(ctl.signal, o.task);
-				interrupted = stopReason === "cancelled" || stopReason === "error";
+			const of = o.passes?.of ?? 1;
+			for (let pass = o.passes?.pass ?? 1; ; pass++) {
+				const series = o.passes && { pass, of };
+				if (series) this.emit({ type: "phase", text: `pass ${pass}/${of}` });
+				passes++;
+				const r = await this.runPass(ctl.signal, {
+					task: o.task,
+					skipBuild: o.skipBuild,
+					// Only the first pass run here picks up a stopped step or sends the images: they are in the conversation by then.
+					...(passes === 1 && { resume: o.resume, images: o.images }),
+					...(series && pass > 1 && { buildNote: passNote(series) }),
+				});
+				rounds += r.rounds;
+				if (r.costUsd !== undefined) costUsd = (costUsd ?? 0) + r.costUsd;
+				if (r.resume) this.interrupted = { task: o.task, reviewFocus: this.loopFocus, resume: r.resume, passes: series };
+				const last = r.delivery ?? r.stopped;
+				interrupted = last === "cancelled" || last === "error";
+				// A stop that landed after the delivery still goes on: the next pass then ends at once, leaving its build to continue.
+				const delivered = r.delivery !== undefined && turnOk(r.delivery);
+				if (pass < of && delivered && !r.clean) continue;
+				if (pass < of && delivered) this.emit({ type: "phase", text: `done: pass ${pass} of ${of} had no suggestions in its first review` });
+				end(r.stopped);
+				break;
 			}
-			this.emit({ type: "loop-end", ...rest });
 		} catch (e) {
 			// Only the loop's own turns: the builder's chat turn beside it ends itself.
 			for (const role of this.panes) if (this.loopTurn[role]) this.endTurn(role, { text: "", stopReason: "error" });
 			this.emit({ type: "error", message: errorText(e) });
-			this.emit({ type: "loop-end", rounds: 0, stopped: "error" });
+			end("error");
 			interrupted = true;
 		} finally {
 			this.loopCtl = undefined;
@@ -1724,6 +1740,52 @@ export class Session {
 		this.flushQuestions();
 		await Promise.all(this.panes.map((role) => this.flushAfter(role, ctl.signal.aborted || interrupted)));
 		this.afterBusy();
+	}
+
+	/** One pass of the loop: the build and review rounds, then, once they ran their course, the delivery turn.
+	 *  delivery: that turn's stop reason. clean: the first review found nothing (one the user cut short to hand over
+	 *  doesn't count). */
+	private async runPass(signal: AbortSignal, o: { task?: string; buildNote?: string; skipBuild?: boolean; images?: ImageAttachment[]; resume?: LoopResume }): Promise<LoopSummary & { delivery?: string; clean: boolean }> {
+		// The loop module names its roles builder and simplifier; the builder is the primary role here.
+		const pane = (r: Role) => (r === "builder" ? this.primary : r);
+		// An earlier pass's state: /review works again.
+		this.loopFinishing = false;
+		this.earlyReview = undefined;
+		const summary = await runLoop({
+			task: o.task,
+			buildNote: o.buildNote,
+			reviewFocus: () => this.loopFocus,
+			onEarlyReview: (start) => void (this.earlyReview = start),
+			skipBuild: o.skipBuild,
+			resume: o.resume,
+			builderMessage: this.lastBuilderText,
+			rounds: () => this.rounds,
+			builder: this.withSteers(this.primary, o.images),
+			simplifier: this.withSteers(SIMPLIFIER),
+			signal,
+			nextBuilderTurn: (stopped) => this.builderWakeup(stopped),
+			handedOver: () => this.handingOver,
+			onEvent: (role, e) => this.onAgentEvent(pane(role), e),
+			onPhase: (text, role) => this.emit({ type: "phase", text, ...(role && { role: pane(role) }) }),
+			reviewerCleared: () => {
+				const c = this.reviewerCleared;
+				this.reviewerCleared = false;
+				return c;
+			},
+			onTurnStart: async (role) => {
+				const r = pane(role);
+				await this.waitForRole(r, "Waiting for the builder's turn to end before it applies the review.");
+				// Stopped while waiting: no turn begins in the cleared pane.
+				if (signal.aborted) return;
+				this.beginTurn(r, true);
+			},
+			onTurnEnd: (role, result) => this.endTurn(pane(role), result),
+		});
+		// handingOver is still set after a last review the user handed over.
+		const clean = summary.stopped === "no-suggestions" && summary.rounds === 1 && !this.handingOver;
+		if (summary.stopped !== "no-suggestions" && summary.stopped !== "max-rounds") return { ...summary, clean };
+		this.loopFinishing = true;
+		return { ...summary, clean, delivery: await this.finishTurn(signal, o.task) };
 	}
 
 	/** Stop the loop's simplifier at once and hand what it wrote so far to the builder; the loop carries on. */

@@ -10,6 +10,8 @@ export { NO_SUGGESTIONS };
 export interface LoopOptions {
 	/** The task for the initial build turn; also shown to the simplifier as context. */
 	task?: string;
+	/** Follows the task in the build turn's prompt only, not in the reviewer's. After it, so a task that is an agent slash command still works. */
+	buildNote?: string;
 	/** The user's instructions for the reviewer; added to every review prompt. A function is read before each review, so a running loop picks up added instructions. */
 	reviewFocus?: string | (() => string | undefined);
 	/** Skip the build turn and review the work the builder has already done. */
@@ -238,7 +240,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 		if (o.signal?.aborted) return finish(0, "cancelled", "cancelled", start);
 		if (start.phase === "build") {
 			o.onPhase("build", "builder");
-			const step = await builderStep(o.task!, 1, "(The builder is still working and has not written its summary yet.)");
+			const step = await builderStep(o.buildNote ? `${o.task!}\n\n${o.buildNote}` : o.task!, 1, "(The builder is still working and has not written its summary yet.)");
 			if (step.kind === "halted") return finish(0, step.reason, failed(step.reason, "builder"), start);
 			// Stopped meanwhile: the build is done, so resume at the first review.
 			if (step.kind === "aborted") return finish(1, "cancelled", "cancelled", { phase: "review", round: 1 });

@@ -1150,3 +1150,23 @@ test("a refused extension fails startServer before the port is bound", async () 
 	expect(again.port).toBe(port);
 	await again.stop(true);
 });
+
+test("a loop message passes its passes on, and bad ones are refused", async () => {
+	const { sock, msgs, waitFor } = await connect();
+	await waitFor((m) => m.type === "state");
+	const refused = async (message: object, error: RegExp) => {
+		const before = msgs.length;
+		sock.send(JSON.stringify({ type: "loop", ...message }));
+		const found = () => msgs.slice(before).find((m) => m.type === "rejected" && error.test(m.message));
+		for (let i = 0; i < 100 && !found(); i++) await Bun.sleep(10);
+		expect(found()).toBeDefined();
+	};
+	for (const passes of [0, 21, 1.5, "3", null]) await refused({ task: "t", passes }, /Passes must be/);
+	await refused({ passes: 2 }, /needs a task/);
+	await refused({ review: "focus", passes: 2 }, /needs a task/);
+	sock.send(JSON.stringify({ type: "loop", task: "repeat me", passes: 2 }));
+	// The shared session's fakes can't rewind, so its user event carries no passes: the loop-end shows them.
+	expect(await waitFor((m) => m.type === "loop-end" && m.passes !== undefined)).toMatchObject({ passes: 2 });
+	for (let i = 0; i < 100 && session.snapshot().busy; i++) await Bun.sleep(10);
+	sock.close();
+});
