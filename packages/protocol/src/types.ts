@@ -555,6 +555,11 @@ export const normalizeSessionTitle = (raw: string) => raw.replace(/\s+/g, " ").t
 
 export const isValidRounds = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 20;
 
+/** How many passes `/loop-review <prompt>` runs when it names no number. */
+export const DEFAULT_PASSES = 3;
+/** Whether n is a number of passes a repeated loop can run (`/loop-review <n> <prompt>`). */
+export const isValidPasses = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 20;
+
 /** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
  *  client: { type: "replay", events: SessionEvent[], sessionId, btw?: BtwEvent[] } (btw: the open side chats' events) and { type: "state" } of that session on connect, then every
  *  SessionEvent of it live; { type: "feedback", entries, path } to every client on connect and whenever an agent
@@ -599,11 +604,13 @@ export type ClientMessage = { id?: string } & (
 	| { type: "cancelSteer"; role: Role; id: string }
 	/** Cancel the role's pending wakeup (RoleState.wakeup), if any. */
 	| { type: "cancelWakeup"; role: Role }
-	/** Start the loop with a task (build, then review rounds), or without one: review rounds on existing work. */
-	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[]; review?: never }
+	/** Start the loop with a task (build, then review rounds), or without one: review rounds on existing work.
+	 *  passes (with a task only; `/loop-review`): run the whole loop, delivery included, up to that many times with the
+	 *  same task, ending early after a pass whose first review finds nothing. Absent runs it once. */
+	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[]; passes?: number; review?: never }
 	/** Review rounds on existing work (`/review <prompt>`) with the user's instructions for the reviewer (the
 	 *  simplifier), e.g. "focus on the auth module". */
-	| { type: "loop"; review: string; task?: never; images?: never; files?: never }
+	| { type: "loop"; review: string; task?: never; images?: never; files?: never; passes?: never }
 	| { type: "stop" }
 	/** Stop the loop's simplifier now and pass its review so far on to the builder. */
 	| { type: "handOver" }
