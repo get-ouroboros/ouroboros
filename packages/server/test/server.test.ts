@@ -1163,10 +1163,17 @@ test("a loop message passes its passes on, and bad ones are refused", async () =
 	};
 	for (const passes of [0, 21, 1.5, "3", null]) await refused({ task: "t", passes }, /Passes must be/);
 	await refused({ passes: 2 }, /needs a task/);
-	await refused({ review: "focus", passes: 2 }, /needs a task/);
+	for (const passes of [0, 21, 1.5, "3", null]) await refused({ review: "focus", passes }, /Passes must be/);
+	sock.send(JSON.stringify({ type: "loop", review: "review me", passes: 2 }));
+	expect(await waitFor((m) => m.type === "loop-end" && m.passes !== undefined)).toBeTruthy();
+	for (let i = 0; i < 100 && session.snapshot().busy; i++) await Bun.sleep(10);
+	const seen = msgs.length;
 	sock.send(JSON.stringify({ type: "loop", task: "repeat me", passes: 2 }));
 	// The shared session's fakes can't rewind, so its user event carries no passes: the loop-end shows them.
-	expect(await waitFor((m) => m.type === "loop-end" && m.passes !== undefined)).toMatchObject({ passes: 2 });
+	// waitFor would find the review's loop-end again, so look only past it.
+	const taskEnd = () => msgs.slice(seen).find((m) => m.type === "loop-end");
+	for (let i = 0; i < 100 && !taskEnd(); i++) await Bun.sleep(10);
+	expect(taskEnd()).toMatchObject({ passes: 2 });
 	for (let i = 0; i < 100 && session.snapshot().busy; i++) await Bun.sleep(10);
 	sock.close();
 });

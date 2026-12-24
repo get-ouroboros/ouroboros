@@ -140,9 +140,7 @@ export async function handle(ctx: HandleContext, client: AppClient, state: Clien
 			return session.cancelWakeup(m.role);
 		case "loop":
 			if (typeof m.review !== "string") return session.startLoop(m.task, m.images, m.files, m.passes);
-			// Passes repeat a task's loop; a review has none.
-			if (m.passes !== undefined) throw new Error("A repeated loop needs a task.");
-			return session.startReview(m.review);
+			return session.startReview(m.review, m.passes);
 		case "stop":
 			return session.stop();
 		case "handOver":

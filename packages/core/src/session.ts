@@ -80,7 +80,9 @@ export function tagPrompt(push: boolean, name?: string): string {
 
 const RESEARCH_LOOP_ERROR = "Research mode is on: send /research to turn it off before running the loop.";
 
-/** Where a repeated loop (`/loop-review`) stands: the pass it is on, and the most it runs. report: the previous
+const PASSES_ERROR = "Passes must be a whole number from 1 to 20.";
+
+/** Where a repeated loop (`/super-loop`, or `/loop-review` for a review without a build) stands: the pass it is on, and the most it runs. report: the previous
  *  pass's delivery reply. */
 type Pass = { pass: number; of: number; report?: string };
 
@@ -89,6 +91,10 @@ type Pass = { pass: number; of: number; report?: string };
 const passNote = ({ pass, of, report }: Pass) =>
 	`(This is pass ${pass} of ${of} of the same task. Earlier passes, in conversations you can't see, already delivered their work: look at the current code (and the recent history) and carry the task further. If nothing is left to do, change nothing and say so.)` +
 	(report ? `\n\nThe previous pass's delivery report follows. A pull request named in it counts as one you opened earlier in this conversation.\n<previous_delivery_report>\n${report.trim()}\n</previous_delivery_report>` : "");
+
+/** For the reviewer of a repeated review's later passes: the work is committed by then, so the diff alone may show nothing. */
+const reviewPassNote = ({ pass, of }: Pass) =>
+	`(This is pass ${pass} of ${of} of reviewing the same work. Earlier passes, in conversations you can't see, already applied and delivered their findings, so the diff may be empty: find the work's commits in the recent history and review all of that work as it is now, not only the last delivery.)`;
 
 /** The images of a loop's task. sent: the builder's current conversation has them. */
 type TaskImages = { list: ImageAttachment[]; sent: boolean };
@@ -365,8 +371,8 @@ export class Session {
 	/** Set by sendNow: the interrupted chat turn is followed by one carrying the queued steers. */
 	private sendNowPending: Record<string, boolean> = {};
 	/** Where the last loop was stopped, for continueLoop. Cleared when the conversation it belongs to changes.
-	 *  passes: the pass of a repeated loop it was stopped in. */
-	private interrupted?: { task?: string; reviewFocus?: string; images?: TaskImages; resume: LoopResume; passes?: Pass };
+	 *  passes: the pass of a repeated loop it was stopped in. skipBuild: the loop only reviews, so later passes don't build. */
+	private interrupted?: { task?: string; reviewFocus?: string; skipBuild?: boolean; images?: TaskImages; resume: LoopResume; passes?: Pass };
 	/** Roles whose last chat turn was stopped, failed or cut off by a restart, for continueTurn. Cleared when their conversation changes. */
 	private continuable: Partial<Record<Role, boolean>> = {};
 	private historyLimit: number;
@@ -1563,18 +1569,24 @@ export class Session {
 
 	/** Review+apply rounds on the work the builder has already done. focus: the user's instructions for the reviewer.
 	 *  While the primary runs a plain chat turn (no loop) and every other role is idle, the review starts at once beside
-	 *  it: the loop's builder step waits for that turn to end (see runLoop's onTurnStart). Otherwise the session must be idle. */
-	async startReview(focus?: string): Promise<void> {
+	 *  it: the loop's builder step waits for that turn to end (see runLoop's onTurnStart). Otherwise the session must be idle.
+	 *  passes (`/loop-review`): repeat the review rounds and delivery up to that many times, ending early after a pass whose
+	 *  first review finds nothing. Each later pass starts the reviewer afresh; the builder keeps its conversation, which
+	 *  alone knows the task and any pull request it opened. It needs an idle session. */
+	async startReview(focus?: string, passes?: number): Promise<void> {
+		if (passes !== undefined && !isValidPasses(passes)) throw new Error(PASSES_ERROR);
 		const reviewFocus = focus?.trim() || undefined;
-		if (this.loopCtl) return this.reviewInLoop(reviewFocus);
-		const beside = this.running[this.primary] !== undefined && this.panes.every((r) => this.resetting[r] === undefined && (r === this.primary || this.running[r] === undefined));
+		const repeated = passes !== undefined;
+		if (!repeated && this.loopCtl) return this.reviewInLoop(reviewFocus);
+		const beside = !repeated && this.running[this.primary] !== undefined && this.panes.every((r) => this.resetting[r] === undefined && (r === this.primary || this.running[r] === undefined));
 		if (beside) this.assertReviewAllowed();
 		else {
 			this.assertLoopReady();
 			this.assertReviewAllowed();
 		}
+		if (repeated) this.loopReviewed = false;
 		this.showReviewFocus(reviewFocus);
-		await this.runLoop({ task: this.lastTask, skipBuild: true, reviewFocus });
+		await this.runLoop({ task: this.lastTask, skipBuild: true, reviewFocus, ...(repeated && { passes: { pass: 1, of: passes } }) });
 	}
 
 	/** Shown in the simplifier's pane, not editable: an edit there would rewind the reviewer, not rerun the loop. */
@@ -1585,7 +1597,7 @@ export class Session {
 		this.requestTitle(`Review the existing changes: ${reviewFocus}`);
 	}
 
-	/** /review while a loop runs, which returns at once. In a builder step (the build, or an apply round while a further
+	/** /review (without passes) while a loop runs, which returns at once. In a builder step (the build, or an apply round while a further
 	 *  round is due) it starts the next review beside the builder (the next apply uses its findings once the step ends).
 	 *  In a review step, or when no review can start, it can only add instructions for the reviewer's next reviews: a
 	 *  prompt is added, a bare /review has nothing to add and is refused. */
@@ -1602,12 +1614,12 @@ export class Session {
 	}
 
 	/** Start the loop with a task; without one (no text, images or files), review rounds on existing work.
-	 *  passes (`/loop-review`): run the whole loop, delivery included, up to that many times with the task, ending early
+	 *  passes (`/super-loop`): run the whole loop, delivery included, up to that many times with the task, ending early
 	 *  after a pass whose first review finds nothing. Each later pass starts the agents' conversations afresh (see
 	 *  freshContext). It needs a task and the loop: nothing falls back to a plain message or a bare review. */
 	async startLoop(task?: string, rawImages?: unknown, rawFiles?: unknown, passes?: number): Promise<void> {
 		if (passes !== undefined) {
-			if (!isValidPasses(passes)) throw new Error("Passes must be a whole number from 1 to 20.");
+			if (!isValidPasses(passes)) throw new Error(PASSES_ERROR);
 			if (this.research) throw new Error(RESEARCH_LOOP_ERROR);
 			this.assertLoop();
 			// These act once and are no task: repeated, one would wipe the conversation or tag instead of running a loop.
@@ -1666,7 +1678,7 @@ export class Session {
 		const it = this.interrupted;
 		if (!it) throw new Error("There is no stopped loop to continue.");
 		this.emit({ type: "info", role: this.primary, text: "Continuing the stopped loop." });
-		await this.runLoop({ task: it.task, reviewFocus: it.reviewFocus, images: it.images, resume: it.resume, passes: it.passes });
+		await this.runLoop({ task: it.task, reviewFocus: it.reviewFocus, skipBuild: it.skipBuild, images: it.images, resume: it.resume, passes: it.passes });
 	}
 
 	/** Run the delivery stage now (/ship): the builder turn a finished loop ends with, as a plain chat turn, without
@@ -1697,7 +1709,8 @@ export class Session {
 	/** Runs the loop: one pass (see runPass), or, for a repeated loop, pass after pass from passes.pass, for as long as
 	 *  each is delivered and its first review had something to say. Its passes are one loop to the session: busy until
 	 *  the last ends, one loop-end, and only then the queued questions and /after messages. Each pass after the first
-	 *  runs in fresh conversations (see freshContext); the last one's stay for follow-ups. */
+	 *  of a task's loop runs in fresh conversations, of a repeated review only the reviewer does (see freshContext); the
+	 *  last one's stay for follow-ups. */
 	private async runLoop(o: { task?: string; reviewFocus?: string; skipBuild?: boolean; images?: TaskImages; resume?: LoopResume; passes?: Pass }): Promise<void> {
 		this.assertLoop();
 		const ctl = (this.loopCtl = new AbortController());
@@ -1725,11 +1738,11 @@ export class Session {
 					images: o.images,
 					// Only the first pass run here picks up a stopped step.
 					...(passes === 1 && { resume: o.resume }),
-					...(series && pass > 1 && { buildNote: passNote(series) }),
+					...(series && pass > 1 && (o.skipBuild ? { reviewNote: reviewPassNote(series) } : { buildNote: passNote(series) })),
 				});
 				rounds += r.rounds;
 				if (r.costUsd !== undefined) costUsd = (costUsd ?? 0) + r.costUsd;
-				if (r.resume) this.interrupted = { task: o.task, reviewFocus: this.loopFocus, images: o.images, resume: r.resume, passes: series };
+				if (r.resume) this.interrupted = { task: o.task, reviewFocus: this.loopFocus, skipBuild: o.skipBuild, images: o.images, resume: r.resume, passes: series };
 				const last = r.delivery?.stopReason ?? r.stopped;
 				interrupted = last === "cancelled" || last === "error";
 				// A stop that landed after the delivery still goes on: the next pass then ends at once, leaving its build to continue.
@@ -1738,7 +1751,9 @@ export class Session {
 					report = r.delivery?.text.trim() || undefined;
 					// A simplifier that didn't review since the last fresh context keeps its conversation: edit() takes a role with no turn since
 					// the loop message to be where it stood then.
-					await this.freshContext(this.loopReviewed ? [this.primary, SIMPLIFIER] : [this.primary], `Pass ${pass + 1} of ${of} starts with a fresh context.`);
+					// A review has no build prompt to tell a fresh builder the task again: it keeps its conversation.
+					const fresh = [...(o.skipBuild ? [] : [this.primary]), ...(this.loopReviewed ? [SIMPLIFIER] : [])];
+					await this.freshContext(fresh, `Pass ${pass + 1} of ${of} starts with a fresh context.`);
 					if (o.images) o.images.sent = false;
 					continue;
 				}
@@ -1790,7 +1805,7 @@ export class Session {
 	/** One pass of the loop: the build and review rounds, then, once they ran their course, the delivery turn.
 	 *  delivery: that turn's result. clean: the first review found nothing (one the user cut short to hand over
 	 *  doesn't count). */
-	private async runPass(signal: AbortSignal, o: { task?: string; buildNote?: string; skipBuild?: boolean; images?: TaskImages; resume?: LoopResume }): Promise<LoopSummary & { delivery?: TurnResult; clean: boolean }> {
+	private async runPass(signal: AbortSignal, o: { task?: string; buildNote?: string; reviewNote?: string; skipBuild?: boolean; images?: TaskImages; resume?: LoopResume }): Promise<LoopSummary & { delivery?: TurnResult; clean: boolean }> {
 		// The loop module names its roles builder and simplifier; the builder is the primary role here.
 		const pane = (r: Role) => (r === "builder" ? this.primary : r);
 		// An earlier pass's state: /review works again.
@@ -1799,6 +1814,7 @@ export class Session {
 		const summary = await runLoop({
 			task: o.task,
 			buildNote: o.buildNote,
+			reviewNote: o.reviewNote,
 			reviewFocus: () => this.loopFocus,
 			onEarlyReview: (start) => void (this.earlyReview = start),
 			skipBuild: o.skipBuild,

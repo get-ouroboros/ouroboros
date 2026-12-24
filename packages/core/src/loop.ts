@@ -12,6 +12,8 @@ export interface LoopOptions {
 	task?: string;
 	/** Follows the task in the build turn's prompt only, not in the reviewer's. After it, so a task that is an agent slash command still works. */
 	buildNote?: string;
+	/** Context for a reviewer new to the work: added to the first round's review prompt only. */
+	reviewNote?: string;
 	/** The user's instructions for the reviewer; added to every review prompt. A function is read before each review, so a running loop picks up added instructions. */
 	reviewFocus?: string | (() => string | undefined);
 	/** Skip the build turn and review the work the builder has already done. */
@@ -71,7 +73,7 @@ export function isNoSuggestions(reply: string): boolean {
 	return t === "" || (t.includes(NO_SUGGESTIONS) && t.length <= 300);
 }
 
-export function reviewPrompt(round: number, task: string | undefined, builderMessage: string | undefined, focus?: string): string {
+export function reviewPrompt(round: number, task: string | undefined, builderMessage: string | undefined, focus?: string, note?: string): string {
 	const message = `The builder's latest message:\n<builder_message>\n${builderMessage?.trim() || "(none available)"}\n</builder_message>`;
 	const format = `Reply with a "Correctness" section, a short numbered list of the bugs, then a "Simplifications" section, a short numbered list of simplifications (file, what to change, and why); omit a section that would be empty. Write the whole review directly in your chat reply: do not save it to a file, plan, artifact or document, and do not create or edit any files yourself; the builder will make the changes. If there are neither correctness issues nor simplifications, reply with exactly ${NO_SUGGESTIONS}.`;
 	const correctness = `Review in two parts, in this order. First, correctness: ${CORRECTNESS_CHECK}`;
@@ -96,6 +98,7 @@ export function reviewPrompt(round: number, task: string | undefined, builderMes
 			task ? `The task it was given:\n<task>\n${task.trim()}\n</task>` : `The builder's task isn't restated here; infer it from the code and its message.`,
 			message,
 			`Don't rely on that summary. Inspect the actual files and the diff (git status / git diff, if this is a git repository) yourself.`,
+			...(note ? [note] : []),
 		];
 	const instructions = focus?.trim() ? [`The user's instructions for this review:\n<user_instructions>\n${focus.trim()}\n</user_instructions>`] : [];
 	return [...head, ...instructions, correctness, criteria, structure, DESIGN_CHECK, format].join("\n\n");
@@ -198,7 +201,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 		let dropped = false;
 		o.onEarlyReview?.(() => {
 			if (early || o.signal?.aborted || nextRound > maxRounds()) return false;
-			early = turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : nextRound, o.task, note, focus()), () => dropped);
+			early = turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : nextRound, o.task, note, focus(), o.reviewNote), () => dropped);
 			return true;
 		});
 		const drop = async () => {
@@ -257,7 +260,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopSummary> {
 				carried = undefined;
 			} else {
 				o.onPhase(`review ${round}/${maxRounds()}`);
-				const review = await turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : round, o.task, builderMessage, focus()));
+				const review = await turn("simplifier", () => reviewPrompt(o.reviewerCleared?.() ? 1 : round, o.task, builderMessage, focus(), o.reviewNote));
 				let hr = halt(review);
 				// Stopped with "hand over": pass on whatever the simplifier wrote so far instead of discarding it.
 				const handedOver = hr === "cancelled" && !o.signal?.aborted && !!o.handedOver?.();

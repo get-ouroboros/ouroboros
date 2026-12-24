@@ -78,7 +78,7 @@ type SessionEventBody =
 	| { type: "state"; state: SessionState }
 	/** mid: set when the message can be edited (see the "edit" client message); checkpoint: the server's opaque
 	 *  rewind point for it (Backend.checkpoint). loop: set on a message that started a loop: editing it reruns the loop.
-	 *  passes: on such a message, the most passes the loop runs (`/loop-review`); absent for a single one.
+	 *  passes: on such a message, the most passes the loop runs (`/super-loop`); absent for a single one.
 	 *  checkpoints: on such a message, the other loop roles' rewind points when it was sent. hidden: sent for the agent
 	 *  only. It is saved with the history like any message, but the page shows no bubble for it. */
 	| { type: "user"; role: Role; text: string; source: "chat"; hidden?: true; images?: ImageAttachment[]; files?: FileRef[]; mid?: string; checkpoint?: string; loop?: true; passes?: number; checkpoints?: Partial<Record<Role, string>> }
@@ -115,7 +115,7 @@ type SessionEventBody =
 	| { type: "turn-end"; role: Role; turn: number; stopReason: string; costUsd?: number; canContinue?: boolean }
 	/** role: set when the phase heads one pane only (the opening build, the finish turn); otherwise it shows in every pane. */
 	| { type: "phase"; text: string; role?: Role }
-	/** rounds, costUsd: of the whole loop, over all its passes. passes: the passes started, set only on a repeated loop (`/loop-review`). */
+	/** rounds, costUsd: of the whole loop, over all its passes. passes: the passes started, set only on a repeated loop (`/super-loop`, `/loop-review`). */
 	| { type: "loop-end"; rounds: number; stopped: string; costUsd?: number; passes?: number }
 	/** Questions the role's agents queued with submit_question, shown once the loop (or the turn, with no loop)
 	 *  finished; one event per pane. id: set on events emitted since blocks could be resolved (older history lacks

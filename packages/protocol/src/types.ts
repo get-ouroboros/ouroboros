@@ -555,9 +555,9 @@ export const normalizeSessionTitle = (raw: string) => raw.replace(/\s+/g, " ").t
 
 export const isValidRounds = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 20;
 
-/** How many passes `/loop-review <prompt>` runs when it names no number. */
+/** How many passes `/super-loop <prompt>` and `/loop-review` run when they name no number. */
 export const DEFAULT_PASSES = 3;
-/** Whether n is a number of passes a repeated loop can run (`/loop-review <n> <prompt>`). */
+/** Whether n is a number of passes a repeated loop can run (`/super-loop <n> <prompt>`, `/loop-review <n> [prompt]`). */
 export const isValidPasses = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 20;
 
 /** Client -> server messages (each goes to the session named by the WebSocket URL's `session` param). Server ->
@@ -605,13 +605,15 @@ export type ClientMessage = { id?: string } & (
 	/** Cancel the role's pending wakeup (RoleState.wakeup), if any. */
 	| { type: "cancelWakeup"; role: Role }
 	/** Start the loop with a task (build, then review rounds), or without one: review rounds on existing work.
-	 *  passes (with a task only; `/loop-review`): run the whole loop, delivery included, up to that many times with the
+	 *  passes (with a task only; `/super-loop`): run the whole loop, delivery included, up to that many times with the
 	 *  same task, ending early after a pass whose first review finds nothing. Each later pass starts the agents'
 	 *  conversations afresh. Absent runs it once. */
 	| { type: "loop"; task?: string; images?: ImageAttachment[]; files?: FileAttachment[]; passes?: number; review?: never }
 	/** Review rounds on existing work (`/review <prompt>`) with the user's instructions for the reviewer (the
-	 *  simplifier), e.g. "focus on the auth module". */
-	| { type: "loop"; review: string; task?: never; images?: never; files?: never; passes?: never }
+	 *  simplifier), e.g. "focus on the auth module"; an empty one gives no instructions.
+	 *  passes (`/loop-review`): repeat the review rounds and delivery up to that many times, ending early after a pass
+	 *  whose first review finds nothing. Each later pass starts the reviewer afresh; the builder keeps its conversation. */
+	| { type: "loop"; review: string; task?: never; images?: never; files?: never; passes?: number }
 	| { type: "stop" }
 	/** Stop the loop's simplifier now and pass its review so far on to the builder. */
 	| { type: "handOver" }
