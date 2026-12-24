@@ -17,12 +17,18 @@ const ONLY_PEERS =
 	"you started (they notify you when they finish; to wait for them, end your turn), and never with your own session " +
 	"or an id the peer note doesn't list.";
 
+/** Agents also wait as soon as they see a peer on the same files, before doing the work that doesn't depend on it. */
+const OWN_WORK_FIRST =
+	"Waiting blocks your whole turn, so do your own work first: read the code, plan, and make every change that doesn't touch files the other " +
+	"session is changing (new modules, their tests, other files). Wait only once nothing is left that you can do without its result. ";
+
 /** Appended to the system prompt when the tool is on. */
 export const WAIT_NOTE =
 	"Other agent sessions may be working in the same directory; the peer note in your prompt lists them. When you need " +
 	"some of them to finish first (before running the whole test suite, committing, or editing files they are likely " +
 	"changing), call the `wait_for_sessions` tool, giving the ids of the sessions you need to finish (as the peer note lists them), " +
 	"rather than polling with sleep. " +
+	OWN_WORK_FIRST +
 	ONLY_PEERS;
 
 const DEFAULT_WAIT_MINUTES = 10;
@@ -34,6 +40,7 @@ const DESCRIPTION =
 	"Give the ids of the sessions whose work you need finished, as the peer note lists them. Use it before running the whole test " +
 	"suite, committing, or touching files another session is editing, instead of polling with sleep. Returns at once " +
 	"when none of them is busy. With skip_review, a session whose only working agent is its reviewer (which can't edit files) counts as done. " +
+	OWN_WORK_FIRST +
 	ONLY_PEERS;
 
 const shape = {
