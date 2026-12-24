@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { configureConnection, connect, dispatchCustom, isPending, observeMessage, onServerMessage, request, RequestRejected, sendCustom } from "../src/index.ts";
+import { configureConnection, connect, dispatchCustom, isPending, notifySessionEvent, observeMessage, onServerMessage, onSessionEvent, request, RequestRejected, sendCustom } from "../src/index.ts";
 
 /** What the fake socket was sent, in order. */
 const sent: { type: string; id?: string }[] = [];
@@ -52,6 +52,43 @@ describe("onServerMessage", () => {
 		offA();
 		expect(dispatchCustom({ type: "workspace" })).toBe(false);
 		expect(seen).toEqual(["b", "a"]);
+	});
+});
+
+describe("onSessionEvent", () => {
+	test("every handler gets each session event until it unregisters", () => {
+		const seen: string[] = [];
+		const offA = onSessionEvent((e) => seen.push(`a:${e.type}`));
+		const offB = onSessionEvent((e) => seen.push(`b:${e.type}`));
+		notifySessionEvent({ type: "turn-start" });
+		offA();
+		notifySessionEvent({ type: "turn-end" });
+		offB();
+		notifySessionEvent({ type: "agent" });
+		expect(seen).toEqual(["a:turn-start", "b:turn-start", "b:turn-end"]);
+	});
+
+	test("one handler throwing does not stop the others", () => {
+		const seen: string[] = [];
+		const orig = console.error;
+		console.error = () => {};
+		const off1 = onSessionEvent(() => {
+			throw new Error("boom");
+		});
+		const off2 = onSessionEvent((e) => seen.push(e.type));
+		notifySessionEvent({ type: "agent" });
+		console.error = orig;
+		off1();
+		off2();
+		expect(seen).toEqual(["agent"]);
+	});
+
+	test("the state, other server messages and an app's own types are not reported", () => {
+		const seen: string[] = [];
+		const off = onSessionEvent((e) => seen.push(e.type));
+		for (const type of ["state", "replay", "sessions", "workspace", "toString"]) notifySessionEvent({ type });
+		off();
+		expect(seen).toEqual([]);
 	});
 });
 

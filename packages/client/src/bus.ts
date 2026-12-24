@@ -1,8 +1,9 @@
 // The message bus: handlers for server messages, observers of the session state and the connection, and requests
-// that resolve with the server's reply. The page's main module feeds it (observeMessage, dispatchCustom, notifyState);
-// it follows the connection itself, so a drop always rejects pending requests. Extensions and views subscribe.
+// that resolve with the server's reply. The page's main module feeds it (observeMessage, dispatchCustom, notifyState,
+// notifySessionEvent); it follows the connection itself, so a drop always rejects pending requests. Extensions and
+// views subscribe.
 
-import type { SessionState } from "@get-ouroboros/ouroboros-protocol";
+import type { SessionEvent, SessionState } from "@get-ouroboros/ouroboros-protocol";
 import { onSocketChange, send } from "./connection.ts";
 
 /** Any server or client message: an object with a `type`. Interfaces need no index signature. */
@@ -15,6 +16,31 @@ export type CustomMessage = { type: string };
 const handlers = new Map<string, ((m: CustomMessage) => void)[]>();
 const stateHandlers = new Set<(state: SessionState) => void>();
 const connectionHandlers = new Set<(online: boolean) => void>();
+const sessionEventHandlers = new Set<(e: SessionEvent) => void>();
+
+/** The types onSessionEvent reports: all but `state` (see onState). A record, so a new event type can't be forgotten. */
+const SESSION_EVENTS: Record<Exclude<SessionEvent["type"], "state">, true> = {
+	user: true,
+	"steer-delivered": true,
+	"steer-undelivered": true,
+	"steer-cancelled": true,
+	"turn-start": true,
+	agent: true,
+	"turn-end": true,
+	phase: true,
+	"loop-end": true,
+	"outstanding-questions": true,
+	"outstanding-withdrawn": true,
+	"outstanding-resolved": true,
+	permission: true,
+	"permission-resolved": true,
+	question: true,
+	"question-resolved": true,
+	cleared: true,
+	rewound: true,
+	info: true,
+	error: true,
+};
 
 /** Runs every handler, so one that throws does not stop the others or the page. */
 function each<T>(fns: Iterable<(v: T) => void>, v: T) {
@@ -57,6 +83,19 @@ export function onConnection(handler: (online: boolean) => void): () => void {
 	return () => void connectionHandlers.delete(handler);
 }
 
+/**
+ * Called with each live event of the shown session (such as `agent`, `turn-start` and `turn-end`), after the page has
+ * rendered it (streamed text may still be animating in). It only observes: the transcript still renders the event, and
+ * one that an onServerMessage handler took over is reported too. Events of a replayed history (on load, a reconnect or
+ * a session switch) are not reported, and neither is `state` (use onState). A `rewound` event that carries `events` is
+ * reported before the page rebuilds the transcript from them, which it does with the state that follows. Returns an
+ * unregister function.
+ */
+export function onSessionEvent(handler: (e: SessionEvent) => void): () => void {
+	sessionEventHandlers.add(handler);
+	return () => void sessionEventHandlers.delete(handler);
+}
+
 /** For the page's main module: a live server message the page handled itself; every onServerMessage handler for its type observes it. */
 export function observeMessage(m: CustomMessage) {
 	settleRequest(m);
@@ -66,6 +105,10 @@ export function observeMessage(m: CustomMessage) {
 
 /** For the page's main module: a state was rendered. */
 export const notifyState = (state: SessionState) => each(stateHandlers, state);
+/** For the page's main module: a live server message was handled; onSessionEvent observers hear of it when it is a session event. */
+export function notifySessionEvent(m: CustomMessage) {
+	if (Object.hasOwn(SESSION_EVENTS, m.type)) each(sessionEventHandlers, m as SessionEvent);
+}
 /** The connection opened (true) or dropped (false): a drop rejects every pending request; then observers hear of it. */
 function connectionChanged(online: boolean) {
 	if (!online) {

@@ -12,7 +12,7 @@
 export { bufferedAmount, canConnect, type ConnectionHandlers, type ConnectionOptions, configureConnection, connect, isOnline, onNotice, onSessionSwitch, send, sessionId, switchSession, token, wsUrl } from "./connection.ts";
 
 // Message bus
-export { type CustomMessage, dispatchCustom, isPending, notifyState, observeMessage, onConnection, onServerMessage, onState, type Reply, request, RequestRejected, sendCustom } from "./bus.ts";
+export { type CustomMessage, dispatchCustom, isPending, notifySessionEvent, notifyState, observeMessage, onConnection, onServerMessage, onSessionEvent, onState, type Reply, request, RequestRejected, sendCustom } from "./bus.ts";
 
 // Store and preferences
 export { appName, EFFORTS, hasLoop, KIND_LABEL, loopEnabled, lowerLabel, paneRoles, pref, primaryRole, ROLES, roleLabel, setAppName, setStorage, store, storageKey } from "./store.ts";

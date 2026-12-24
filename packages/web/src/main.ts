@@ -1,7 +1,7 @@
 // Web UI entry: wires the connection to the store and the views.
 
 // Global tokens and reset first, so component modules (imported below) come after them in the cascade.
-import { appName, badgeLabel, canConnect, connect, createTaskTitle, type CustomMessage, dispatchCustom, dropPendingCommands, dropPendingDraft, dropRejectedDraft, isOnline, notifyState, observeMessage, onNotice, primaryRole, pruneSuggestions, resetCommands, send, setRoleCommands, store, switchSession, syncCommandKinds, takeCreatedDraft } from "@get-ouroboros/ouroboros-client";
+import { appName, badgeLabel, canConnect, connect, createTaskTitle, type CustomMessage, dispatchCustom, dropPendingCommands, dropPendingDraft, dropRejectedDraft, isOnline, notifySessionEvent, notifyState, observeMessage, onNotice, primaryRole, pruneSuggestions, resetCommands, send, setRoleCommands, store, switchSession, syncCommandKinds, takeCreatedDraft } from "@get-ouroboros/ouroboros-client";
 import type { ServerMessage } from "@get-ouroboros/ouroboros-protocol";
 import "./global.css";
 // Names the app and configures the connection before any module reads a storage key or the session.
@@ -295,6 +295,8 @@ if (canConnect) {
 		message: (m) => {
 			// Extensions observe after the page has handled the message.
 			if (!handle(m)) observeMessage(m as CustomMessage);
+			// Only live events come through here: a replayed history is one `replay` message.
+			notifySessionEvent(m);
 		},
 		open: () => {
 			// The server may have restarted without onRestart; a restartable one says so again right away.
