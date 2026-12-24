@@ -23,6 +23,7 @@ function installGlobals() {
 }
 installGlobals(); // notify pulls in browser-only modules that read these at load.
 const { notifyEvent, notifySessions, setNotificationText, setWaitingText } = await import("../src/notify.ts");
+const { configureConnection } = await import("@get-ouroboros/ouroboros-client");
 
 afterAll(() => {
 	for (const [k, d] of saved) {
@@ -35,6 +36,7 @@ const sum = (id: string, waiting?: SessionSummary["waiting"]): SessionSummary =>
 
 beforeEach(() => {
 	installGlobals();
+	configureConnection({ host: "localhost", secure: false }); // No session on show, whatever an earlier file left.
 	shown.length = 0;
 	setNotificationText();
 	setWaitingText();
