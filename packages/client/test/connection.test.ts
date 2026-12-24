@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { canConnect, configureConnection, connect, isOnline, onNotice, onSessionSwitch, onSocketChange, send, sessionId, switchSession, token, wsUrl } from "../src/connection.ts";
 
 /** A socket the test drives by hand. */
@@ -39,6 +39,16 @@ const failing = (error: Error) =>
 
 const handlers = { message: () => {}, open: () => {}, close: () => {}, switched: () => events.push("switched") };
 const events: string[] = [];
+
+// Every test file in the process shares the connection, so leave it offline with no session on show. Switching from a
+// placeholder session (never the one on show, so it always reconnects) detaches the last test's socket and cancels a
+// pending retry; the new socket never opens.
+afterAll(() => {
+	configureConnection({ host: "h", secure: false, sessionId: "placeholder", createSocket: (url) => new FakeSocket(url) as unknown as WebSocket });
+	switchSession(undefined);
+	expect(isOnline()).toBe(false);
+	expect(sessionId).toBeUndefined();
+});
 
 test("the ws URL omits the token when there is none", () => {
 	expect(wsUrl("ws", "h:1", null)).toBe("ws://h:1/ws");

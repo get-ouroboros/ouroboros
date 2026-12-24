@@ -16,6 +16,8 @@ const unbind = bindNavigation();
 // Unbind before happy-dom goes, so a later test file's switchSession doesn't reach a listener that needs `history`.
 afterAll(() => {
 	unbind();
+	// Leave no session on show for later test files, whichever test ran last.
+	client.configureConnection({ host: "localhost:3000", secure: false, createSocket: fakeSocket });
 	GlobalRegistrator.unregister();
 });
 
