@@ -17,7 +17,7 @@ import { renderUsage } from "./usage.ts";
 import { askBtw } from "./btw.ts";
 import { closeCurrentSession, closeFolderChoices, closeTyped, hasWorkspace, newSessionHere, openChoices, openTyped } from "./sidebar.ts";
 import { confirmDialog } from "./confirm.ts";
-import { parseLoopReviewCommand } from "./loopReviewCommand.ts";
+import { parseRepeatCommand } from "./repeatCommand.ts";
 import { parseRemoteCommand, remoteControlAvailable } from "./remoteCommand.ts";
 import type { CustomCall } from "./toolRenderers.ts";
 import tr from "./transcript.module.css";
@@ -51,9 +51,11 @@ const COMMANDS: { name: string; aliases?: string[]; hint: string; arg?: boolean;
 	{ name: "/after", hint: "Send once the loop or current turn finishes; /after /tag [push] tags then", arg: true },
 	{ name: "/question", aliases: ["/q"], hint: "Ask a question as a plain message, without starting a loop", arg: true },
 	{ name: "/loop", hint: "Toggle the loop; /loop <n> turns it on with n review rounds", arg: true, status: loopStatus },
-	{ name: "/loop-review", aliases: ["/lr"], hint: `Run the whole loop up to ${DEFAULT_PASSES} times with one prompt; /loop-review <n> <prompt> sets the number, and a clean first review ends early`, arg: true, available: hasLoop },
+	{ name: "/loop-review", aliases: ["/lr"], hint: `Run review rounds and delivery on what the builder has already done, up to ${DEFAULT_PASSES} times; /loop-review <prompt> gives the reviewer instructions, /loop-review <n> [prompt] sets the number, and a clean first review ends early`, arg: true, available: hasLoop },
 	{ name: "/review", hint: "Run review rounds on what the builder has already done (starts alongside a running builder turn, or the loop's build or apply steps); /review <prompt> also gives the reviewer instructions, in a running loop for its next rounds", arg: true },
 	{ name: "/ship", hint: "Deliver the changes now as the finish setting says (commits or a pull request), without more review rounds", available: hasLoop },
+	// Below /ship so that "/s" still completes to it first.
+	{ name: "/super-loop", aliases: ["/sl"], hint: `Run the whole loop up to ${DEFAULT_PASSES} times, sending one prompt to the builder; /super-loop <n> <prompt> sets the number, and a clean first review ends early`, arg: true, available: hasLoop },
 	{ name: "/research", hint: "Toggle research mode: the builder only reads and answers, without changing files; /research <question> turns it on and asks", arg: true, status: researchStatus, available: () => store.state?.research !== undefined && store.state.features?.research !== false },
 	{ name: "/yolo", hint: "Toggle YOLO for this chat: agents run tools without asking for permission", status: yoloStatus },
 	{ name: "/model", hint: "Show or set this agent's model; /model <model>, or /model implementer <model> for the builder's implementers", arg: true, complete: modelChoices, twoWords: true, available: (role) => !store.state?.roles[role]?.fixed?.model },
@@ -637,7 +639,7 @@ function createPane(role: Role) {
 				send({ type: "setFinish", finish });
 				return flash(`Loops finish with: ${FINISH_LABELS[finish]}.`);
 			}
-			// /review and /ship run on the primary's work in a loop-capable session: flashes why not (silent offline).
+			// /review, /loop-review, /super-loop and /ship run on the primary's work in a loop-capable session: flashes why not (silent offline).
 			// /review may also be sent while the builder's chat turn runs (every other role idle), or while a loop runs: the
 			// reviewer starts at once (beside a chat turn or the loop's build step), or the prompt is added to the loop's
 			// reviewer instructions. The server decides what is allowed and answers a refusal with an error.
@@ -659,12 +661,19 @@ function createPane(role: Role) {
 				const focus = reviewCmd[1]?.trim();
 				return send(focus ? { type: "loop", review: focus } : { type: "loop" });
 			}
-			// "/loop-review [n] <prompt>": the whole loop, delivery included, up to n times, whatever the Loop switch says.
-			const loopReview = parseLoopReviewCommand(text);
-			if (loopReview) {
-				if (!loopCommandReady("/loop-review")) return;
-				const { passes, prompt } = loopReview;
-				if (!isValidPasses(passes) || (!prompt && !p.attachments.count())) return flash("Usage: /loop-review [passes 1-20] <prompt>");
+			// "/super-loop [n] <prompt>": the whole loop, delivery included, up to n times, whatever the Loop switch says.
+			// "/loop-review [n] [prompt]": /review and its delivery, up to n times; the prompt is for the reviewer.
+			const repeat = parseRepeatCommand(text);
+			if (repeat) {
+				const { name, passes, prompt } = repeat;
+				if (!loopCommandReady(name)) return;
+				if (name === "/loop-review") {
+					if (!isValidPasses(passes)) return flash("Usage: /loop-review [passes 1-20] [prompt]");
+					if (store.state?.rounds === 0) return flash("Review rounds is set to 0; raise it before running /loop-review.");
+					p.input.value = "";
+					return send({ type: "loop", review: prompt, passes });
+				}
+				if (!isValidPasses(passes) || (!prompt && !p.attachments.count())) return flash("Usage: /super-loop [passes 1-20] <prompt>");
 				if (p.send.disabled) return;
 				p.input.value = "";
 				let shown: Shown;
