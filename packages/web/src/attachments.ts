@@ -126,7 +126,7 @@ const hasFiles = (ev: DragEvent) => !!ev.dataTransfer?.types.includes("Files");
 const isImage = (file: File) => IMAGE_TYPES.includes(file.type as ImageType);
 
 /**
- * Wire attachments into a composer form: thumbnails go before `input`, the attach button into `bar` at `before`.
+ * Wire attachments into a composer form: thumbnails go above `input`'s field, the attach button into `bar` at `before`.
  * Files dropped anywhere on `zone` (the whole chat pane: transcript and composer) are attached; the pane and the
  * form highlight while dragging.
  */
@@ -134,7 +134,9 @@ export function initAttachments(form: HTMLFormElement, input: HTMLTextAreaElemen
 	let items: Item[] = [];
 	const thumbs = el("div", s.thumbs);
 	thumbs.hidden = true;
-	input.before(thumbs);
+	// Above the whole field, not inside it: the command highlight's mirror covers the field from its top, so anything
+	// before the textarea in there would push it out of line with the mirror's text.
+	(input.closest(`.${s.field}`) ?? input).before(thumbs);
 
 	const picker = el("input");
 	picker.type = "file";

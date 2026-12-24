@@ -23,10 +23,10 @@ let attachments: ReturnType<typeof initAttachments>;
 let button: HTMLButtonElement;
 
 beforeEach(() => {
-	document.body.innerHTML = '<div id="flash"></div><div id="zone"><form><textarea></textarea><div><span></span></div></form></div>';
+	document.body.innerHTML = '<div id="flash"></div><div id="zone"><form><div class="field"><textarea></textarea></div><div id="bar"><span></span></div></form></div>';
 	const form = document.querySelector("form")!;
 	input = form.querySelector("textarea")!;
-	const bar = form.querySelector("div")!;
+	const bar = form.querySelector<HTMLElement>("#bar")!;
 	attachments = initAttachments(form, input, bar, bar.firstElementChild, document.getElementById("zone")!);
 	button = bar.querySelector("button")!;
 });
@@ -106,6 +106,12 @@ describe("upload limit", () => {
 		expect(names()).toEqual([]);
 		expect(flashed()).toBe("photo.png is 6.0 MB; images can be up to 5 MB.");
 	});
+});
+
+test("thumbnails sit above the field, so the command highlight stays in line with the text", () => {
+	paste(fake(MB, "image.png", "image/png"));
+	const thumbs = document.querySelector(".thumbs")!;
+	expect(thumbs.nextElementSibling).toBe(document.querySelector(".field"));
 });
 
 describe("reading", () => {
