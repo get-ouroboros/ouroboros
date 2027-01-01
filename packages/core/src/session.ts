@@ -247,7 +247,7 @@ export interface SessionOptions {
 }
 
 /** The model a kind's model-listing probe is created with. */
-const PROBE_MODELS: Record<BackendKind, string> = { claude: "claude-opus-5-5", agy: "gemini-4-neon-medium" };
+const PROBE_MODELS: Record<BackendKind, string> = { claude: "opus", agy: "gemini-4-neon-medium" };
 
 /** Tool events in history that keep their input/output (each up to ~8 KB). */
 const DETAILED_TOOL_EVENTS = 500;
