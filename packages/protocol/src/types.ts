@@ -537,7 +537,7 @@ export function parseImplementer(v: unknown): ImplementerSettings | undefined {
 }
 
 export const DEFAULTS = {
-	builder: { kind: "claude" as BackendKind, model: "claude-opus-5-5", effort: "medium" as Effort },
+	builder: { kind: "claude" as BackendKind, model: "opus", effort: "medium" as Effort },
 	simplifier: { kind: "agy" as BackendKind, model: "gemini-4-neon-medium" },
 	rounds: 2,
 	finish: "multi" as Finish,

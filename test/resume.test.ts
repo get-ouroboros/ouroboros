@@ -52,7 +52,7 @@ test("parseCli: defaults and --help", () => {
 	expect([rcd.remote, rcd.task]).toEqual([true, "rc fix"]);
 	const rp = parseCli(["fix", "rc"], noLoad);
 	expect([rp.remote, rp.task]).toEqual([false, "fix rc"]);
-	expect(c.builder.spec).toBe("claude:claude-opus-5-5");
+	expect(c.builder.spec).toBe("claude:opus");
 	expect(c.builder.effort).toBe("medium");
 	expect(c.finish).toBe("multi");
 	expect(() => parseCli(["--finish", "commit"], noLoad)).toThrow(/--finish must be one of multi, pr, custom/);
